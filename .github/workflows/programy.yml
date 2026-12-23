@@ -1,4 +1,5 @@
 # Testuje i buduje gre na trzech systemach. Tag v* dodatkowo wydaje wersje w Releases.
+# Tylko wydania maja wbudowane dzwieki z prywatnego repo; reszta uzywa tych z assets/dzwieki.
 name: programy
 on:
   push:
@@ -30,6 +31,14 @@ jobs:
       T: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v7
+      - name: Dzwieki do wydania
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/checkout@v7
+        with:
+          repository: bzoz/pplant-dzwieki
+          ssh-key: ${{ secrets.DZWIEKI_KLUCZ }}
+          path: assets/elevenlabs
+          persist-credentials: false
       - name: Biblioteki systemowe
         if: runner.os == 'Linux'
         run: |
@@ -71,6 +80,7 @@ jobs:
           python3 tools/licencje.py "$T" "paczka/$P/LICENCJE-BIBLIOTEK.txt" || python tools/licencje.py "$T" "paczka/$P/LICENCJE-BIBLIOTEK.txt"
           cp README.md LICENSE "paczka/$P/"
           cp assets/font/OFL.txt "paczka/$P/LICENCJA-CZCIONKI.txt"
+          if [ -d assets/elevenlabs ]; then cp docs/dzwieki-w-programach.md "paczka/$P/LICENCJA-DZWIEKOW.md"; fi
           case "$RUNNER_OS" in
             Windows)
               cp "target/$T/release/elektrownia.exe" "paczka/$P/"

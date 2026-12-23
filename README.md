@@ -60,8 +60,19 @@ W widoku realistycznym para, dym, ogień i światło są liczone na karcie grafi
 
 To program do nauki i zabawy. Nie nadaje się do projektowania ani oceny prawdziwych instalacji.
 
-## Dźwięki i licencja
+## Dlaczego gra zbudowana ze źródeł brzmi inaczej
 
-Wszystkie dźwięki w `assets/dzwieki` są policzone z wzorów przez [tools/synteza.py](tools/synteza.py), bez nagrań i bez modeli AI. Skrypt potrzebuje Pythona z numpy i programu ffmpeg.
+Programy z [Releases](https://github.com/bzoz/pplant-pub/releases) i gra zbudowana z tego repo różnią się tylko dźwiękami:
 
-Kod i dźwięki są na licencji [MIT](LICENSE). Czcionka Barlow ma własną licencję, [OFL](assets/font/OFL.txt).
+| | Dźwięki | Licencja dźwięków |
+|---|---|---|
+| Kod w tym repo | policzone z wzorów przez [tools/synteza.py](tools/synteza.py), bez nagrań i bez modeli AI | [MIT](LICENSE), rób z nimi, co chcesz |
+| Gotowe programy z Releases | wygenerowane w ElevenLabs i wbudowane w grę | [tylko jako część gry](docs/dzwieki-w-programach.md) |
+
+Warunki ElevenLabs pozwalają wbudować dźwięki w grę, ale nie pozwalają udostępniać ich jako osobnych plików. Dlatego nie ma ich w repo.
+
+*The ready-made builds in Releases contain sound effects generated with ElevenLabs. Their terms allow the sounds inside a game but not as separate files, so this repository ships its own synthesised sounds instead. Everything else is identical.*
+
+## Licencja
+
+Kod i dźwięki z tego repo są na licencji [MIT](LICENSE). Czcionka Barlow ma własną licencję, [OFL](assets/font/OFL.txt).
