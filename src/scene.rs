@@ -623,7 +623,7 @@ impl Scene<'_> {
         // Silnik awaryjny na wale: na prad z akumulatorow albo diesla.
         self.plate([a(1260.0), mid - 95.0 * k, a(1420.0), mid + 95.0 * k], 14.0 * k, gear);
         for n in 0..6 { let x = a(1276.0 + 22.0 * n as f32); self.slab([x, mid - 76.0 * k, x + 8.0 * k, mid + 76.0 * k], 0.0, if edit { alpha(LINE, 0.45) } else { hex(0xB0703A) }, dull) }
-        let item = |kind: Kind, b: [f32; 4], flip: bool| Item { id: u32::MAX, kind, at: [a(b[0]), y(b[1])], size: [(b[2] - b[0]) * k, (b[3] - b[1]) * k], rot: 0, flip, power: 1.0, fuel: Default::default(), enrich: 0.0 };
+        let item = |kind: Kind, b: [f32; 4], flip: bool| Item { id: u32::MAX, kind, at: [a(b[0]), y(b[1])], size: [(b[2] - b[0]) * k, (b[3] - b[1]) * k], rot: 0, flip, power: 1.0, fuel: Default::default(), enrich: 0.0, clad: Default::default(), blunt: false };
         // Morze chlodzi glowny skraplacz przez wlasna czerpnie.
         let (cond, sea) = (item(Condenser, [40.0, 330.0, 540.0, 550.0], false), item(Sea, [570.0, 705.0, 710.0, 775.0], false));
         self.intake(&sea);

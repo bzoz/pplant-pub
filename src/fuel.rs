@@ -57,7 +57,7 @@ impl Spec {
     /// Zapas reaktywnosci ponad paliwo wzorcowe. Reszte nadmiaru zjada wypalajacy sie pochlaniacz.
     pub fn spare(&self) -> f64 {
         let d = grade(self.enrich) - grade(self.feed.normal);
-        if d > 0.0 { (0.15 * d).min(self.feed.most) } else { 0.1 * d }
+        (if d > 0.0 { (0.15 * d).min(self.feed.most) } else { 0.1 * d }) - self.clad.loss()
     }
     /// Wypalenie, przy ktorym paliwo trzeba wyjac [MWd/kg].
     pub fn span(&self) -> f64 {
@@ -84,7 +84,7 @@ impl Plant {
         let nx = self.core.nx;
         self.core.burn = (0..nx).map(|x| age(x, nx) * k.span()).collect();
         self.core.rich = vec![0.0; nx];
-        if k.enrich != k.feed.normal {
+        if k.enrich != k.feed.normal || k.clad.loss() > 0.0 {
             self.refresh();
             self.weak = !self.settle_in();
         }

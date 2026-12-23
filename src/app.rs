@@ -2011,7 +2011,8 @@ impl App {
         if let Some(i) = chosen {
             let (name, about) = self.called(i.kind);
             k.text(x, y, tr(name), 25.0, Bold, l.text);
-            y = k.p.wrap(x, y + 32.0 * s, wide, tr(about), 16.5 * s, l.sub) + 22.0 * s;
+            // Rdzen ma najwiecej ustawien, wiec na monitorze jego ogolny opis ustepuje im miejsca.
+            y = if i.kind == Kind::Core && i.fuel.clads() && !self.small { y + 30.0 * s } else { k.p.wrap(x, y + 32.0 * s, wide, tr(about), 16.5 * s, l.sub) + 22.0 * s };
             let mut new = i.clone();
             let role = self.check.gear(i.id).0;
             if i.kind == Kind::Core && !(self.magic() && self.plan.first(Kind::Pool).is_some()) {
@@ -2019,7 +2020,7 @@ impl App {
                 y += 14.0 * s;
                 for (n, f) in Fuel::ALL.into_iter().chain([Fuel::Magic]).filter(|&f| f != Fuel::Magic || self.plan.first(Kind::Pool).is_none()).enumerate() {
                     let r = [x + (n % 2) as f32 * 162.0 * s, y + (n / 2) as f32 * 52.0 * s, 156.0 * s, 44.0 * s];
-                    if k.button(r, tr(f.name()), i.fuel == f) && i.fuel != f { (new.fuel, new.enrich) = (f, 0.0) }
+                    if k.button(r, tr(f.name()), i.fuel == f) && i.fuel != f { (new.fuel, new.enrich, new.clad, new.blunt) = (f, 0.0, Default::default(), false) }
                 }
                 y += (((Fuel::ALL.len() + 1 + self.plan.first(Kind::Pool).is_none() as usize) / 2) as f32 * 52.0 + 24.0) * s;
                 if i.fuel != Fuel::Magic {
@@ -2038,6 +2039,22 @@ impl App {
                         None => String::new(),
                     };
                     y = k.p.wrap(x, y, wide, &t, 16.5 * s, l.sub) + 26.0 * s;
+                }
+                if i.fuel.clads() {
+                    k.text(x, y, tr("Koszulki paliwa"), 17.5, Medium, l.sub);
+                    y += 14.0 * s;
+                    for (n, c) in crate::clad::Clad::ALL.into_iter().enumerate() {
+                        if k.button([x + n as f32 * 108.0 * s, y, 102.0 * s, 44.0 * s], tr(c.name()), i.clad == c) { new.clad = c }
+                    }
+                    y = k.p.wrap(x, y + 70.0 * s, wide, tr(i.clad.about()), 16.5 * s, l.sub) + 26.0 * s;
+                }
+                if i.fuel == Fuel::Rbmk {
+                    k.text(x, y, tr("Końcówki prętów"), 17.5, Medium, l.sub);
+                    y += 14.0 * s;
+                    for (n, (t, b)) in [("Grafit", false), ("Bez grafitu", true)].into_iter().enumerate() {
+                        if k.button([x + n as f32 * 162.0 * s, y, 156.0 * s, 44.0 * s], tr(t), i.blunt == b) { new.blunt = b }
+                    }
+                    y = k.p.wrap(x, y + 70.0 * s, wide, tr("Grafit pomaga paliwu, gdy pręt jest wyciągnięty, ale na początku SCRAM dodaje mocy."), 16.5 * s, l.sub) + 26.0 * s;
                 }
             }
             if i.kind == Kind::Pump {
@@ -2130,7 +2147,10 @@ impl App {
             k.text(x, y, &format!("{} {v} {u}", tr(if self.magic() { "Moc źródła:" } else { "Moc cieplna rdzenia:" })), 17.5, Regular, l.sub);
             y += 34.0 * s;
         }
+        // Gdy na monitorze brakuje miejsca nad przyciskiem, zostaja same uwagi, bez pochwal.
+        let tight = !self.small && y + (self.check.notes.len() as f32 * 46.0 + 80.0) * s > h - 110.0 * s;
         for (lev, t) in self.check.notes.clone() {
+            if tight && matches!(lev, Level::Good) { continue }
             let c = match lev { Level::Good => GREEN, Level::Warn => ACCENT, Level::Bad => RED };
             k.p.disc(x + 7.0 * s, y - 6.0 * s, 6.0 * s, c);
             let t = if self.magic() && t == "Brak rdzenia" { "Brak źródła ciepła".into() } else { t };
@@ -3245,7 +3265,7 @@ fn story(p: &Plant) -> &'static str {
         "Zbiornik nie wytrzymał ciśnienia i pękł. Gorąca woda zamienia się w parę i zalewa obudowę."
     } else if p.dry > k.melt {
         "Rdzeń stał bez wody i się topi. Reakcja dawno ustała, topi go ciepło, które paliwo oddaje jeszcze długo po wyłączeniu."
-    } else if p.dry > 1200.0 && k.zirc > 0.0 {
+    } else if p.dry > 1200.0 && k.zirc > 0.0 && k.clad == crate::clad::Clad::Zircon {
         "Rozgrzane koszulki paliwa palą się w parze. Powstaje przy tym wodór, a ten może wybuchnąć."
     } else if p.bare() > 0.02 {
         "Woda opadła poniżej czubka rdzenia. Odsłonięte paliwo szybko się nagrzewa. Potrzebna jest woda."

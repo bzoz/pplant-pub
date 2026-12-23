@@ -69,7 +69,7 @@ pub fn spread(p: &mut Plant, dt: f64) {
     // --- z paliwa: pekniete koszulki oddaja gaz spod siebie, a stopione paliwo wiekszosc lotnych pierwiastkow ---
     let cells = p.core.scorched.len().max(1) as f64;
     d.burst = d.burst.max(p.core.scorched.iter().filter(|s| **s).count() as f64 / cells);
-    let goal = (0.05 * d.burst + 0.6 * p.melted()).min(0.65);
+    let goal = (0.05 * d.burst * k.clad.split() + 0.6 * p.melted()).min(0.65);
     let new = (goal - d.given).max(0.0) * (dt / 60.0).min(1.0);
     d.given += new;
     d.water += new;

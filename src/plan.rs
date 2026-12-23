@@ -1,6 +1,7 @@
 //! Projekt elektrowni: elementy, rury miedzy ich przylaczami i sprawdzenie, co z tego wyjdzie.
 //! Jednostka rysunku to 5 cm przy duzych blokach; `Plan::unit` mowi, ile jednostek ma metr.
 
+use crate::clad::Clad;
 use crate::auto::Rule;
 use crate::plant::{Circle, Plant, Pump as Motor, Source, Spec, Unit, BWR, KETTLE, LIDDED, MAGIC, PEBBLE, POOL, PWR, RBMK, SUB};
 use serde::{Deserialize, Serialize};
@@ -61,6 +62,10 @@ pub enum Fuel {
 }
 
 impl Fuel {
+    /// Czy mozna wybrac koszulki: szkolne i testowe paliwo to plyty z aluminium, a kule nie maja ich wcale.
+    pub fn clads(self) -> bool {
+        matches!(self, Fuel::Bwr | Fuel::Pwr | Fuel::Rbmk | Fuel::Sub)
+    }
     pub const ALL: [Fuel; 7] = [Fuel::Pool, Fuel::Test, Fuel::Bwr, Fuel::Pwr, Fuel::Rbmk, Fuel::Sub, Fuel::Pebble];
     pub fn spec(self) -> Spec {
         match self {
@@ -113,8 +118,20 @@ pub struct Item {
     /// Wzbogacenie paliwa w rdzeniu [%]; 0 oznacza zwykle dla tego reaktora.
     #[serde(default, skip_serializing_if = "plain")]
     pub enrich: f32,
+    /// Material koszulek paliwa.
+    #[serde(default, skip_serializing_if = "usual")]
+    pub clad: Clad,
+    /// RBMK: prety bez grafitowych koncowek.
+    #[serde(default, skip_serializing_if = "no")]
+    pub blunt: bool,
 }
 
+fn usual(c: &Clad) -> bool {
+    *c == Clad::default()
+}
+fn no(b: &bool) -> bool {
+    !*b
+}
 fn plain(e: &f32) -> bool {
     *e == 0.0
 }
@@ -507,7 +524,7 @@ impl Plan {
     }
     pub fn add(&mut self, kind: Kind, at: V2) -> u32 {
         let id = self.fresh();
-        self.items.push(Item { id, kind, at, size: kind.size(), rot: 0, flip: false, power: 1.0, fuel: Fuel::default(), enrich: 0.0 });
+        self.items.push(Item { id, kind, at, size: kind.size(), rot: 0, flip: false, power: 1.0, fuel: Fuel::default(), enrich: 0.0, clad: Clad::default(), blunt: false });
         // Wieksze pojemniki leza pod spodem.
         self.items.sort_by_key(|i| match i.kind {
             Containment => 0,
@@ -522,7 +539,7 @@ impl Plan {
     pub fn walls(b: [f32; 4]) -> [Item; 3] {
         let (w, h) = (b[2] - b[0], b[3] - b[1]);
         [([b[0], b[3] - WALL], [w, WALL]), ([b[0], b[1]], [WALL, h]), ([b[2] - WALL, b[1]], [WALL, h])]
-            .map(|(at, size)| Item { id: 0, kind: Wall, at, size, rot: 0, flip: false, power: 1.0, fuel: Fuel::default(), enrich: 0.0 })
+            .map(|(at, size)| Item { id: 0, kind: Wall, at, size, rot: 0, flip: false, power: 1.0, fuel: Fuel::default(), enrich: 0.0, clad: Clad::default(), blunt: false })
     }
     /// Gdy dno i dwa boki sie stykaja, robi z nich naczynie; z gorna sciana jest szczelne.
     pub fn enclose(&mut self) -> Option<u32> {
@@ -773,6 +790,13 @@ impl Plan {
         // W wiekszym rdzeniu neutrony maja dalej z jednego konca na drugi.
         for a in 0..2 { k.spread[a] /= ratio(core, a).powi(2) }
         k.grid = crate::lattice::size(k.grid, [ratio(core, 0), ratio(core, 1)]);
+        if core.fuel.clads() { k.clad = core.clad }
+        if core.blunt && k.tips > 0.0 {
+            // Zero znaczyloby, ze to nie jest RBMK.
+            k.tips = 1.0e-9;
+            say(Good, "Pręty bez grafitowych końcówek: SCRAM od razu hamuje reakcję");
+        }
+        if core.enrich == 0.0 && !magic && k.reserve() <= 0.0 { say(Warn, "Koszulki zabierają za dużo neutronów: reaktor nie utrzyma pełnej mocy. Pomoże mocniejsze paliwo") }
         if core.enrich > 0.0 && !magic {
             let e = core.enrich as f64;
             k = k.enriched(e);
@@ -1028,6 +1052,7 @@ impl Plan {
             Injection => 70.0,
             Accumulator => 90.0 * size,
             Filter => 60.0,
+            Core if i.fuel.clads() => i.clad.price(),
             _ => 0.0,
         }
     }

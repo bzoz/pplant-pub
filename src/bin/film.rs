@@ -130,6 +130,13 @@ fn main() {
                 "open" => assert!(app.run.as_mut().unwrap().open_up()),
                 "shut" => app.run.as_mut().unwrap().close_up(),
                 "swap" => assert!(app.run.as_mut().unwrap().plant.change(num(1) as usize)),
+                "clad" | "blunt" => {
+                    let i = app.plan.first(Kind::Core).unwrap().id;
+                    let q = app.plan.item_mut(i).unwrap();
+                    if c[0] == "blunt" { q.blunt = true } else { q.clad = elektrownia::clad::Clad::ALL[num(1) as usize] }
+                    app.check = app.plan.check();
+                    app.chosen = Some(i);
+                }
                 "enrich" => {
                     let i = app.plan.first(Kind::Core).unwrap().id;
                     app.plan.item_mut(i).unwrap().enrich = num(1);

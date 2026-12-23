@@ -50,6 +50,8 @@ Karta **Rdzeń** w czasie pracy pokazuje przekrój paliwa: gdzie jest moc, tempe
 
 Zaznacz rdzeń w projekcie i ustaw **wzbogacenie**. Słabe paliwo nie utrzyma pełnej mocy, a okrętowe pracuje dziesiątki lat i nie boi się ksenonu, ale gorzej hamuje, gdy się rozgrzeje. RBMK z paliwem 2,4% przetrwa noc, która zniszczyła Czarnobyl.
 
+Tam też wybierasz **koszulki**, czyli rurki, w których siedzi paliwo. Cyrkon nie przeszkadza neutronom, ale w wypadku płonie i robi wodór. Stal zabiera neutrony, więc wymaga mocniejszego paliwa. Ceramika jest najbezpieczniejsza i kosztuje 150 mln zł z budżetu na zabezpieczenia. W RBMK możesz jeszcze zdjąć z prętów **grafitowe końcówki** i powtórzyć noc w Czarnobylu.
+
 W czasie pracy otwórz kartę **Rdzeń** i zakładkę **Zużycie**. Przycisk **Miesiąc pracy** przeskakuje trzydzieści dób. Gdy paliwo się kończy, trzeba je wymienić:
 
 - **RBMK** robi to w czasie pracy. Kliknij kolumnę, a maszyna nad reaktorem włoży świeże paliwo.

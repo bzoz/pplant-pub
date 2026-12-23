@@ -43,6 +43,20 @@ Kod: `src/fuel.rs`. Każda kolumna siatki ma własne wypalenie w MWd/kg. Fabrycz
 
 Przyjęte, a nie policzone z budowy kaset, są: masa uranu, wypalenie przy wyjmowaniu, tempo utraty reaktywności, zapas na początku i wpływ wzbogacenia na zapas. Czas pracy na jednym wsadzie jest więc orientacyjny. Zwykłe paliwo wystarcza w modelu na ok. 8 miesięcy w BWR, 10 w PWR i 2 w RBMK bez wymiany. Przy bardzo mocnym paliwie nadmiar zjada umowny wypalający się pochłaniacz.
 
+## Koszulki i końcówki prętów
+
+| Koszulki | Neutrony | W gorącej parze | BWR bez wody: początek topienia, wodór po 4 h |
+|---|---|---|---|
+| Cyrkon | punkt odniesienia | utlenia się i oddaje 6,5 MJ/kg | 84 min, ok. 3000 kg |
+| Stal nierdzewna | zabiera 600 pcm więcej | tak samo szybko, ale 0,6 MJ/kg | 123 min, ok. 2900 kg |
+| Węglik krzemu | jak cyrkon | 500 razy wolniej | 160 min, ok. 270 kg |
+
+Stal [miały niektóre wczesne reaktory wodne](https://www.osti.gov/servlets/purl/1471930), na przykład [Connecticut Yankee](https://www.osti.gov/biblio/6793529). Stratę neutronów wyrównuje wtedy [wzbogacenie wyższe o ok. 1,5 punktu procentowego](https://info.ornl.gov/sites/publications/files/Pub41927.pdf); w modelu wystarcza ok. 1,2. Węglik krzemu [łapie mało neutronów i wolno się utlenia](https://pmc.ncbi.nlm.nih.gov/articles/PMC8408220/), ale jest dopiero badany.
+
+Przyjęte dla gry: dokładna strata 600 pcm, tempo i ciepło utleniania stali, tempo dla węglika krzemu i jego cena. Model topi rdzeń zawsze przy 2800 °C. Prawdziwa stal topi się już przy ok. 1400 °C, więc jej wynik jest zbyt dobry. Resztka wodoru przy ceramice pochodzi ze stopionego rdzenia na dnie.
+
+RBMK z prętami bez grafitowych końcówek przeżywa w modelu noc z Czarnobyla, gdy SCRAM zostanie wciśnięty: moc nie przekracza 260 MW zamiast skoczyć do kilkudziesięciu tysięcy.
+
 ## Zabezpieczenia i próby awarii
 
 Kod: `src/backup.rs` (urządzenia) i `src/trial.rs` (próby).
@@ -68,7 +82,7 @@ Co pochodzi ze źródeł:
 - **Kolejność przedziałów.** Od dziobu: sonar i torpedy, centrum dowodzenia pod kioskiem, wyrzutnie rakiet, reaktor, maszynownia, śruba. Na pierwszych amerykańskich okrętach rakietowych przedział rakiet wstawiono między centrum dowodzenia a reaktor [1]. Opis typu Ohio wymienia po kolei przedział dziobowy, rakietowy, reaktora i maszynowy [9]. Le Triomphant składa się z takich samych części, ale źródło nie podaje ich kolejności [2].
 - **Sylwetka.** Okręt ma [170 m długości](https://www.navy.mil/Resources/Fact-Files/Display-FactFiles/Article/2169580/ohio-class-ssgn/) i 24 wyrzutnie [4]; na przekroju widać rząd dwunastu. Stery głębokości są na kiosku, a śruba ma siedem łopat [4].
 - **Napęd.** Para z wytwornic idzie do dwóch miejsc: [główne turbiny kręcą śrubą przez przekładnię, a osobne turbogeneratory robią prąd](https://en.wikipedia.org/wiki/Nuclear_marine_propulsion). Tak pływają okręty USA, Rosji i Wielkiej Brytanii [6]. Francuski Le Triomphant ma napęd elektryczny [5], i taki mają mieć także okręty typu Columbia [3]. Na wale jest też silnik awaryjny.
-- **Moc.** [220 MW ciepła](https://www.wikiwand.com/en/articles/S8G). Dla wału źródła podają różne liczby: [60 000 KM, czyli 45 MW](https://man.fas.org/dod-101/sys/ship/ssgn-726.htm), albo 35 000 KM [7]. Gra przyjmuje 45 MW.
+- **Moc.** 220 MW ciepła [7]. Dla wału źródła podają różne liczby: [60 000 KM, czyli 45 MW](https://man.fas.org/dod-101/sys/ship/ssgn-726.htm), albo 35 000 KM, czyli 26 MW [4]. Gra przyjmuje 45 MW.
 - **Paliwo.** 93% uranu-235, jak na okrętach USA [6]. Uranu-238 prawie nie ma, więc rozgrzane paliwo słabo hamuje reakcję. Hamuje ją głównie grzejąca się woda. W modelu paliwa wystarcza na około 7 lat pełnej mocy. Okręty rzadko płyną pełną mocą (średnio poniżej 30% [6]), więc to ponad 20 lat służby. Francuskie K15 pracują na uranie wzbogaconym do kilku procent [2, 6] i częściej wymieniają paliwo.
 - **Bez boru.** Amerykańskie reaktory okrętowe nie mają boru w wodzie [6]. Mocą rządzą same pręty. W modelu mają duży zapas, więc reaktor rusza także kilka godzin po wyłączeniu, mimo ksenonu.
 - **Obieg naturalny.** Reaktor S8G z okrętów typu Ohio oddaje znaczną część mocy bez pomp obiegowych [7]. Dokładnej liczby nie podano.

@@ -13,6 +13,7 @@ mod pebble;
 pub use pebble::{Bed, Gas, LIMIT as TRISO};
 pub use backup::{Backup, Source, Unit, HOURS};
 
+use crate::clad::Clad;
 use crate::auto::{defaults, wants, watch, Act, Rule, Sensor};
 use crate::lattice::{bank, mean, most, Grid, Lattice};
 use crate::steam::{at_p, at_t, expand, solve, Sat, State};
@@ -106,6 +107,7 @@ pub struct Spec {
     pub ship: bool,
     /// Kule grafitowe i hel zamiast wody. `primary` opisuje wtedy obieg helu.
     pub gas: Option<Gas>,
+    pub clad: Clad,
 }
 
 /// Obieg pierwotny: woda, ktora chlodzi rdzen i nie wrze.
@@ -189,6 +191,7 @@ pub const BWR: Spec = Spec {
     sea: false,
     ship: false,
     gas: None,
+    clad: Clad::Zircon,
 };
 
 /// Reaktor basenowy do nauki: 1 MW, rdzen 5 m pod woda, paliwo samo hamuje reakcje (jak TRIGA).
@@ -239,6 +242,7 @@ pub const POOL: Spec = Spec {
     sea: false,
     ship: false,
     gas: None,
+    clad: Clad::Zircon,
 };
 
 /// Maly reaktor pod pokrywa, wzorowany na SL-1 (1961): jeden pret o ogromnej wadze,
@@ -290,6 +294,7 @@ pub const LIDDED: Spec = Spec {
     sea: false,
     ship: false,
     gas: None,
+    clad: Clad::Zircon,
 };
 
 /// RBMK-1000: grafit zamiast wody jako moderator, dlatego para dodaje mocy.
@@ -341,6 +346,7 @@ pub const RBMK: Spec = Spec {
     sea: false,
     ship: false,
     gas: None,
+    clad: Clad::Zircon,
 };
 
 /// PWR wzorowany na TMI-2: woda pod cisnieniem 150 bar nie wrze, a pare robi wytwornica.
@@ -392,6 +398,7 @@ pub const PWR: Spec = Spec {
     sea: false,
     ship: false,
     gas: None,
+    clad: Clad::Zircon,
 };
 
 /// Ile razy reaktor okretowy jest mniejszy od wielkiego PWR.
@@ -1037,7 +1044,7 @@ impl Plant {
                     let d = (*t - tw).max(0.0) * (dt / 0.06).min(1.0) * wet;
                     // Rozpylony metal powyzej 1500 C utlenia sie w wodzie w mgnieniu oka.
                     if *t > 1500.0 && self.core.oxidized[i] < 1.0 {
-                        let more = (d / 4000.0).min(1.0 - self.core.oxidized[i]);
+                        let more = (d / 4000.0 * k.clad.rate()).min(1.0 - self.core.oxidized[i]);
                         self.core.oxidized[i] += more;
                         burnt += more * cell;
                     }
@@ -2144,19 +2151,19 @@ impl Plant {
                 if c.fuel[i] > 900.0 {
                     c.scorched[i] = true;
                     if c.oxidized[i] < 1.0 && k.zirc > 0.0 {
-                        let rate = (6600.0 * (-27000.0 / (c.fuel[i] + 273.15)).exp()).min(0.004) * dt;
+                        let rate = (6600.0 * (-27000.0 / (c.fuel[i] + 273.15)).exp()).min(0.004) * dt * k.clad.rate();
                         c.oxidized[i] += rate;
                         burnt += rate * n;
-                        own = rate * n * k.zirc * 6.5;
+                        own = rate * n * k.zirc * k.clad.heat();
                     }
                 }
             }
             // Woda na rozpalonych koszulkach: pekaja, odslaniaja swiezy metal i dostaja mnostwo pary.
             if dry <= 0.5 && c.scorched[i] && c.fuel[i] > 1000.0 && c.oxidized[i] < 1.0 && k.zirc > 0.0 {
-                let rate = QUENCH * (6600.0 * (-27000.0 / (c.fuel[i] + 273.15)).exp()).min(0.004) * dt;
+                let rate = QUENCH * (6600.0 * (-27000.0 / (c.fuel[i] + 273.15)).exp()).min(0.004) * dt * k.clad.rate();
                 c.oxidized[i] += rate;
                 burnt += rate * n;
-                own += rate * n * k.zirc * 6.5;
+                own += rate * n * k.zirc * k.clad.heat();
             }
             if c.scorched[i] {
                 hot = hot.max(c.fuel[i]);
@@ -2226,7 +2233,7 @@ impl Plant {
             self.slag_metal -= burnt;
             self.oxidized += burnt;
             self.hydrogen += burnt * k.zirc * 0.0439;
-            own = burnt * k.zirc * 6.5;
+            own = burnt * k.zirc * k.clad.heat();
         }
         self.slag_t = (self.slag_t + ((decay - q) * dt + own) / (k.fuel_c * self.slag)).clamp(20.0, 3000.0);
         if inside {
@@ -2436,8 +2443,8 @@ impl Plant {
         self.hosed = if self.trucks && k.primary.is_none() && !k.open && dry { k.rated / 3926.0 * HOSE[0] * (1.0 - v.p / HOSE[1]).max(0.0) } else { 0.0 };
         self.vessel.add(self.hosed, CP * 15.0, dt);
         self.injection = inject + self.hosed;
-        if k.zirc > 0.0 && self.dry > 1200.0 && !self.events.iter().any(|e| e.1.starts_with("Koszulki")) {
-            self.log("Koszulki paliwa płoną w parze: powstaje wodór");
+        if k.zirc > 0.0 && k.clad != Clad::Carbide && self.dry > 1200.0 && !self.events.iter().any(|e| e.1.starts_with("Koszulki")) {
+            self.log(if k.clad == Clad::Steel { "Koszulki ze stali utleniają się w parze: powstaje wodór" } else { "Koszulki paliwa płoną w parze: powstaje wodór" });
         }
         if k.gas.is_none() && self.dry > k.melt && !self.events.iter().any(|e| e.1.starts_with("Paliwo się topi")) {
             self.log("Paliwo się topi");
