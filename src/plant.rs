@@ -3,6 +3,7 @@
 //!
 //! Dane BWR z podrecznika IAEA TCS-23 (2. wyd.), s. 20-27 i 62, 88-90.
 
+use crate::auto::{defaults, wants, watch, Act, Rule, Sensor};
 use crate::lattice::{bank, mean, most, Grid, Lattice};
 use crate::steam::{at_p, at_t, expand, solve, Sat, State};
 
@@ -179,7 +180,7 @@ pub const POOL: Spec = Spec {
     fuel_ua: 0.0033,
     fuel_c: 0.080,
     melt: 1150.0,
-    zirc: 0.0,
+    zirc: 30.0,
     worth: 0.080,
     rods: 0.36,
     doppler: 1.0e-4,
@@ -224,7 +225,7 @@ pub const LIDDED: Spec = Spec {
     fuel_ua: 0.06,
     fuel_c: 0.13,
     melt: 660.0,
-    zirc: 0.0,
+    zirc: 60.0,
     worth: 0.09,
     rods: 0.40,
     doppler: 1.5e-6,
@@ -418,6 +419,8 @@ pub enum Trip {
     Containment,
     Isolation,
     Quake,
+    /// Regula dopisana przez gracza.
+    Rule,
     Manual,
 }
 
@@ -502,6 +505,9 @@ pub struct Plant {
     /// Pompy z rysunku; gdy lista jest pusta, kazdy obieg ma pelna wydajnosc.
     pub pumps: Vec<Pump>,
     pub basin_on: bool,
+    /// Reguly automatu i to, jak mocno kazda teraz dziala (0..1).
+    pub rules: Vec<Rule>,
+    pub acts: Vec<f64>,
     /// Czy stezeniem boru steruje automat.
     pub boron_auto: bool,
     pub turbine_on: bool,
@@ -565,6 +571,20 @@ pub struct Plant {
     pub lid: [f64; 3],
     under: f64,
     pub ruptured: bool,
+    /// Stopiony rdzen (corium): jaka czesc rdzenia splynela, jaka ma temperature i ile w niej nieutlenionego metalu.
+    pub slag: f64,
+    pub slag_t: f64,
+    slag_metal: f64,
+    /// Jaka czesc stopu juz raz zalala woda i ile sekund minelo od rozprysniecia paliwa.
+    slag_wet: f64,
+    since: f64,
+    /// Ile zostalo z dna zbiornika (1 to cale) i czy stop juz przez nie wypadl.
+    pub wall: f64,
+    pub fallen: bool,
+    /// Jak gleboko stop wgryzl sie w beton [m].
+    pub eaten: f64,
+    /// Woda rozlana poza obudowa [kg].
+    pub puddle: f64,
     /// Jod i ksenon; 1 to rownowaga przy pelnej mocy.
     pub iodine: f64,
     pub xenon: f64,
@@ -598,7 +618,7 @@ pub struct Plant {
 }
 
 /// Obieg, w ktorym stoi pompa.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Circle {
     Feed,
     Cool,
@@ -618,6 +638,9 @@ pub struct Pump {
     /// Wbudowana w reaktor: na rysunku jest tylko jej numer na zbiorniku.
     pub inside: bool,
 }
+
+/// Zalane rozpalone koszulki utleniaja sie wolniej niz suche, bo jednoczesnie stygna.
+const QUENCH: f64 = 0.12;
 
 /// Wozy strazackie: ile tlocza bez oporu [kg/s] i przy jakim cisnieniu [bar] juz nic nie wtlocza.
 pub const HOSE: [f64; 2] = [70.0, 9.0];
@@ -655,7 +678,8 @@ impl Plant {
         if self.spec.primary.is_some() { self.primary.t } else { self.vessel.s.t }
     }
     pub fn pressure(&self) -> f64 {
-        if self.spec.primary.is_some() { self.primary.p } else { self.vessel.s.p }
+        // Po przetopieniu dna w zbiorniku jest to samo, co w obudowie.
+        if self.fallen { self.containment } else if self.spec.primary.is_some() { self.primary.p } else { self.vessel.s.p }
     }
 
     /// Obieg pierwotny. `heat` to cieplo z paliwa [MW]. Zwraca, co wpadlo do obudowy: pare i wode [kg/s] oraz ich energie [kW].
@@ -792,16 +816,36 @@ impl Plant {
         if self.shattered {
             // Rozrzucony rdzen przestaje byc krytyczny.
             self.extra -= 0.4 * dt;
+            self.since += dt;
+        }
+        if self.shattered && self.slag == 0.0 {
             let (tw, wet) = (self.water_t(), 1.0 - self.bare());
-            let mut give = 0.0;
+            let (mut give, mut burnt) = (0.0, 0.0);
+            let cell = 1.0 / self.core.fuel.len() as f64;
             for i in 0..self.core.flux.len() {
                 let t = &mut self.core.fuel[i];
                 if *t > k.melt { self.core.molten[i] = true }
                 if self.core.molten[i] {
                     let d = (*t - tw).max(0.0) * (dt / 0.06).min(1.0) * wet;
+                    // Rozpylony metal powyzej 1500 C utlenia sie w wodzie w mgnieniu oka.
+                    if *t > 1500.0 && self.core.oxidized[i] < 1.0 {
+                        let more = (d / 4000.0).min(1.0 - self.core.oxidized[i]);
+                        self.core.oxidized[i] += more;
+                        burnt += more * cell;
+                    }
                     *t -= d;
-                    give += d * k.fuel_c / self.core.fuel.len() as f64;
+                    give += d * k.fuel_c * cell;
                 }
+            }
+            self.hydrogen += burnt * k.zirc * 0.0439;
+            self.oxidized += burnt;
+            if self.since > 3.0 && self.core.molten.contains(&true) {
+                // Po wyskoku to, co sie rozprysnelo, opada na dno i dalej grzeje sie samo.
+                let c = &self.core;
+                let fell = || (0..c.fuel.len()).filter(|i| c.molten[*i]);
+                self.slag = fell().count() as f64 * cell;
+                self.slag_t = fell().map(|i| c.fuel[i]).sum::<f64>() * cell / self.slag;
+                self.slag_metal = fell().map(|i| (1.0 - c.oxidized[i]).max(0.0)).sum::<f64>() * cell;
             }
             self.fuel = mean(&self.core.fuel);
             self.splash(give);
@@ -812,7 +856,7 @@ impl Plant {
         if k.primary.is_some() {
             // Wielka obudowa PWR: wodor splonie w srodku, zanim zdola uciec, i sciany to wytrzymaja.
             self.loose = 0.0;
-            if !self.burned && self.hydrogen > 0.0145 * k.zirc {
+            if !self.burned && self.hydrogen > 0.012 * k.zirc {
                 self.burned = true;
                 self.containment += 1.9;
                 self.log("Wodór spala się w obudowie, ściany wytrzymują");
@@ -913,6 +957,8 @@ impl Plant {
             around: 0.0,
             pumps: vec![],
             basin_on: true,
+            rules: defaults(&k),
+            acts: vec![],
             boron_auto: true,
             turbine_on: true,
             relief: 0.0,
@@ -961,6 +1007,15 @@ impl Plant {
             lid: [0.0, 0.0, 1.013],
             under: 0.0,
             ruptured: false,
+            slag: 0.0,
+            slag_t: 0.0,
+            slag_metal: 0.0,
+            slag_wet: 0.0,
+            since: 0.0,
+            wall: 1.0,
+            fallen: false,
+            eaten: 0.0,
+            puddle: 0.0,
             iodine: 1.0,
             xenon: 1.0,
             speed: if k.turbine { 1.0 } else { 0.0 },
@@ -1040,6 +1095,7 @@ impl Plant {
                 Trip::Containment => "SCRAM: wyciek do obudowy",
                 Trip::Isolation => "SCRAM: rura parowa odcięta",
                 Trip::Quake => "SCRAM: trzęsienie ziemi",
+                Trip::Rule => "SCRAM: zadziałała reguła automatu",
                 Trip::Manual => "SCRAM ręczny",
             });
         }
@@ -1240,6 +1296,18 @@ impl Plant {
             Circle::Recirc => self.recirc_on = on,
         }
     }
+    /// Automat wlacza albo zatrzymuje caly obieg.
+    fn throw(&mut self, c: Circle, on: bool) {
+        if on && self.lost || self.live(c) == on || !self.pumps.iter().any(|p| p.of == c) { return }
+        match c {
+            Circle::Feed => self.feed_on = on,
+            Circle::Cool => self.cooling_set = on as u8 as f64,
+            Circle::Basin => self.basin_on = on,
+            Circle::Recirc => self.recirc_on = on,
+        }
+        if on && !self.pumps.iter().any(|p| p.of == c && p.on) { self.pumps.iter_mut().filter(|p| p.of == c).for_each(|p| p.on = true) }
+        self.log(if on { "Automat włącza pompę" } else { "Automat zatrzymuje pompę" });
+    }
     /// Jaka czesc potrzebnego przeplywu daja wlaczone pompy obiegu.
     fn share(&self, c: Circle) -> f64 {
         let of = || self.pumps.iter().filter(|p| p.of == c);
@@ -1279,6 +1347,12 @@ impl Plant {
             for (p, f) in c.past.iter_mut().zip(&c.flux) { *p += (f - *p) * part }
         }
         self.flows(dt);
+        if self.slag > 0.0 && !self.spec.open {
+            // Resztka pary w pustym zbiorniku nie nagrzeje sie bez konca.
+            let n = &mut self.vessel;
+            n.m = n.m.max(0.3 * n.v);
+            n.u = n.u.clamp(n.m * 80.0, n.m * 3300.0);
+        }
         if self.spec.open { self.boiled += self.vessel.settle_open(); } else { self.vessel.settle(); }
         if self.spec.turbine { self.condenser.settle(); }
         self.warming += ((self.vessel.s.t - before) / dt * 3600.0 - self.warming) * dt / 60.0;
@@ -1315,6 +1389,14 @@ impl Plant {
         let p = self.vessel.s.p;
         if self.lost { (self.feed_on, self.recirc_on, self.basin_on, self.cooling_set) = (false, false, false, 0.0) }
         if self.dark { self.injection_ok = false }
+        for r in watch(self, dt) {
+            match r.act {
+                Act::Start(c) => self.throw(c, true),
+                Act::Stop(c) => self.throw(c, false),
+                Act::Blow if self.relief_ok => self.log("Automat spuszcza ciśnienie zaworami"),
+                _ => {}
+            }
+        }
         let (cool, recirc, feed) = (self.share(Circle::Cool) * self.share(Circle::Basin), self.share(Circle::Recirc), self.share(Circle::Feed));
         let toward = |x: &mut f64, goal: f64, rate: f64| *x += (goal - *x).clamp(-rate * dt, rate * dt);
         toward(&mut self.cooling, if self.cooling_ok && self.basin_on { self.cooling_set * cool } else { 0.0 }, 0.12);
@@ -1332,26 +1414,24 @@ impl Plant {
         toward(&mut self.valve, want.clamp(0.0, 1.05), if self.turbine_on { 0.5 } else { 0.25 });
         // Obejscie: do tego samego skraplacza, wiec bez prozni jest zablokowane.
         let vacuum = self.back() < 0.6;
-        let set = k.pressure * if self.grid { 1.0325 } else if k.primary.is_some() && self.scram.is_some() { 1.09 } else { 1.014 };
-        let open = if self.bypass_stuck || !vacuum { 0.0 } else if !self.bypass_auto { self.bypass_set } else { ((p - set) / (0.0212 * k.pressure)).clamp(0.0, 1.0) };
+        let open = if self.bypass_stuck || !vacuum { 0.0 } else if !self.bypass_auto { self.bypass_set } else { wants(self, Act::Bypass) };
         toward(&mut self.bypass, open, 1.0);
         if self.bypass > 0.02 {
             if self.bypass_auto && !self.starting && self.time - self.bypass_seen > 300.0 { self.log("Automat otwiera obejście turbiny") }
             self.bypass_seen = self.time;
         }
-        // Zawory bezpieczenstwa: otwieraja sie stopniowo od 81 bar, domykaja z histereza.
-        let r = ((p - 1.139 * k.pressure) / (0.0424 * k.pressure)).clamp(0.0, 1.0);
-        let r = if self.relief_ok { if p > 1.089 * k.pressure { r.max(self.relief - 0.05 * dt) } else { 0.0 } } else { 0.0 };
+        let ask = wants(self, Act::Relief);
+        let r = if self.relief_ok { ask } else { 0.0 };
         // Zawory przytrzymane recznie wypuszczaja pare, az w zbiorniku zostanie niewiele wiecej niz w obudowie.
-        let r = if self.blow && self.relief_ok { r.max(0.3 * ((p - self.containment - 0.5) / 2.0).clamp(0.0, 1.0)) } else { r };
-        if k.primary.is_none() && !self.blow && r > 0.02 && self.relief <= 0.02 {
+        let blow = self.blow || wants(self, Act::Blow) > 0.0;
+        let r = if blow && self.relief_ok { r.max(0.3 * ((p - self.containment - 0.5) / 2.0).clamp(0.0, 1.0)) } else { r };
+        if k.primary.is_none() && !blow && r > 0.02 && self.relief <= 0.02 {
             self.log("Otwiera się zawór bezpieczeństwa");
         }
-        if let Some(l) = k.primary {
+        if k.primary.is_some() {
             // PWR: na rysunku jest zawor stabilizatora, a wytwornica ma wlasne zawory do atmosfery.
             self.vent = 1.1 * k.steam * r_free(p, k.pressure) * p / (1.146 * k.pressure);
-            let now = self.primary.p;
-            let open = self.relief_ok && (now > l.opens || (self.relief > 0.02 && (self.stuck || now > l.shuts)));
+            let open = self.relief_ok && (ask > 0.0 || self.relief > 0.02 && self.stuck);
             if open && self.relief <= 0.02 { self.log("Otwiera się zawór stabilizatora") }
             toward(&mut self.relief, open as u8 as f64, 3.0);
         } else {
@@ -1366,8 +1446,9 @@ impl Plant {
         if self.grid && self.scram.is_some() && self.electric < 0.01 * k.rated {
             self.stop_turbine("Brakuje pary: turbina odcięta");
         }
-        if self.turbine_on && self.back() > 0.339 {
-            self.stop_turbine("Utrata próżni: turbina odcięta");
+        if self.turbine_on && wants(self, Act::StopTurbine) > 0.0 {
+            let vacuum = self.rules.iter().zip(&self.acts).any(|(r, a)| *a > 0.0 && r.act == Act::StopTurbine && r.sensor == Sensor::Vacuum && r.above);
+            self.stop_turbine(if vacuum { "Utrata próżni: turbina odcięta" } else { "Reguła automatu odcina turbinę" });
         }
         // Zasilanie w wode z trzech wielkosci: para, woda, poziom.
         let level = self.level();
@@ -1389,23 +1470,27 @@ impl Plant {
             return;
         }
         // Za duzy przeplyw pary: automat zamyka zawor na rurze parowej.
-        if self.main_valve && !self.isolate && matches!(self.hole, Some(Break::Steam(_))) && self.leak > 0.1 * k.steam {
+        if self.main_valve && !self.isolate && wants(self, Act::Isolate) > 0.0 {
             self.isolate = true;
             self.log("Automat zamyka zawór na rurze parowej");
         }
-        if self.closed > 0.1 && !k.open { self.trip(Trip::Isolation) }
-        let flux = self.neutrons;
-        if let Some(l) = k.primary {
-            if self.primary.p > l.high { self.trip(Trip::Pressure) }
-            if self.primary.p < l.low && !self.starting { self.trip(Trip::PressureLow) }
-        } else if !k.open && p > 1.113 * k.pressure {
-            self.trip(Trip::Pressure)
+        let cold = self.starting;
+        for n in 0..self.rules.len() {
+            let r = self.rules[n];
+            if r.act != Act::Scram || self.acts[n] == 0.0 { continue }
+            // Zimny reaktor ma niskie cisnienie, wiec w czasie rozruchu ta blokada jest zdjeta.
+            if cold && r.sensor == Sensor::Primary && !r.above { continue }
+            self.trip(match (r.sensor, r.above) {
+                (Sensor::Pressure | Sensor::Primary, true) => Trip::Pressure,
+                (Sensor::Pressure | Sensor::Primary, false) => Trip::PressureLow,
+                (Sensor::Level, false) if k.primary.is_none() => Trip::LevelLow,
+                (Sensor::Level, true) if k.primary.is_none() => Trip::LevelHigh,
+                (Sensor::Flux, true) => Trip::Flux,
+                (Sensor::Containment, true) => Trip::Containment,
+                (Sensor::Shut, true) => Trip::Isolation,
+                _ => Trip::Rule,
+            });
         }
-        // W PWR z lat siedemdziesiatych brak wody w wytwornicy nie wylaczal reaktora: robilo to dopiero cisnienie.
-        if k.primary.is_none() && level < 0.815 * k.level { self.trip(Trip::LevelLow) }
-        if k.primary.is_none() && level > 1.074 * k.level { self.trip(Trip::LevelHigh) }
-        if flux > k.flux_trip { self.trip(Trip::Flux) }
-        if self.containment > 2.03 { self.trip(Trip::Containment) }
         if self.scram.is_some() {
             return;
         }
@@ -1495,8 +1580,11 @@ impl Plant {
             g[i] += design[i] - k.doppler * (fuel[i] - self.fuel0) + k.void_coef * (void[i] - k.void0) - k.xenon[0] * (xenon[i] - 1.0);
         }
         if bare > 0.0 {
-            // Bez wody nie ma moderatora.
+            // Bez wody nie ma moderatora, a tam, gdzie paliwo splynelo, nie ma co sie rozszczepiac.
             for i in 0..self.core.flux.len() { g[i] -= k.dry_loss * dryness(i, nz, bare) }
+        }
+        if self.slag > 0.0 {
+            for i in 0..n { if c.molten[i] { g[i] -= 0.3 } }
         }
         if k.primary.is_some() {
             // Woda grzeje sie po drodze w gore, wiec u gory hamuje reakcje bardziej.
@@ -1691,7 +1779,7 @@ impl Plant {
         let decay = self.decay.iter().sum::<f64>();
         let (ua, cap, steam) = (k.fuel_ua * n, k.fuel_c * n, 0.02 * n);
         let c = &mut self.core;
-        if bare == 0.0 && !self.hot_spots {
+        if bare == 0.0 && !self.hot_spots && self.slag == 0.0 {
             // Zwykla praca: caly rdzen pod woda i nic nie jest przegrzane.
             let m = c.flux.len();
             let (flux, past, fuel, given) = (&c.flux[..m], &c.past[..m], &mut c.fuel[..m], &mut c.given[..m]);
@@ -1705,7 +1793,14 @@ impl Plant {
             return mean(&c.given) * m as f64;
         }
         let (mut heat, mut hot, mut burnt) = (0.0, f64::MIN, 0.0);
+        // Paliwo rozpryskane wyskokiem mocy liczy `fate`; tu topi sie powoli i splywa na dno.
+        let slow = !self.shattered || self.slag > 0.0;
+        let (mut fell, mut fell_t, mut fell_metal) = (0.0, 0.0, 0.0);
         for i in 0..c.flux.len() {
+            if slow && c.molten[i] {
+                (c.given[i], c.fuel[i], c.scorched[i]) = (0.0, self.slag_t, false);
+                continue;
+            }
             let q = k.rated * n * (fresh * c.flux[i] + decay * c.past[i]);
             let dry = dryness(i, nz, bare);
             let over = c.fuel[i] - tw;
@@ -1725,20 +1820,108 @@ impl Plant {
                     }
                 }
             }
+            // Woda na rozpalonych koszulkach: pekaja, odslaniaja swiezy metal i dostaja mnostwo pary.
+            if dry <= 0.5 && c.scorched[i] && c.fuel[i] > 1000.0 && c.oxidized[i] < 1.0 && k.zirc > 0.0 {
+                let rate = QUENCH * (6600.0 * (-27000.0 / (c.fuel[i] + 273.15)).exp()).min(0.004) * dt;
+                c.oxidized[i] += rate;
+                burnt += rate * n;
+                own += rate * n * k.zirc * 6.5;
+            }
             if c.scorched[i] {
                 hot = hot.max(c.fuel[i]);
-                if c.fuel[i] > k.melt { c.molten[i] = true }
+                if c.fuel[i] > k.melt {
+                    c.molten[i] = true;
+                    if slow {
+                        fell += n;
+                        fell_t += n * c.fuel[i];
+                        fell_metal += n * (1.0 - c.oxidized[i]).max(0.0);
+                    }
+                }
                 if c.fuel[i] < 600.0 { c.scorched[i] = false }
             }
             c.fuel[i] += ((q - c.given[i] - cool) * dt + own) / cap;
             if dry > 0.0 { c.fuel[i] = c.fuel[i].min(3000.0) }
         }
+        if fell > 0.0 {
+            self.slag_t = (self.slag * self.slag_t + fell_t) / (self.slag + fell);
+            self.slag += fell;
+            self.slag_metal += fell_metal;
+        }
         self.hot_spots = c.scorched.contains(&true);
         self.hydrogen += burnt * k.zirc * 0.0439;
         self.oxidized += burnt;
         self.fuel = mean(&c.fuel);
+        heat += self.corium(tw, dt);
+        if self.slag > 0.0 && self.slag_t > 600.0 { hot = hot.max(self.slag_t) }
         if hot > 0.0 { self.dry = hot } else { self.dry += (tw - self.dry) * dt * 0.05 }
         heat
+    }
+
+    /// Stopiony rdzen na dnie: grzeje sie cieplem powylaczeniowym, gotuje wode, przetapia stal, a potem wgryza sie w beton.
+    /// Zwraca cieplo oddane wodzie w reaktorze [MW].
+    fn corium(&mut self, tw: f64, dt: f64) -> f64 {
+        if self.slag == 0.0 { return 0.0 }
+        let k = self.spec;
+        let decay = self.decay.iter().sum::<f64>() * k.rated * self.slag;
+        let size = (self.slag / 0.15).min(1.0);
+        let inside = !self.fallen;
+        // Na ile stop jest pod woda.
+        let wet = if !inside {
+            if k.contained { 1.0 } else { (self.puddle / (2.0 * k.area * 1000.0)).min(1.0) }
+        } else if let Some(l) = k.primary {
+            ((self.primary.water - 0.1 * l.bare[1]) / (0.3 * l.bare[1])).clamp(0.0, 1.0)
+        } else {
+            (self.level() / (0.25 * k.core[0])).clamp(0.0, 1.0)
+        };
+        let sink = if inside { tw } else { self.pool };
+        // Skorupa na wierzchu slabo przewodzi, wiec nawet pod woda stygnie godzinami.
+        let mut q = k.fuel_ua * self.slag * (self.slag_t - sink) * (0.0004 + 0.008 * wet);
+        let mut own = 0.0;
+        if wet > self.slag_wet {
+            // Pierwsze zetkniecie z woda: czesc stopu rozpryskuje sie na krople, oddaje cieplo naraz i sie utlenia.
+            let new = wet - self.slag_wet;
+            self.slag_wet = wet;
+            if self.slag_t > 1200.0 {
+                q += 0.15 * new * k.fuel_c * self.slag * (self.slag_t - sink) / dt;
+                let burnt = 0.2 * new * self.slag_metal;
+                self.slag_metal -= burnt;
+                self.oxidized += burnt;
+                self.hydrogen += burnt * k.zirc * 0.0439;
+            }
+        }
+        let steam = if inside { wet.max(0.3 * (1.0 - self.bare())) } else { wet };
+        if steam > 0.0 && self.slag_t > 1200.0 && self.slag_metal > 0.0 && k.zirc > 0.0 {
+            let burnt = (self.slag_metal * steam * dt / 900.0).min(self.slag_metal);
+            self.slag_metal -= burnt;
+            self.oxidized += burnt;
+            self.hydrogen += burnt * k.zirc * 0.0439;
+            own = burnt * k.zirc * 6.5;
+        }
+        self.slag_t = (self.slag_t + ((decay - q) * dt + own) / (k.fuel_c * self.slag)).clamp(20.0, 3000.0);
+        if inside {
+            // Dopoki na dnie jest woda, stal sie trzyma, tak jak w Three Mile Island.
+            self.wall -= ((self.slag_t - 1500.0) / 1300.0).max(0.0) * (1.0 - 0.98 * wet) * size * dt / 1500.0;
+            if self.wall <= 0.0 {
+                self.wall = 0.0;
+                self.fallen = true;
+                self.hole = Some(Break::Drain(0.0015 * k.area, 0.0));
+                self.outside = false;
+                self.turbine_on = false;
+                self.slag_wet = 0.0;
+                self.log("Stopiony rdzeń przetapia dno zbiornika");
+                // Stop wpada do wody pod reaktorem: gwaltowna para.
+                if k.contained { self.containment += 1.2 * size }
+            }
+            return q;
+        }
+        if k.contained { self.pool += q * 1000.0 / (self.pool_mass * CP) * dt }
+        // Beton topi sie od ok. 1300 C i oddaje wode, z ktorej metal robi wodor.
+        let bite = ((self.slag_t - 1300.0) / 1200.0).max(0.0) * size * 0.6 / 3600.0 * dt;
+        if bite > 0.0 && self.eaten == 0.0 { self.log("Stopiony rdzeń wgryza się w beton") }
+        if self.eaten < 3.0 && self.eaten + bite >= 3.0 { self.log("Stopiony rdzeń przebija fundament") }
+        self.eaten += bite;
+        self.hydrogen += bite * self.slag * 0.004 * k.zirc;
+        0.0
     }
 
     /// Jak bardzo moc odeszla od zwyklego rozkladu miedzy kolumnami.
@@ -1784,15 +1967,22 @@ impl Plant {
         self.around = bypass;
         let held = if self.guards { pass } else { 1.0 };
         // Rura parowa urywa sie za izolacja dopiero, gdy ktos ja zamknie: dziura bierze pare z gory zbiornika.
+        let mut drain = 0.0;
         let (steam_hole, water_hole) = match self.hole {
             Some(Break::Steam(a)) => (a * 145.0 * v.p * held, 0.0),
             Some(Break::Water(a)) if self.level() > 0.45 * k.level => (0.0, a * 470.0 * v.p),
             Some(Break::Water(a)) => (a * 145.0 * v.p, 0.0),
-            Some(Break::Drain(a, h)) => (0.0, a * 1000.0 * (2.0 * G * (self.level() - h).max(0.0)).sqrt()),
+            // Dziura w dnie: wode wypycha jej ciezar i cisnienie, a potem ucieka para.
+            Some(Break::Drain(a, h)) => {
+                let (high, push) = ((self.level() - h).max(0.0), if k.open { 0.0 } else { (v.p - self.containment).max(0.0) });
+                let water = a * 1000.0 * (2.0 * (G * high + if high > 0.0 { 100.0 * push } else { 0.0 })).sqrt() * (high / 0.2).min(1.0);
+                drain = water;
+                (if k.open { 0.0 } else { a * 145.0 * v.p * (1.0 - high / 0.2).max(0.0) }, 0.0)
+            }
             Some(Break::Loop(_)) | None => (0.0, 0.0),
         };
         let out = if k.open { 1.0 } else { (v.p - self.containment).max(0.0) / v.p.max(1.0) };
-        let (steam_hole, water_hole) = (steam_hole * out, water_hole * out);
+        let (steam_hole, water_hole) = (steam_hole * out, water_hole * out + drain);
         self.leak = steam_hole + water_hole;
         self.vessel.add(-(turbine + bypass + relief + self.vent + steam_hole), v.sat.hg, dt);
         self.vessel.add(-water_hole, if k.open { at_t(v.t).hf } else { v.sat.hf }, dt);
@@ -1837,6 +2027,7 @@ impl Plant {
         self.basin += (carried - self.rejected) * 1000.0 / (k.basin * CP) * dt;
 
         // --- obudowa i basen ---
+        if self.outside || !k.contained { self.puddle += (water_hole + if k.primary.is_some() { self.leak - steam_hole - water_hole } else { 0.0 }).max(0.0) * dt }
         let (steam_hole, water_hole) = if self.outside { (0.0, 0.0) } else { (steam_hole, water_hole) };
         let mut caught = relief + steam_hole + water_hole;
         let mut into = relief * v.sat.hg + steam_hole * v.sat.hg + water_hole * v.sat.hf;
@@ -1859,16 +2050,16 @@ impl Plant {
         // --- wtrysk awaryjny z basenu ---
         let level = self.level();
         let mut inject = 0.0;
-        if let Some(l) = k.primary {
+        if k.primary.is_some() {
             // Rusza od niskiego cisnienia w obiegu albo wysokiego w obudowie. Pompy wysokiego cisnienia, a ponizej 40 bar takze zbiorniki pod azotem i pompy niskiego cisnienia.
             let now = self.primary.p;
             let cool = !self.primary.boiling && self.primary.level > 0.6 && self.primary.t < at_p(now).t - 25.0;
-            let need = (now < l.inject || self.containment > 1.25) && !cool || (self.injection > 0.0 && !cool);
+            let need = wants(self, Act::Inject) > 0.0 && !cool || (self.injection > 0.0 && !cool);
             if self.injection_ok && need && !self.starting {
                 inject = k.rated / 2772.0 * (70.0 * (1.0 - (now / 200.0).powi(2)).max(0.0) + 400.0 * (1.0 - now / 40.0).clamp(0.0, 1.0));
                 if self.injection == 0.0 { self.log("Rusza wtrysk awaryjny") }
             }
-        } else if self.injection_ok && (level < 0.815 * k.level || (self.injection > 0.0 && level < 0.963 * k.level)) {
+        } else if self.injection_ok && wants(self, Act::Inject) > 0.0 {
             inject = k.rated / 3926.0 * if v.p > 12.0 { 36.3 } else { 36.3 + 253.8 * 3.0 };
             if self.injection == 0.0 {
                 self.log("Rusza wtrysk awaryjny");
@@ -1961,7 +2152,7 @@ mod tests {
         p.injection_ok = false;
         p.run(7200.0);
         assert!(p.exploded, "obudowa {} bar", p.containment);
-        assert!(p.dry > 1500.0 && p.hydrogen > 300.0, "{} C, {} kg", p.dry, p.hydrogen);
+        assert!(p.fallen && p.slag > 0.8 && p.hydrogen > 300.0, "{} C, {} kg", p.dry, p.hydrogen);
         assert!(p.power() < 60.0);
     }
 
@@ -1996,14 +2187,14 @@ mod tests {
         assert!(!p.turbine_on);
     }
 
-    /// Z dziala wtryskiem ta sama dziura niczego nie topi.
+    /// Z wtryskiem ta sama dziura nie przetapia dna: stop zostaje w zbiorniku i stygnie pod woda.
     #[test]
     fn wtrysk_ratuje_rdzen() {
         let mut p = warm();
         p.hole = Some(Break::Water(0.03));
         p.feed_on = false;
         p.run(7200.0);
-        assert!(p.dry < 1200.0, "{}", p.dry);
+        assert!(p.dry < 1200.0 && !p.fallen && p.wall > 0.9, "{} {}", p.dry, p.wall);
     }
 
     /// Energia nie bierze sie znikad: w stanie ustalonym moc = prad + chlodnia.
@@ -2234,13 +2425,13 @@ mod tests {
     fn tmi_konczy_sie_stopionym_rdzeniem() {
         let mut p = three_mile();
         let mut bare = 0.0;
-        while p.time < 11000.0 {
+        while p.time < 12000.0 {
             p.run(10.0);
             if bare == 0.0 && p.bare() > 0.02 { bare = p.time }
         }
         assert!((6000.0..8400.0).contains(&bare), "odsloniecie po {bare} s");
         assert!((90.0e3..160.0e3).contains(&p.primary.lost), "{}", p.primary.lost);
-        assert!(p.dry > 2000.0 && p.hydrogen > 300.0 && p.burned && !p.exploded && p.containment < 4.0, "{:?}", p.events);
+        assert!(p.dry > 2000.0 && p.hydrogen > 300.0 && p.burned && !p.exploded && !p.fallen && p.containment < 4.0, "{} C {} kg stop {} {} C sciana {} {:?}", p.dry, p.hydrogen, p.slag, p.slag_t, p.wall, p.events);
     }
     /// Zamkniety zawor i wlaczony wtrysk ratuja rdzen jeszcze po stu minutach.
     #[test]
@@ -2322,6 +2513,26 @@ mod tests {
         assert!(free > 0.3 && held < 0.1, "bez {free}, z {held}");
     }
 
+    /// Bez reguly nic sie samo nie otwiera, a wlasna regula wlacza pompe.
+    #[test]
+    fn reguly_steruja_urzadzeniami() {
+        let mut p = warm();
+        p.rules.retain(|r| r.act != Act::Bypass);
+        p.stop_turbine("proba");
+        p.run(20.0);
+        assert!(p.bypass == 0.0 && p.scram.is_some() && p.relief > 0.0, "{:?}", p.events);
+
+        let mut p = Plant::new(POOL);
+        p.pumps = vec![Pump { id: 1, number: 1, of: Circle::Cool, power: 1.0, on: true, inside: false }];
+        p.cooling_set = 0.0;
+        p.rules.push(Rule::new(Sensor::Water, true, 45.0, Act::Start(Circle::Cool)));
+        p.run(60.0);
+        assert!(p.vessel.s.t < 45.0 && !p.running(0));
+        while p.vessel.s.t < 45.1 && p.time < 40_000.0 { p.run(60.0) }
+        p.run(5.0);
+        assert!(p.running(0) && p.cooling > 0.0, "{} C {:?}", p.vessel.s.t, p.events);
+    }
+
     /// Rdzen topi sie od gory i nie caly naraz.
     #[test]
     fn rdzen_topi_sie_od_gory() {
@@ -2345,5 +2556,46 @@ mod tests {
         p.tube = true;
         p.run(3600.0);
         assert!(p.scram.is_some() && p.primary.lost > 5.0e3 && p.containment < 1.05 && p.dry < 400.0);
+    }
+
+    /// Rdzen stoi bez wody `dry` sekund, potem wraca woda. Zwraca stan przed zalaniem i po nim.
+    fn flooded(spec: Spec, dry: f64, after: f64) -> (Plant, Plant) {
+        let mut p = Plant::new(spec);
+        p.run(20.0);
+        p.trip(Trip::Manual);
+        (p.feed_on, p.injection_ok) = (false, false);
+        p.hole = Some(Break::Drain(0.02 * spec.area / 36.0, 0.5 * spec.core[0]));
+        while p.bare() < 1.0 && p.time < 7200.0 { p.run(5.0) }
+        p.run(dry);
+        let before = p.clone();
+        p.hole = None;
+        for _ in 0..600 {
+            let w = 0.1 * spec.area * 1000.0 / 60.0;
+            if p.level() < spec.level { p.vessel.add(w * DT * 100.0, CP * 30.0, 1.0) }
+            p.run(1.0);
+        }
+        p.run(after);
+        (before, p)
+    }
+
+    /// Woda na rozpalony rdzen nie chlodzi go od razu: najpierw jest para, wodor i stop.
+    #[test]
+    fn woda_na_rozpalony_rdzen_robi_wodor() {
+        let (a, b) = flooded(BWR, 300.0, 0.0);
+        assert!(a.slag < 0.05 && a.hydrogen < 100.0, "{} {}", a.slag, a.hydrogen);
+        assert!(b.hydrogen > a.hydrogen + 500.0 && b.slag > 0.3 && b.slag_t > 2000.0, "{} {} {}", b.hydrogen, b.slag, b.slag_t);
+        assert!(b.vessel.s.p > a.vessel.s.p + 10.0 && !b.fallen, "{} {}", a.vessel.s.p, b.vessel.s.p);
+    }
+    #[test]
+    fn suchy_stop_przetapia_dno() {
+        for spec in [BWR, RBMK] {
+            let mut p = Plant::new(spec);
+            p.run(20.0);
+            p.trip(Trip::Manual);
+            (p.feed_on, p.injection_ok, p.recirc_on) = (false, false, false);
+            p.hole = Some(Break::Drain(0.02 * spec.area / 36.0, 0.0));
+            p.run(3600.0);
+            assert!(p.fallen && p.wall == 0.0 && p.eaten > 0.1 && p.slag > 0.8 && p.pressure() < 5.0, "{} {:?}", p.eaten, p.events);
+        }
     }
 }

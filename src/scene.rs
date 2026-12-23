@@ -34,6 +34,8 @@ pub struct Motion {
     pub speed: [f32; 5],
     /// Dziura w rurze: miejsce, kierunek i rodzaj rury.
     pub hole: Option<(V2, V2, Role)>,
+    /// Gdzie pekl zbiornik: bok (-1 lewy, 1 prawy) i wysokosc na rysunku.
+    pub rift: Option<(f32, f32)>,
     /// Stopiona czesc rdzenia.
     pub melted: f32,
     /// Przechyl zerwanej pokrywy: zostaje po ladowaniu.
@@ -305,6 +307,7 @@ impl Scene<'_> {
         for i in items.iter().filter(|i| i.kind == Vessel) {
             self.vessel_wall(i);
         }
+        self.corium();
         for i in items.iter().filter(|i| i.kind == Lid) {
             self.lid(i);
         }
@@ -408,7 +411,9 @@ impl Scene<'_> {
             if self.real() { self.slab(inner, 24.0, [1.0; 4], [HOLLOW, 1.0, 0.0, 0.0]) } else { self.fill(inner, 24.0, hex(0x0E1C39)) }
         }
         if let Some((p, _)) = self.run {
-            let level = top + (1.0 - p.pool_mass / 5.0e6).clamp(-0.5, 1.0) as f32 * 0.1 * i.size[1];
+            // To, co wycieklo, zbiera sie na dnie obudowy: ok. 90 m2 podlogi.
+            let rise = ((p.pool_mass - 5.0e6) / 1000.0 / 90.0) as f32 * self.plan.unit;
+            let level = (top - rise).clamp(b[1] + 0.45 * i.size[1], inner[3] - 4.0);
             // Para w obudowie gestnieje razem z cisnieniem.
             let fog = ((p.containment - 1.1) * 0.35).clamp(0.0, 0.6) as f32;
             if fog > 0.0 && self.real() {
@@ -467,7 +472,7 @@ impl Scene<'_> {
             let dry = p.pressure() < 2.0;
             self.block(inner, r - w, 0.0, 0.0, [1.0; 4], [STEAM, if dry { 0.2 } else { 1.0 }, 0.0, 0.0], [0.0; 2]);
             let boil = (p.void * 1.1).clamp(0.0, 0.8) as f32;
-            self.block(inner, r - w, 0.0, y, [1.0; 4], [BOIL, boil, 0.0, 0.0], [y, b[3]]);
+            if !p.fallen { self.block(inner, r - w, 0.0, y, [1.0; 4], [BOIL, boil, 0.0, 0.0], [y, b[3]]) }
             // Jasna linia lustra.
             if y < b[3] - r && y > b[1] + r * 0.6 && !self.real() {
                 self.fill([inner[0], y, inner[2], y + 4.0], 0.0, alpha(hex(0x8EC3FF), 0.8));
@@ -491,10 +496,11 @@ impl Scene<'_> {
         }
         if self.run.is_some_and(|r| r.0.ruptured) {
             // Rozdarta sciana.
-            let y = b[1] + 0.55 * i.size[1];
+            let (s, y) = self.run.and_then(|r| r.1.rift).unwrap_or((1.0, b[1] + 0.55 * i.size[1]));
+            let edge = if s > 0.0 { b[2] } else { b[0] };
             for k in 0..5 {
-                let d = (k * 53 % 17) as f32;
-                self.bar([b[2] - 14.0 + d * 0.8, y + k as f32 * 9.0], [b[2] + 6.0 + d, y - 6.0 + k as f32 * 9.0], 7.0, self.hollow(), if self.real() { [HOLLOW, 0.0, 0.0, 0.0] } else { [0.0; 4] });
+                let (d, y) = ((k * 53 % 17) as f32, y - 18.0 + k as f32 * 9.0);
+                self.bar([edge - s * (14.0 - d * 0.8), y], [edge + s * (6.0 + d), y - 6.0], 7.0, self.hollow(), if self.real() { [HOLLOW, 0.0, 0.0, 0.0] } else { [0.0; 4] });
             }
         }
     }
@@ -636,6 +642,45 @@ impl Scene<'_> {
         }
     }
 
+    /// Stop, ktory przebil dno: dziura w zbiorniku, a pod nia zar wgryzajacy sie w podloge. Do tego kaluza bez obudowy.
+    fn corium(&mut self) {
+        let Some((p, m)) = self.run else { return };
+        let Some(o) = self.plan.items.iter().find(|h| matches!(h.kind, Vessel | Pool)).cloned() else { return };
+        let (b, cx, real) = (o.bounds(), o.center()[0], self.real());
+        let house = self.plan.items.iter().find(|h| h.kind == Containment && h.holds(o.center())).map(|h| h.bounds());
+        let ground = self.plan.extent()[3] + 20.0;
+        let floor = house.map_or(ground, |h| h[3] - 16.0);
+        if p.puddle > 200.0 {
+            let v = (p.puddle / 1000.0) as f32;
+            let half = (30.0 + 14.0 * v.sqrt()).min(0.8 * (b[2] - b[0]) + 260.0);
+            let tall = (3.0 + 0.6 * v.sqrt()).min(13.0);
+            // Pod dziura w rurze, a gdy przecieka zbiornik, to pod nim.
+            let cx = m.hole.map_or(cx, |h| h.0[0]);
+            self.slab([cx - half, ground - tall, cx + half, ground + 1.0], tall * 0.6, if real { [1.0; 4] } else { hex(0x3F86D8) }, [WATER, 0.1, 0.0, 0.0]);
+        }
+        if !p.fallen { return }
+        let size = (p.slag as f32).clamp(0.1, 1.0);
+        let gap = (b[2] - b[0]) * 0.10 * (0.6 + 0.4 * size);
+        let void = if real { [HOLLOW, 0.0, 0.0, 0.0] } else { [0.0; 4] };
+        self.slab([cx - gap, b[3] - 18.0, cx + gap, b[3] + 3.0], 0.0, self.hollow(), void);
+        let hot = p.slag_t as f32;
+        let c = if p.slag_t > 600.0 { ember(p.slag_t) } else { hex(0x4A3A36) };
+        // Duza plama swieci mocniej niz cienkie paliwo, wiec jej zar jest przyciemniony.
+        let mat = if real { [FUEL, if hot > 500.0 { 500.0 + 0.4 * (hot - 500.0) } else { hot }, 0.0, 0.0] } else { [0.0; 4] };
+        // Zacieki na brzegach dziury i sople pod nia.
+        for (k, s) in [(0, -1.0), (1, 1.0), (2, -0.5), (3, 0.6)] {
+            let long = [10.0, 7.0, 16.0, 12.0][k];
+            self.slab([cx + s * gap - 3.0, b[3] - 15.0, cx + s * gap + 3.0, b[3] + long], 3.0, c, mat);
+        }
+        let half = (b[2] - b[0]) * 0.42 * (0.5 + 0.5 * size);
+        let deep = (p.eaten as f32 * self.plan.unit).min(3.2 * self.plan.unit);
+        // Kopiec na podlodze i dol, ktory pod nim powstaje.
+        if deep > 1.0 { self.slab([cx - half * 0.8, floor - 6.0, cx + half * 0.8, floor + deep], (deep * 0.5).min(half * 0.4), c, mat) }
+        self.slab([cx - half, floor - 5.0 - 7.0 * size, cx + half, floor + 2.0], 6.0, c, mat);
+        self.slab([cx - half * 0.55, floor - 9.0 - 15.0 * size, cx + half * 0.5, floor], 10.0, c, mat);
+        if !real && p.slag_t > 800.0 { self.glow([cx, floor - 8.0], half * 1.7, alpha(hex(0xFF6A1A), 0.6)) }
+    }
+
     fn core(&mut self, i: &Item) {
         let b = i.bounds();
         let home = self.plan.items.iter().find(|h| matches!(h.kind, Vessel | Pool) && h.holds(i.center()));
@@ -659,7 +704,7 @@ impl Scene<'_> {
         if let Some((p, m)) = self.run {
             melted = m.melted;
             bare = p.bare() as f32;
-            hot = p.dry;
+            hot = if p.slag > 0.0 { p.slag_t } else { p.dry };
             load = (p.power() / p.spec.rated) as f32;
             wet = 1.0 - bare;
         }
@@ -746,15 +791,16 @@ impl Scene<'_> {
                 }
             }
         }
-        if melted > 0.02 {
+        if melted > 0.02 && !self.run.is_some_and(|r| r.0.fallen) {
             if let Some(o) = home {
                 // Stopione paliwo zbiera sie na dnie.
                 let y = o.at[1] + o.size[1] - 14.0;
                 let half = o.size[0] * 0.30 * (0.4 + 0.6 * melted);
-                let c = ember(hot.max(1500.0));
+                let hot = if self.run.is_some_and(|r| r.0.slag > 0.0) { hot } else { hot.max(1500.0) };
+                let c = ember(hot);
                 let cx = i.center()[0];
                 let pool = [cx - half, y - 26.0 * melted, cx + half, y];
-                if real { self.slab(pool, 12.0, [1.0; 4], [FUEL, hot.max(1500.0) as f32, 0.0, 0.0]) } else {
+                if real { self.slab(pool, 12.0, [1.0; 4], [FUEL, hot as f32, 0.0, 0.0]) } else {
                     self.fill(pool, 12.0, c);
                     self.glow([cx, y - 10.0], half * 2.2, alpha(hex(0xFF6A1A), 0.7 * melted));
                 }
@@ -1020,6 +1066,7 @@ impl Scene<'_> {
         if pts.len() < 2 {
             return;
         }
+        let first = self.p.shapes.len();
         let mut pts = pts.to_vec();
         if !fwd {
             pts.reverse();
@@ -1063,6 +1110,8 @@ impl Scene<'_> {
         if !self.real() {
             return;
         }
+        self.aside(first);
+        let first = self.p.shapes.len();
         // Kolnierze na koncach i co kilka metrow.
         for s in pts.windows(2) {
             let len = (s[0][0] - s[1][0]).abs() + (s[0][1] - s[1][1]).abs();
@@ -1081,6 +1130,14 @@ impl Scene<'_> {
             // Bełkotka w basenie: para wychodzi szeroko, wiec skrapla sie w wodzie.
             let q = pts[pts.len() - 1];
             self.slab([q[0] - 26.0, q[1] - 4.0, q[0] + 26.0, q[1] + 5.0], 4.0, hex(0x9AA5B0), BEHIND);
+        }
+        self.aside(first);
+    }
+
+    /// Rury biegna przed reszta albo za nia: para je oplywa, wiec nie dziela przestrzeni na zamkniete komory.
+    fn aside(&mut self, first: usize) {
+        for s in &mut self.p.shapes[first..] {
+            if s.geo[0] < 2.0 { s.alt[2] = 1.0 }
         }
     }
 
@@ -1169,7 +1226,11 @@ impl Scene<'_> {
 
     /// Pompa albo zawor. `ghost`: kolor podgladu.
     pub fn gear(&mut self, i: &Item, ghost: Option<Col>) {
-        if self.real() && ghost.is_none() { return self.machine(i) }
+        if self.real() && ghost.is_none() {
+            let first = self.p.shapes.len();
+            self.machine(i);
+            return self.aside(first);
+        }
         let c = i.center();
         let u = DIRS[i.rot as usize % 4];
         let u = if i.flip { [-u[0], -u[1]] } else { u };
@@ -1259,7 +1320,9 @@ impl Scene<'_> {
             // Rura z goraca woda dochodzi az do rozdzielacza.
             let s = i.socket(0).at;
             let (_, hot, m) = self.coolant();
+            let first = self.p.shapes.len();
             self.tube(&[s, [cx - s_side(s[0], cx) * half * 0.9, spray]], 16.0, [GRADIENT, hot, hot, m], 1.0);
+            self.aside(first);
         }
         self.bar([cx - half, spray], [cx + half, spray], if self.real() { 9.0 } else { 5.0 }, self.steel(), if self.real() { BEHIND } else { [0.0; 4] });
         let pool = [b[0], edge, b[2], b[3]];

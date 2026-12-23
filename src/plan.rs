@@ -1,6 +1,7 @@
 //! Projekt elektrowni: elementy, rury miedzy ich przylaczami i sprawdzenie, co z tego wyjdzie.
 //! Jednostka rysunku to 5 cm przy duzych blokach; `Plan::unit` mowi, ile jednostek ma metr.
 
+use crate::auto::Rule;
 use crate::plant::{Circle, Plant, Pump as Motor, Spec, BWR, LIDDED, POOL, PWR, RBMK};
 use serde::{Deserialize, Serialize};
 
@@ -279,6 +280,9 @@ pub struct Plan {
     pub unit: f32,
     pub items: Vec<Item>,
     pub pipes: Vec<Pipe>,
+    /// Zmieniona automatyka i paliwo, dla ktorego ja ulozono. Brak oznacza ustawienia fabryczne.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules: Option<(Fuel, Vec<Rule>)>,
 }
 
 /// Do czego sluzy ciag rur.
@@ -336,6 +340,8 @@ pub struct Check {
     pub valve: bool,
     /// Pompy, ktorymi da sie sterowac.
     pub pumps: Vec<Motor>,
+    /// Automatyka ulozona przez gracza.
+    pub rules: Option<Vec<Rule>>,
 }
 
 impl Check {
@@ -353,6 +359,7 @@ impl Check {
         p.generator = self.generator;
         p.main_valve = self.valve;
         p.pumps = self.pumps.clone();
+        if let Some(r) = &self.rules { p.rules = r.clone() }
         Some(p)
     }
     pub fn role(&self, pipe: u32) -> (Role, bool) {
@@ -610,13 +617,14 @@ impl Plan {
     /// Sprawdza polaczenia i przelicza wymiary z rysunku na liczby dla modelu.
     pub fn check(&self) -> Check {
         let chains = self.chains();
-        let mut c = Check { chains, notes: vec![], spec: None, cooling: 0.0, top: false, feed: false, relief: false, bypass: false, injection: false, generator: false, valve: false, pumps: vec![] };
+        let mut c = Check { chains, notes: vec![], spec: None, cooling: 0.0, top: false, feed: false, relief: false, bypass: false, injection: false, generator: false, valve: false, pumps: vec![], rules: None };
         let mut say = |l: Level, s: &str| c.notes.push((l, s.to_string()));
         use Level::*;
         let Some(core) = self.first(Core) else {
             say(Bad, "Brak rdzenia");
             return c;
         };
+        c.rules = self.rules.as_ref().filter(|r| r.0 == core.fuel).map(|r| r.1.clone());
         let Some(home) = self.items.iter().find(|i| matches!(i.kind, Vessel | Pool) && core.within(i)) else {
             say(Bad, "Rdzeń musi stać w zbiorniku albo w basenie");
             return c;
@@ -814,7 +822,8 @@ impl Plan {
         }
     }
     pub fn load(text: &str) -> Result<Plan, String> {
-        let p: Plan = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let mut p: Plan = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        if let Some((_, rules)) = &mut p.rules { rules.iter_mut().for_each(Rule::tidy) }
         // Uszkodzony plik nie moze wywrocic rysowania.
         for q in &p.pipes {
             if p.end(q.from).is_none() || p.end(q.to).is_none() {

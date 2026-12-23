@@ -6,7 +6,7 @@ use elektrownia::app::{App, Input, Key, Tool};
 use elektrownia::audio::{Mixer, SR};
 use elektrownia::paint::Press;
 use elektrownia::plan::{Fuel, Kind, Plan, Role};
-use elektrownia::plant::Trip;
+use elektrownia::plant::{Break, Trip};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -95,6 +95,10 @@ fn main() {
                 "real" => app.real = true,
                 "blocks" => app.real = false,
                 "lesson" => app.learn(num(1) as usize),
+                "rules" => { app.automation(true); app.rule = c.get(1).map(|n| n.parse().unwrap()) }
+                "phone" => app.dpi = num(1),
+                "full" => app.full = Some(false),
+                "drawer" => input.touch = true,
                 "menu" => app.menu = true,
                 "close" => app.menu = false,
                 "en" => elektrownia::tr::set_english(true),
@@ -109,6 +113,13 @@ fn main() {
                 "fuku" => app.run.as_mut().unwrap().fukushima(),
                 "blow" => app.run.as_mut().unwrap().plant.blow = true,
                 "trucks" => app.run.as_mut().unwrap().plant.trucks = true,
+                // Czas modelu do przodu bez rysowania.
+                "skip" => app.run.as_mut().unwrap().plant.run(num(1) as f64),
+                "drain" => app.run.as_mut().unwrap().plant.hole = Some(Break::Drain(num(1) as f64, 0.0)),
+                "crack" => {
+                    let p = &mut app.run.as_mut().unwrap().plant;
+                    (p.ruptured, p.hole) = (true, Some(Break::Water(0.02 * p.spec.area)));
+                }
                 "hatch" => app.run.as_mut().unwrap().plant.hatch = true,
                 "night" => app.run.as_mut().unwrap().night(),
                 "off" => {

@@ -13,7 +13,9 @@ use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::{Fullscreen, Window, WindowId};
+#[cfg(not(target_arch = "wasm32"))]
+use winit::window::Fullscreen;
+use winit::window::{Window, WindowId};
 
 /// Czy Windows wyswietla teraz w HDR, i jaka jasnosc szczytowa zglasza monitor.
 #[cfg(windows)]
@@ -137,7 +139,9 @@ impl Shell {
             self.app.hdr = None;
         }
         self.app.dpi = s.window.scale_factor() as f32;
+        self.app.full = screen_state(&s.window);
         let f = self.app.frame(&self.input, s.config.width as f32, s.config.height as f32, dt);
+        if std::mem::take(&mut self.app.fill) { fill_screen(&s.window, self.app.full == Some(true)) }
         #[cfg(target_arch = "wasm32")]
         if self.app.naming() && self.input.touch {
             // Prompt przegladarki, bo plotno nie wysunie klawiatury telefonu.
@@ -314,10 +318,7 @@ impl ApplicationHandler for Shell {
                 }
                 let PhysicalKey::Code(c) = event.physical_key else { return };
                 if c == KeyCode::F11 && !event.repeat {
-                    if let Some(s) = &self.s {
-                        let on = s.window.fullscreen().is_some();
-                        s.window.set_fullscreen((!on).then_some(Fullscreen::Borderless(None)));
-                    }
+                    if let Some(s) = &self.s { fill_screen(&s.window, screen_state(&s.window) == Some(true)) }
                 }
                 if let Some(k) = key(c).filter(|&k| !event.repeat || k == Key::Backspace) {
                     i.keys.push(k);
@@ -326,6 +327,27 @@ impl ApplicationHandler for Shell {
             _ => {}
         }
     }
+}
+
+/// Czy gra zajmuje caly ekran. Brak, gdy przegladarka na to nie pozwala, jak Safari na iPhonie.
+#[cfg(not(target_arch = "wasm32"))]
+fn screen_state(w: &Window) -> Option<bool> {
+    Some(w.fullscreen().is_some())
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn fill_screen(w: &Window, on: bool) {
+    w.set_fullscreen((!on).then_some(Fullscreen::Borderless(None)));
+}
+#[cfg(target_arch = "wasm32")]
+fn screen_state(_: &Window) -> Option<bool> {
+    let d = web_sys::window()?.document()?;
+    d.fullscreen_enabled().then(|| d.fullscreen_element().is_some())
+}
+#[cfg(target_arch = "wasm32")]
+fn fill_screen(_: &Window, on: bool) {
+    let Some(d) = web_sys::window().and_then(|w| w.document()) else { return };
+    // Cala strona, nie samo plotno, zeby widac bylo takze komunikaty.
+    if on { d.exit_fullscreen() } else if let Some(e) = d.document_element() { let _ = e.request_fullscreen(); }
 }
 
 fn main() {

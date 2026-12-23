@@ -280,6 +280,11 @@ fn shade(i: V) -> Out {
 @fragment
 fn fs(i: V) -> Out {
     var o = shade(i);
+    // Rura nie jest przegroda: gaz przechodzi przed nia, a para w srodku to tylko barwa.
+    if (i.alt.z > 0.5 && i.geo.x < 1.5) {
+        if (u32(i.mat.x) == 2u && o.col.a > 0.5) { o.col = vec4f(mix(o.col.rgb, lin(vec3f(0.66, 0.72, 0.76)), clamp(o.stuff.z, 0.0, 0.85)), 1.0); }
+        o.stuff = vec4f(0.0);
+    }
     // Co zaslania, zaslania tez zar i nachylenie tego, co pod spodem.
     if (o.col.a >= 0.999) { o.glow.a = 1.0; o.norm.a = 1.0; }
     return o;

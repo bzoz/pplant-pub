@@ -30,6 +30,7 @@ pub struct Run {
     flew: bool,
     blew: bool,
     split: bool,
+    fell: bool,
     tera: bool,
     /// Kiedy cos wybuchlo: na chwile wracamy do zwyklego tempa.
     pub news: bool,
@@ -73,6 +74,7 @@ impl Run {
             flew: false,
             blew: false,
             split: false,
+            fell: false,
             tera: false,
             news: false,
             steps: None,
@@ -392,7 +394,9 @@ impl Run {
             self.sounds.push((Snd::Boom, 1.0, 1.0));
             self.sounds.push((Snd::Debris, 0.8, 1.0));
         }
-        let side = [home.at[0] + home.size[0], home.at[1] + home.size[1] * 0.55];
+        if ruptured && self.motion.rift.is_none() { self.motion.rift = Some(weak(home, plan, self.plant.time)) }
+        let (dir, y) = self.motion.rift.unwrap_or((1.0, home.center()[1]));
+        let side = [home.center()[0] + dir * (0.5 * home.size[0] + 8.0), y];
         if ruptured && !self.split {
             self.split = true;
             self.news = true;
@@ -404,8 +408,8 @@ impl Run {
         }
         let push = (leak / (3.0 * steam)).clamp(0.0, 1.0) as f32;
         if ruptured && self.hole.is_none() {
-            self.fx.jet(Puff::Steam, side, 12.0, [460.0, -40.0], 120.0, 700.0 * push, dt);
-            self.fx.jet(Puff::Water, side, 12.0, [300.0, 0.0], 80.0, 300.0 * push, dt);
+            self.fx.jet(Puff::Steam, side, 12.0, [460.0 * dir, -40.0], 120.0, 700.0 * push, dt);
+            self.fx.jet(Puff::Water, side, 12.0, [300.0 * dir, 0.0], 80.0, 300.0 * push, dt);
         }
         if lid > 0.0 {
             self.fx.jet(Puff::Steam, top, home.size[0] * 0.35, [0.0, -260.0], 70.0, if huge { 200.0 } else { 500.0 } * push.max(if huge { 0.1 } else { 0.0 }), dt);
@@ -416,11 +420,70 @@ impl Run {
                 self.fx.jet(Puff::Smoke, [mouth[0], mouth[1] - 26.0], home.size[0] * 0.3, [20.0, -150.0], 40.0, 150.0, dt);
             }
         }
+        let p = &self.plant;
+        if p.fallen {
+            let house = plan.items.iter().find(|h| h.kind == Kind::Containment && h.holds(home.center()));
+            let floor = house.map_or(plan.extent()[3] + 20.0, |h| h.at[1] + h.size[1] - 16.0);
+            let (hot, under) = (((p.slag_t - 900.0) / 1500.0).clamp(0.0, 1.0) as f32, [c[0], home.at[1] + home.size[1] + 8.0]);
+            if !self.fell {
+                self.fell = true;
+                self.news = true;
+                self.fx.burst(Puff::Spark, under, home.size[0] * 0.15, 260.0, -80.0, 500);
+                self.fx.burst(Puff::Fire, under, home.size[0] * 0.12, 160.0, -60.0, 260);
+                self.fx.burst(Puff::Steam, [c[0], floor - 20.0], home.size[0] * 0.4, 520.0, 260.0, 1300);
+                self.fx.shake = self.fx.shake.max(0.6);
+                self.fx.flash = self.fx.flash.max(0.25);
+                self.sounds.push((Snd::Boom, 0.7, 0.8));
+                self.sounds.push((Snd::Groan, 0.9, 0.7));
+            }
+            if hot > 0.0 {
+                let at = [c[0], floor - 26.0];
+                self.fx.jet(Puff::Steam, at, home.size[0] * 0.3, [0.0, -120.0], 50.0, 220.0 * hot, dt);
+                self.fx.jet(Puff::Smoke, at, home.size[0] * 0.25, [0.0, -70.0], 30.0, 60.0 * hot, dt);
+                self.fx.jet(Puff::Spark, at, home.size[0] * 0.2, [0.0, -150.0], 90.0, 26.0 * hot, dt);
+            }
+        }
         if exploded {
             if let Some(b) = plan.first(Kind::Containment) {
                 self.fx.jet(Puff::Smoke, [b.center()[0], b.at[1]], b.size[0] * 0.3, [26.0, -90.0], 30.0, 45.0, dt);
             }
         }
         self.fx.step(dt);
+    }
+}
+
+/// Najslabsze miejsce sciany zbiornika: za kazdym razem inne, ale nie przy krocach, bo te sa wzmocnione.
+fn weak(home: &Item, plan: &Plan, seed: f64) -> (f32, f32) {
+    let (l, t, r, b) = (home.at[0], home.at[1], home.at[0] + home.size[0], home.at[1] + home.size[1]);
+    let bend = (home.size[0].min(home.size[1]) * 0.48).min(0.4 * home.size[1]);
+    let ports: Vec<V2> = plan.pipes.iter().flat_map(|p| [&p.from, &p.to]).filter(|e| e.0 == home.id).filter_map(|e| plan.end(*e)).map(|s| s.at).collect();
+    let mut spots = vec![];
+    for k in 0..24 {
+        let (s, y) = (if k % 2 == 0 { -1.0 } else { 1.0 }, t + bend + (b - t - 2.0 * bend) * (k / 2) as f32 / 11.0);
+        let x = if s < 0.0 { l } else { r };
+        let near = ports.iter().map(|q| (q[0] - x).hypot(q[1] - y)).fold(f32::MAX, f32::min);
+        spots.push((near, (s, y)));
+    }
+    let far: Vec<_> = spots.iter().filter(|s| s.0 > 45.0).map(|s| s.1).collect();
+    if far.is_empty() { return spots.iter().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap().1 }
+    // Mieszanie bitow czasu daje dobry los bez generatora.
+    let mut z = seed.to_bits().wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 31)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    far[((z ^ (z >> 29)) % far.len() as u64) as usize]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zbiornik_peka_w_roznych_miejscach() {
+        let plan = Plan::preset(crate::plan::Fuel::Bwr);
+        let home = plan.first(Kind::Vessel).unwrap();
+        let spots: Vec<_> = (0..40).map(|k| weak(home, &plan, 10.0 + 7.31 * k as f64)).collect();
+        let left = spots.iter().filter(|s| s.0 < 0.0).count();
+        assert!((8..32).contains(&left), "{left}");
+        let high = spots.iter().filter(|s| s.1 < home.center()[1]).count();
+        assert!((8..32).contains(&high), "{high}");
     }
 }

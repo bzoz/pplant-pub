@@ -6,13 +6,15 @@ use crate::paint::{alpha, hex, Col, Frame, Paint, Weight, V2};
 use crate::paint::blend;
 use crate::lesson::{find, Goal, Lesson, COURSES};
 use crate::plan::{dist, route, Check, End, Fuel, Item, Kind, Level, Plan, Role, Socket, SNAP};
-use crate::plant::{Circle, Plant, Trip};
+use crate::plant::{Circle, Plant, Spec, Trip};
 use crate::run::Run;
 use crate::real::{Window, World};
 use crate::store;
 use crate::scene::{Look, Scene, ACCENT, FIELD, LINE};
 use crate::tr::{english, set_english, tr};
 use Weight::*;
+
+mod rules;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Key {
@@ -284,6 +286,12 @@ pub struct App {
     pub hdr_on: bool,
     /// Karta nie umie liczyc (WebGL): widoku realistycznego nie ma.
     pub flat: bool,
+    /// Czy okno zajmuje caly ekran; brak, gdy nie da sie tego zmienic. Prosba czeka na okno.
+    pub full: Option<bool>,
+    pub fill: bool,
+    /// Otwarta strona automatyki i wybrana regula.
+    pub rules: bool,
+    pub rule: Option<usize>,
     /// Ktory to juz rozruch: przy nowym gaz z poprzedniego znika.
     launched: u32,
     /// Szerokosc okna w pikselach.
@@ -301,9 +309,9 @@ pub struct App {
     /// Maly ekran: panele sa szufladami, a pod spodem jest pasek z przyciskami.
     small: bool,
     drawer: Option<Side>,
-    /// Przewiniecie i wysokosc tresci: lewa szuflada, prawa, lista projektow.
-    scroll: [f32; 3],
-    tall: [f32; 3],
+    /// Przewiniecie i wysokosc tresci: lewa szuflada, prawa, lista projektow, automatyka.
+    scroll: [f32; 4],
+    tall: [f32; 4],
     /// Gdzie palec trzyma przewijana tresc.
     grip: Option<f32>,
     /// Pompa, ktorej przelacznik jest pod mysza.
@@ -345,6 +353,10 @@ impl App {
             hdr: None,
             hdr_on: true,
             flat: false,
+            full: None,
+            fill: false,
+            rules: false,
+            rule: None,
             launched: 0,
             wide: 0.0,
             scale: 1.0,
@@ -355,8 +367,8 @@ impl App {
             touched: false,
             small: false,
             drawer: None,
-            scroll: [0.0; 3],
-            tall: [0.0; 3],
+            scroll: [0.0; 4],
+            tall: [0.0; 4],
             grip: None,
             led: "",
         }
@@ -387,7 +399,7 @@ impl App {
     fn show(&mut self, real: bool) {
         self.real = real && !self.flat;
         if real && self.flat {
-            self.say(tr("Widok realistyczny wymaga przeglądarki z WebGPU, na przykład Chrome albo Edge."));
+            self.say(tr("Widok realistyczny liczy parę i światło na karcie graficznej przez WebGPU, a ta przeglądarka go nie udostępnia. Schemat pokazuje to samo i działa w całości."));
         }
     }
     pub fn open(&mut self, p: Plan) {
@@ -404,6 +416,7 @@ impl App {
         self.breaking = false;
         self.lesson = None;
         self.drawer = None;
+        (self.rules, self.rule) = (false, None);
     }
     pub fn learn(&mut self, n: usize) {
         let l = Lesson::new(n);
@@ -627,7 +640,7 @@ impl App {
             let off = [0, 1].map(|a| (f[a] + f[a + 2] / 2.0 - c[a] - c[a + 2] / 2.0) / self.zoom);
             self.cam = [(e[0] + e[2]) / 2.0 + off[0], (e[1] - head + e[3] + pad) / 2.0 + room / 2.0 / self.zoom + off[1]];
         }
-        let inside = i.mouse[0] > f[0] && i.mouse[0] < f[0] + f[2] && i.mouse[1] > f[1] && i.mouse[1] < f[1] + f[3] && self.drawer.is_none() && !self.lesson.as_ref().is_some_and(|l| {
+        let inside = i.mouse[0] > f[0] && i.mouse[0] < f[0] + f[2] && i.mouse[1] > f[1] && i.mouse[1] < f[1] + f[3] && self.drawer.is_none() && !self.rules && !self.lesson.as_ref().is_some_and(|l| {
             let c = l.card;
             i.mouse[0] > c[0] && i.mouse[0] < c[0] + c[2] && i.mouse[1] > c[1] && i.mouse[1] < c[1] + c[3]
         });
@@ -704,7 +717,9 @@ impl App {
         self.chips(&mut ink, org);
         if self.run.is_some() {
             self.tags(&mut ink, org);
-            if inside && self.breaking && !self.menu {
+            let probe = !self.menu && !self.rules && !self.breaking && self.sensors(&mut ink, org, inside);
+            if probe {
+            } else if inside && self.breaking && !self.menu {
                 self.rupture(&mut ink, w, h);
             } else if inside && !self.menu {
                 self.touch(&mut ink, w, h);
@@ -723,8 +738,9 @@ impl App {
             self.pocket(&mut ink, w, h);
         } else {
             self.drawer = None;
+            if self.rules && !self.menu { self.rules_page(&mut ink, f) }
             self.panels(&mut ink, w, h);
-            self.card(&mut ink, w);
+            if !self.rules { self.card(&mut ink, w) }
             if self.menu {
                 self.projects(&mut ink, w, h);
             }
@@ -813,12 +829,13 @@ impl App {
                 }
                 Key::Escape => {
                     if self.menu { self.menu = false }
+                    else if self.rules { self.automation(false) }
                     else if self.breaking { self.breaking = false }
                     else if self.trace.is_some() { self.trace = None }
                     else if self.tool != Tool::Select { self.tool = Tool::Select }
                     else { self.chosen = None }
                 }
-                Key::Delete | Key::Backspace if self.run.is_none() => self.delete(),
+                Key::Delete | Key::Backspace if self.run.is_none() && !self.rules => self.delete(),
                 Key::F if self.run.is_none() => self.flip(),
                 Key::R if self.run.is_none() => {
                     if let Some(id) = self.chosen {
@@ -1545,18 +1562,26 @@ impl App {
         if k.button([w - 78.0 * s, 17.0 * s, 54.0 * s, 38.0 * s], if english() { "PL" } else { "EN" }, false) {
             set_english(!english());
         }
+        let w0 = w;
+        let w = if self.full.is_some() { w - 54.0 * s } else { w };
+        if self.full.is_some() { self.full_button(k, [w - 78.0 * s, 17.0 * s, 46.0 * s, 38.0 * s]) }
         if on {
             self.top_run(k, w);
+            let w = w0;
             self.left_run(k, h);
             self.right_run(k, w, h);
-            self.core_map(k, h);
-            self.timeline(k, w, h);
-            self.mission(k, w, h);
+            if !self.rules {
+                self.core_map(k, h);
+                self.timeline(k, w, h);
+                self.mission(k, w, h);
+            }
         } else {
             let t = tr(if self.saved { "Zapisane" } else { "Niezapisane, Ctrl+S" });
             k.p.right(w - 100.0 * s, 44.0 * s, t, 18.0 * s, Regular, l.sub);
+            let w = w0;
             self.left_edit(k);
             self.right_edit(k, w, h);
+            if self.rules { return }
             let help = tr("Przeciągnij, aby przesunąć    F odwróć    R obróć    Del usuń    Ctrl+Z cofnij    Prawy przycisk przesuwa widok, kółko przybliża");
             k.text(324.0 * s, h - 26.0 * s, help, 16.5, Regular, alpha(LINE, 0.7));
         }
@@ -1597,6 +1622,8 @@ impl App {
             }
             y += 12.0 * s;
         }
+        if k.button([14.0 * s, y, 272.0 * s, 44.0 * s], tr("Automatyka"), self.rules) { self.automation(!self.rules) }
+        y += 56.0 * s;
         let end = y;
         if let Some((t, y)) = about.filter(|_| !self.menu && !self.small) {
             let x = 312.0 * s;
@@ -1726,16 +1753,16 @@ impl App {
         let l = k.l;
         let (top, low) = self.bars(w);
         let on = self.run.is_some();
-        if on && !self.menu {
+        if on && !self.menu && !self.rules {
             self.core_map(k, h);
             self.latest(k, w, h);
             self.mission(k, w, h);
         }
-        if self.drawer.is_none() && !self.menu { self.card(k, w) }
+        if self.drawer.is_none() && !self.menu && !self.rules { self.card(k, w) }
         // Podswietlona kontrolka moze byc w zamknietej szufladzie: wtedy swieci jej przycisk.
         let mut inner = [None; 2];
         for side in [Side::Left, Side::Right] {
-            if self.menu { break }
+            if self.menu || self.rules { break }
             let open = self.drawer == Some(side);
             if open || !k.point.is_empty() { inner[side as usize] = self.slide(k, side, w, h) }
         }
@@ -1746,6 +1773,7 @@ impl App {
             let off = [0.0, (top - 130.0 * s - self.scroll[2]).round()];
             k.shifted(area, off, true, false, |k| self.projects(k, w, h));
         }
+        if self.rules && !self.menu { self.rules_page(k, [0.0, top, w, h - top - low]) }
         k.p.rect(0.0, 0.0, w, top, 0.0, l.panel);
         // --- pasek gorny ---
         let (y, tall) = (15.0 * s, 42.0 * s);
@@ -1753,7 +1781,7 @@ impl App {
             self.menu = !self.menu;
             self.drawer = None;
         }
-        let (x, half) = (124.0 * s, 96.0 * s);
+        let (x, half) = (122.0 * s, if self.full.is_some() { 84.0 } else { 96.0 } * s);
         k.p.rect(x, y, 2.0 * half, tall, tall / 2.0, l.deep);
         k.p.rect(if on { x + half } else { x }, y, half, tall, tall / 2.0, ACCENT);
         k.p.center(x + half / 2.0, y + 28.0 * s, tr("Projekt"), 19.0 * s, Bold, if on { l.text } else { INK });
@@ -1766,9 +1794,12 @@ impl App {
         } else if k.hit([x + half, y, half, tall]) && !on && !self.menu {
             self.start();
         }
-        if k.button([w - 60.0 * s, y, 50.0 * s, tall], if english() { "PL" } else { "EN" }, false) { set_english(!english()) }
+        let w0 = w;
+        let side = if self.full.is_some() { 48.0 * s } else { 0.0 };
+        if self.full.is_some() { self.full_button(k, [w - 104.0 * s, y, 42.0 * s, tall]) }
+        if k.button([w - 58.0 * s, y, 48.0 * s, tall], if english() { "PL" } else { "EN" }, false) { set_english(!english()) }
         if let Some(r) = &mut self.run {
-            k.p.right(w - 72.0 * s, y + 28.0 * s, &clock(r.plant.time), 19.0 * s, Bold, l.text);
+            k.p.right(w - 68.0 * s - side, y + 28.0 * s, &clock(r.plant.time), 19.0 * s, Bold, l.text);
             // Drugi rzad, a gdy telefon lezy, dalszy ciag pierwszego.
             let (mut x, y) = if w < 900.0 * s { (10.0 * s, y + 52.0 * s) } else { (330.0 * s, y) };
             let gap = 6.0 * s;
@@ -1783,8 +1814,9 @@ impl App {
                 if next(k, 56.0, t, !r.paused && r.speed == v) { (r.speed, r.paused) = (v, false) }
             }
             if next(k, 76.0, tr("Rdzeń"), self.map) { self.map = !self.map }
-            if next(k, 106.0, tr("Realistyczny"), self.real) { self.show(!self.real) }
-        } else if k.button([w - 152.0 * s, y, 84.0 * s, tall], tr("Zapisz"), false) {
+            // Bez WebGPU nie ma czego przelaczac.
+            if !self.flat && next(k, 106.0, tr("Realistyczny"), self.real) { self.show(!self.real) }
+        } else if k.button([w0 - 66.0 * s - side - 80.0 * s, y, 80.0 * s, tall], tr("Zapisz"), false) {
             self.save();
         }
         if self.menu { return }
@@ -1803,6 +1835,7 @@ impl App {
             let open = self.drawer == Some(side);
             if k.button(r, tr(names[n]), open) {
                 self.drawer = (!open).then_some(side);
+                self.rules = false;
                 self.led = "";
             }
             if let Some(q) = inner[n] {
@@ -1879,6 +1912,20 @@ impl App {
         k.text(x + 10.0 * s, y, tr(name), 17.0, Regular, LINE);
     }
 
+    /// Przycisk pelnego ekranu: cztery narozniki, na zewnatrz albo do srodka.
+    fn full_button(&mut self, k: &mut Ink, r: R) {
+        let s = self.scale;
+        let on = self.full == Some(true);
+        if k.button(r, "", false) { self.fill = true }
+        let c = [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
+        let (far, len) = (9.0 * s, 6.0 * s);
+        for (a, b) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+            let (q, d) = if on { ([c[0] + a * (far - len), c[1] + b * (far - len)], len) } else { ([c[0] + a * far, c[1] + b * far], -len) };
+            k.p.line(q, [q[0] + a * d, q[1]], 2.5 * s, k.l.text);
+            k.p.line(q, [q[0], q[1] + b * d], 2.5 * s, k.l.text);
+        }
+    }
+
     fn top_run(&mut self, k: &mut Ink, w: f32) {
         let s = self.scale;
         let Some(r) = &mut self.run else { return };
@@ -1897,10 +1944,13 @@ impl App {
         if k.button([x, 17.0 * s, 86.0 * s, 38.0 * s], tr("Pauza"), r.paused) { r.paused = !r.paused }
         x -= 100.0 * s;
         if k.button([x, 17.0 * s, 92.0 * s, 38.0 * s], tr("Rdzeń"), self.map) { self.map = !self.map }
+        x -= 130.0 * s;
+        let auto = k.button([x, 17.0 * s, 122.0 * s, 38.0 * s], tr("Automatyka"), self.rules);
         // Dwa widoki tej samej elektrowni.
         x -= 290.0 * s;
         if k.button([x, 17.0 * s, 124.0 * s, 38.0 * s], tr("Schemat"), !self.real) { self.real = false }
         if k.button([x + 130.0 * s, 17.0 * s, 144.0 * s, 38.0 * s], tr("Realistyczny"), self.real) { self.show(true) }
+        if auto { self.automation(!self.rules) }
     }
 
     fn left_run(&mut self, k: &mut Ink, h: f32) -> f32 {
@@ -2042,6 +2092,10 @@ impl App {
             self.message = Some((tr("Tak wyglądał reaktor chwilę przed katastrofą. Naciśnij SCRAM.").into(), 9.0));
         }
         self.hover = hover;
+        if self.small {
+            if k.button([14.0 * s, y + 10.0 * s, 272.0 * s, 44.0 * s], tr("Automatyka"), false) { self.automation(true) }
+            y += 64.0 * s;
+        }
         let end = y;
         let again = k.button([14.0 * s, h - 66.0 * s, 132.0 * s, 44.0 * s], tr("Od nowa"), false);
         let cold = k.button([154.0 * s, h - 66.0 * s, 132.0 * s, 44.0 * s], tr("Rozruch"), false);
@@ -2528,6 +2582,13 @@ fn role_about(r: Role) -> &'static str {
 fn story(p: &Plant) -> &'static str {
     let k = p.spec;
     let after = p.scram.is_some();
+    if p.fallen {
+        return if p.slag_t > 1300.0 { "Stopiony rdzeń przepalił dno zbiornika i wgryza się w beton. Mieszanina paliwa, stali i betonu nazywa się corium. W Czarnobylu zastygła w kształt zwany stopą słonia." } else { "Stopiony rdzeń przepalił dno zbiornika. Woda pod nim ochłodziła go i zastygł, ale w środku długo jeszcze będzie gorący." };
+    }
+    if p.slag > 0.0 && p.slag_t > 1300.0 && p.lid[0] == 0.0 && !p.exploded {
+        if p.bare() < 0.7 { return "Woda dotarła do stopionego paliwa. Gwałtownie paruje, a metal zabiera jej tlen i zostaje wodór. Pod skorupą stop stygnie bardzo powoli." }
+        if p.wall < 0.8 { return "Stopione paliwo leży na dnie zbiornika i przetapia stal. Zatrzyma je tylko woda, ale zetknięcie z nią da dużo pary i wodoru." }
+    }
     if p.spec.primary.is_some() {
         if let Some(t) = story_pwr(p) { return t }
     }
