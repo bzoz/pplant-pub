@@ -3,8 +3,10 @@
 use crate::app::{num, watts, App};
 use crate::paint::V2;
 use crate::plan::{Check, End, Fuel, Item, Kind, Plan, Role};
+use crate::plant::bench::{Bench, Rig, BOIL, COLD, FLOW, HOT, PRESS, PUMP, RODS, SIZE, VOID, WATER, WIDE};
 use crate::plant::Plant;
 use crate::run::Run;
+use crate::tr::tr;
 use Goal::*;
 
 /// Przylacze w projekcie: rodzaj elementu i numer przylacza.
@@ -26,6 +28,8 @@ pub enum Goal {
     Set(&'static str, fn(&Run) -> f64, [f64; 3]),
     /// Do przeczytania: idzie dalej po kliknieciu.
     Read,
+    /// Zadanie w warsztacie: dowolna droga do celu.
+    Try(fn(&App) -> bool),
 }
 
 /// Wskazniki na karcie lekcji: na telefonie panel z pomiarami jest schowany.
@@ -61,6 +65,8 @@ enum Given {
     /// Maszynownia i obudowa, bez reaktora.
     Machines,
     All,
+    /// Warsztat: jeden element, a reszta magiczna.
+    Bench(Rig),
 }
 
 const fn s(title: &'static str, text: &'static str, goal: Goal) -> Step {
@@ -107,10 +113,28 @@ fn warmth(r: &Run) -> f64 {
     if r.plant.by_power { f64::NAN } else { r.plant.heat_set }
 }
 
-/// Kolejnosc na liscie. Numery lekcji sa zapisane u graczy, wiec nowe dochodza na koncu tablicy.
-pub const ORDER: [usize; 8] = [6, 7, 0, 1, 2, 3, 4, 5];
+fn xenon(r: &Run) -> Vec<(&'static str, String)> {
+    vec![("Ksenon w paliwie", format!("{} pcm", num(r.plant.poisoning() * 1.0e5, 0)))]
+}
+fn fuel(r: &Run) -> Vec<(&'static str, String)> {
+    vec![("Pręty wsunięte", percent(r.plant.rods)), ("Paliwa zostało na ok.", format!("{} {}", num(r.plant.left(), 0), tr("dni")))]
+}
+fn ball(r: &Run) -> Vec<(&'static str, String)> {
+    vec![("Najgorętsza kula", deg(r.plant.dry))]
+}
+/// Warunek w warsztacie.
+fn bench(a: &App, f: impl Fn(&Bench, &Plant) -> bool) -> bool {
+    a.run.as_ref().is_some_and(|r| r.bench.as_ref().is_some_and(|b| f(b, &r.plant)))
+}
+fn dial<const N: usize>(r: &Run) -> f64 {
+    r.bench.as_ref().map_or(f64::NAN, |b| b.dial(N))
+}
 
-pub const COURSES: [Course; 8] = [
+/// Kolejnosc na liscie: od ciepla, przez rdzen, po cale elektrownie i to, co dzieje sie w nich miesiacami.
+/// Numery lekcji sa zapisane u graczy, wiec nowe dochodza na koncu tablicy.
+pub const ORDER: [usize; 14] = [6, 7, 9, 10, 0, 8, 1, 2, 3, 4, 5, 11, 12, 13];
+
+pub const COURSES: [Course; 14] = [
     Course {
         name: "Zbuduj pierwszy reaktor",
         about: "Od pustej kartki do działającego reaktora w basenie.",
@@ -194,7 +218,8 @@ pub const COURSES: [Course; 8] = [
         steps: &[
             s("Uruchom elektrownię", "Gra zaczyna od razu od pełnej mocy. Za chwilę cofniemy się do prawdziwego początku.", Start),
             s("Zacznij od zimnego reaktora", "Teraz wszystkie pręty będą wsunięte, a woda chłodna.", Do("Rozruch", |a| a.run.as_ref().is_some_and(|r| r.steps.is_some()))),
-            s("Poczekaj na reakcję łańcuchową", "Automat wyciąga pręty po kawałku. W pewnej chwili reakcja zacznie podtrzymywać się sama.", Do("60×", |a| stage(a, 0))).hold(1),
+            s("Poczekaj na reakcję łańcuchową", "Automat wyciąga pręty po kawałku. Póki bilans neutronów jest na minusie, reakcja gaśnie. Gdy wyjdzie nad zero, zacznie podtrzymywać się sama.", Do("60×", |a| stage(a, 0))).hold(1)
+                .show(|r| vec![("Pręty wsunięte", percent(r.plant.rods)), ("Bilans na 100 000 neutronów", num(r.plant.rho * 1.0e5, 0))]),
             s("Rozgrzej reaktor", "Gruba stal musi grzać się równo, najwyżej 55 °C na godzinę. Dlatego potrwa to kilka godzin.", Do("600×", |a| stage(a, 1)))
                 .hold(2).show(|r| vec![("Temperatura wody", deg(r.plant.vessel.s.t)), ("Ciśnienie", format!("{} / {} bar", num(r.plant.pressure(), 0), num(r.plant.spec.pressure, 0)))]),
             s("Włącz turbinę", "Ciśnienie jest gotowe. Wpuść parę na łopatki.", Do("Turbina", |a| plant(a, |p| p.turbine_on))).hold(3),
@@ -237,7 +262,7 @@ pub const COURSES: [Course; 8] = [
             // Powyzej 870 ppm prety wychodza do konca i moc spada, dlatego suwak doskakuje do 850.
             s("Dodaj boru", "Ustaw mniej więcej 850 ppm. Pompy zaczną wtłaczać roztwór kwasu borowego.", Set("Zadany bor", |r| r.plant.boron_set, [820.0, 850.0, 950.0])).hold(1),
             s("Poczekaj, aż się rozpuści", "Więcej boru to mniej neutronów, więc automat musi wysunąć pręty, żeby utrzymać moc.", Do("10×", |a| plant(a, |p| p.boron > p.boron_set - 5.0)))
-                .hold(2).show(|r| vec![("Bor w wodzie", format!("{} / {} ppm", num(r.plant.boron, 0), num(r.plant.boron_set, 0))), ("Pręty wsunięte", percent(r.plant.rods))]),
+                .hold(2).show(|r| vec![("Bor w wodzie", format!("{} / {} ppm", num(r.plant.boron, 0), num(r.plant.boron_set, 0))), ("Pręty wsunięte", percent(r.plant.rods)), ("Moc reaktora", mw(r.plant.power()))]),
             s("Zauważ zamianę", "Bor i pręty robią to samo, więc jedno zastępuje drugie. Pręty działają w sekundy, ale zniekształcają rozkład mocy. Bor działa powoli i równo, dlatego wyrównuje się nim zmiany z godzin i miesięcy.", Read)
                 .show(|r| vec![("Pręty wsunięte", percent(r.plant.rods))]),
             s("Oddaj bor automatowi", "Automat doda albo rozcieńczy bor, gdy pręty odjadą za daleko od swojego miejsca.", Do("Automat boru", |a| plant(a, |p| p.boron_auto))),
@@ -300,7 +325,138 @@ pub const COURSES: [Course; 8] = [
             s("Zobacz, kto wyłączył źródło", "Ciśnienie rosło, więc automat wyłączył źródło. Magiczne gaśnie od razu. Prawdziwy uran po wyłączeniu grzeje jeszcze przez wiele dni i dlatego potrzebuje tylu zabezpieczeń.", Read),
             s("Włącz chłodzenie", "Elektrownia bez chłodzenia nie pracuje, choćby miała najlepsze źródło ciepła.", Do("Pompa chłodząca", |a| plant(a, |p| p.cooling_set > 0.0))),
         ],
-        end: "Zamień magiczne źródło na rdzeń z uranem i masz reaktor wodny wrzący, czyli BWR. Reszta zostaje taka sama. W następnych lekcjach poznasz to prawdziwe źródło.",
+        end: "Zamień magiczne źródło na rdzeń z uranem i masz reaktor wodny wrzący, czyli BWR. Reszta zostaje taka sama. Najpierw jednak dwa warsztaty: w każdym zajmiesz się jedną częścią, a resztę zrobi magia.",
+    },
+    Course {
+        name: "Warsztat: rdzeń",
+        about: "Sam rdzeń w magicznej wodzie. Sprawdź, co dodaje mu mocy, a co ją zabiera.",
+        fuel: Fuel::Bwr,
+        given: Given::Bench(Rig::Core),
+        calm: false,
+        steps: &[
+            s("Wstaw rdzeń", "Budujemy tylko rdzeń. Chłodzenie jest magiczne: woda ma zawsze taką temperaturę i tyle pary, ile nastawisz, choćby rdzeń grzał bez umiaru.", Place(Kind::Core)),
+            s("Uruchom warsztat", "Zobaczysz jedną liczbę, od której zależy wszystko: ile neutronów przybywa, a ile ubywa.", Start),
+            s("Przeczytaj bilans", "Neutron rozbija atom uranu, a z niego wylatują dwa albo trzy nowe. Część ucieka, część coś złapie. Gdy przybywa tyle, co ubywa, moc stoi w miejscu.", Read),
+            s("Wysuń pręty", "Pręty łapią neutrony. Wysuń je mniej więcej do 15% i patrz, jak zmienia się bilans.", Set("Pręty wsunięte", dial::<RODS>, [8.0, 15.0, 20.0])),
+            s("Poczekaj, aż moc stanie", "Bilans wyszedł na plus, więc moc rośnie. Nic już nie ruszaj. Zatrzyma się sama.", Do("10×", |a| bench(a, |_, p| p.power() > 1.3 * p.spec.rated && p.rho < 1.0e-4))).hold(1),
+            s("Znajdź hamulec", "Bilans wrócił do zera. Pręty łapią mniej, ale paliwo zrobiło się gorętsze i łapie więcej. Im goręcej, tym mocniej hamuje samo siebie.", Read),
+            s("Dodaj pary", "Uran najlepiej łapie wolne neutrony, a zwalnia je woda. W bąblach pary prawie nie ma wody. Ustaw mniej więcej 60% pary.", Set("Para w wodzie", dial::<VOID>, [54.0, 60.0, 66.0])),
+            s("Patrz, jak moc spada", "Więcej pary to mniej wolnych neutronów. W prawdziwym BWR to drugi hamulec: im mocniej wrze woda, tym słabiej grzeje rdzeń.", Do("10×", |a| bench(a, |b, p| b.settled(VOID) && p.power() < 1.1 * p.spec.rated))).hold(1),
+            s("Zmniejsz rdzeń", "Neutron, który doleci do brzegu, przepada. W małym rdzeniu do brzegu jest blisko. Ustaw mniej więcej 60% wielkości.", Set("Wielkość rdzenia", dial::<SIZE>, [55.0, 60.0, 65.0])),
+            s("Patrz, jak rdzeń gaśnie", "Ucieka znacznie więcej neutronów niż przedtem. Bilans jest na minusie, więc moc spada prawie do zera.", Do("10×", |a| bench(a, |b, p| b.settled(SIZE) && p.power() < 0.3 * p.spec.rated))).hold(1),
+            s("Wlej zimną wodę", "Woda ma teraz 285 °C. Zimna jest gęstsza, więc lepiej zwalnia neutrony. Ustaw mniej więcej 100 °C.", Set("Temperatura wody", dial::<WATER>, [60.0, 100.0, 140.0])),
+            s("Zobacz, co robi zimna woda", "Rdzeń rozpalił się znowu, chociaż nikt nie ruszył prętów. Dlatego z nagłym zastrzykiem zimnej wody w prawdziwym reaktorze trzeba uważać.", Do("10×", |a| bench(a, |b, p| b.settled(WATER) && p.power() > 0.3 * p.spec.rated && p.rho.abs() < 2.0e-4))).hold(1),
+            s("Rozpal mały rdzeń", "Zadanie: niech rdzeń nie większy niż 65% da co najmniej 1000 MW. Pomoże wszystko, co już znasz, a także mocniejsze paliwo. Uważaj na jego temperaturę.", Try(|a| bench(a, |b, p| b.now[SIZE] <= 65.0 && p.power() > 1000.0))),
+            s("Zamień rdzeń na RBMK", "Świetnie. Teraz rdzeń z Czarnobyla. Neutrony zwalnia w nim grafit, a nie woda. Zobacz, gdzie w bilansie jest para.", Do("RBMK", |a| a.plan.first(Kind::Core).is_some_and(|c| c.fuel == Fuel::Rbmk))),
+            s("Dodaj pary w RBMK", "Tu woda głównie łapie neutrony, a zwalnianiem zajmuje się grafit. Gdy wodę zastąpi para, neutronów przybywa. Ustaw mniej więcej 65%.", Set("Para w wodzie", dial::<VOID>, [60.0, 65.0, 75.0])).hold(1),
+            s("Zobacz różnicę", "Moc rośnie, zamiast spadać. W prawdziwym reaktorze większa moc robi jeszcze więcej pary, a ta znów dodaje mocy. Tak rozpędził się reaktor w Czarnobylu.", Do("10×", |a| bench(a, |b, p| b.settled(VOID) && p.power() > 1.2 * p.spec.rated))).hold(2),
+            s("Porównaj oba rdzenie", "Przyciski BWR i RBMK zmieniają rdzeń, a Od nowa przywraca suwaki. Pobaw się, ile chcesz, i naciśnij Dalej.", Read),
+        ],
+        end: "Moc stoi, gdy neutronów przybywa tyle, co ubywa. Inżynierowie nazywają ten bilans reaktywnością i liczą go w pcm: jeden pcm to jeden neutron na 100 000.",
+    },
+    Course {
+        name: "Warsztat: wytwornica pary",
+        about: "Magiczna gorąca woda i jeden wymiennik. Sprawdź, ile ciepła przez niego przejdzie.",
+        fuel: Fuel::Pwr,
+        given: Given::Bench(Rig::Steam),
+        calm: false,
+        steps: &[
+            s("Postaw wytwornicę pary", "Po lewej magiczne źródło grzeje wodę. Ta woda nie może trafić do turbiny, bo w prawdziwym reaktorze dotyka paliwa. Wytwornica weźmie od niej samo ciepło.", Place(Kind::Boiler)),
+            s("Doprowadź gorącą wodę", "Gorąca woda wejdzie w cienkie rurki. Dookoła nich będzie druga, czysta woda i to ona zamieni się w parę.", Join(Role::HotLeg, (Kind::Vessel, 1), (Kind::Boiler, 3), &[])),
+            s("Zawróć ochłodzoną wodę", "Oddała ciepło, więc wraca po nowe.", Join(Role::ColdLeg, (Kind::Boiler, 4), (Kind::Vessel, 2), &[[170.0, 500.0]])),
+            s("Wstaw pompę obiegową", "Bez pompy woda ledwo by krążyła.", Gear(Kind::Pump, Role::ColdLeg)),
+            s("Uruchom warsztat", "Magia pilnuje temperatury źródła i zabiera gotową parę. Ty zajmujesz się tylko wytwornicą.", Start),
+            s("Porównaj temperatury", "Gorąca woda wchodzi, oddaje ciepło i wychodzi chłodniejsza. Czysta woda wrze w stałej temperaturze. Ciepło pcha różnica między nimi.", Read),
+            s("Zwolnij wodę", "Ustaw przepływ na mniej więcej 30%.", Set("Przepływ gorącej wody", dial::<FLOW>, [20.0, 30.0, 40.0])),
+            s("Zobacz, ile ciepła zostało", "Każdy litr oddał więcej, bo miał na to czas, i wyszedł chłodniejszy. Ale litrów jest o wiele mniej, więc razem przechodzi mniej ciepła.", Read).hold(1),
+            s("Przywróć przepływ", "Wróć do 100%.", Set("Przepływ gorącej wody", dial::<FLOW>, [90.0, 100.0, 120.0])),
+            s("Powiększ wytwornicę", "Więcej rurek to więcej miejsca, przez które przechodzi ciepło. Ustaw największą, 180%.", Set("Wielkość wytwornicy", dial::<WIDE>, [170.0, 180.0, 180.0])).hold(1),
+            s("Sprawdź, czy się opłacało", "Wytwornica urosła o 80%, a ciepła przybyło o wiele mniej. Woda stygnie po drodze, więc ostatnie rurki prawie nie mają już czego zabrać.", Read).hold(2),
+            s("Zabierz różnicę temperatur", "Ustaw gorącą wodę na 280 °C, czyli tyle, w ilu wrze woda obok.", Set("Gorąca woda", dial::<HOT>, [276.0, 280.0, 282.0])),
+            s("Zapamiętaj zero", "Wielka wytwornica, pompa na pełnym biegu, a ciepło nie płynie. Bez różnicy temperatur nic nie pomoże.", Read).hold(1),
+            s("Obniż ciśnienie pary", "Woda pod mniejszym ciśnieniem wrze w niższej temperaturze. Ustaw mniej więcej 30 barów.", Set("Ciśnienie pary", dial::<BOIL>, [25.0, 30.0, 35.0])).hold(2),
+            s("Zauważ cenę", "Różnica wróciła i ciepło znów płynie. Za to para jest chłodniejsza i słabsza. Ile przez to traci turbina, sprawdzisz w następnym warsztacie.", Read).hold(1),
+            s("Oszczędź na wytwornicy", "Zadanie: przepuść co najmniej 2800 MW przez wytwornicę nie większą niż 60%, a ciśnienie pary utrzymaj powyżej 50 barów.", Try(|a| bench(a, |b, p| b.now[WIDE] <= 60.0 && b.now[BOIL] >= 50.0 && p.primary.given > 2800.0))),
+        ],
+        end: "Ciepła przechodzi tym więcej, im większa jest wytwornica, im szybciej płynie woda i im większa jest różnica temperatur. Tak samo działa skraplacz, chłodnia i kaloryfer w pokoju.",
+    },
+    Course {
+        name: "Warsztat: sprawność",
+        about: "Turbina i skraplacz, a ciśnienie i pogodę robi magia. Wyciśnij z ciepła jak najwięcej prądu.",
+        fuel: Fuel::Magic,
+        given: Given::Bench(Rig::Power),
+        calm: false,
+        steps: &[
+            s("Uruchom warsztat", "Magiczne źródło daje cały czas tyle samo ciepła. Od ciebie zależy, ile z niego będzie prądu.", Start),
+            s("Przeczytaj sprawność", "To część ciepła, która stała się prądem. Granica fizyki to najwięcej, ile dałaby idealna maszyna. Zależy tylko od temperatury pary przed turbiną i za nią.", Read),
+            s("Zrób zimę", "Pogoda też jest magiczna. Ustaw wodę z chłodni na mniej więcej 5 °C.", Set("Woda z chłodni", dial::<COLD>, [5.0, 5.0, 10.0])),
+            s("Policz zysk", "Para skrapla się teraz w niższej temperaturze i zostawia lepszą próżnię. Turbina ma większy spadek ciśnienia. Przybyło prądu, a źródło grzeje tak samo.", Do("10×", |a| bench(a, |b, p| b.settled(COLD) && p.condenser.s.t < 33.0))).hold(1),
+            s("Zrób upalne lato", "A teraz odwrotnie: ustaw wodę z chłodni na mniej więcej 40 °C.", Set("Woda z chłodni", dial::<COLD>, [37.0, 40.0, 45.0])),
+            s("Policz stratę", "Skraplacz jest cieplejszy, próżnia gorsza, a prądu mniej. Prawdziwe elektrownie też tracą w upały.", Do("10×", |a| bench(a, |b, p| b.settled(COLD) && p.condenser.s.t > 55.0))).hold(1),
+            s("Przydław wodę chłodzącą", "Lato trwa, a do tego pompa pracuje słabiej. Ustaw przepływ chłodzenia na mniej więcej 50%.", Set("Przepływ chłodzenia", dial::<PUMP>, [40.0, 50.0, 60.0])).hold(2),
+            s("Patrz na próżnię", "Mniej wody zabiera ciepło, więc sama robi się gorętsza, a skraplacz razem z nią. Liczba przy próżni rośnie, czyli próżnia słabnie.", Do("10×", |a| bench(a, |b, p| b.settled(PUMP) && p.condenser.s.t > 70.0))).hold(3),
+            s("Obniż ciśnienie pary", "Teraz druga strona turbiny. Ustaw mniej więcej 20 barów.", Set("Ciśnienie pary", dial::<PRESS>, [15.0, 20.0, 28.0])),
+            s("Zobacz słabą parę", "Para pod małym ciśnieniem jest chłodniejsza, więc turbina ma z czego zabrać mniej. Dlatego reaktory trzymają wysokie ciśnienie.", Do("10×", |a| bench(a, |b, _| b.settled(PRESS)))).hold(1),
+            s("Pobij rekord", "Zadanie: osiągnij sprawność co najmniej 39%. Zimny skraplacz i gorąca para to wszystko, czego potrzebujesz.", Try(|a| bench(a, |b, p| b.share(p)[0] >= 0.39))),
+        ],
+        end: "Najlepsza jest gorąca para i zimny skraplacz. Mimo to większość ciepła trzeba wyrzucić. Prawdziwe elektrownie jądrowe mają około 33–37% sprawności.",
+    },
+    Course {
+        name: "Ksenon, niewidzialny hamulec",
+        about: "Dlaczego reaktora nie da się czasem włączyć zaraz po wyłączeniu.",
+        fuel: Fuel::Rbmk,
+        given: Given::All,
+        calm: false,
+        steps: &[
+            s("Uruchom elektrownię", "To RBMK, taki jak w Czarnobylu. Najłatwiej w nim zobaczyć ksenon.", Start),
+            s("Znajdź ksenon", "Z rozbitych atomów uranu powstaje między innymi ksenon. Łapie neutrony tak chętnie jak pręt, tylko nie da się go wyciągnąć.", Do("Ksenon w paliwie", |a| a.topic == 6)),
+            s("Zrozum równowagę", "Ksenonu ciągle przybywa, ale neutrony od razu go niszczą. Przy stałej mocy jest go więc tyle samo. Jednostkę znasz z warsztatu: jeden pcm to jeden neutron na 100 000.", Read).show(xenon),
+            s("Wyłącz reaktor", "Reakcja zgaśnie i nie będzie neutronów, które niszczyły ksenon.", Do("SCRAM", |a| plant(a, |p| p.scram.is_some()))),
+            s("Poczekaj kilka godzin", "Ksenon powstaje z jodu, a jodu zostało w paliwie dużo. Rozpada się godzinami, więc ksenonu przybywa, chociaż reaktor stoi.", Do("600×", |a| plant(a, |p| p.scram.is_some() && p.xenon > 1.6))).hold(1).show(xenon),
+            s("Spróbuj włączyć reaktor", "Ksenonu jest już dużo więcej niż w czasie pracy. Zdejmij blokadę, a automat zacznie wyciągać pręty.", Do("Skasuj SCRAM", |a| plant(a, |p| p.scram.is_none()))).show(xenon),
+            s("Patrz na pręty", "Automat szuka mocy i wyciąga pręty coraz wyżej.", Do("60×", |a| plant(a, |p| p.starved))).hold(1).show(|r| vec![("Pręty wsunięte", percent(r.plant.rods)), ("Moc reaktora", mw(r.plant.power()))]),
+            s("Zobacz, kto wygrał", "Pręty są wyciągnięte tak daleko, jak wolno, a moc nie rośnie. Reaktor jest zatruty. Zostaje czekać mniej więcej dobę, aż ksenon sam się rozpadnie.", Read)
+                .show(|r| vec![("Pręty wsunięte", percent(r.plant.rods)), ("Moc reaktora", mw(r.plant.power()))]),
+        ],
+        end: "W Czarnobylu załoga nie chciała czekać i wyciągnęła prawie wszystkie pręty, żeby pokonać ksenon. Przycisk Noc w Czarnobylu pokazuje, czym to się skończyło.",
+    },
+    Course {
+        name: "Paliwo się zużywa",
+        about: "Mapa rdzenia, miesiące pracy i wymiana paliwa bez wyłączania reaktora.",
+        fuel: Fuel::Rbmk,
+        given: Given::All,
+        calm: true,
+        steps: &[
+            s("Uruchom elektrownię", "RBMK potrafi coś, czego nie umie większość reaktorów: wymienia paliwo w czasie pracy.", Start),
+            s("Otwórz mapę rdzenia", "To przekrój rdzenia. Każdy kwadrat pokazuje kawałek paliwa, a pionowe kreski to pręty.", Do("Rdzeń", |a| a.map)),
+            s("Obejrzyj mapę", "Teraz widać moc: im jaśniej, tym mocniej grzeje to miejsce. Obok są inne mapy, na przykład temperatura paliwa.", Read).hold(1),
+            s("Pokaż zużycie", "Uranu, który da się rozbić, z czasem ubywa.", Do("Zużycie", |a| a.map && a.layer == 4)).hold(2),
+            s("Odczytaj kolory", "Zielone paliwo jest świeże, ciemne prawie zużyte. Leżą na przemian, żeby moc rozkładała się równo.", Read).hold(3),
+            s("Przeskocz miesiąc", "Paliwo zużywa się powoli, więc przeskoczymy cały miesiąc. Zapamiętaj, jak głęboko są pręty.", Do("Miesiąc pracy", |a| plant(a, |p| p.days > 20.0))).hold(4).show(fuel),
+            s("Zobacz, co zrobiły pręty", "Słabsze paliwo daje mniej neutronów, więc automat musiał wysunąć pręty. Gdy nie będzie już czego wysuwać, moc zacznie spadać.", Read).hold(5).show(fuel),
+            s("Wymień najstarsze paliwo", "Kliknij na mapie zaznaczoną, najciemniejszą kolumnę. Maszyna wyjmie z niej najstarsze paliwo i włoży świeże.", Do("Najciemniejsza kolumna", |a| plant(a, |p| p.changing.is_some() || p.events.iter().any(|e| e.1.starts_with("Maszyna wymieniła"))))).hold(6).show(fuel),
+            s("Poczekaj na maszynę", "Reaktor cały czas pracuje. Maszyna otwiera po jednym kanale, bo każdy ma własny korek.", Do("60×", |a| plant(a, |p| p.changing.is_none()))).hold(1).show(fuel),
+            s("Porównaj pręty", "Świeże paliwo dodało neutronów, więc automat wsunął pręty z powrotem. Jest znów zapas na dalszą pracę.", Read).show(fuel),
+        ],
+        end: "BWR i PWR trzeba w tym celu wyłączyć i otworzyć, dlatego robi się to raz na rok albo dwa. W zwykłej grze zrobisz to na tej samej mapie.",
+    },
+    Course {
+        name: "Reaktor, który sam stygnie",
+        about: "Paliwo w kulach. Wyłącz wszystko i sprawdź, czy coś się stopi.",
+        fuel: Fuel::Pebble,
+        given: Given::All,
+        calm: false,
+        steps: &[
+            s("Uruchom elektrownię", "To HTR. Zamiast prętów z uranem ma setki tysięcy grafitowych kul z paliwem w środku. Ciepło zabiera z nich hel, a nie woda.", Start),
+            s("Znajdź najgorętszą kulę", "Od niej zależy, czy reaktor jest bezpieczny.", Do("Najgorętsza kula", |a| a.topic == 15)),
+            s("Zapamiętaj granicę", "Każde ziarenko paliwa ma twardą otoczkę. Do 1620 °C zatrzymuje ona całą promieniotwórczość.", Read).show(ball),
+            s("Wyłącz wszystko", "W BWR to byłaby katastrofa. Stanie dmuchawa, pompy i automat, a prętów nikt nie wsunie.", Do("Wyłącz wszystko", |a| plant(a, |p| p.lost && !p.auto))).show(ball),
+            s("Poczekaj, aż reakcja zgaśnie", "Hel już nie płynie, więc kule się rozgrzewają. Z warsztatu pamiętasz, co robi gorące paliwo: łapie więcej neutronów.", Do("60×", |a| plant(a, |p| p.lost && p.neutrons < 1.0e-3))).hold(1).show(ball),
+            s("Poczekaj na najgorętszą chwilę", "Reakcja zgasła sama. Zostało ciepło rozpadu, które ucieka przez ścianę zbiornika. Potrwa to kilkanaście godzin, na ekranie półtorej minuty.", Do("600×", |a| plant(a, |p| p.lost && p.time > 6.0 * 3600.0 && p.dry < p.bed.top - 0.5))).hold(2)
+                .show(|r| vec![("Czas bez chłodzenia", format!("{} h", num(r.plant.time / 3600.0, 1))), ("Najgorętsza kula", deg(r.plant.dry))]),
+            s("Sprawdź wynik", "Kule już stygną i nic się nie stopiło. Nikt niczego nie zrobił.", Read).show(|r| vec![("Najgorętsza kula do tej pory", deg(r.plant.bed.top)), ("Granica", deg(1620.0))]),
+        ],
+        end: "Udało się, bo reaktor jest mały i wąski: ciepło ma blisko do ściany. Dlatego daje kilkanaście razy mniej mocy niż BWR. Bezpieczeństwo też ma cenę.",
     },
 ];
 
@@ -313,12 +469,18 @@ pub struct Lesson {
     pub model: Plan,
     /// Karta na ekranie: klikniecie w nia nie trafia w rysunek.
     pub card: [f32; 4],
+    /// O ile krokow gracz cofnal sie w czytaniu.
+    pub back: usize,
 }
 
 impl Lesson {
     pub fn new(n: usize) -> Self {
-        let model = if matches!(COURSES[n].given, Given::Kettle) { Plan::kettle() } else { Plan::preset(COURSES[n].fuel) };
-        Lesson { n, at: 0, launched: 0, model, card: [0.0; 4] }
+        let model = match COURSES[n].given {
+            Given::Kettle => Plan::kettle(),
+            Given::Bench(rig) => Plan::workshop(rig),
+            _ => Plan::preset(COURSES[n].fuel),
+        };
+        Lesson { n, at: 0, launched: 0, model, card: [0.0; 4], back: 0 }
     }
     pub fn course(&self) -> &'static Course {
         &COURSES[self.n]
@@ -344,13 +506,18 @@ impl Lesson {
     /// Krok, do ktorego trzeba wrocic, bo gracz cofnal to, na czym stoi biezacy.
     pub fn undone(&self, a: &App) -> Option<usize> {
         let hold = self.step()?.hold;
-        (self.at - hold..self.at).find(|&k| !self.course().steps[k].goal.met(a))
+        (self.at - hold..self.at).find(|&k| !matches!(self.course().steps[k].goal, Read) && !self.course().steps[k].goal.met(a))
     }
     /// Rysunek na poczatek lekcji.
     pub fn sheet(&self) -> Plan {
         let mut p = self.model.clone();
         match self.course().given {
-            Given::All => return p,
+            Given::All | Given::Bench(Rig::Power) => return p,
+            Given::Bench(rig) => {
+                p.items.retain(|i| i.kind == Kind::Vessel || rig == Rig::Steam && i.kind == Kind::Core);
+                p.pipes.clear();
+                return p;
+            }
             Given::Nothing | Given::Kettle => (p.items, p.pipes) = (vec![], vec![]),
             Given::Turbine => {
                 p.items.retain(|i| matches!(i.kind, Kind::Turbine | Kind::Generator));
@@ -386,8 +553,9 @@ pub fn find(plan: &Plan, s: Spot) -> Option<End> {
 
 /// Czy tego przebiegu nie da sie juz doprowadzic do konca lekcji.
 fn spoiled(a: &App) -> bool {
+    if a.run.as_ref().is_some_and(|r| r.bench.is_some()) { return false }
     let calm = a.lesson.as_ref().is_some_and(|l| l.course().calm);
-    plant(a, |p| calm && p.scram.is_some() || p.hole.is_some() || p.ruptured || p.shattered || p.exploded || p.lost || !p.spec.magic && p.melted() > 0.01)
+    plant(a, |p| calm && p.scram.is_some() || p.hole.is_some() || p.ruptured || p.shattered || p.exploded || p.lost && p.spec.gas.is_none() || !p.spec.magic && p.melted() > 0.01)
 }
 
 impl Goal {
@@ -405,7 +573,7 @@ impl Goal {
     pub fn met(&self, a: &App) -> bool {
         match self {
             Start => a.run.is_some(),
-            Do(_, done) => done(a),
+            Do(_, done) | Try(done) => done(a),
             Set(_, now, [lo, _, hi]) => a.run.as_ref().is_some_and(|r| (*lo..=*hi).contains(&now(r))),
             Read => false,
             Wall(n) => a.plan.first(Kind::Pool).is_some() || a.lesson.as_ref().and_then(|l| l.wall(*n)).is_some_and(|w| a.plan.items.iter().any(|i| i.kind == Kind::Wall && like(i, &w))),
@@ -443,6 +611,8 @@ impl Goal {
             Set("Pręty wsunięte", ..) | Do("1×" | "Wyrwany pręt", _) if off => ("Reaktor jest wyłączony, więc pręty się nie ruszą.", "Skasuj SCRAM"),
             Set("Temperatura źródła", ..) if plant(a, |p| p.by_power) => ("Teraz nastawiasz moc, a potrzebna jest temperatura.", "Temperatura"),
             Do(b, _) if self.pace().is_some() && paused => ("Czas stoi.", b),
+            // Moc stoi nie tam, gdzie trzeba, bo gracz ruszyl tez cos innego.
+            Do("10×", _) if bench(a, |b, p| b.still(p)) => ("Moc już stoi, bo trzymają ją inne suwaki. Zacznij od nowa i ustaw tylko ten z polecenia.", "Od nowa"),
             Do("Skasuj SCRAM" | "Wyrwany pręt", _) if paused => ("Czas stoi.", "1×"),
             _ => return None,
         })

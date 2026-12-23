@@ -12,6 +12,8 @@ mod backup;
 mod pebble;
 #[path = "heavy.rs"]
 mod heavy;
+#[path = "bench.rs"]
+pub mod bench;
 pub use pebble::{Bed, Gas, LIMIT as TRISO};
 pub use backup::{Backup, Source, Unit, HOURS};
 

@@ -4,6 +4,7 @@ use crate::audio::{Snd, ALARM, BOIL, HUM, LOOPS, STEAM};
 use crate::fx::{Fx, Puff};
 use crate::paint::V2;
 use crate::plan::{Check, Item, Kind, Plan, Role};
+use crate::plant::bench::Bench;
 use crate::plant::{Break, Plant};
 use crate::scene::Motion;
 use crate::shift::Shift;
@@ -44,6 +45,8 @@ pub struct Run {
     pub fuku: bool,
     /// Dyzur z ocena.
     pub shift: Option<Shift>,
+    /// Warsztat z samouczka: liczy sie tylko jeden element.
+    pub bench: Option<Bench>,
 }
 
 /// Od trzesienia ziemi do utraty pradu w bloku 1 minelo 51 minut.
@@ -53,7 +56,11 @@ impl Run {
     pub fn new(check: &Check, plan: &Plan) -> Option<Self> {
         let mut plant = check.plant()?;
         // Chwila na ustalenie wskazan.
-        plant.run(20.0);
+        let mut bench = plan.bench.map(|rig| Bench::new(rig, plant.spec));
+        match &mut bench {
+            Some(b) => for _ in 0..2000 { b.step(&mut plant) },
+            None => plant.run(20.0),
+        }
         plant.events.clear();
         plant.time = 0.0;
         plant.peak = 0.0;
@@ -65,7 +72,8 @@ impl Run {
             plant,
             motion: Motion::default(),
             fx,
-            speed: 1.0,
+            // W warsztacie skutek ma byc widoczny od razu.
+            speed: if bench.is_some() { 10.0 } else { 1.0 },
             paused: false,
             history: vec![],
             every: 0.5,
@@ -85,6 +93,7 @@ impl Run {
             tmi: None,
             fuku: false,
             shift: None,
+            bench,
         })
     }
 
@@ -99,7 +108,7 @@ impl Run {
 
     /// Zwykla praca, bez scenariusza i dyzuru: mozna przeskakiwac miesiace i wymieniac paliwo.
     pub fn calm(&self) -> bool {
-        self.shift.is_none() && !self.fuku && self.tmi.is_none() && !self.plant.spec.magic
+        self.shift.is_none() && self.bench.is_none() && !self.fuku && self.tmi.is_none() && !self.plant.spec.magic
     }
     pub fn month(&mut self) -> bool {
         let done = self.plant.month();
@@ -242,11 +251,15 @@ impl Run {
         let sim = dt as f64 * self.speed as f64;
         self.left += sim;
         while self.left > 0.0 {
-            if !self.plant.auto && self.plant.scram.is_none() {
-                let d = self.rods_goal - self.plant.rods;
-                self.plant.rods += d.clamp(-0.0005, 0.0005);
+            if let Some(b) = &mut self.bench {
+                b.step(&mut self.plant);
+            } else {
+                if !self.plant.auto && self.plant.scram.is_none() {
+                    let d = self.rods_goal - self.plant.rods;
+                    self.plant.rods += d.clamp(-0.0005, 0.0005);
+                }
+                self.plant.step();
             }
-            self.plant.step();
             self.follow();
             if let Some(s) = &mut self.shift {
                 s.step(&mut self.plant, 0.01);

@@ -114,6 +114,15 @@ impl Lattice {
         }
     }
 
+    /// Inna wielkosc rdzenia przy tej samej siatce.
+    pub fn couple(&mut self, spread: [f64; 2]) {
+        self.spread = [spread[0] * (self.nx * self.nx) as f64, spread[1] * (self.nz * self.nz) as f64];
+    }
+    /// Ile neutronow traci kazda komorka na rzecz sasiadow i otoczenia.
+    pub fn lost(&self) -> Grid {
+        self.clone().leak()
+    }
+
     /// Bilans neutronow przechodzacych miedzy komorkami.
     fn leak(&mut self) -> Grid {
         let [dx, dz] = self.spread;

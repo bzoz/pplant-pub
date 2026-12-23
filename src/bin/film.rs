@@ -149,6 +149,24 @@ fn main() {
                 "whole" => (app.whole, app.fit) = (true, true),
                 "blocks" => app.real = false,
                 "lesson" => app.learn(num(1) as usize),
+                // Gotowy rysunek lekcji i od razu ten krok.
+                "step" => {
+                    app.plan = app.lesson.as_ref().unwrap().model.clone();
+                    app.check = app.plan.check();
+                    app.start();
+                    let l = app.lesson.as_mut().unwrap();
+                    (l.at, l.launched) = (num(1) as usize, 1);
+                }
+                // Suwak warsztatu; magia nadaza za nim bez rysowania.
+                "dial" => {
+                    let r = app.run.as_mut().unwrap();
+                    let b = r.bench.as_mut().unwrap();
+                    b.was = Some(b.parts());
+                    b.set[num(1) as usize] = num(2) as f64;
+                    for _ in 0..12000 { b.step(&mut r.plant) }
+                }
+                "refit" => app.refit(if c[1] == "rbmk" { Fuel::Rbmk } else { Fuel::Bwr }),
+                "earlier" => app.lesson.as_mut().unwrap().back = num(1) as usize,
                 "rules" => { app.automation(true); app.rule = c.get(1).map(|n| n.parse().unwrap()) }
                 "phone" => app.dpi = num(1),
                 "alone" => if let Some(r) = &mut app.run { r.leave_alone() },

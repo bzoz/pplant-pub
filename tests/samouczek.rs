@@ -1,7 +1,8 @@
 //! Robot przechodzi wszystkie lekcje, klikajac tylko to, co samouczek podswietla.
 use elektrownia::app::{App, Input, Tool};
-use elektrownia::lesson::{find, Goal, COURSES};
+use elektrownia::lesson::{find, Goal, COURSES, ORDER};
 use elektrownia::plan::{Kind, Role};
+use elektrownia::plant::bench::{BOIL, COLD, FLOW, HOT, PRESS, PUMP, RODS, SIZE, VOID, WATER, WIDE};
 use elektrownia::tr::{english, table};
 
 /// Ekrany, na ktorych robot gra: komputer z mysza i telefon z palcem, pionowo i poziomo.
@@ -40,7 +41,8 @@ fn lit(b: &mut Bot, what: &str) -> [f32; 4] {
         let r = b.spot.unwrap_or_else(|| panic!("{what}: nic nie jest podswietlone"));
         assert!(r[0] >= 0.0 && r[1] >= 0.0 && r[0] + r[2] <= b.w && r[1] + r[3] <= b.h, "{what}: poza ekranem {r:?}");
         // Przycisk panelu lezy w dolnym pasku, a przyciski z paska dzialaja od razu.
-        if !b.touch || b.drawn() { return r }
+        // W warsztacie suwaki sa od razu na ekranie.
+        if !b.touch || b.drawn() || b.run.as_ref().is_some_and(|r| r.bench.is_some()) { return r }
         click(b, [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0]);
         if !b.drawn() { return [0.0; 4] }
         frames(b, 3);
@@ -69,6 +71,13 @@ fn clear(b: &Bot, what: &str) {
     let c = l.card;
     let bar = if b.touch { b.dpi * 0.75 * 72.0 } else { 0.0 };
     assert!(c[0] >= 0.0 && c[0] + c[2] <= b.w && c[1] + c[3] <= b.h - bar, "{what}: karta {c:?} nie miesci sie na ekranie");
+    if let Some(d) = b.console(b.w, b.h) {
+        assert!(d[1] >= c[1] + c[3] || d[0] + d[2] <= c[0], "{what}: karta {c:?} zaslania suwaki {d:?}");
+        // Miedzy karta a suwakami musi byc jeszcze widac element.
+        let e = b.plan.extent();
+        let (p, q) = (place(b, [e[0], e[1]]), place(b, [e[2], e[3]]));
+        assert!((q[0] - p[0]).max(q[1] - p[1]) > 250.0, "{what}: rysunek {p:?} {q:?} jest za maly");
+    }
     let mut spots: Vec<[f32; 2]> = vec![];
     match &l.step().unwrap().goal {
         Goal::Place(k) => { let i = l.model.first(*k).unwrap().bounds(); spots.extend([[i[0], i[1]], [i[2], i[3]]]) }
@@ -128,6 +137,24 @@ fn act(a: &mut Bot) {
             let p = place(a, at);
             click(a, p);
         }
+        Goal::Set(name, _, [_, aim, _]) if a.run.as_ref().is_some_and(|r| r.bench.is_some()) => {
+            let d = a.run.as_ref().unwrap().bench.as_ref().unwrap().rig.dials().iter().find(|d| d.name == *name).unwrap();
+            let k = ((aim - d.lo) / (d.hi - d.lo)) as f32;
+            let r = lit(a, name);
+            // Troche obok, chyba ze to juz koniec suwaka.
+            click(a, [r[0] + if k > 0.95 || k < 0.05 { k } else { k + 0.015 } * r[2], r[1] + r[3] / 2.0]);
+        }
+        // Zadanie: robot zna jedno z rozwiazan.
+        Goal::Try(_) => {
+            let list: &[(usize, f64)] = match name {
+                "Rozpal mały rdzeń" => &[(SIZE, 60.0), (RODS, 10.0), (VOID, 20.0), (WATER, 200.0)],
+                "Oszczędź na wytwornicy" => &[(WIDE, 60.0), (HOT, 325.0), (FLOW, 130.0), (BOIL, 52.0)],
+                "Pobij rekord" => &[(COLD, 5.0), (PUMP, 100.0), (PRESS, 110.0)],
+                _ => panic!("{name}"),
+            };
+            let b = a.run.as_mut().unwrap().bench.as_mut().unwrap();
+            for &(n, v) in list { b.set[n] = v }
+        }
         Goal::Set(..) => {
             // Suwak ma sam doskoczyc do celu, wiec wystarczy trafic obok.
             let k = match name { "Wysuń pręty" => 0.39, "Dodaj boru" => 0.355, "Nastaw 90 °C" => 0.37, "Nastaw 120 °C" => 0.53, "Nastaw 2 kW" => 0.70, _ => panic!("{name}") };
@@ -159,7 +186,10 @@ fn kazda_lekcje_da_sie_przejsc() {
                     assert_eq!(a.lesson.as_ref().unwrap().at, k + 1, "{} {}: {} {p:?} {:?}", on.0, COURSES[n].name, step.title, a.check.notes);
                 }
                 if let Some(r) = &a.run { assert!(r.plant.melted() < 0.01 && !r.plant.ruptured, "{}", COURSES[n].name) }
-                assert!(a.check.notes.iter().all(|n| n.0 == elektrownia::plan::Level::Good), "{:?}", a.check.notes);
+                // RBMK z zalozenia nie ma obudowy, wiec tam uwagi maja byc te same, co w gotowym projekcie.
+                let ready = elektrownia::plan::Plan::preset(COURSES[n].fuel).check().notes;
+                if COURSES[n].fuel == elektrownia::plan::Fuel::Rbmk { assert_eq!(format!("{:?}", a.check.notes), format!("{ready:?}")) }
+                else { assert!(a.check.notes.iter().all(|n| n.0 == elektrownia::plan::Level::Good), "{:?}", a.check.notes) }
                 assert_eq!(std::fs::read_to_string(a.folder.join("samouczek.txt")).unwrap(), n.to_string());
                 std::fs::remove_dir_all(&a.folder).unwrap();
             });
@@ -409,4 +439,198 @@ fn karta_nie_zaslania_a_palec_przesuwa() {
             }
         }
     }
+}
+
+/// Suwak warsztatu nastawiony przez gracza, z chwila na reakcje.
+fn set(b: &mut Bot, n: usize, v: f64) {
+    b.run.as_mut().unwrap().bench.as_mut().unwrap().set[n] = v;
+    frames(b, 3);
+}
+/// Reszta lekcji od miejsca, w ktorym stoi.
+fn finish(b: &mut Bot, what: &str) {
+    for _ in 0..600 {
+        if b.lesson.as_ref().unwrap().step().is_none() { return }
+        act(b);
+        frames(b, 60);
+    }
+    panic!("{what}: lekcja stoi na {}", title(b));
+}
+
+/// Pomylki w warsztatach: cofniety suwak, ruszony nie ten suwak, zly rdzen, powrot do projektu.
+#[test]
+fn warsztat_wybacza_pomylki() {
+    for s in &SCREENS[..3] {
+        let mut b = app(8, &format!("rdzen-{}", s.0), *s);
+        until(&mut b, "Poczekaj, aż moc stanie");
+        set(&mut b, RODS, 25.0);
+        assert_eq!(title(&b), "Wysuń pręty");
+        until(&mut b, "Patrz, jak rdzeń gaśnie");
+        // Bez pary i pretow maly rdzen nie zgasnie: karta mowi dlaczego, a Od nowa pomaga.
+        set(&mut b, RODS, 0.0);
+        set(&mut b, VOID, 0.0);
+        for _ in 0..300 { if slip(&b) { break } frames(&mut b, 60) }
+        assert_eq!(title(&b), "Patrz, jak rdzeń gaśnie");
+        fix(&mut b);
+        assert_eq!(title(&b), "Zmniejsz rdzeń");
+        assert_eq!(b.run.as_ref().unwrap().bench.as_ref().unwrap().set[RODS], 25.0);
+        // Wyjscie do projektu wraca do rozruchu, ale rdzenia nie trzeba stawiac od nowa.
+        b.run = None;
+        frames(&mut b, 3);
+        assert_eq!(title(&b), "Uruchom warsztat");
+        until(&mut b, "Dodaj pary w RBMK");
+        b.a.refit(elektrownia::plan::Fuel::Bwr);
+        frames(&mut b, 3);
+        assert_eq!(title(&b), "Zamień rdzeń na RBMK");
+        finish(&mut b, s.0);
+    }
+
+    let mut b = app(9, "wymiennik", SCREENS[0]);
+    until(&mut b, "Uruchom warsztat");
+    let id = b.plan.items.iter().find(|i| i.kind == Kind::Pump).unwrap().id;
+    b.plan.item_mut(id).unwrap().flip ^= true;
+    b.check = b.plan.check();
+    frames(&mut b, 2);
+    assert!(title(&b) == "Wstaw pompę obiegową" && slip(&b));
+    b.plan.item_mut(id).unwrap().flip ^= true;
+    b.check = b.plan.check();
+    frames(&mut b, 2);
+    until(&mut b, "Zapamiętaj zero");
+    assert!(b.run.as_ref().unwrap().plant.primary.given < 50.0);
+    set(&mut b, HOT, 320.0);
+    assert_eq!(title(&b), "Zabierz różnicę temperatur");
+    finish(&mut b, "wymiennik");
+
+    let mut b = app(10, "lato", SCREENS[1]);
+    until(&mut b, "Patrz na próżnię");
+    // Bez upalu proznia tak nie oslabnie, wiec lekcja prosi o niego jeszcze raz.
+    set(&mut b, COLD, 5.0);
+    assert_eq!(title(&b), "Zrób upalne lato");
+    finish(&mut b, "lato");
+}
+
+/// Od nowa w dowolnym miejscu warsztatu cofa najwyzej kilka krokow i lekcje dalej da sie skonczyc.
+#[test]
+fn od_nowa_nie_psuje_warsztatu() {
+    std::thread::scope(|t| {
+        for (n, k) in [8, 9, 10].into_iter().flat_map(|n| (0..COURSES[n].steps.len()).map(move |k| (n, k))) {
+            let first = COURSES[n].steps.iter().position(|s| matches!(s.goal, Goal::Start)).unwrap();
+            if k <= first { continue }
+            t.spawn(move || {
+                let mut b = app(n, &format!("nowa-{k}"), SCREENS[k % 3]);
+                let step = COURSES[n].steps[k].title;
+                until(&mut b, step);
+                let was = b.plan.first(Kind::Core).map(|c| c.fuel);
+                // Tak samo dziala przycisk: nowy przebieg, ten sam rysunek.
+                b.run = elektrownia::run::Run::new(&b.check, &b.plan);
+                frames(&mut b, 3);
+                assert!(b.lesson.as_ref().unwrap().at + 5 > k, "{step}: lekcja cofnela sie do {}", title(&b));
+                assert_eq!(b.plan.first(Kind::Core).map(|c| c.fuel), was);
+                finish(&mut b, step);
+                let _ = std::fs::remove_dir_all(&b.folder);
+            });
+        }
+    });
+}
+
+/// Pomylki w lekcjach o ksenonie, paliwie i kulach.
+#[test]
+fn nowe_lekcje_wybaczaja_pomylki() {
+    use elektrownia::plant::Trip;
+    let mut b = app(11, "ksenon", SCREENS[1]);
+    until(&mut b, "Poczekaj kilka godzin");
+    // Blokada zdjeta za wczesnie: trzeba wylaczyc reaktor jeszcze raz.
+    for _ in 0..60 { if b.run.as_mut().unwrap().plant.reset() { break } frames(&mut b, 60) }
+    frames(&mut b, 3);
+    assert_eq!(title(&b), "Wyłącz reaktor");
+    until(&mut b, "Patrz na pręty");
+    b.run.as_mut().unwrap().plant.trip(Trip::Manual);
+    frames(&mut b, 3);
+    assert_eq!(title(&b), "Spróbuj włączyć reaktor");
+    finish(&mut b, "ksenon");
+
+    let mut b = app(12, "paliwo", SCREENS[0]);
+    until(&mut b, "Wymień najstarsze paliwo");
+    b.map = false;
+    frames(&mut b, 3);
+    assert_eq!(title(&b), "Otwórz mapę rdzenia");
+    until(&mut b, "Poczekaj na maszynę");
+    b.run.as_mut().unwrap().plant.trip(Trip::Manual);
+    frames(&mut b, 3);
+    fix(&mut b);
+    assert!(b.run.as_ref().unwrap().plant.scram.is_none());
+    finish(&mut b, "paliwo");
+
+    let mut b = app(13, "kule", SCREENS[2]);
+    until(&mut b, "Wyłącz wszystko");
+    // Gracz najpierw sam gasi reaktor.
+    b.run.as_mut().unwrap().plant.trip(Trip::Manual);
+    until(&mut b, "Poczekaj na najgorętszą chwilę");
+    b.start();
+    frames(&mut b, 3);
+    assert_eq!(title(&b), "Znajdź najgorętszą kulę");
+    until(&mut b, "Sprawdź wynik");
+    // Karta obiecuje kilkanascie godzin i poltorej minuty przed ekranem.
+    let hours = b.run.as_ref().unwrap().plant.time / 3600.0;
+    assert!((11.0..19.0).contains(&hours), "{hours}");
+    finish(&mut b, "kule");
+}
+
+/// Wstecz pokazuje przeczytany krok, a lekcja czeka w swoim miejscu.
+#[test]
+fn wstecz_pozwala_przeczytac_jeszcze_raz() {
+    for s in &SCREENS[..3] {
+        let mut b = app(9, &format!("wstecz-{}", s.0), *s);
+        until(&mut b, "Porównaj temperatury");
+        let at = b.lesson.as_ref().unwrap().at;
+        let k = if b.touch { b.dpi * 0.75 } else { 0.75 };
+        let button = |b: &Bot, x: f32| { let c = b.lesson.as_ref().unwrap().card; [c[0] + if x > 0.0 { x * k } else { c[2] + x * k }, c[1] + c[3] - 39.0 * k] };
+        for n in 1..=2 {
+            // Na poziomym telefonie karta jest waska i przyciski sa krotsze.
+            let p = button(&b, if s.0 == "poziom" { 176.0 } else { 210.0 });
+            click(&mut b, p);
+            let l = b.lesson.as_ref().unwrap();
+            assert_eq!((l.at, l.back), (at, n), "{}", s.0);
+        }
+        let p = button(&b, -100.0);
+        click(&mut b, p);
+        let l = b.lesson.as_ref().unwrap();
+        assert_eq!((l.at, l.back), (at, 0), "{}", s.0);
+        finish(&mut b, s.0);
+    }
+}
+
+/// Numery lekcji sa w zapisie gracza, wiec stare nie moga zmienic miejsca w tablicy, a lista ma pokazac kazda.
+#[test]
+fn zapisany_postep_zostaje() {
+    let mut all = ORDER.to_vec();
+    all.sort();
+    assert_eq!(all, (0..COURSES.len()).collect::<Vec<_>>());
+    let old = ["Zbuduj pierwszy reaktor", "Naucz się sterować", "Zbuduj elektrownię", "Rozruch od zera", "Uratuj rdzeń", "Bor, hamulec w wodzie", "Zacznij od czajnika", "Z czajnika elektrownia"];
+    assert_eq!(COURSES[..8].iter().map(|c| c.name).collect::<Vec<_>>(), old);
+}
+
+/// Liczby wpisane w teksty lekcji zgadzaja sie z modelem.
+#[test]
+fn liczby_w_tekstach_sa_z_modelu() {
+    use elektrownia::plan::Fuel;
+    use elektrownia::plant::bench::Rig;
+    use elektrownia::steam::at_p;
+    let says = |n: usize, t: &str| assert!(COURSES[n].steps.iter().any(|s| s.text.contains(t)) || COURSES[n].end.contains(t), "{}: nie ma {t}", COURSES[n].name);
+    for f in [Fuel::Magic, Fuel::Bwr] { assert!((f.spec().pressure - 70.0).abs() < 1.0) }
+    says(7, "70 barów");
+    says(7, &format!("{:.0} °C", at_p(70.0).t));
+    says(2, "70 barów");
+    says(8, &format!("{:.0} °C", Rig::Core.dials()[WATER].start));
+    says(9, &format!("{:.0} °C", at_p(Rig::Steam.dials()[BOIL].start).t));
+    // Rdzen z kulami jest kilkanascie razy slabszy od BWR.
+    assert!((11.0..19.0).contains(&(Fuel::Bwr.spec().rated / Fuel::Pebble.spec().rated)));
+    // Zatruty RBMK rusza znowu mniej wiecej po dobie.
+    let mut p = elektrownia::plant::Plant::new(Fuel::Rbmk.spec());
+    p.trip(elektrownia::plant::Trip::Manual);
+    p.run(6.0 * 3600.0);
+    assert!(p.xenon > 1.6, "{}", p.xenon);
+    assert!(p.reset());
+    let mut hours = 6;
+    while p.power() < 0.1 * p.spec.rated && hours < 100 { p.run(3600.0); hours += 1 }
+    assert!((20..=32).contains(&hours), "{hours}");
 }

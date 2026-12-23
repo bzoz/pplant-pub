@@ -218,6 +218,7 @@ Te ułamki, progi i przeliczenie na dawkę są przyjęte, tylko co do rzędu wie
 - Póki zawór stabilizatora jest otwarty, a w obiegu jest para, wskaźnik poziomu idzie do 100%. To przyjęta reguła, a nie wynik obliczeń przepływu.
 - Wodór w obudowie PWR zapala się przy ustalonym stężeniu, a obudowa zawsze to wytrzymuje.
 
+- W samouczku „Warsztat: rdzeń” ucieczka neutronów z RBMK wychodzi za duża (ok. 7%, a w BWR 2,4%). Prawdziwy RBMK jest większy, więc powinno z niego uciekać mniej.
 - RBMK, reaktor szkolny i reaktor testowy mają parametry dobrane tak, żeby przebieg przypominał znane zdarzenia. Nie są sprawdzone z danymi krok po kroku.
 - Zbiornik na rysunku RBMK zastępuje kanały ciśnieniowe i walczaki.
 - Stan reaktora przed wybuchem w Czarnobylu jest zadany z góry: mała moc, wyciągnięte pręty, słabnące pompy. Ilość ksenonu wynika z historii tej doby (połowa mocy, potem spadek prawie do zera), ale resztę reaktywności dobiera się tak, żeby reaktor był krytyczny przy wyciągniętych prętach. Bez wciśnięcia SCRAM ten reaktor w modelu też wybucha, po kilkunastu sekundach.

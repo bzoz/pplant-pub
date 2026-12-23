@@ -26,7 +26,11 @@ cargo run --release
 
 ## Od czego zacząć
 
-Najlepiej od **samouczka** na ekranie startowym. Osiem krótkich lekcji podświetla, co kliknąć. Zaczynają się od czajnika z magicznym źródłem ciepła, z którego powstaje elektrownia. Dalej jest reaktor w basenie, sterowanie prętami, budowa całego BWR, rozruch od zera, ratowanie rdzenia bez wody i bor. Potem weź pustą kartkę albo gotowy projekt:
+Najlepiej od **samouczka** na ekranie startowym. Czternaście krótkich lekcji podświetla, co kliknąć, i od razu pokazuje skutek. Zaczynają się od czajnika z magicznym źródłem ciepła, z którego powstaje elektrownia.
+
+Trzy lekcje to **warsztaty**: budujesz tylko jeden element, a resztą zajmuje się magia. W warsztacie rdzenia widać, ile neutronów dodają i zabierają pręty, para, temperatura wody, wielkość rdzenia i paliwo. W warsztacie wytwornicy sprawdzasz, ile ciepła przejdzie przez wymiennik. W warsztacie sprawności wyciskasz z tego samego ciepła jak najwięcej prądu. Liczby dają te same wzory, co w całej grze.
+
+Dalej jest reaktor w basenie, sterowanie prętami, budowa całego BWR, rozruch od zera, ratowanie rdzenia bez wody i bor. Na końcu ksenon, zużycie paliwa i reaktor z kulami, który sam stygnie. Przycisk Wstecz pozwala przeczytać jeszcze raz poprzednie kroki. Potem weź pustą kartkę albo gotowy projekt:
 
 | Projekt | Co pokazuje |
 |---|---|

@@ -55,7 +55,10 @@ fn losowe_klikanie() {
                     a.frame(&i, w, h, 1.0 / 60.0);
                     if let Some(run) = &a.run { sane(&run.plant, "klikanie") }
                     // Kazdy stan edytora da sie zapisac i wczytac.
-                    if n % 50 == 0 { assert_eq!(Plan::load(&a.plan.save()).expect("wczytanie"), a.plan) }
+                    if n % 50 == 0 {
+                        // Warsztatu gra nie zapisuje, wiec w pliku nie ma o nim znaku.
+                        assert_eq!(Plan::load(&a.plan.save()).expect("wczytanie"), Plan { bench: None, ..a.plan.clone() })
+                    }
                 }
                 let _ = std::fs::remove_dir_all(&a.folder);
             });

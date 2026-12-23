@@ -3,6 +3,7 @@
 
 use crate::clad::Clad;
 use crate::auto::Rule;
+use crate::plant::bench::Rig;
 use crate::plant::{Circle, Plant, Pump as Motor, Source, Spec, Unit, BWR, HEAVY, KETTLE, LIDDED, MAGIC, PEBBLE, POOL, PWR, RBMK, SUB};
 use serde::{Deserialize, Serialize};
 
@@ -357,6 +358,9 @@ pub struct Plan {
     /// Okret: przedzial miedzy grodziami [lewo, gora, prawo, dol], w ktorym ma sie zmiescic elektrownia.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hull: Option<[f32; 4]>,
+    /// Warsztat z samouczka: tylko jeden element, reszta jest magiczna.
+    #[serde(skip)]
+    pub bench: Option<Rig>,
 }
 
 /// Ile okretu widac dookola silowni w zwyklym widoku: kawalek wyrzutni, morze nad kadlubem, glowna turbina i dno.
@@ -787,6 +791,7 @@ impl Plan {
             say(Bad, "Rdzeń musi stać w zbiorniku albo w basenie");
             return c;
         };
+        if let Some(rig) = self.bench.filter(|r| *r != Rig::Power) { return self.workshop_check(rig, core.fuel, c) }
         let open = home.kind == Pool;
         let magic = core.fuel == Fuel::Magic;
         let mut k = if magic && open { KETTLE } else { core.fuel.spec() };
@@ -1037,6 +1042,32 @@ impl Plan {
         c
     }
 
+    /// Warsztat: wystarczy ten jeden element i jego rury, o reszte dba magia.
+    fn workshop_check(&self, rig: Rig, fuel: Fuel, mut c: Check) -> Check {
+        let mut say = |l: Level, s: &str| c.notes.push((l, s.to_string()));
+        if rig == Rig::Core {
+            say(Level::Good, "Rdzeń jest gotowy, a wodę i chłodzenie zapewnia magia");
+            c.spec = Some(fuel.spec());
+            return c;
+        }
+        c.spec = Some(PWR);
+        let ring = [Role::HotLeg, Role::ColdLeg].iter().all(|r| c.chains.iter().any(|x| x.role == *r));
+        for i in self.items.iter().filter(|i| i.kind == Pump) {
+            let (role, fwd) = c.gear(i.id);
+            if !matches!(role, Role::HotLeg | Role::ColdLeg) { continue }
+            let power = if fwd != i.flip { i.power } else { -i.power } as f64;
+            c.pumps.push(Motor { id: i.id, number: self.number(i.id), of: Circle::Recirc, power, on: true, inside: false });
+        }
+        let push: f64 = c.pumps.iter().map(|p| p.power).sum();
+        let (l, s) = if self.first(Boiler).is_none() { (Level::Bad, "Brak wytwornicy pary") }
+            else if !ring { (Level::Bad, "Gorąca woda musi krążyć przez wytwornicę pary: dwie rury") }
+            else if push > 0.0 { (Level::Good, "Obieg gorącej wody jest zamknięty") }
+            else if push < 0.0 { (Level::Bad, "Pompa obiegowa stoi odwrotnie") }
+            else { (Level::Bad, "W obiegu pierwotnym brakuje pompy") };
+        c.notes.push((l, s.to_string()));
+        c
+    }
+
     /// Numer pompy w kolejnosci stawiania, od 1.
     pub fn number(&self, id: u32) -> usize {
         self.items.iter().filter(|i| i.kind == Pump && i.id <= id).count()
@@ -1092,6 +1123,31 @@ impl Plan {
         p.put(Pool, 0.0, 0.0, 300.0, 250.0);
         p.put(Core, 60.0, 190.0, 180.0, 30.0);
         for i in &mut p.items { i.fuel = Fuel::Magic }
+        p
+    }
+    /// Gotowy rysunek warsztatu.
+    pub fn workshop(rig: Rig) -> Plan {
+        let mut p = match rig {
+            Rig::Power => magic(),
+            _ => Plan { unit: 20.0, ..Default::default() },
+        };
+        (p.name, p.bench) = ("Warsztat".into(), Some(rig));
+        match rig {
+            Rig::Core => {
+                p.put(Vessel, 0.0, 100.0, 160.0, 420.0);
+                p.put(Core, 35.0, 350.0, 90.0, 80.0);
+            }
+            Rig::Steam => {
+                let v = p.put(Vessel, 0.0, 210.0, 130.0, 330.0);
+                let c = p.put(Core, 20.0, 400.0, 90.0, 80.0);
+                p.item_mut(c).unwrap().fuel = Fuel::Magic;
+                let g = p.put(Boiler, 230.0, 100.0, 120.0, 350.0);
+                p.join((v, 1), (g, 3), &[]);
+                let cold = p.join((g, 4), (v, 2), &[[170.0, 500.0]]);
+                p.gear(Pump, 240.0, 500.0, cold);
+            }
+            Rig::Power => {}
+        }
         p
     }
     pub fn load(text: &str) -> Result<Plan, String> {
