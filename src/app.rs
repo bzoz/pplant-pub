@@ -6,7 +6,7 @@ use crate::paint::{alpha, hex, Col, Frame, Paint, Weight, V2};
 use crate::paint::blend;
 use crate::lesson::{find, Goal, Lesson, COURSES};
 use crate::plan::{dist, route, Check, End, Fuel, Item, Kind, Level, Plan, Role, Socket, SNAP};
-use crate::plant::{Plant, Trip};
+use crate::plant::{Circle, Plant, Trip};
 use crate::run::Run;
 use crate::real::{Window, World};
 use crate::store;
@@ -150,6 +150,12 @@ impl Ink<'_> {
         let d = (4.0 + 5.0 * k) * s;
         self.p.frame(r[0] - d, r[1] - d, r[2] + 2.0 * d, r[3] + 2.0 * d, 10.0 * s, 3.0 * s, alpha(GREEN, 1.0 - 0.5 * k));
         self.spot = Some(r);
+    }
+    /// Obwodka bez ustawiania podswietlenia samouczka.
+    fn pulse_plain(&mut self, r: R) {
+        let was = self.spot;
+        self.pulse(r);
+        self.spot = was;
     }
     /// Rysuje tresc w przesunietym ukladzie. Mysz poza `area` jej nie dotyczy, a gdy `live`
     /// jest wylaczone, zostaje po niej tylko miejsce podswietlonej kontrolki.
@@ -300,6 +306,8 @@ pub struct App {
     tall: [f32; 3],
     /// Gdzie palec trzyma przewijana tresc.
     grip: Option<f32>,
+    /// Pompa, ktorej przelacznik jest pod mysza.
+    hover: Option<u32>,
     /// Do ktorej podswietlonej kontrolki szuflada juz sie przewinela.
     led: &'static str,
 }
@@ -328,6 +336,7 @@ impl App {
             map: true,
             layer: 0,
             naming: false,
+            hover: None,
             saved: true,
             message: None,
             time: 0.0,
@@ -692,6 +701,7 @@ impl App {
             }
         }
         let mut ink = Ink { p: &mut paint, i, s: self.scale, l: if self.run.is_some() { &WORK } else { &EDIT }, point: self.point(), spot: None, time: self.time };
+        self.chips(&mut ink, org);
         if self.run.is_some() {
             self.tags(&mut ink, org);
             if inside && self.breaking && !self.menu {
@@ -1355,6 +1365,32 @@ impl App {
 
     // ---------------------------------------------------------------- praca
 
+    /// Miejsce numeru pompy na rysunku; pompy wbudowane maja go na dole zbiornika.
+    fn chip_at(&self, id: u32) -> Option<V2> {
+        let i = self.plan.item(id)?;
+        let c = i.center();
+        Some(if i.kind == Kind::Pump { [c[0] + 32.0, c[1] - 32.0] } else { [c[0], i.at[1] + i.size[1] - 26.0] })
+    }
+
+    /// Numery pomp: te same, co w panelu po lewej.
+    fn chips(&self, k: &mut Ink, org: V2) {
+        let s = self.scale * if self.small { 0.72 } else { 1.0 };
+        let run = self.run.as_ref().map(|r| &r.plant);
+        let mut list: Vec<(u32, usize)> = self.plan.items.iter().filter(|i| i.kind == Kind::Pump).map(|i| (i.id, self.plan.number(i.id))).collect();
+        list.extend(self.check.pumps.iter().filter(|p| p.inside).map(|p| (p.id, p.number)));
+        for (id, number) in list {
+            let Some(at) = self.chip_at(id) else { continue };
+            let q = [org[0] + at[0] * self.zoom, org[1] + at[1] * self.zoom];
+            let on = run.is_none_or(|p| p.pumps.iter().position(|x| x.id == id).is_some_and(|n| p.running(n)));
+            let (w, h) = (38.0 * s, 26.0 * s);
+            let r = [q[0] - w / 2.0, q[1] - h / 2.0, w, h];
+            k.p.rect(r[0], r[1], w, h, 6.0 * s, if on { ACCENT } else { INK });
+            k.p.frame(r[0], r[1], w, h, 6.0 * s, 1.5 * s, if on { ACCENT } else { RED });
+            k.p.center(q[0], q[1] + 6.0 * s, &format!("P{number}"), 17.0 * s, Bold, if on { INK } else { LINE });
+            if self.hover == Some(id) { k.pulse_plain(r) }
+        }
+    }
+
     /// Etykiety z liczbami przy elementach.
     fn tags(&self, k: &mut Ink, org: V2) {
         let Some(r) = &self.run else { return };
@@ -1392,32 +1428,47 @@ impl App {
     /// Klikanie pomp i zaworow wprost na rysunku.
     fn touch(&mut self, k: &mut Ink, w: f32, h: f32) {
         let m = self.world(k.i.mouse, w, h);
-        let Some(i) = self.gear_at(m, if k.i.touch { 20.0 * self.scale / self.zoom } else { 0.0 }).cloned() else { return };
         let click = k.i.click();
+        let slack = if k.i.touch { 20.0 * self.scale / self.zoom } else { 0.0 };
+        let inside = self.check.pumps.iter().find(|p| p.inside && self.chip_at(p.id).is_some_and(|c| (c[0] - m[0]).abs() < 24.0 + slack && (c[1] - m[1]).abs() < 18.0 + slack)).map(|p| p.id);
+        let gear = self.gear_at(m, slack).cloned();
+        let id = inside.or(gear.as_ref().filter(|i| i.kind == Kind::Pump).map(|i| i.id));
+        if let (Some(id), Some(r)) = (id, &mut self.run) {
+            let p = &mut r.plant;
+            let Some(n) = p.pumps.iter().position(|x| x.id == id) else { return };
+            if click {
+                p.press(n);
+                self.sounds.push((Snd::Click, 0.5, 1.0));
+            }
+            let (x, on) = (p.pumps[n], p.running(n));
+            self.tip(k, &format!("P{}  {}", x.number, tr(pump_name(x.of))), tr(if on { "Kliknij, aby zatrzymać pompę." } else { "Kliknij, aby włączyć pompę." }), false);
+            return;
+        }
+        let Some(i) = gear else { return };
         let role = self.check.gear(i.id).0;
-        let feed = self.check.feed;
-        let cooled = self.check.cooling > 0.0;
         let Some(r) = &mut self.run else { return };
         let p = &mut r.plant;
         let state = match (i.kind, role) {
-            (Kind::Pump, Role::Feed) => Some((&mut p.feed_on, feed, "Kliknij, aby zatrzymać pompę.", "Kliknij, aby włączyć pompę.")),
             (Kind::Relief, _) => Some((&mut p.relief_ok, true, "Kliknij, aby zablokować zawór.", "Kliknij, aby odblokować zawór.")),
             _ => None,
         };
         let text = if let Some((on, can, off, back)) = state {
             if click { *on = !*on && can }
             if *on { off } else { back }
-        } else if i.kind == Kind::Pump && matches!(role, Role::Hot | Role::Cold | Role::PoolOut | Role::PoolIn) {
-            if click { p.cooling_set = if p.cooling_set > 0.0 || !cooled { 0.0 } else { 1.0 } }
-            if p.cooling_set > 0.0 { "Kliknij, aby zatrzymać pompę." } else { "Kliknij, aby włączyć pompę." }
-        } else if i.kind == Kind::Pump && matches!(role, Role::HotLeg | Role::ColdLeg) {
-            if click { p.recirc_on = !p.recirc_on }
-            if p.recirc_on { "Kliknij, aby zatrzymać pompę." } else { "Kliknij, aby włączyć pompę." }
         } else if i.kind == Kind::Valve && role == Role::Main {
             if click { p.isolate = !p.isolate }
             if p.isolate { "Kliknij, aby otworzyć zawór." } else { "Kliknij, aby zamknąć zawór." }
         } else if i.kind == Kind::Valve && role == Role::Bypass {
-            "Otwiera się sam, gdy turbina nie nadąża odbierać pary."
+            if click {
+                p.bypass_set = if p.bypass > 0.02 { 0.0 } else { 1.0 };
+                p.bypass_auto = false;
+            }
+            match (p.bypass_auto, p.bypass > 0.02) {
+                (true, false) => "Pilnuje go automat. Kliknij, aby przejąć zawór i go otworzyć.",
+                (true, true) => "Otworzył go automat. Kliknij, aby przejąć zawór i go zamknąć.",
+                (false, false) => "Sterujesz sam. Kliknij, aby otworzyć zawór.",
+                (false, true) => "Sterujesz sam. Kliknij, aby zamknąć zawór.",
+            }
         } else {
             return;
         };
@@ -1858,30 +1909,39 @@ impl App {
         let injection = self.check.injection;
         let Some(r) = &mut self.run else { return 0.0 };
         let open = r.plant.spec.open;
-        let pumps = r.plant.spec.natural < 0.9;
+        let bypass = self.check.bypass;
+        let mut hover = None;
         let (mut night, mut tmi, mut fuku) = (false, false, false);
         let rescue = r.fuku;
         let p = &mut r.plant;
         let mut y = 104.0 * s;
         k.text(28.0 * s, y + 10.0 * s, tr("Sterowanie"), 17.0, Medium, k.l.sub);
         y += 24.0 * s;
-        let mut sw = |k: &mut Ink, name: &str, state: String, on: bool| {
-            let hit = k.switch([14.0 * s, y, 272.0 * s, 56.0 * s], tr(name), &state, on);
-            y += 62.0 * s;
+        let at = std::cell::Cell::new(y);
+        let sw = |k: &mut Ink, name: &str, state: String, on: bool| {
+            let hit = k.switch([14.0 * s, at.get(), 272.0 * s, 56.0 * s], tr(name), &state, on);
+            at.set(at.get() + 62.0 * s);
             hit
         };
         if sw(k, "Automat", tr(if p.auto { "pilnuje mocy" } else { "wyłączony, sterujesz sam" }).into(), p.auto) { p.auto = !p.auto }
-        if !open {
-            let t = format!("{}%", num(100.0 * p.feed / p.spec.steam.max(0.01), 0));
-            if sw(k, "Pompa zasilająca", t, p.feed_on) { p.feed_on = !p.feed_on && self.check.feed }
-        }
-        if self.check.cooling > 0.0 {
-            let t = if p.cooling_ok { format!("{}%", num(100.0 * p.cooling, 0)) } else { tr("rura pęknięta").into() };
-            if sw(k, "Pompa chłodząca", t, p.cooling_set > 0.0) { p.cooling_set = if p.cooling_set > 0.0 { 0.0 } else { 1.0 } }
-        }
-        if pumps {
-            let t = format!("{}%", num(100.0 * p.recirc, 0));
-            if sw(k, "Pompy obiegowe", t, p.recirc_on) { p.recirc_on = !p.recirc_on }
+        // Tyle przelacznikow, ile pomp na rysunku, i te same numery.
+        for n in 0..p.pumps.len() {
+            let (x, on) = (p.pumps[n], p.running(n));
+            let all: f64 = (0..p.pumps.len()).filter(|&j| p.pumps[j].of == x.of && p.running(j)).map(|j| p.pumps[j].power).sum();
+            let part = |v: f64| format!("{}%", num(100.0 * v * x.power / all.max(0.01), 0));
+            let t = match x.of {
+                _ if x.power < 0.0 => tr("tłoczy w złą stronę").into(),
+                _ if !on => tr("stoi").into(),
+                Circle::Cool if !p.cooling_ok => tr("rura pęknięta").into(),
+                Circle::Feed => part(p.feed / p.spec.steam.max(0.01)),
+                Circle::Recirc => part(p.recirc) + if x.inside { tr(", wbudowana w reaktor") } else { "" },
+                Circle::Cool | Circle::Basin => tr("pracuje").into(),
+            };
+            let r = [14.0 * s, at.get(), 272.0 * s, 56.0 * s];
+            let hit = sw(k, &format!("P{}  {}", x.number, tr(pump_name(x.of))), t, on);
+            k.mark(r, tr(pump_name(x.of)));
+            if k.over(r) { hover = Some(x.id) }
+            if hit { p.press(n) }
         }
         if !open && sw(k, "Turbina", tr(if p.grid { "kręci się" } else if p.turbine_on { "nabiera obrotów" } else { "odcięta" }).into(), p.turbine_on) {
             if p.turbine_on { p.stop_turbine("Turbina odcięta ręcznie") } else { p.roll() }
@@ -1892,13 +1952,26 @@ impl App {
                 if p.grid { p.stop_turbine("Odłączono od sieci: turbina odcięta") } else { p.sync() }
             }
         }
+        if bypass {
+            let t = tr(if p.bypass_stuck { "zablokowane" } else if p.bypass_auto { "automat" } else { "sterujesz sam" });
+            let t = format!("{t}, {} {}%", tr("otwarte"), num(p.bypass * 100.0, 0));
+            if sw(k, "Obejście turbiny", t, p.bypass_auto) {
+                p.bypass_auto = !p.bypass_auto;
+                p.bypass_set = p.bypass;
+            }
+        }
+        if p.spec.primary.is_some() {
+            let e = p.boron_set - p.boron;
+            let t = if !p.boron_auto || !p.auto { "wyłączony, sterujesz sam" } else if e > 3.0 { "dodaje bor" } else if e < -3.0 { "rozcieńcza bor" } else { "trzyma stężenie" };
+            if sw(k, "Automat boru", tr(t).into(), p.boron_auto && p.auto) { p.boron_auto = !p.boron_auto || !p.auto }
+        }
         if relief && sw(k, "Zawór bezpieczeństwa", tr(if !p.relief_ok { "zablokowany" } else if p.stuck && p.relief > 0.02 && p.primary.p < 152.0 { "lampka mówi: zamknięty" } else if p.relief > 0.02 { "otwarty" } else { "zamknięty, gotowy" }).into(), p.relief_ok) {
             p.relief_ok = !p.relief_ok;
         }
         if injection && sw(k, "Wtrysk awaryjny", tr(if p.dark { "brak prądu" } else if !p.injection_ok { "wyłączony" } else if p.injection > 0.0 { "pracuje" } else { "gotowy" }).into(), p.injection_ok) {
             p.injection_ok = !p.injection_ok;
         }
-        y += 26.0 * s;
+        y = at.get() + 26.0 * s;
         let (x, wide) = (28.0 * s, 244.0 * s);
         if p.auto && p.scram.is_none() {
             if let Some(v) = k.slider(20, &mut self.drag, x, y, wide, tr("Moc zadana"), &format!("{}%", num(p.target * 100.0, 0)), p.target as f32) {
@@ -1907,11 +1980,21 @@ impl App {
         } else if let Some(v) = k.slider(21, &mut self.drag, x, y, wide, tr("Pręty wsunięte"), &format!("{}%", num(p.rods * 100.0, 0)), r.rods_goal as f32) {
             r.rods_goal = v as f64;
         }
-        if r.plant.spec.primary.is_some() && !r.plant.auto {
+        if bypass && !r.plant.bypass_auto {
+            y += 58.0 * s;
+            let p = &mut r.plant;
+            if let Some(v) = k.slider(23, &mut self.drag, x, y, wide, tr("Otwarcie obejścia"), &format!("{}%", num(p.bypass_set * 100.0, 0)), p.bypass_set as f32) {
+                p.bypass_set = v as f64;
+            }
+        }
+        if r.plant.spec.primary.is_some() {
             y += 58.0 * s;
             let p = &mut r.plant;
             let text = format!("{} / {} ppm", num(p.boron, 0), num(p.boron_set, 0));
-            if let Some(v) = k.slider(22, &mut self.drag, x, y, wide, tr("Bor w wodzie"), &text, (p.boron_set / 2500.0) as f32) {
+            if let Some(v) = k.slider(22, &mut self.drag, x, y, wide, tr("Zadany bor"), &text, (p.boron_set / 2500.0) as f32) {
+                // Suwak przejmuje bor od automatu i od razu pokazuje, czym on jest.
+                p.boron_auto = false;
+                self.topic = 8;
                 p.boron_set = (v as f64 * 250.0).round() * 10.0;
             }
         }
@@ -1940,6 +2023,7 @@ impl App {
             p.feed_on = false;
             p.cooling_set = 0.0;
             p.recirc_on = false;
+            p.basin_on = false;
             p.injection_ok = false;
             p.stop_turbine("Brak prądu: turbina odcięta");
             p.events.push((p.time, "Brak prądu: stoją wszystkie pompy"));
@@ -1957,6 +2041,7 @@ impl App {
             night = true;
             self.message = Some((tr("Tak wyglądał reaktor chwilę przed katastrofą. Naciśnij SCRAM.").into(), 9.0));
         }
+        self.hover = hover;
         let end = y;
         let again = k.button([14.0 * s, h - 66.0 * s, 132.0 * s, 44.0 * s], tr("Od nowa"), false);
         let cold = k.button([154.0 * s, h - 66.0 * s, 132.0 * s, 44.0 * s], tr("Rozruch"), false);
@@ -2394,6 +2479,14 @@ fn spark(p: &mut Paint, h: &[crate::run::Point], col: usize, r: R, c: Col, s: f3
     }
 }
 
+fn pump_name(c: Circle) -> &'static str {
+    match c {
+        Circle::Feed => "Pompa zasilająca",
+        Circle::Cool => "Pompa chłodząca",
+        Circle::Basin => "Pompa basenu",
+        Circle::Recirc => "Pompa obiegowa",
+    }
+}
 fn role_name(r: Role) -> &'static str {
     match r {
         Role::Main => "Rura parowa",
@@ -2420,7 +2513,7 @@ fn role_about(r: Role) -> &'static str {
         Role::Hot => "Woda zabrała ciepło ze skraplacza i jedzie je oddać.",
         Role::Cold => "Ochłodzona woda wraca do skraplacza.",
         Role::Relief => "Gdy ciśnienie rośnie za bardzo, para ucieka tędy do wody i się skrapla.",
-        Role::Bypass => "Gdy turbina stanie, para omija ją i idzie prosto do skraplacza.",
+        Role::Bypass => "Gdy turbina stanie, para może ją ominąć i iść prosto do skraplacza. Decyduje o tym zawór na tej rurze: otwiera go automat albo ty.",
         Role::Injection => "Zimna woda na wypadek, gdy w reaktorze zaczyna jej brakować.",
         Role::PoolOut => "Ciepła woda z góry basenu idzie do wymiennika.",
         Role::PoolIn => "Ochłodzona woda wraca na dno basenu.",
@@ -2584,7 +2677,7 @@ fn source(p: &Plant, topic: usize) -> (&'static str, String) {
             format!("{} m³ / {} m² = {} m", num(v, 0), num(k.area, 1), num(p.level(), 1))
         }),
         4 => ("Skraplająca się para ma ciśnienie zależne tylko od temperatury. Im zimniejszy skraplacz, tym lepsza próżnia", format!("{} °C → {} kPa", num(p.condenser.s.t, 1), num(p.condenser.s.p * 100.0, 1)) + &if p.air > 0.001 { format!(" + {} {} kPa", tr("powietrze"), num(p.air * 100.0, 0)) } else { String::new() }),
-        8 => ("Bor pochłania neutrony równo w całym rdzeniu. Automat rozcieńcza go albo dodaje, gdy pręty odchodzą od swojego miejsca", format!("{} ppm × {} pcm = {} pcm", num(p.boron, 0), num(p.absorbed() / p.boron.max(0.1) * 1.0e5, 1), num(p.absorbed() * 1.0e5, 0))),
+        8 => ("Bor to pierwiastek, który łapie neutrony. Rozpuszcza się go w wodzie reaktora: im go więcej, tym słabsza reakcja. Pręty poprawiają moc szybko, a bor powoli i równo w całym rdzeniu. 1 ppm to gram boru na tonę wody", format!("{} ppm × {} pcm = {} pcm", num(p.boron, 0), num(p.absorbed() / p.boron.max(0.1) * 1.0e5, 1), num(p.absorbed() * 1.0e5, 0))),
         6 => ("Ksenon przybywa z rozpadu jodu, a ubywa go przez rozpad i pochłanianie neutronów. 100% to równowaga przy pełnej mocy", format!("{} {}%, {} {}%, {}: {} pcm", tr("jod"), num(p.iodine * 100.0, 0), tr("ksenon"), num(p.xenon * 100.0, 0), tr("zabiera reaktywność"), num(p.poisoning() * 1.0e5, 0))),
         _ => {
             let flow = k.coolant * p.cooling;

@@ -1,7 +1,7 @@
 //! Projekt elektrowni: elementy, rury miedzy ich przylaczami i sprawdzenie, co z tego wyjdzie.
 //! Jednostka rysunku to 5 cm przy duzych blokach; `Plan::unit` mowi, ile jednostek ma metr.
 
-use crate::plant::{Plant, Spec, BWR, LIDDED, POOL, PWR, RBMK};
+use crate::plant::{Circle, Plant, Pump as Motor, Spec, BWR, LIDDED, POOL, PWR, RBMK};
 use serde::{Deserialize, Serialize};
 
 pub type V2 = [f32; 2];
@@ -334,6 +334,8 @@ pub struct Check {
     pub generator: bool,
     /// Zwykly zawor na rurze parowej.
     pub valve: bool,
+    /// Pompy, ktorymi da sie sterowac.
+    pub pumps: Vec<Motor>,
 }
 
 impl Check {
@@ -350,6 +352,7 @@ impl Check {
         p.injection_ok = self.injection;
         p.generator = self.generator;
         p.main_valve = self.valve;
+        p.pumps = self.pumps.clone();
         Some(p)
     }
     pub fn role(&self, pipe: u32) -> (Role, bool) {
@@ -607,7 +610,7 @@ impl Plan {
     /// Sprawdza polaczenia i przelicza wymiary z rysunku na liczby dla modelu.
     pub fn check(&self) -> Check {
         let chains = self.chains();
-        let mut c = Check { chains, notes: vec![], spec: None, cooling: 0.0, top: false, feed: false, relief: false, bypass: false, injection: false, generator: false, valve: false };
+        let mut c = Check { chains, notes: vec![], spec: None, cooling: 0.0, top: false, feed: false, relief: false, bypass: false, injection: false, generator: false, valve: false, pumps: vec![] };
         let mut say = |l: Level, s: &str| c.notes.push((l, s.to_string()));
         use Level::*;
         let Some(core) = self.first(Core) else {
@@ -742,18 +745,20 @@ impl Plan {
                 let feed = dir(Role::Feed, &c);
                 c.feed = feed > 0.0;
                 notes.push(match feed {
+                    f if f > 0.0 && f < 0.8 => (Warn, "Pompa zasilająca jest za słaba na pełną moc"),
                     f if f > 0.0 => (Good, "Obieg pary i wody jest zamknięty"),
                     f if f < 0.0 => (Warn, "Pompa zasilająca stoi odwrotnie: woda nie dojdzie do reaktora"),
                     _ => (Bad, "W rurze zasilającej brakuje pompy"),
                 });
             }
             c.relief = c.chains.iter().any(|x| x.role == Role::Relief && x.gear.iter().any(|g| self.item(g.0).is_some_and(|i| i.kind == Relief)));
-            c.bypass = has(Role::Bypass, &c);
+            // Rura bez zaworu wpuszczalaby pare do skraplacza caly czas, wiec sie nie liczy.
+            c.bypass = c.chains.iter().any(|x| x.role == Role::Bypass && x.gear.iter().any(|g| self.item(g.0).is_some_and(|i| i.kind == Valve)));
             c.valve = c.chains.iter().any(|x| x.role == Role::Main && x.gear.iter().any(|g| self.item(g.0).is_some_and(|i| i.kind == Valve)));
             if !c.valve { notes.push((Warn, "Brak zaworu na rurze parowej: pęknięcia nie da się odciąć")) }
             c.injection = has(Role::Injection, &c);
             if !c.relief { notes.push((Warn, "Brak zaworu bezpieczeństwa")) }
-            if !c.bypass { notes.push((Warn, "Brak obejścia turbiny")) }
+            if !c.bypass { notes.push((Warn, if has(Role::Bypass, &c) { "Obejście turbiny nie działa bez zaworu" } else { "Brak obejścia turbiny" })) }
             if !c.injection { notes.push((Warn, "Brak wtrysku awaryjnego")) }
             c.generator = self.first(Generator).is_some_and(|g| self.first(Turbine).is_some_and(|t| {
                 let end = t.at[0] + if t.flip { 0.0 } else { t.size[0] };
@@ -773,11 +778,32 @@ impl Plan {
             }
             if k.primary.is_some() { k.lid = None }
         }
+        for i in self.items.iter().filter(|i| i.kind == Pump) {
+            let (role, fwd) = c.gear(i.id);
+            let of = match role {
+                Role::Feed => Circle::Feed,
+                Role::Hot | Role::Cold => Circle::Cool,
+                Role::PoolOut | Role::PoolIn => Circle::Basin,
+                Role::HotLeg | Role::ColdLeg => Circle::Recirc,
+                _ => continue,
+            };
+            let power = if fwd != i.flip { i.power } else { -i.power } as f64;
+            c.pumps.push(Motor { id: i.id, number: self.number(i.id), of, power, on: true, inside: false });
+        }
+        if k.natural < 0.9 && k.primary.is_none() {
+            let number = self.items.iter().filter(|i| i.kind == Pump).count() + 1;
+            c.pumps.push(Motor { id: home.id, number, of: Circle::Recirc, power: 1.0, on: true, inside: true });
+        }
+        c.pumps.sort_by_key(|p| p.number);
         c.notes.extend(notes.into_iter().map(|(l, s)| (l, s.to_string())));
         c.spec = Some(k);
         c
     }
 
+    /// Numer pompy w kolejnosci stawiania, od 1.
+    pub fn number(&self, id: u32) -> usize {
+        self.items.iter().filter(|i| i.kind == Pump && i.id <= id).count()
+    }
     pub fn preset(f: Fuel) -> Plan {
         match f {
             Fuel::Pool => pool(),
@@ -996,6 +1022,58 @@ mod tests {
         assert!(p.check().ready(), "{:?}", p.check().notes);
     }
 
+    /// Ile pomp na rysunku (i wbudowanych), tyle wlacznikow, a kazdy rusza tylko swoja pompe.
+    #[test]
+    fn kazda_pompa_ma_swoj_wlacznik() {
+        for f in Fuel::ALL {
+            let p = Plan::preset(f);
+            let mut m = p.check().plant().unwrap();
+            let drawn = p.items.iter().filter(|i| i.kind == Pump).count();
+            assert_eq!(m.pumps.iter().filter(|x| !x.inside).count(), drawn, "{f:?}");
+            assert!(m.pumps.iter().enumerate().all(|(n, x)| x.number == n + 1), "{f:?} {:?}", m.pumps);
+            for n in 0..m.pumps.len() {
+                m.press(n);
+                assert!((0..m.pumps.len()).all(|j| m.running(j) == (j != n)), "{f:?} {n}");
+                m.press(n);
+                assert!((0..m.pumps.len()).all(|j| m.running(j)), "{f:?} {n}");
+            }
+        }
+        // Dwie pompy w jednej rurze: po wylaczeniu jednej druga dalej tloczy polowe.
+        let mut p = Plan::preset(Fuel::Bwr);
+        let c = p.check();
+        let id = p.items.iter().find(|i| i.kind == Pump && c.gear(i.id).0 == Role::Cold).unwrap().id;
+        // Druga staje w polowie najdluzszego odcinka zimnej rury.
+        let (at, pipe, seg) = p.pipes.iter().filter(|q| c.role(q.id).0 == Role::Cold).flat_map(|q| p.path(q).windows(2).enumerate().map(|(n, g)| (dist(g[0], g[1], g[1]), [(g[0][0] + g[1][0]) / 2.0, (g[0][1] + g[1][1]) / 2.0], q.id, n)).collect::<Vec<_>>()).max_by(|a, b| a.0.total_cmp(&b.0)).map(|x| (x.1, x.2, x.3)).unwrap();
+        let new = p.insert(Pump, at, pipe, seg);
+        if p.check().cooling == 0.0 { p.item_mut(new).unwrap().flip = true }
+        let turned = p.check().pumps.iter().find(|x| x.id == new).unwrap().power < 0.0;
+        if turned { p.item_mut(new).unwrap().flip ^= true }
+        let mut m = p.check().plant().unwrap();
+        let n = m.pumps.iter().position(|x| x.id == id).unwrap();
+        m.press(n);
+        m.run(30.0);
+        assert!((m.cooling - 0.5).abs() < 0.01, "{} {:?}", m.cooling, m.pumps);
+    }
+
+    /// Zawor obejscia przejety od automatu robi tylko to, co mu kazano.
+    #[test]
+    fn obejscie_slucha_gracza() {
+        let mut m = Plan::preset(Fuel::Bwr).check().plant().unwrap();
+        m.run(20.0);
+        m.bypass_auto = false;
+        m.stop_turbine("Turbina odcięta ręcznie");
+        m.run(5.0);
+        assert_eq!(m.bypass, 0.0);
+        m.bypass_set = 0.4;
+        m.run(10.0);
+        assert!((m.bypass - 0.4).abs() < 1e-9);
+        let mut p = Plan::preset(Fuel::Bwr);
+        let c = p.check();
+        let v = p.items.iter().find(|i| i.kind == Valve && c.gear(i.id).0 == Role::Bypass).unwrap().id;
+        p.remove(v);
+        assert!(!p.check().bypass && p.check().ready());
+    }
+
     #[test]
     fn wiekszy_rdzen_to_wieksza_moc() {
         let mut p = Plan::preset(Fuel::Bwr);
@@ -1014,6 +1092,7 @@ mod tests {
                     p.run(400.0);
                     let r = p.power() / p.spec.rated;
                     assert!((0.95..1.05).contains(&r) && p.events.is_empty(), "{f:?} {r} {:?}", p.events);
+                    assert!(p.bypass == 0.0, "{f:?}: obejście otwarte bez powodu, {}", p.bypass);
                     assert!(f == Fuel::Pool || p.electric > 0.0);
                 });
             }

@@ -239,7 +239,7 @@ pub const LIDDED: Spec = Spec {
     life: 6.0e-5,
     scram: 2.0,
     turbine: true,
-    steam: 1.35,
+    steam: 1.431,
     coolant: 65.0,
     film: 0.15,
     basin: 3.0e4,
@@ -493,6 +493,17 @@ pub struct Plant {
     pub valve: f64,
     pub bypass: f64,
     pub bypass_stuck: bool,
+    /// Czy obejsciem steruje automat, a jezeli nie, to jak ma byc otwarte.
+    pub bypass_auto: bool,
+    pub bypass_set: f64,
+    bypass_seen: f64,
+    /// Para, ktora idzie obejsciem [kg/s].
+    pub around: f64,
+    /// Pompy z rysunku; gdy lista jest pusta, kazdy obieg ma pelna wydajnosc.
+    pub pumps: Vec<Pump>,
+    pub basin_on: bool,
+    /// Czy stezeniem boru steruje automat.
+    pub boron_auto: bool,
     pub turbine_on: bool,
     pub relief: f64,
     pub relief_ok: bool,
@@ -584,6 +595,28 @@ pub struct Plant {
     pub hatch: bool,
     /// Woda z wozow [kg/s].
     pub hosed: f64,
+}
+
+/// Obieg, w ktorym stoi pompa.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Circle {
+    Feed,
+    Cool,
+    Basin,
+    Recirc,
+}
+
+/// Pompa z rysunku. Kazda ma wlasny wlacznik i numer, ten sam na rysunku i w panelu.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Pump {
+    pub id: u32,
+    pub number: usize,
+    pub of: Circle,
+    /// Wydajnosc; ujemna, gdy pompa tloczy pod prad.
+    pub power: f64,
+    pub on: bool,
+    /// Wbudowana w reaktor: na rysunku jest tylko jej numer na zbiorniku.
+    pub inside: bool,
 }
 
 /// Wozy strazackie: ile tlocza bez oporu [kg/s] i przy jakim cisnieniu [bar] juz nic nie wtlocza.
@@ -874,6 +907,13 @@ impl Plant {
             valve: 1.0,
             bypass: 0.0,
             bypass_stuck: false,
+            bypass_auto: true,
+            bypass_set: 0.0,
+            bypass_seen: f64::MIN,
+            around: 0.0,
+            pumps: vec![],
+            basin_on: true,
+            boron_auto: true,
             turbine_on: true,
             relief: 0.0,
             relief_ok: true,
@@ -1171,6 +1211,45 @@ impl Plant {
         self.log("Tsunami zalewa generatory, gaśnie wszystko");
     }
 
+    /// Glowny wlacznik obiegu: gasi go awaria, brak pradu albo wylaczenie ostatniej pompy.
+    fn live(&self, c: Circle) -> bool {
+        match c {
+            Circle::Feed => self.feed_on,
+            Circle::Cool => self.cooling_set > 0.0,
+            Circle::Basin => self.basin_on,
+            Circle::Recirc => self.recirc_on,
+        }
+    }
+    pub fn running(&self, n: usize) -> bool {
+        self.pumps[n].on && self.live(self.pumps[n].of)
+    }
+    /// Wlacza albo wylacza jedna pompe. Pozostale zostaja, jak byly.
+    pub fn press(&mut self, n: usize) {
+        let c = self.pumps[n].of;
+        if self.running(n) {
+            self.pumps[n].on = false;
+        } else {
+            if !self.live(c) { self.pumps.iter_mut().filter(|p| p.of == c).for_each(|p| p.on = false) }
+            self.pumps[n].on = true;
+        }
+        let on = self.pumps.iter().any(|p| p.of == c && p.on);
+        match c {
+            Circle::Feed => self.feed_on = on,
+            Circle::Cool => self.cooling_set = on as u8 as f64,
+            Circle::Basin => self.basin_on = on,
+            Circle::Recirc => self.recirc_on = on,
+        }
+    }
+    /// Jaka czesc potrzebnego przeplywu daja wlaczone pompy obiegu.
+    fn share(&self, c: Circle) -> f64 {
+        let of = || self.pumps.iter().filter(|p| p.of == c);
+        if of().next().is_none() { return 1.0 }
+        let on: f64 = of().filter(|p| p.on).map(|p| p.power).sum();
+        // Przeplyw chlodzenia przy wszystkich pompach jest juz w danych elektrowni.
+        let all = if c == Circle::Cool { of().map(|p| p.power).sum() } else { 1.0 };
+        if all > 0.0 { (on / all).clamp(0.0, 1.0) } else { 0.0 }
+    }
+
     pub fn stop_turbine(&mut self, why: &'static str) {
         if self.turbine_on {
             self.turbine_on = false;
@@ -1234,12 +1313,13 @@ impl Plant {
     fn control(&mut self, dt: f64) {
         let k = self.spec;
         let p = self.vessel.s.p;
-        if self.lost { (self.feed_on, self.recirc_on, self.cooling_set) = (false, false, 0.0) }
+        if self.lost { (self.feed_on, self.recirc_on, self.basin_on, self.cooling_set) = (false, false, false, 0.0) }
         if self.dark { self.injection_ok = false }
+        let (cool, recirc, feed) = (self.share(Circle::Cool) * self.share(Circle::Basin), self.share(Circle::Recirc), self.share(Circle::Feed));
         let toward = |x: &mut f64, goal: f64, rate: f64| *x += (goal - *x).clamp(-rate * dt, rate * dt);
-        toward(&mut self.cooling, if self.cooling_ok { self.cooling_set } else { 0.0 }, 0.12);
+        toward(&mut self.cooling, if self.cooling_ok && self.basin_on { self.cooling_set * cool } else { 0.0 }, 0.12);
         toward(&mut self.air, if self.air_leak { 0.9 } else { 0.0 }, 0.02);
-        toward(&mut self.recirc, if self.recirc_on { 1.0 } else { 0.0 }, 0.12);
+        toward(&mut self.recirc, if self.recirc_on { recirc } else { 0.0 }, 0.12);
         // Zawory turbiny trzymaja cisnienie: pelny skok na 2 bary.
         let want = if self.grid {
             1.0 + (p - k.pressure) / (0.0283 * k.pressure)
@@ -1253,8 +1333,12 @@ impl Plant {
         // Obejscie: do tego samego skraplacza, wiec bez prozni jest zablokowane.
         let vacuum = self.back() < 0.6;
         let set = k.pressure * if self.grid { 1.0325 } else if k.primary.is_some() && self.scram.is_some() { 1.09 } else { 1.014 };
-        let open = if self.bypass_stuck || !vacuum { 0.0 } else { ((p - set) / (0.0212 * k.pressure)).clamp(0.0, 1.0) };
+        let open = if self.bypass_stuck || !vacuum { 0.0 } else if !self.bypass_auto { self.bypass_set } else { ((p - set) / (0.0212 * k.pressure)).clamp(0.0, 1.0) };
         toward(&mut self.bypass, open, 1.0);
+        if self.bypass > 0.02 {
+            if self.bypass_auto && !self.starting && self.time - self.bypass_seen > 300.0 { self.log("Automat otwiera obejście turbiny") }
+            self.bypass_seen = self.time;
+        }
         // Zawory bezpieczenstwa: otwieraja sie stopniowo od 81 bar, domykaja z histereza.
         let r = ((p - 1.139 * k.pressure) / (0.0424 * k.pressure)).clamp(0.0, 1.0);
         let r = if self.relief_ok { if p > 1.089 * k.pressure { r.max(self.relief - 0.05 * dt) } else { 0.0 } } else { 0.0 };
@@ -1290,7 +1374,7 @@ impl Plant {
         let e = (k.level - level) * 13.5 / k.level;
         self.fbias = (self.fbias + e * 0.0028 * k.steam * dt).clamp(-0.19 * k.steam, 0.19 * k.steam);
         let has = k.turbine && self.condenser.water() > 0.019 * k.steam;
-        let goal = if self.feed_on && has { (self.steam + 0.424 * k.steam * e + self.fbias).clamp(0.0, 1.3 * k.steam) } else { 0.0 };
+        let goal = if self.feed_on && has { (self.steam + 0.424 * k.steam * e + self.fbias).clamp(0.0, 1.3 * k.steam * feed) } else { 0.0 };
         let goal = if level > 1.067 * k.level { 0.0 } else { goal };
         self.feed += (goal - self.feed) * dt / if self.feed_on { 2.5 } else { 18.0 };
         if self.scram.is_some() {
@@ -1328,7 +1412,7 @@ impl Plant {
         let mut goal = self.target;
         if k.turbine && !self.grid {
             goal = goal.min(0.6);
-            if self.starting { goal = goal.min(if p < 0.97 * k.pressure && !self.turbine_on { self.gentle() } else if self.bypass_stuck {
+            if self.starting { goal = goal.min(if p < 0.97 * k.pressure && !self.turbine_on { self.gentle() } else if self.bypass_stuck || !self.bypass_auto && self.bypass_set < 0.05 {
                 // Bez obejscia nadmiar pary nie ma dokad isc, wiec moc pilnuje cisnienia.
                 (0.05 * (1.0 + (0.985 * k.pressure - p) / (0.05 * k.pressure))).clamp(1.0e-4, 0.05)
             } else {
@@ -1558,7 +1642,7 @@ impl Plant {
         self.boron = self.boric / self.water_mass() * 1.0e6;
         // Wiecej sie nie rozpusci.
         self.boron = self.boron.min(40_000.0);
-        if self.auto {
+        if self.auto && self.boron_auto {
             let c = self.boron;
             self.boron_set = if self.scram.is_some() {
                 // Po wylaczeniu ksenon kiedys zniknie, wiec potrzebny jest zapas.
@@ -1697,6 +1781,7 @@ impl Plant {
         let bypass = 0.75 * k.steam * self.bypass * drive;
         let relief = if k.primary.is_some() { 0.0 } else { 1.1 * k.steam * self.relief * v.p / (1.146 * k.pressure) };
         self.steam = turbine + bypass;
+        self.around = bypass;
         let held = if self.guards { pass } else { 1.0 };
         // Rura parowa urywa sie za izolacja dopiero, gdy ktos ja zamknie: dziura bierze pare z gory zbiornika.
         let (steam_hole, water_hole) = match self.hole {

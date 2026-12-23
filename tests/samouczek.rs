@@ -96,6 +96,10 @@ fn act(a: &mut Bot) {
             let r = lit(a, name);
             click(a, [r[0] + 0.36 * r[2], r[1] + r[3] / 2.0]);
         }
+        Goal::Do("Zadany bor", _) => {
+            let r = lit(a, name);
+            click(a, [r[0] + 0.342 * r[2], r[1] + r[3] / 2.0]);
+        }
         _ => if a.spot.is_some() { spot(a, name) },
     }
 }

@@ -234,8 +234,8 @@ impl Run {
         self.fx.begin(dt);
         let old = self.motion;
         let m = &mut self.motion;
-        m.main += part(p.steam) * 16.0 * flow;
-        m.exhaust += part(p.steam) * 11.0 * flow;
+        m.main += part(p.steam - p.around) * 16.0 * flow;
+        m.exhaust += part(p.steam - p.around) * 11.0 * flow;
         m.feed += if k.open { p.cooling as f32 } else { part(p.feed) } * 5.0 * flow;
         m.cooling += p.cooling as f32 * 6.0 * flow;
         m.relief += (p.relief * 18.0) as f32 * flow;

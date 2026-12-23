@@ -56,7 +56,7 @@ fn stage(a: &App, n: usize) -> bool {
     a.run.as_ref().and_then(|r| r.steps).is_some_and(|s| s[n])
 }
 
-pub const COURSES: [Course; 5] = [
+pub const COURSES: [Course; 6] = [
     Course {
         name: "Zbuduj pierwszy reaktor",
         about: "Od pustej kartki do działającego reaktora w basenie.",
@@ -113,6 +113,7 @@ pub const COURSES: [Course; 5] = [
             s("Dodaj drogę ucieczki pary", "Elektrownia by już ruszyła, ale bez zabezpieczeń. Połącz bok zbiornika z wodą na dnie obudowy.", Join(Role::Relief, (Kind::Vessel, 1), (Kind::Containment, 0), &[])),
             s("Wstaw zawór bezpieczeństwa", "Otworzy się sam, gdy ciśnienie będzie za duże. Bez niego mógłby pęknąć zbiornik.", Gear(Kind::Relief, Role::Relief)),
             s("Dodaj obejście turbiny", "Gdy turbina nagle stanie, para musi mieć dokąd pójść. Połącz bok zbiornika ze skraplaczem.", Join(Role::Bypass, (Kind::Vessel, 1), (Kind::Condenser, 4), &[[340.0, 200.0], [500.0, 200.0]])),
+            s("Wstaw zawór na obejściu", "Sam z siebie nic się nie przełącza: parę puszcza bokiem ten zawór. W czasie pracy pilnuje go automat, ale możesz go przejąć.", Gear(Kind::Valve, Role::Bypass)),
             s("Postaw wtrysk awaryjny", "To zapas wody i osobna pompa na wypadek, gdy w reaktorze zacznie jej brakować.", Place(Kind::Injection)),
             s("Podłącz wtrysk", "Połącz go z lewym bokiem zbiornika.", Join(Role::Injection, (Kind::Injection, 0), (Kind::Vessel, 3), &[])),
             s("Uruchom elektrownię", "Wszystkie zabezpieczenia są na miejscu. Naciśnij Uruchom.", Start),
@@ -152,6 +153,22 @@ pub const COURSES: [Course; 5] = [
             s("Poczekaj, aż woda wróci", "Puść czas i zobacz, jak zimna woda znów przykrywa rdzeń z zapasem.", Do("10×", |a| plant(a, |p| p.level() > 0.8 * p.spec.level))),
         ],
         end: "Rdzeń jest cały. W Three Mile Island i w Fukushimie zabrakło właśnie wody po wyłączeniu reaktora. Oba wypadki możesz powtórzyć: pierwszy w PWR, drugi w BWR.",
+    },
+    Course {
+        name: "Bor, hamulec w wodzie",
+        about: "Po co w wodzie reaktora PWR jest bor.",
+        fuel: Fuel::Pwr,
+        given: Given::All,
+        steps: &[
+            s("Uruchom elektrownię", "W PWR moc hamują dwie rzeczy: pręty i bor rozpuszczony w wodzie. Naciśnij Uruchom.", Start),
+            s("Sprawdź, ile jest boru", "Kliknij Bor w wodzie po prawej. Bor łapie neutrony, tak jak pręty, tylko że jest wszędzie naraz. Jednostka ppm to gram boru na tonę wody.", Do("Bor w wodzie", |a| a.topic == 8)),
+            s("Przejmij bor", "Dotąd stężenia pilnował automat. Wyłącz Automat boru.", Do("Automat boru", |a| plant(a, |p| !p.boron_auto))),
+            s("Dodaj boru", "Przesuń suwak Zadany bor na mniej więcej 850 ppm. Pompy zaczną wtłaczać roztwór kwasu borowego.", Do("Zadany bor", |a| plant(a, |p| p.boron_set > 835.0 || p.boron > 835.0))),
+            s("Poczekaj, aż się rozpuści", "Więcej boru to mniej neutronów, więc automat musi wysunąć pręty, żeby utrzymać moc. Patrz na mapę rdzenia.", Do("60×", |a| plant(a, |p| p.boron > 830.0))),
+            s("Zauważ zamianę", "Bor i pręty robią to samo, więc jedno zastępuje drugie. Pręty działają w sekundy, ale zniekształcają rozkład mocy. Bor działa powoli i równo, dlatego wyrównuje się nim zmiany z godzin i miesięcy.", Read),
+            s("Oddaj bor automatowi", "Włącz Automat boru. Doda albo rozcieńczy bor, gdy pręty odjadą za daleko od swojego miejsca.", Do("Automat boru", |a| plant(a, |p| p.boron_auto))),
+        ],
+        end: "Świeże paliwo ma zapas reaktywności, więc na początku boru jest dużo. Z miesiąca na miesiąc rozcieńcza się go czystą wodą, a gdy dojdzie prawie do zera, pora wymienić paliwo.",
     },
 ];
 
