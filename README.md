@@ -53,6 +53,12 @@ W czasie pracy otwórz kartę **Rdzeń** i zakładkę **Zużycie**. Przycisk **M
 - **RBMK** robi to w czasie pracy. Kliknij kolumnę, a maszyna nad reaktorem włoży świeże paliwo.
 - **Pozostałe reaktory** trzeba wyłączyć i otworzyć. Potem klikasz kolumny, zamykasz reaktor i robisz rozruch.
 
+## Próby awarii
+
+Do projektu możesz dołożyć **zabezpieczenia**: generator awaryjny, akumulatory, zbiornik pod azotem, filtr upustu i drugi wtrysk. Każde kosztuje. Przycisk **Próby awarii** przeprowadza elektrownię przez pięć wypadków, między innymi zanik sieci i tsunami, i mówi, co zawiodło.
+
+Gotowy BWR zdaje dwie próby z pięciu, bo jego jedyny generator stoi w piwnicy, jak w Fukushimie. Da się zdać wszystkie i zmieścić w budżecie.
+
 ## Dyżur
 
 Gdy znasz już podstawy, weź **dyżur** z ekranu startowego: jedną dobę w BWR. Miasto chce raz więcej, raz mniej prądu, a Ty prowadzisz moc za żółtą linią na wykresie. Gdy zabraknie prądu, w widoku realistycznym gasną okna w mieście.

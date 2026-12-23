@@ -43,6 +43,22 @@ Kod: `src/fuel.rs`. Każda kolumna siatki ma własne wypalenie w MWd/kg. Fabrycz
 
 Przyjęte, a nie policzone z budowy kaset, są: masa uranu, wypalenie przy wyjmowaniu, tempo utraty reaktywności, zapas na początku i wpływ wzbogacenia na zapas. Czas pracy na jednym wsadzie jest więc orientacyjny. Zwykłe paliwo wystarcza w modelu na ok. 8 miesięcy w BWR, 10 w PWR i 2 w RBMK bez wymiany. Przy bardzo mocnym paliwie nadmiar zjada umowny wypalający się pochłaniacz.
 
+## Zabezpieczenia i próby awarii
+
+Kod: `src/backup.rs` (urządzenia) i `src/trial.rs` (próby).
+
+- **Generator awaryjny** rusza 12 s po zaniku sieci. Zasila wtrysk i chłodzenie basenu pod reaktorem, a w PWR także małą pompę wytwornicy. Duże pompy dalej stoją.
+- **Akumulatory** standardowej wielkości wystarczają na 4 godziny. Bez diesli utrzymują zawory i pompę, którą napędza para: w BWR i RBMK dolewa ona wodę do reaktora, w PWR do wytwornicy. Przestaje działać poniżej 8 bar.
+- **Zbiornik pod azotem** ma 240 t wody (dla mocy 3926 MW) i ciśnienie 45 bar, które spada w miarę opróżniania. Nie potrzebuje prądu.
+- **Zawory spuszczające ciśnienie** otwierają się same, gdy w BWR jest mało wody, a zbiornik pod azotem albo mocne pompy mogą ją uzupełnić. Bez tego woda nie przepchnęłaby się do reaktora.
+- **Drugi wtrysk** działa niezależnie od pierwszego. Obie pompy naraz nie dają więcej wody niż jedna.
+- **Filtr upustu** otwiera się przy 3,8 bar w obudowie i przepuszcza jedną tysięczną lotnych produktów rozpadu.
+- **Fala** zalewa diesle i akumulatory stojące niżej niż 7,5 m nad ziemią.
+
+Próby liczy ten sam model co zwykłą grę: brak sieci (4 h), trzęsienie ziemi i fala (10 h), pęknięta rura bez sieci (2 h), awaria głównego wtrysku (2 h) i stopiony rdzeń, do którego nikt nie dolewa wody (4 h). W czterech pierwszych rdzeń i zbiornik muszą przetrwać. W ostatniej na zewnątrz może wyjść najwyżej 0,1% jodu. Nikt nie steruje reaktorem ręcznie, działa tylko automatyka projektu.
+
+Ceny, budżet, pojemności, wydajności i skuteczność filtra są przyjęte dla gry. Diesle nie zużywają paliwa, a woda dla wytwornicy PWR się nie kończy.
+
 ## Porównanie z podręcznikiem
 
 Dane BWR pochodzą z podręcznika IAEA *Boiling Water Reactor Simulator with Active Safety Systems*, Training Course Series No. 23, wyd. 2.

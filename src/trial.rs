@@ -1,0 +1,187 @@
+//! Proby awarii: ta sama elektrownia przechodzi piec wypadkow, a gracz placi za kazde zabezpieczenie.
+
+use crate::plan::{Check, Plan};
+use crate::plant::{Break, Plant};
+
+/// Tyle mozna wydac na zabezpieczenia [mln zl]. Ceny i budzet sa przyjete dla gry.
+pub const BUDGET: f64 = 350.0;
+/// Taka czesc lotnych produktow rozpadu wolno wypuscic w najgorszej probie.
+pub const LEAK: f64 = 0.001;
+/// Kiedy przychodzi fala [s].
+const WAVE: f64 = 3000.0;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Case {
+    Grid,
+    Wave,
+    Break,
+    Pumps,
+    Worst,
+}
+
+impl Case {
+    pub const ALL: [Case; 5] = [Case::Grid, Case::Wave, Case::Break, Case::Pumps, Case::Worst];
+    pub fn name(self) -> &'static str {
+        match self {
+            Case::Grid => "Brak sieci",
+            Case::Wave => "Trzęsienie ziemi i fala",
+            Case::Break => "Pęknięta rura i brak sieci",
+            Case::Pumps => "Zawodzi główny wtrysk",
+            Case::Worst => "Rdzeń się stopił: ile wyjdzie na zewnątrz",
+        }
+    }
+    /// Co zwykle pomaga.
+    pub fn hint(self) -> &'static str {
+        match self {
+            Case::Grid => "Bez sieci stoją pompy. Pomoże generator awaryjny albo duże akumulatory.",
+            Case::Wave => "Fala zalewa wszystko, co stoi nisko. Postaw zasilanie wyżej albo dodaj wodę, która nie potrzebuje prądu.",
+            Case::Break => "Woda ucieka szybko, więc trzeba ją szybko uzupełnić. Akumulatory nie uciągną dużych pomp.",
+            Case::Pumps => "Wody ubywa, a wtrysk nie rusza. Pomoże drugi wtrysk albo zbiornik pod azotem.",
+            Case::Worst => "Potrzebna jest obudowa, a na niej filtr upustu, żeby gaz jej nie rozerwał.",
+        }
+    }
+    fn hours(self) -> f64 {
+        match self {
+            Case::Grid => 4.0,
+            Case::Wave => 10.0,
+            Case::Break => 2.0,
+            Case::Pumps => 2.0,
+            Case::Worst => 4.0,
+        }
+    }
+}
+
+pub struct Trial {
+    pub case: Case,
+    plant: Plant,
+    /// Wynik: czy sie udalo, kiedy stopil sie rdzen, czy pekl zbiornik i jaka czesc wyszla na zewnatrz.
+    pub done: Option<Outcome>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Outcome {
+    pub good: bool,
+    pub melted: Option<f64>,
+    pub burst: bool,
+    pub out: f64,
+}
+
+impl Trial {
+    pub fn new(case: Case, check: &Check) -> Option<Trial> {
+        let mut p = check.plant()?;
+        p.run(10.0);
+        p.time = 0.0;
+        p.events.clear();
+        let hole = if p.spec.primary.is_some() { Break::Loop(0.01) } else { Break::Water(0.05 * p.spec.rated / 3926.0) };
+        match case {
+            Case::Grid => p.blackout(),
+            Case::Wave => p.quake(),
+            Case::Break => {
+                p.hole = Some(hole);
+                p.blackout();
+            }
+            Case::Pumps => {
+                // PWR bez pomp zasilajacych tylko gotuje wytwornice, wiec tam wody ubywa przez dziure.
+                if p.spec.primary.is_some() { p.hole = Some(hole) } else { p.feed_on = false }
+                p.injection_ok = false;
+            }
+            Case::Worst => {
+                // Nie dziala nic, co dolewa wode.
+                p.hole = Some(hole);
+                p.blackout();
+                for u in &mut p.backup.units { if u.kind != crate::plant::Source::Filter { (u.left, u.wet) = (0.0, true) } }
+            }
+        }
+        Some(Trial { case, plant: p, done: None })
+    }
+    pub fn all(check: &Check) -> Vec<Trial> {
+        Case::ALL.iter().filter_map(|&c| Trial::new(c, check)).collect()
+    }
+    pub fn part(&self) -> f64 {
+        if self.done.is_some() { 1.0 } else { self.plant.time / (3600.0 * self.case.hours()) }
+    }
+    /// Liczy kolejne `secs` sekund proby.
+    pub fn go(&mut self, secs: f64) {
+        if self.done.is_some() { return }
+        let p = &mut self.plant;
+        if self.case == Case::Wave && !p.backup.flooded && p.time > WAVE { p.drown() }
+        p.run(secs);
+        let melted = (p.melted() > 0.0 || p.shattered).then_some(p.time);
+        let over = p.time >= 3600.0 * self.case.hours();
+        let worst = self.case == Case::Worst;
+        let burst = p.ruptured || p.lid[0] > 0.0;
+        if !over && (worst || melted.is_none() && !burst) { return }
+        self.done = Some(Outcome { good: if worst { p.dose.out < LEAK } else { melted.is_none() && !burst }, melted: melted.filter(|_| !worst), burst: burst && !worst, out: p.dose.out });
+    }
+}
+
+/// Ile kosztuja zabezpieczenia na rysunku.
+pub fn cost(plan: &Plan) -> f64 {
+    plan.items.iter().map(|i| plan.price(i)).sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plan::{Fuel, Kind};
+
+    fn judge(plan: &Plan) -> [Outcome; 5] {
+        let check = plan.check();
+        assert!(check.ready(), "{:?}", check.notes);
+        std::thread::scope(|s| {
+            let all: Vec<_> = Trial::all(&check).into_iter().map(|mut t| s.spawn(move || {
+                while t.done.is_none() { t.go(60.0) }
+                let p = &t.plant;
+println!("{:?} {:?} poziom {:.2} P {:.1} zostalo {:.2}", t.case, t.done.unwrap(), p.level(), p.pressure(), p.backup.left(crate::plant::Source::Tank));
+                t.done.unwrap()
+            })).collect();
+            all.into_iter().map(|t| t.join().unwrap()).collect::<Vec<_>>().try_into().unwrap()
+        })
+    }
+
+    /// Gotowy projekt ma tylko diesel w piwnicy. Fala, zepsuty wtrysk i stopiony rdzen go przerastaja.
+    #[test]
+    fn gotowy_bwr_zdaje_dwie() {
+        let r = judge(&Plan::preset(Fuel::Bwr));
+        assert_eq!(r.map(|o| o.good), [true, false, true, false, false]);
+    }
+    /// Diesel wyzej, drugi wtrysk i filtr: wszystko zdane i miesci sie w budzecie.
+    fn better(f: Fuel, extra: Kind) -> Plan {
+        let mut p = Plan::preset(f);
+        let foot = p.extent()[3];
+        let d = p.first(Kind::Diesel).unwrap().id;
+        let i = p.item_mut(d).unwrap();
+        i.at[1] = foot - 220.0;
+        p.equip(extra, 0.0);
+        if f == Fuel::Bwr { p.equip(Kind::Filter, 0.0); }
+        assert!(cost(&p) <= BUDGET, "{}", cost(&p));
+        p
+    }
+    #[test]
+    fn bwr_z_drugim_wtryskiem_zdaje() {
+        assert_eq!(judge(&better(Fuel::Bwr, Kind::Injection)).map(|o| o.good), [true; 5]);
+    }
+    #[test]
+    fn bwr_ze_zbiornikiem_zdaje() {
+        assert_eq!(judge(&better(Fuel::Bwr, Kind::Accumulator)).map(|o| o.good), [true; 5]);
+    }
+    #[test]
+    fn pwr_zdaje() {
+        for k in [Kind::Injection, Kind::Accumulator] { assert_eq!(judge(&better(Fuel::Pwr, k)).map(|o| o.good), [true; 5], "{k:?}") }
+    }
+    /// Same akumulatory: pompa na pare dziala, dopoki nie zabraknie pradu.
+    #[test]
+    fn akumulatory_maja_swoj_czas() {
+        let wave = |size: f32| {
+            let mut p = Plan::preset(Fuel::Bwr);
+            let b = p.equip(Kind::Battery, 200.0);
+            p.item_mut(b).unwrap().size[1] *= size;
+            let mut t = Trial::new(Case::Wave, &p.check()).unwrap();
+            while t.done.is_none() { t.go(60.0) }
+            t.done.unwrap()
+        };
+        let (a, b) = std::thread::scope(|s| { let (a, b) = (s.spawn(|| wave(1.0)), s.spawn(|| wave(2.0))); (a.join().unwrap(), b.join().unwrap()) });
+        println!("{a:?} {b:?}");
+        assert!(a.melted.is_some_and(|t| t > 5.0 * 3600.0) && b.good);
+    }
+}

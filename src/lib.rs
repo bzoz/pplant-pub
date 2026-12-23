@@ -16,3 +16,4 @@ pub mod run;
 pub mod store;
 pub mod touch;
 pub mod tr;
+pub mod trial;

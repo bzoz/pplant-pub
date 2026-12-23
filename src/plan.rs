@@ -2,7 +2,7 @@
 //! Jednostka rysunku to 5 cm przy duzych blokach; `Plan::unit` mowi, ile jednostek ma metr.
 
 use crate::auto::Rule;
-use crate::plant::{Circle, Plant, Pump as Motor, Spec, BWR, KETTLE, LIDDED, MAGIC, POOL, PWR, RBMK};
+use crate::plant::{Circle, Plant, Pump as Motor, Source, Spec, Unit, BWR, KETTLE, LIDDED, MAGIC, POOL, PWR, RBMK};
 use serde::{Deserialize, Serialize};
 
 pub type V2 = [f32; 2];
@@ -29,6 +29,11 @@ pub enum Kind {
     Pressurizer,
     /// Sciana rysowana recznie; dno i dwa boki lacza sie w naczynie.
     Wall,
+    /// Zabezpieczenia: diesel, akumulatory, zbiornik z woda pod azotem i filtr gazu z obudowy.
+    Diesel,
+    Battery,
+    Accumulator,
+    Filter,
 }
 use Kind::*;
 
@@ -124,8 +129,8 @@ pub struct Socket {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 17] =
-        [Vessel, Pool, Containment, Lid, Core, Pump, Valve, Relief, Injection, Turbine, Generator, Condenser, Exchanger, Tower, Boiler, Pressurizer, Wall];
+    pub const ALL: [Kind; 21] =
+        [Vessel, Pool, Containment, Lid, Core, Pump, Valve, Relief, Injection, Turbine, Generator, Condenser, Exchanger, Tower, Boiler, Pressurizer, Wall, Diesel, Battery, Accumulator, Filter];
     pub fn name(self) -> &'static str {
         match self {
             Vessel => "Zbiornik ciśnieniowy",
@@ -145,6 +150,10 @@ impl Kind {
             Boiler => "Wytwornica pary",
             Pressurizer => "Stabilizator ciśnienia",
             Wall => "Ściana",
+            Diesel => "Generator awaryjny",
+            Battery => "Akumulatory",
+            Accumulator => "Zbiornik pod azotem",
+            Filter => "Filtr upustu",
         }
     }
     pub fn about(self) -> &'static str {
@@ -166,6 +175,10 @@ impl Kind {
             Boiler => "Woda z reaktora płynie w rurkach i gotuje drugą wodę wokół nich. Obie się nie mieszają.",
             Pressurizer => "Poduszka pary, która trzyma ciśnienie. Dzięki niej woda w reaktorze nie wrze mimo 300 °C.",
             Wall => "Dno i dwa boki tworzą naczynie na wodę. Czwarta ściana u góry zamyka je w szczelny zbiornik.",
+            Diesel => "Silnik diesla, który rusza, gdy zniknie sieć. Zasila wtrysk awaryjny. Postaw go wysoko, a nie zaleje go fala.",
+            Battery => "Zasilają zawory i pompę wtrysku, którą napędza para z reaktora. Większe wystarczają na dłużej. Fala im szkodzi.",
+            Accumulator => "Ściśnięty gaz sam wypycha wodę do reaktora, bez prądu i bez pomp. Działa dopiero wtedy, gdy ciśnienie w reaktorze spadnie.",
+            Filter => "Wypuszcza gaz z obudowy, zanim ta pęknie, i zatrzymuje prawie całą promieniotwórczość. Działa bez prądu.",
         }
     }
     pub fn size(self) -> V2 {
@@ -187,6 +200,10 @@ impl Kind {
             Boiler => [120.0, 360.0],
             Pressurizer => [70.0, 170.0],
             Wall => [200.0, WALL],
+            Diesel => [100.0, 70.0],
+            Battery => [80.0, 60.0],
+            Accumulator => [80.0, 100.0],
+            Filter => [60.0, 90.0],
         }
     }
     /// Wstawia sie w rure.
@@ -215,7 +232,7 @@ impl Kind {
                 (Port::Feed, [1.0, 0.85], [1.0, 0.0]),
             ],
             Containment => &[(Port::Water, [0.86, 0.94], [0.0, -1.0]), (Port::Water, [0.14, 0.94], [0.0, -1.0])],
-            Injection => &[(Port::Out, [1.0, 0.8], [1.0, 0.0])],
+            Injection | Accumulator => &[(Port::Out, [1.0, 0.8], [1.0, 0.0])],
             Turbine => &[(Port::In, [0.0, 0.5], [-1.0, 0.0]), (Port::Out, [0.8, 0.95], [0.0, 1.0])],
             Condenser => &[
                 (Port::In, [0.35, 0.0], [0.0, -1.0]),
@@ -232,7 +249,7 @@ impl Kind {
             ],
             Tower => &[(Port::Hot, [0.18, 0.42], [-1.0, 0.0]), (Port::Cold, [0.0, 0.93], [-1.0, 0.0])],
             Pump | Valve | Relief => &[(Port::In, [0.0, 0.5], [-1.0, 0.0]), (Port::Out, [1.0, 0.5], [1.0, 0.0])],
-            Lid | Core | Generator | Wall => &[],
+            Lid | Core | Generator | Wall | Diesel | Battery | Filter => &[],
         }
     }
 }
@@ -315,6 +332,8 @@ pub enum Role {
     Relief,
     Bypass,
     Injection,
+    /// Woda ze zbiornika pod azotem.
+    Reserve,
     PoolOut,
     PoolIn,
     /// Obieg pierwotny PWR: goraca i zimna nitka oraz rura do stabilizatora.
@@ -359,6 +378,9 @@ pub struct Check {
     pub valve: bool,
     /// Pompy, ktorymi da sie sterowac.
     pub pumps: Vec<Motor>,
+    /// Zasilanie awaryjne, zbiorniki pod azotem i filtry; czy jest drugi wtrysk.
+    pub units: Vec<Unit>,
+    pub spare: bool,
     /// Automatyka ulozona przez gracza.
     pub rules: Option<Vec<Rule>>,
 }
@@ -378,6 +400,8 @@ impl Check {
         p.generator = self.generator;
         p.main_valve = self.valve;
         p.pumps = self.pumps.clone();
+        p.backup.units = self.units.clone();
+        p.backup.spare = self.spare;
         if let Some(r) = &self.rules { p.rules = r.clone() }
         Some(p)
     }
@@ -660,6 +684,7 @@ impl Plan {
                 ((Vessel, Port::Steam | Port::Relief), (Containment, Port::Water)) => Role::Relief,
                 ((Vessel | Boiler, Port::Steam | Port::Relief), (Condenser, Port::In)) => Role::Bypass,
                 ((Injection, Port::Out), (Vessel | Pool, Port::Feed)) => Role::Injection,
+                ((Accumulator, Port::Out), (Vessel, Port::Feed)) => Role::Reserve,
                 ((Pool, Port::Drain), (Exchanger, Port::In)) => Role::PoolOut,
                 ((Exchanger, Port::Out), (Pool, Port::Feed)) => Role::PoolIn,
                 _ => Role::None,
@@ -674,7 +699,7 @@ impl Plan {
     /// Sprawdza polaczenia i przelicza wymiary z rysunku na liczby dla modelu.
     pub fn check(&self) -> Check {
         let chains = self.chains();
-        let mut c = Check { chains, notes: vec![], spec: None, cooling: 0.0, top: false, feed: false, relief: false, bypass: false, injection: false, generator: false, valve: false, pumps: vec![], rules: None };
+        let mut c = Check { chains, notes: vec![], spec: None, cooling: 0.0, top: false, feed: false, relief: false, bypass: false, injection: false, generator: false, valve: false, pumps: vec![], units: vec![], spare: false, rules: None };
         let mut say = |l: Level, s: &str| c.notes.push((l, s.to_string()));
         use Level::*;
         if self.first(Wall).is_some() { say(Warn, "Ściany nie trzymają jeszcze wody: potrzebne jest dno i dwa boki, które się stykają") }
@@ -858,6 +883,31 @@ impl Plan {
             }
             if k.primary.is_some() { k.lid = None }
         }
+        if !open && !magic {
+            c.spare = c.chains.iter().filter(|x| x.role == Role::Injection).count() > 1;
+            for i in &self.items {
+                let source = match i.kind {
+                    Diesel => Source::Diesel,
+                    Battery => Source::Battery,
+                    Accumulator => Source::Tank,
+                    Filter => Source::Filter,
+                    _ => continue,
+                };
+                if source == Source::Tank && !c.chains.iter().any(|x| x.role == Role::Reserve && x.pipes.iter().any(|q| self.pipes.iter().any(|p| p.id == q.0 && (p.from.0 == i.id || p.to.0 == i.id)))) {
+                    notes.push((Warn, "Zbiornik pod azotem nie jest połączony z reaktorem"));
+                    continue;
+                }
+                if source == Source::Filter && !k.contained {
+                    notes.push((Warn, "Filtr upustu działa tylko z obudową"));
+                    continue;
+                }
+                c.units.push(Unit::new(i.id, source, self.bulk(i), self.dry(i)));
+            }
+            let has = |s: Source| c.units.iter().any(|u| u.kind == s);
+            if c.injection && !has(Source::Diesel) && !has(Source::Battery) {
+                notes.push((Warn, "Brak generatora awaryjnego: gdy zniknie sieć, stanie też wtrysk"));
+            }
+        }
         for i in self.items.iter().filter(|i| i.kind == Pump) {
             let (role, fwd) = c.gear(i.id);
             let of = match role {
@@ -883,6 +933,28 @@ impl Plan {
     /// Numer pompy w kolejnosci stawiania, od 1.
     pub fn number(&self, id: u32) -> usize {
         self.items.iter().filter(|i| i.kind == Pump && i.id <= id).count()
+    }
+    /// Pojemnosc wzgledem wzorcowej wielkosci.
+    fn bulk(&self, i: &Item) -> f64 {
+        let s = i.kind.size();
+        ((i.size[0] / s[0]).powi(2) * i.size[1] / s[1]) as f64
+    }
+    /// Fala siega siedmiu i pol metra nad ziemie.
+    pub fn dry(&self, i: &Item) -> bool {
+        self.extent()[3] + 20.0 - i.bounds()[3] >= 7.5 * self.unit
+    }
+    /// Cena zabezpieczenia [mln zl], przyjeta dla gry. Reszta elektrowni sie nie liczy.
+    pub fn price(&self, i: &Item) -> f64 {
+        let size = self.bulk(i);
+        let high = if self.dry(i) { 1.5 } else { 1.0 };
+        match i.kind {
+            Diesel => 80.0 * high,
+            Battery => 40.0 * size * high,
+            Injection => 70.0,
+            Accumulator => 90.0 * size,
+            Filter => 60.0,
+            _ => 0.0,
+        }
     }
     pub fn preset(f: Fuel) -> Plan {
         match f {
@@ -940,6 +1012,14 @@ impl Plan {
         self.item_mut(id).unwrap().size = [w, h];
         id
     }
+    /// Dostawia zabezpieczenie po lewej stronie, `up` nad poziomem ziemi, i laczy je z reaktorem.
+    pub fn equip(&mut self, k: Kind, up: f32) -> u32 {
+        let e = self.extent();
+        let s = k.size();
+        let id = self.put(k, e[0] - s[0] - 40.0, e[3] - up - s[1], s[0], s[1]);
+        if let (Accumulator | Injection, Some(v)) = (k, self.first(Vessel).map(|v| v.id)) { self.join((id, 0), (v, 3), &[]); }
+        id
+    }
     fn gear(&mut self, k: Kind, x: f32, y: f32, pipe: u32) -> u32 {
         let (_, seg) = self.pipes.iter().find(|p| p.id == pipe).map(|p| {
             let pts = self.path(p);
@@ -978,6 +1058,8 @@ fn bwr() -> Plan {
     p.gear(Pump, 540.0, 460.0, feed);
     let i = p.put(Injection, -140.0, 420.0, 90.0, 110.0);
     p.join((i, 0), (v, 3), &[]);
+    // W piwnicy hali maszyn, jak w Fukushimie.
+    p.put(Diesel, 640.0, 570.0, 100.0, 70.0);
     p
 }
 
@@ -1017,6 +1099,7 @@ fn pwr() -> Plan {
     p.gear(Pump, 730.0, 460.0, feed);
     let i = p.put(Injection, -140.0, 430.0, 90.0, 110.0);
     p.join((i, 0), (v, 3), &[]);
+    p.put(Diesel, 850.0, 570.0, 100.0, 70.0);
     p
 }
 
@@ -1072,6 +1155,7 @@ fn rbmk() -> Plan {
     p.gear(Pump, 500.0, 480.0, feed);
     let i = p.put(Injection, -120.0, 340.0, 90.0, 110.0);
     p.join((i, 0), (v, 3), &[]);
+    p.put(Diesel, 640.0, 500.0, 100.0, 70.0);
     for i in &mut p.items {
         if i.kind == Core { i.fuel = Fuel::Rbmk }
     }

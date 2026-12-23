@@ -1,7 +1,7 @@
 //! Promieniotworczosc, ktora wydostala sie z paliwa: ile jej jest w reaktorze, w obudowie i na zewnatrz.
 //! Miara jest ulamek lotnych produktow rozpadu (jod, cez, gazy szlachetne) z calego rdzenia.
 
-use crate::plant::{Break, Plant};
+use crate::plant::{Break, Plant, Source};
 
 /// Zanieczyszczenie wody reaktora w zwyklej pracy: pojedyncze nieszczelne prety.
 const TRACE: f64 = 5.0e-7;
@@ -110,8 +110,13 @@ pub fn spread(p: &mut Plant, dt: f64) {
 
     // --- z obudowy: caly beton przepuszcza ulamek promila, dziurawy wszystko ---
     let over = p.containment - 1.013;
+    // Filtr zatrzymuje prawie wszystko: z obudowy znika tyle samo, a w powietrze idzie jedna tysieczna.
+    let vent = if p.hatch { 5.0e-5 * over.clamp(0.0, 1.0) } else { 0.0 };
+    let caught = if p.backup.ready(Source::Filter) { d.house * (0.999 * vent * dt).min(1.0) } else { 0.0 };
+    let vent = if caught > 0.0 { 0.001 * vent } else { vent };
+    d.house -= caught;
     let seep = if !k.contained { 1.0 / 900.0 } else if p.exploded { 1.0 / 7200.0 } else {
-        1.0e-8 * over.max(0.0) + if k.primary.is_none() { 1.0e-6 * (p.containment - 4.1).clamp(0.0, 1.0) } else { 0.0 } + if p.hatch { 5.0e-5 * over.clamp(0.0, 1.0) } else { 0.0 }
+        1.0e-8 * over.max(0.0) + if k.primary.is_none() { 1.0e-6 * (p.containment - 4.1).clamp(0.0, 1.0) } else { 0.0 } + vent
     };
     let part = d.house * (seep * dt).min(1.0);
     d.house -= part;

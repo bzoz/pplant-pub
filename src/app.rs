@@ -6,7 +6,7 @@ use crate::paint::{alpha, hex, Col, Frame, Paint, Weight, V2};
 use crate::paint::blend;
 use crate::lesson::{find, like, Goal, Lesson, COURSES, ORDER};
 use crate::plan::{dist, route, Check, End, Fuel, Item, Kind, Level, Plan, Role, Socket, SNAP, WALL};
-use crate::plant::{Circle, Plant, Spec, Trip};
+use crate::plant::{Circle, Plant, Source, Spec, Trip};
 use crate::run::Run;
 use crate::real::{Window, World};
 use crate::store;
@@ -16,6 +16,7 @@ use Weight::*;
 
 mod duty;
 mod rules;
+mod trials;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Key {
@@ -275,6 +276,8 @@ pub struct App {
     pub plan: Plan,
     pub check: Check,
     pub run: Option<Run>,
+    /// Proby awarii projektu; brak, gdy ich nie widac.
+    pub trials: Option<Vec<crate::trial::Trial>>,
     pub real: bool,
     pub tool: Tool,
     pub chosen: Option<u32>,
@@ -345,6 +348,7 @@ impl App {
             check: plan.check(),
             plan,
             run: None,
+            trials: None,
             real: false,
             tool: Tool::Select,
             chosen: None,
@@ -534,6 +538,7 @@ impl App {
     }
     fn changed(&mut self) {
         self.check = self.plan.check();
+        self.trials = None;
     }
     pub fn start(&mut self) {
         self.launch(Run::new);
@@ -656,6 +661,7 @@ impl App {
             self.loops = [0.0; LOOPS];
         }
         self.record(judged);
+        self.attempt();
         let f = self.field(w, h);
         if self.fit {
             let mut e = self.plan.extent();
@@ -674,7 +680,7 @@ impl App {
             let off = [0, 1].map(|a| (f[a] + f[a + 2] / 2.0 - c[a] - c[a + 2] / 2.0) / self.zoom);
             self.cam = [(e[0] + e[2]) / 2.0 + off[0], (e[1] - head + e[3] + pad) / 2.0 + room / 2.0 / self.zoom + off[1]];
         }
-        let inside = i.mouse[0] > f[0] && i.mouse[0] < f[0] + f[2] && i.mouse[1] > f[1] && i.mouse[1] < f[1] + f[3] && self.drawer.is_none() && !self.rules && !self.judged() && !self.lesson.as_ref().is_some_and(|l| {
+        let inside = i.mouse[0] > f[0] && i.mouse[0] < f[0] + f[2] && i.mouse[1] > f[1] && i.mouse[1] < f[1] + f[3] && self.drawer.is_none() && !self.rules && !self.judged() && !self.tried() && !self.lesson.as_ref().is_some_and(|l| {
             let c = l.card;
             i.mouse[0] > c[0] && i.mouse[0] < c[0] + c[2] && i.mouse[1] > c[1] && i.mouse[1] < c[1] + c[3]
         });
@@ -785,6 +791,7 @@ impl App {
             self.panels(&mut ink, w, h);
             if !self.rules { self.card(&mut ink, w) }
             self.verdict(&mut ink, w, h);
+            if !self.rules { self.trial_panel(&mut ink, w, h) }
             if self.menu {
                 self.projects(&mut ink, w, h);
             }
@@ -1762,14 +1769,17 @@ impl App {
     fn left_edit(&mut self, k: &mut Ink) -> f32 {
         let s = self.scale;
         let mut y = 104.0 * s;
-        let groups: [(&str, &[Tool]); 4] = [
+        let groups: [(&str, &[Tool]); 5] = [
             ("Zbiorniki", &[Tool::Place(Kind::Wall), Tool::Place(Kind::Vessel), Tool::Place(Kind::Pool), Tool::Place(Kind::Containment), Tool::Place(Kind::Lid)]),
             ("Reaktor", &[Tool::Place(Kind::Core), Tool::Place(Kind::Injection), Tool::Place(Kind::Boiler), Tool::Place(Kind::Pressurizer)]),
             ("Rury i armatura", &[Tool::Pipe, Tool::Place(Kind::Pump), Tool::Place(Kind::Valve), Tool::Place(Kind::Relief)]),
             ("Maszyny", &[Tool::Place(Kind::Turbine), Tool::Place(Kind::Generator), Tool::Place(Kind::Condenser), Tool::Place(Kind::Exchanger), Tool::Place(Kind::Tower)]),
+            ("Zabezpieczenia", &[Tool::Place(Kind::Diesel), Tool::Place(Kind::Battery), Tool::Place(Kind::Accumulator), Tool::Place(Kind::Filter)]),
         ];
         let mut about = None;
-        for (name, tools) in groups {
+        for (n, (name, tools)) in groups.into_iter().enumerate() {
+            // Lekcje i magiczne zrodlo obywaja sie bez zasilania awaryjnego.
+            if n == 4 && (self.magic() || self.lesson.is_some()) { continue }
             k.text(28.0 * s, y + 14.0 * s, tr(name), 17.0, Medium, k.l.sub);
             y += 28.0 * s;
             for &t in tools {
@@ -1885,6 +1895,17 @@ impl App {
                 };
                 y = k.p.wrap(x, y + 70.0 * s, wide, tr(t), 16.5 * s, l.sub) + 22.0 * s;
             }
+            let price = self.plan.price(&i);
+            if price > 0.0 {
+                k.text(x, y, tr("Cena"), 17.5, Medium, l.sub);
+                k.p.right(x + wide, y, &format!("{} {}", num(price, 0), tr("mln zł")), 18.5 * s, Bold, l.text);
+                y += 34.0 * s;
+                if matches!(i.kind, Kind::Diesel | Kind::Battery) {
+                    let high = self.plan.dry(&i);
+                    k.p.disc(x + 7.0 * s, y - 6.0 * s, 6.0 * s, if high { GREEN } else { ACCENT });
+                    y = k.p.wrap(x + 26.0 * s, y, wide - 26.0 * s, tr(if high { "Stoi wysoko, więc fala go nie dosięgnie. Kosztuje o połowę więcej." } else { "Stoi nisko, więc zaleje go fala. Bezpiecznie jest 7,5 m nad ziemią." }), 16.5 * s, l.sub) + 24.0 * s;
+                }
+            }
             if !i.kind.inline() && i.kind != Kind::Wall {
                 let u = self.plan.unit;
                 for (n, name) in [(0, "Szerokość"), (1, "Wysokość")] {
@@ -1930,6 +1951,14 @@ impl App {
             y = k.p.wrap(x + 26.0 * s, y, wide - 26.0 * s, tr(&t), 17.5 * s, l.text) + 9.0 * s;
         }
         let ready = self.check.ready();
+        if ready && self.lesson.is_none() && self.check.spec.is_some_and(|q| !q.open && !q.magic) {
+            y += 20.0 * s;
+            let paid = crate::trial::cost(&self.plan);
+            k.text(x, y, tr("Zabezpieczenia"), 17.5, Medium, l.sub);
+            k.p.right(x + wide, y, &trials::budget(paid), 18.5 * s, Bold, if paid <= crate::trial::BUDGET { l.text } else { RED });
+            if k.button([x, y + 14.0 * s, wide, 44.0 * s], tr("Próby awarii"), self.trials.is_some()) && !self.menu { self.try_out() }
+            y += 78.0 * s;
+        }
         let r = [x, h - 100.0 * s, wide, 64.0 * s];
         k.p.rect(r[0], r[1], r[2], r[3], 8.0 * s, if ready { ACCENT } else { l.edge });
         k.p.center(x + wide / 2.0, r[1] + 41.0 * s, tr("Uruchom"), 25.0 * s, Bold, if ready { INK } else { l.sub });
@@ -1953,6 +1982,7 @@ impl App {
             self.demand(k, w, h);
             self.verdict(k, w, h);
         }
+        if !self.menu && !self.rules { self.trial_panel(k, w, h) }
         if self.drawer.is_none() && !self.menu && !self.rules { self.card(k, w) }
         // Podswietlona kontrolka moze byc w zamknietej szufladzie: wtedy swieci jej przycisk.
         let mut inner = [None; 2];
@@ -2217,9 +2247,36 @@ impl App {
         if relief && sw(k, "Zawór bezpieczeństwa", tr(if !p.relief_ok { "zablokowany" } else if p.stuck && p.relief > 0.02 && p.primary.p < 152.0 { "lampka mówi: zamknięty" } else if p.relief > 0.02 { "otwarty" } else { "zamknięty, gotowy" }).into(), p.relief_ok) {
             p.relief_ok = !p.relief_ok;
         }
-        if injection && sw(k, "Wtrysk awaryjny", tr(if p.dark { "brak prądu" } else if !p.injection_ok { "wyłączony" } else if p.injection > 0.0 { "pracuje" } else { "gotowy" }).into(), p.injection_ok) {
+        if injection && sw(k, "Wtrysk awaryjny", tr(if !p.injection_ok { "wyłączony" } else if !p.trains().1 && (p.spec.primary.is_some() || !p.trains().0) { "brak prądu" } else if p.injection > 0.0 { "pracuje" } else { "gotowy" }).into(), p.injection_ok) {
             p.injection_ok = !p.injection_ok;
         }
+        if p.backup.spare && sw(k, "Drugi wtrysk", tr(if !p.backup.spare_ok { "wyłączony" } else if p.injection > 0.0 { "pracuje" } else { "gotowy" }).into(), p.backup.spare_ok) { p.backup.spare_ok = !p.backup.spare_ok }
+        // Zabezpieczenia: male kafelki po dwa w rzedzie.
+        let count = [Source::Diesel, Source::Battery, Source::Tank, Source::Filter].iter().filter(|&&k| !magic && p.backup.has(k)).count();
+        let mut n = 0;
+        for (kind, name) in [(Source::Diesel, "Diesle"), (Source::Battery, "Akumulatory"), (Source::Tank, "Azot"), (Source::Filter, "Filtr")] {
+            if magic || !p.backup.has(kind) { continue }
+            let on = p.backup.on[kind as usize];
+            let ready = p.backup.ready(kind);
+            let state = match kind {
+                _ if !on => tr("wyłączone").to_string(),
+                Source::Diesel => tr(if !ready { "zalane" } else if p.lost && p.ac() { "pracują" } else { "gotowe" }).into(),
+                Source::Battery => format!("{} {}", num(p.backup.hours(), 1), tr("godz.")),
+                Source::Tank => format!("{} {}%", tr("woda"), num(p.backup.left(kind) * 100.0, 0)),
+                Source::Filter => tr(if p.hatch { "pracuje" } else { "gotowy" }).into(),
+            };
+            let r = [(14.0 + 138.0 * (n % 2) as f32) * s, at.get() + (n / 2) as f32 * 58.0 * s, if n + 1 == count && n % 2 == 0 { 272.0 } else { 134.0 } * s, 52.0 * s];
+            let c = if !on { k.l.edge } else if ready { GREEN } else { RED };
+            k.p.rect(r[0], r[1], r[2], r[3], 7.0 * s, if k.over(r) { k.l.edge } else { k.l.deep });
+            k.p.frame(r[0], r[1], r[2], r[3], 7.0 * s, 1.5 * s, k.l.edge);
+            k.p.disc(r[0] + r[2] - 14.0 * s, r[1] + 37.0 * s, 5.0 * s, c);
+            k.text(r[0] + 12.0 * s, r[1] + 22.0 * s, tr(name), 17.0, Medium, k.l.text);
+            k.text(r[0] + 12.0 * s, r[1] + 42.0 * s, &state, 15.0, Regular, k.l.sub);
+            k.mark(r, tr(name));
+            if k.hit(r) { p.backup.on[kind as usize] = !on }
+            n += 1;
+        }
+        at.set(at.get() + ((n + 1) / 2) as f32 * 58.0 * s);
         y = at.get() + 26.0 * s;
         let (x, wide) = (28.0 * s, 244.0 * s);
         if magic {
@@ -2301,15 +2358,8 @@ impl App {
         if !duty && !rescue && !magic && act(k, "Wyrwany pręt", false) {
             p.eject(match p.spec.name { "PWR" => 0.0070, "BWR" => 0.0085, "RBMK" => 0.010, "Reaktor basenowy" => 0.013, _ => 0.020 });
         }
-        if !duty && !rescue && !(magic && open) && act(k, "Brak prądu", false) {
-            p.feed_on = false;
-            p.cooling_set = 0.0;
-            p.recirc_on = false;
-            p.basin_on = false;
-            p.injection_ok = false;
-            p.stop_turbine("Brak prądu: turbina odcięta");
-            p.events.push((p.time, "Brak prądu: stoją wszystkie pompy"));
-            if p.auto { p.trip(Trip::Manual) }
+        if !duty && !rescue && !(magic && open) && act(k, "Brak prądu", p.lost) {
+            if p.lost { p.restore() } else { p.blackout() }
         }
         if p.spec.primary.is_some() {
             if act(k, "Pęknięta rurka wytwornicy", p.tube) && !p.tube {
@@ -2796,6 +2846,25 @@ fn icon(p: &mut Paint, t: Tool, x: f32, y: f32, s: f32, c: Col) {
                 p.frame(x - 9.0 * s, y - a, 18.0 * s, 2.0 * a, 4.0 * s, l, c);
                 p.tri([x, y + 7.0 * s], [x - 5.0 * s, y - 1.0 * s], [x + 5.0 * s, y - 1.0 * s], 0.0, c);
             }
+            Kind::Diesel => {
+                p.frame(x - a, y - 5.0 * s, 2.0 * a, 14.0 * s, 2.0 * s, l, c);
+                p.line([x - 7.0 * s, y - 5.0 * s], [x - 7.0 * s, y - a], l, c);
+                (0..3).for_each(|n| p.rect(x - 3.0 * s + n as f32 * 4.5 * s, y - 1.0 * s, 2.0 * s, 6.0 * s, 0.0, c));
+            }
+            Kind::Battery => {
+                p.frame(x - a, y - 6.0 * s, 2.0 * a, 15.0 * s, 2.0 * s, l, c);
+                p.rect(x - 8.0 * s, y - 10.0 * s, 5.0 * s, 4.0 * s, 0.0, c);
+                p.rect(x + 3.0 * s, y - 10.0 * s, 5.0 * s, 4.0 * s, 0.0, c);
+            }
+            Kind::Accumulator => {
+                p.frame(x - 8.0 * s, y - a, 16.0 * s, 2.0 * a, 8.0 * s, l, c);
+                p.rect(x - 5.0 * s, y + 1.0 * s, 10.0 * s, 7.0 * s, 2.0 * s, c);
+            }
+            Kind::Filter => {
+                p.frame(x - 9.0 * s, y - 4.0 * s, 18.0 * s, 15.0 * s, 2.0 * s, l, c);
+                p.line([x + 4.0 * s, y - 4.0 * s], [x + 4.0 * s, y - a], l, c);
+                (0..3).for_each(|n| p.disc(x - 5.0 * s + n as f32 * 5.0 * s, y + 4.0 * s, 1.6 * s, c));
+            }
             Kind::Turbine => {
                 p.line([x - a, y - 5.0 * s], [x + a, y - 11.0 * s], l, c);
                 p.line([x - a, y + 5.0 * s], [x + a, y + 11.0 * s], l, c);
@@ -2873,6 +2942,7 @@ fn role_name(r: Role) -> &'static str {
         Role::Relief => "Zrzut pary do basenu",
         Role::Bypass => "Obejście turbiny",
         Role::Injection => "Woda awaryjna",
+        Role::Reserve => "Woda spod azotu",
         Role::PoolOut => "Woda z basenu",
         Role::PoolIn => "Woda do basenu",
         Role::HotLeg => "Gorąca woda z reaktora",
@@ -2891,6 +2961,7 @@ fn role_about(r: Role) -> &'static str {
         Role::Relief => "Gdy ciśnienie rośnie za bardzo, para ucieka tędy do wody i się skrapla.",
         Role::Bypass => "Gdy turbina stanie, para może ją ominąć i iść prosto do skraplacza. Decyduje o tym zawór na tej rurze: otwiera go automat albo ty.",
         Role::Injection => "Zimna woda na wypadek, gdy w reaktorze zaczyna jej brakować.",
+        Role::Reserve => "Gaz wypycha tędy wodę do reaktora, gdy spadnie w nim ciśnienie.",
         Role::PoolOut => "Ciepła woda z góry basenu idzie do wymiennika.",
         Role::PoolIn => "Ochłodzona woda wraca na dno basenu.",
         Role::HotLeg => "Woda ma tu 320 °C i nie wrze, bo ściska ją 150 barów.",
@@ -2921,6 +2992,10 @@ fn story(p: &Plant) -> &'static str {
         if p.bare() < 0.7 { return "Woda dotarła do stopionego paliwa. Gwałtownie paruje, a metal zabiera jej tlen i zostaje wodór. Pod skorupą stop stygnie bardzo powoli." }
         if p.wall < 0.8 { return "Stopione paliwo leży na dnie zbiornika i przetapia stal. Zatrzyma je tylko woda, ale zetknięcie z nią da dużo pary i wodoru." }
     }
+    if p.lost && !p.exploded && !p.shattered && !p.ruptured && p.bare() < 0.02 && p.melted() == 0.0 {
+        if let Some(t) = story_backup(p) { return t }
+    }
+    if p.backup.gush > 0.0 { return "Ściśnięty azot wypycha wodę ze zbiornika do reaktora. Nie potrzeba do tego prądu ani pomp." }
     if p.spec.primary.is_some() {
         if let Some(t) = story_pwr(p) { return t }
     }
@@ -3012,6 +3087,26 @@ fn story_magic(p: &Plant) -> Option<&'static str> {
 }
 
 /// Fukushima: co teraz grozi i co jeszcze mozna zrobic.
+/// Zasilanie awaryjne: co jeszcze dziala, gdy nie ma sieci.
+fn story_backup(p: &Plant) -> Option<&'static str> {
+    let pwr = p.spec.primary.is_some();
+    Some(if p.backup.gush > 0.0 {
+        "Ściśnięty azot wypycha wodę ze zbiornika do reaktora. Nie potrzeba do tego prądu ani pomp."
+    } else if p.dark && p.dc() && pwr {
+        "Nie ma prądu z sieci ani z diesli. Zostały akumulatory: para z wytwornicy sama napędza małą pompę, która dolewa do niej wodę. Gdy się rozładują, wytwornica wyschnie."
+    } else if p.dark && p.dc() {
+        "Nie ma prądu z sieci ani z diesli. Zostały akumulatory: sterują zaworami, a para z reaktora sama napędza pompę wtrysku. To wystarczy, dopóki się nie rozładują."
+    } else if p.dark && pwr {
+        "Nie ma prądu i nikt nie dolewa wody do wytwornicy pary. Gdy wyschnie, zacznie gotować się woda w reaktorze."
+    } else if !p.dark && p.backup.flooded {
+        "Fala zalała dół elektrowni, ale zasilanie awaryjne stoi wyżej i pracuje dalej. W Fukushimie tego zabrakło."
+    } else if !p.dark && pwr && p.leak < 1.0 {
+        "Nie ma sieci, więc duże pompy stoją. Diesle zasilają wtrysk i małą pompę, która dolewa wodę do wytwornicy pary. Tyle wystarcza, żeby odebrać ciepło."
+    } else {
+        return None;
+    })
+}
+
 fn story_dark(p: &Plant) -> &'static str {
     let high = p.vessel.s.p > crate::plant::HOSE[1];
     if p.exploded {

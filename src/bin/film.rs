@@ -106,6 +106,24 @@ fn main() {
                 "reset" => assert!(app.run.as_mut().unwrap().plant.reset()),
                 "topic" => app.topic = num(1) as usize,
                 "map" => { app.layer = num(1) as usize; app.map = app.layer < 5 }
+                "trials" => {
+                    app.try_out();
+                    while app.trials.as_ref().unwrap().iter().any(|t| t.done.is_none()) { app.attempt() }
+                }
+                "equip" => {
+                    let k = kind(&c[1]);
+                    app.plan.equip(k, num(2));
+                    app.check = app.plan.check();
+                    app.fit = true;
+                }
+                "raise" => {
+                    let i = app.plan.first(kind(&c[1])).unwrap().id;
+                    app.plan.item_mut(i).unwrap().at[1] -= num(2);
+                    app.check = app.plan.check();
+                }
+                "pick" => app.chosen = Some(app.plan.first(kind(&c[1])).unwrap().id),
+                "blackout" => app.run.as_mut().unwrap().plant.blackout(),
+                "wave" => app.run.as_mut().unwrap().plant.drown(),
                 "month" => { app.run.as_mut().unwrap().month(); }
                 "open" => assert!(app.run.as_mut().unwrap().open_up()),
                 "shut" => app.run.as_mut().unwrap().close_up(),

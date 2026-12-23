@@ -19,7 +19,7 @@ fn dyzur_od_karty_do_oceny() {
     assert!(r.shift.is_some() && !a.menu);
 
     // Pierwszy przycisk ekipy w lewym panelu.
-    click(&mut a, [94.0, 554.0]);
+    click(&mut a, [94.0, 590.0]);
     assert_eq!(a.run.as_ref().unwrap().shift.as_ref().unwrap().team.expect("ekipa").0, Place::Gauge);
 
     // Ostatnia sekunda doby.

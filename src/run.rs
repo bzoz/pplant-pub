@@ -162,7 +162,7 @@ impl Run {
 
     /// Dalszy ciag tamtego dnia: zasilanie po osmiu minutach, pompy obiegowe stop po stu.
     fn follow(&mut self) {
-        if self.fuku && !self.plant.dark && self.plant.time > WAVE {
+        if self.fuku && !self.plant.backup.flooded && self.plant.time > WAVE {
             self.plant.drown();
             self.motion.wave = 0.01;
             // Fale trzeba zobaczyc, wiec czas wraca do zwyklego tempa.
@@ -199,9 +199,9 @@ impl Run {
             Role::Relief if p.spec.primary.is_some() => p.hole = Some(Break::Loop(0.002)),
             Role::Main | Role::Bypass | Role::Relief => p.hole = Some(Break::Steam(0.08 * big)),
             Role::Feed if dry => {}
-            Role::Injection if p.spec.primary.is_some() => p.hole = Some(Break::Loop(0.006 * big.max(0.05))),
-            Role::Feed | Role::Injection if !p.spec.open => p.hole = Some(Break::Water(0.06 * big)),
-            Role::PoolOut | Role::PoolIn | Role::Injection | Role::Feed => {
+            Role::Injection | Role::Reserve if p.spec.primary.is_some() => p.hole = Some(Break::Loop(0.006 * big.max(0.05))),
+            Role::Feed | Role::Injection | Role::Reserve if !p.spec.open => p.hole = Some(Break::Water(0.06 * big)),
+            Role::PoolOut | Role::PoolIn | Role::Injection | Role::Reserve | Role::Feed => {
                 p.hole = Some(Break::Drain(0.004, height));
                 p.cooling_set = 0.0;
             }
@@ -288,7 +288,8 @@ impl Run {
         }
         m.relief += (p.relief * 18.0) as f32 * flow;
         m.bypass += (p.bypass * 16.0) as f32 * flow;
-        m.injection += if p.injection > 0.0 { 6.0 * flow } else { 0.0 };
+        m.injection += if p.injection > p.backup.gush + p.hosed || p.hosed > 0.0 { 6.0 * flow } else { 0.0 };
+        m.reserve += if p.backup.gush > 0.0 { 6.0 * flow } else { 0.0 };
         // Polaczona z siecia turbina kreci sie zawsze tak samo szybko; po odcieciu dlugo wybiega.
         m.primary += (p.recirc + (1.0 - p.recirc) * k.natural) as f32 * 14.0 * flow;
         // Predkosc wzoru w jednostkach rysunku na sekunde.
@@ -327,7 +328,7 @@ impl Run {
         let core = plan.first(Kind::Core).cloned();
         if let Some((at, dir, role)) = self.hole {
             let push = match role {
-                Role::Main | Role::Bypass | Role::Relief | Role::Feed | Role::Injection | Role::PoolOut | Role::PoolIn | Role::HotLeg | Role::ColdLeg | Role::Surge => (p.leak.max(if role == Role::Feed { p.feed } else { 0.0 }) / (0.25 * k.steam.max(20.0))).clamp(0.0, 1.0) as f32,
+                Role::Main | Role::Bypass | Role::Relief | Role::Feed | Role::Injection | Role::Reserve | Role::PoolOut | Role::PoolIn | Role::HotLeg | Role::ColdLeg | Role::Surge => (p.leak.max(if role == Role::Feed { p.feed } else { 0.0 }) / (0.25 * k.steam.max(20.0))).clamp(0.0, 1.0) as f32,
                 Role::Hot | Role::Cold => (p.cooling as f32).max(if p.cooling_set > 0.0 { 0.25 } else { 0.0 }),
                 _ => 0.15,
             };
@@ -337,7 +338,7 @@ impl Run {
             self.motion.hole = Some((at, dir, role));
             let at = [at[0] + dir[0] * off, at[1] + dir[1] * off];
             let v = [dir[0] * 420.0 * push.max(0.1), dir[1] * 420.0 * push.max(0.1)];
-            if matches!(role, Role::Main | Role::Bypass | Role::Relief | Role::Exhaust) || (hot && matches!(role, Role::Feed | Role::Injection | Role::HotLeg | Role::ColdLeg | Role::Surge)) {
+            if matches!(role, Role::Main | Role::Bypass | Role::Relief | Role::Exhaust) || (hot && matches!(role, Role::Feed | Role::Injection | Role::Reserve | Role::HotLeg | Role::ColdLeg | Role::Surge)) {
                 self.fx.jet(Puff::Steam, at, 4.0, v, 60.0, 420.0 * push, dt);
             }
             if !matches!(role, Role::Main | Role::Bypass | Role::Relief | Role::Exhaust) {

@@ -2,7 +2,7 @@
 
 use crate::paint::{alpha, blend, hex, Col, Paint, Shape, Weight, V2};
 use crate::plan::{Check, Fuel, Item, Kind, Plan, Role, DIRS};
-use crate::plant::Plant;
+use crate::plant::{Plant, Source};
 use Kind::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -28,6 +28,7 @@ pub struct Motion {
     pub relief: f32,
     pub bypass: f32,
     pub injection: f32,
+    pub reserve: f32,
     pub shaft: f32,
     pub primary: f32,
     /// Kat i predkosc wirnika kazdej pompy, w kolejnosci z `Plant::pumps`.
@@ -301,6 +302,9 @@ impl Scene<'_> {
                 Generator => self.generator(i),
                 Condenser | Exchanger => self.condenser(i),
                 Tower => self.tower(i),
+                Diesel => self.diesel(i),
+                Battery => self.battery(i),
+                Filter => self.filter(i),
                 _ => self.tank(i),
             }
         }
@@ -363,7 +367,7 @@ impl Scene<'_> {
             let (wide, deck) = match i.kind {
                 Core | Lid | Pump | Valve | Relief => continue,
                 Containment | Tower | Pool => (34.0, false),
-                Turbine | Generator => (18.0, true),
+                Turbine | Generator | Diesel | Battery => (18.0, true),
                 _ => (20.0, false),
             };
             if foot - b[3] < 2.0 { continue }
@@ -1255,6 +1259,7 @@ impl Scene<'_> {
                     Role::PoolOut => [GRADIENT, warm(p.vessel.s.t) * 3.0, warm(p.vessel.s.t) * 3.0, m.feed],
                     Role::PoolIn => [GRADIENT, warm(p.coil) * 3.0, warm(p.coil) * 3.0, m.feed],
                     Role::Injection => [GRADIENT, 0.0, 0.0, m.injection],
+                    Role::Reserve => [GRADIENT, 0.0, 0.0, m.reserve],
                     Role::HotLeg | Role::ColdLeg | Role::Surge => {
                         let (hot, cold, move_, gas) = self.legs();
                         if gas && role != Role::Surge { [STEAM, 0.8, fast(4), move_] } else {
@@ -1512,12 +1517,96 @@ impl Scene<'_> {
     fn tank(&mut self, i: &Item) {
         let b = i.bounds();
         self.cavity(b, 14.0);
-        if self.run.is_some() {
-            self.block([b[0] + 7.0, b[1] + 7.0, b[2] - 7.0, b[3] - 7.0], 8.0, 0.0, b[1] + 0.2 * i.size[1], [1.0; 4], [WATER, 0.0, 0.0, 0.0], [0.0; 2]);
+        if let Some((p, _)) = self.run {
+            // Pod azotem widac, ile wody zostalo; wtrysk bierze ja z basenu, wiec jest pelny.
+            let left = if i.kind == Accumulator { p.backup.units.iter().find(|u| u.id == i.id).map_or(1.0, |u| u.left as f32) } else { 1.0 };
+            let top = if i.kind == Accumulator { 0.35 + 0.6 * (1.0 - left) } else { 0.2 };
+            self.block([b[0] + 7.0, b[1] + 7.0, b[2] - 7.0, b[3] - 7.0], 8.0, 0.0, b[1] + top * i.size[1], [1.0; 4], [WATER, 0.0, 0.0, 0.0], [0.0; 2]);
         } else {
             self.dashed([b[0] + 7.0, b[1] + 24.0], [b[2] - 7.0, b[1] + 24.0], LINE);
         }
         self.wall(b, 14.0, 7.0, false);
+    }
+
+    /// Czy urzadzenie awaryjne nie jest zalane ani wylaczone, ile mu zostalo i czy akurat pracuje.
+    fn unit(&self, i: &Item) -> (bool, f32, bool) {
+        let Some((p, _)) = self.run else { return (true, 1.0, false) };
+        let Some(u) = p.backup.units.iter().find(|u| u.id == i.id) else { return (false, 0.0, false) };
+        let fine = !u.wet && u.left > 0.0 && p.backup.on[u.kind as usize];
+        let busy = match u.kind {
+            Source::Diesel => p.lost && p.ac(),
+            Source::Battery => p.dark && p.dc(),
+            Source::Tank => p.backup.gush > 0.0,
+            Source::Filter => p.hatch,
+        };
+        (fine, if u.wet { 0.0 } else { u.left as f32 }, fine && busy)
+    }
+    /// Lampka stanu: zielona, zolta przy pracy, czerwona po zalaniu.
+    fn sign(&mut self, at: V2, fine: bool, busy: bool) {
+        if self.run.is_none() { return }
+        let c = if !fine { hex(0xF0524A) } else if busy { ACCENT } else { hex(0x3FCB7C) };
+        let b = [at[0] - 4.0, at[1] - 4.0, at[0] + 4.0, at[1] + 4.0];
+        if self.real() { self.slab(b, 0.0, c, [LAMP, if fine { 5.0 } else { 0.6 }, 0.0, 0.0]) } else { self.fill(b, 4.0, c) }
+    }
+    fn diesel(&mut self, i: &Item) {
+        let b = i.bounds();
+        let (w, h) = (i.size[0], i.size[1]);
+        let (fine, _, busy) = self.unit(i);
+        let metal = if self.real() { BEHIND } else { [0.0; 4] };
+        let steel = self.steel();
+        // Komin silnika.
+        self.slab([b[0] + 0.16 * w, b[1] - 0.35 * h, b[0] + 0.16 * w + 8.0, b[1] + 4.0], 0.0, steel, metal);
+        self.cavity(b, 5.0);
+        let shake = if busy { (self.time * 40.0).sin() * 0.7 } else { 0.0 };
+        let y = b[3] - 0.16 * h + shake;
+        // Blok silnika z cylindrami, wal i pradnica.
+        let body = if self.look == Look::Edit { hex(0x2A5DB4) } else { hex(0x5F7F4E) };
+        self.slab([b[0] + 0.1 * w, y - 0.36 * h, b[0] + 0.58 * w, y], 2.0, body, metal);
+        for n in 0..4 {
+            let x = b[0] + (0.13 + 0.115 * n as f32) * w;
+            let up = if busy { 2.0 * (self.time * 20.0 + n as f32 * 1.6).sin() } else { 0.0 };
+            self.slab([x, y - 0.52 * h + up, x + 0.08 * w, y - 0.34 * h], 1.0, steel, metal);
+        }
+        self.slab([b[0] + 0.58 * w, y - 0.22 * h, b[0] + 0.66 * w, y - 0.14 * h], 0.0, steel, metal);
+        let g = [b[0] + 0.66 * w, y - 0.38 * h, b[0] + 0.9 * w, y];
+        if self.look == Look::Edit { self.fill(g, 3.0, LINE) } else { self.slab(g, 3.0, [1.0; 4], [COPPER, 0.0, 0.0, 0.0]) }
+        self.wall(b, 5.0, 5.0, false);
+        self.sign([b[2] - 13.0, b[1] + 13.0], fine, busy);
+    }
+    fn battery(&mut self, i: &Item) {
+        let b = i.bounds();
+        let (fine, left, busy) = self.unit(i);
+        self.cavity(b, 5.0);
+        // Rzedy ogniw: tyle swieci, ile zostalo pradu.
+        let (n, m) = (((i.size[0] - 16.0) / 13.0).max(2.0) as usize, ((i.size[1] - 24.0) / 17.0).max(1.0) as usize);
+        let (cw, ch) = ((i.size[0] - 16.0) / n as f32, (i.size[1] - 24.0) / m as f32);
+        for k in 0..n * m {
+            let (x, y) = (b[0] + 8.0 + (k % n) as f32 * cw, b[3] - 8.0 - (k / n + 1) as f32 * ch);
+            let on = (k as f32 + 0.5) / ((n * m) as f32) < left;
+            let c = if self.look == Look::Edit { LINE } else if on { hex(0x3FCB7C) } else { hex(0x33424F) };
+            self.slab([x + 1.5, y + 3.0, x + cw - 1.5, y + ch - 1.5], 1.0, c, if self.real() && !on { BEHIND } else { [0.0; 4] });
+            self.fill([x + 0.35 * cw, y + 1.0, x + 0.65 * cw, y + 3.0], 0.0, self.steel());
+        }
+        self.wall(b, 5.0, 5.0, false);
+        self.sign([b[2] - 12.0, b[1] + 11.0], fine, busy);
+    }
+    fn filter(&mut self, i: &Item) {
+        let b = i.bounds();
+        let (fine, _, busy) = self.unit(i);
+        let metal = if self.real() { [STEEL, 0.0, 0.0, 0.0] } else { [0.0; 4] };
+        let x = b[0] + 0.7 * i.size[0];
+        let top = b[1] + 0.35 * i.size[1];
+        let steel = self.steel();
+        self.slab([x - 5.0, b[1], x + 5.0, top + 6.0], 0.0, steel, metal);
+        let c = [b[0], top, b[2], b[3]];
+        self.cavity(c, 6.0);
+        if self.run.is_some() {
+            self.block([c[0] + 6.0, c[1] + 6.0, c[2] - 6.0, c[3] - 6.0], 3.0, 0.0, c[1] + 0.45 * (c[3] - c[1]), [1.0; 4], [WATER, if busy { 0.4 } else { 0.0 }, 0.0, 0.0], [0.0; 2]);
+        }
+        // Zloze, przez ktore przechodzi gaz.
+        for n in 0..3 { self.thin([c[0] + 9.0, top + 12.0 + 5.0 * n as f32], [c[2] - 9.0, top + 12.0 + 5.0 * n as f32], steel) }
+        self.wall(c, 6.0, 6.0, false);
+        self.sign([b[0] + 13.0, top - 7.0], fine, busy);
     }
 
     fn label(&mut self, i: &Item) {

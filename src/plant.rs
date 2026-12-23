@@ -6,6 +6,9 @@
 #[path = "fuel.rs"]
 mod fuel;
 pub use fuel::Feed;
+#[path = "backup.rs"]
+mod backup;
+pub use backup::{Backup, Source, Unit, HOURS};
 
 use crate::auto::{defaults, wants, watch, Act, Rule, Sensor};
 use crate::lattice::{bank, mean, most, Grid, Lattice};
@@ -666,7 +669,8 @@ pub struct Plant {
     pub vent: f64,
     /// Wodor splonal wewnatrz obudowy.
     pub burned: bool,
-    /// Fukushima: nie ma zadnego pradu, wiec pompy nie rusza.
+    pub backup: Backup,
+    /// Ani siec, ani diesle nie daja pradu, wiec pompy nie rusza.
     pub dark: bool,
     /// Nie ma sieci: diesle zasilaja tylko wtrysk awaryjny.
     pub lost: bool,
@@ -1012,6 +1016,7 @@ impl Plant {
             oxidized: 0.0,
             hydrogen: 0.0,
             recirc: 1.0,
+            backup: Backup::default(),
             dark: false,
             lost: false,
             blow: false,
@@ -1382,14 +1387,15 @@ impl Plant {
     /// Trzesienie ziemi: SCRAM, siec znika, zawor na rurze parowej sie zamyka. Diesle zasilaja tylko wtrysk.
     pub fn quake(&mut self) {
         self.trip(Trip::Quake);
-        self.stop_turbine("Znika sieć, ruszają generatory diesla");
+        self.stop_turbine(if self.backup.ready(Source::Diesel) { "Znika sieć, ruszają generatory diesla" } else { "Znika sieć, a generatorów awaryjnych nie ma" });
         (self.lost, self.isolate, self.bypass_stuck) = (true, true, true);
     }
-    /// Fala zalewa generatory: od tej chwili nie ma pradu.
+    /// Fala zalewa to, co stoi nisko.
     pub fn drown(&mut self) {
-        self.dark = true;
-        self.injection = 0.0;
-        self.log("Tsunami zalewa generatory, gaśnie wszystko");
+        self.backup.flooded = true;
+        for u in self.backup.units.iter_mut().filter(|u| matches!(u.kind, Source::Diesel | Source::Battery)) { u.wet |= !u.high }
+        self.dark = !self.ac();
+        self.log(if !self.dark { "Fala zalewa dół elektrowni, ale generatory stoją wyżej" } else if self.dc() { "Tsunami zalewa generatory, zostają akumulatory" } else { "Tsunami zalewa generatory, gaśnie wszystko" });
     }
 
     /// Glowny wlacznik obiegu: gasi go awaria, brak pradu albo wylaczenie ostatniej pompy.
@@ -1519,7 +1525,7 @@ impl Plant {
         let k = self.spec;
         let p = self.vessel.s.p;
         if self.lost { (self.feed_on, self.recirc_on, self.basin_on, self.cooling_set) = (false, false, false, 0.0) }
-        if self.dark { self.injection_ok = false }
+        self.supply(dt);
         for r in watch(self, dt) {
             match r.act {
                 Act::Start(c) => self.throw(c, true),
@@ -1556,7 +1562,7 @@ impl Plant {
         let ask = wants(self, Act::Relief);
         let r = if self.relief_ok { ask } else { 0.0 };
         // Zawory przytrzymane recznie wypuszczaja pare, az w zbiorniku zostanie niewiele wiecej niz w obudowie.
-        let blow = self.blow || wants(self, Act::Blow) > 0.0;
+        let blow = self.blow || self.backup.drop || wants(self, Act::Blow) > 0.0;
         let r = if blow && self.relief_ok { r.max(0.3 * ((p - self.containment - 0.5) / 2.0).clamp(0.0, 1.0)) } else { r };
         if k.primary.is_none() && !blow && r > 0.02 && self.relief <= 0.02 {
             self.log("Otwiera się zawór bezpieczeństwa");
@@ -2220,23 +2226,33 @@ impl Plant {
         // --- wtrysk awaryjny z basenu ---
         let level = self.level();
         let mut inject = 0.0;
+        self.upkeep(dt);
+        let (turbo, motor) = self.trains();
         if k.primary.is_some() {
             // Rusza od niskiego cisnienia w obiegu albo wysokiego w obudowie. Pompy wysokiego cisnienia, a ponizej 40 bar takze zbiorniki pod azotem i pompy niskiego cisnienia.
             let now = self.primary.p;
             let cool = !self.primary.boiling && self.primary.level > 0.6 && self.primary.t < at_p(now).t - 25.0;
             let need = wants(self, Act::Inject) > 0.0 && !cool || (self.injection > 0.0 && !cool);
-            if self.injection_ok && need && !self.starting {
+            if motor && need && !self.starting {
                 inject = k.rated / 2772.0 * (70.0 * (1.0 - (now / 200.0).powi(2)).max(0.0) + 400.0 * (1.0 - now / 40.0).clamp(0.0, 1.0));
                 if self.injection == 0.0 { self.log("Rusza wtrysk awaryjny") }
             }
-        } else if self.injection_ok && wants(self, Act::Inject) > 0.0 {
-            inject = k.rated / 3926.0 * if v.p > 12.0 { 36.3 } else { 36.3 + 253.8 * 3.0 };
+            inject += self.gush(now, !cool && !self.starting && (self.primary.boiling || self.primary.level < 0.3), dt);
+        } else if (motor || turbo && v.p > 8.0) && wants(self, Act::Inject) > 0.0 {
+            // Male cisnienie: dochodza mocne pompy na prad. Bez pradu zostaje pompa, ktora napedza para.
+            inject = k.rated / 3926.0 * if v.p > 12.0 || !motor { 36.3 } else { 36.3 + 253.8 * 3.0 };
             if self.injection == 0.0 {
                 self.log("Rusza wtrysk awaryjny");
             }
         }
-        if k.primary.is_none() { self.vessel.add(inject, CP * self.pool, dt) }
-        self.pool_mass -= inject * dt;
+        self.pool_mass -= (inject - if k.primary.is_some() { self.backup.gush } else { 0.0 }) * dt;
+        if k.primary.is_none() {
+            self.vessel.add(inject, CP * self.pool, dt);
+            let need = !k.open && !self.starting && level < 0.9 * k.level;
+            let extra = self.gush(v.p, need, dt);
+            self.vessel.add(extra, CP * 30.0, dt);
+            inject += extra;
+        }
         // --- wozy strazackie: slabe pompy, woda z zewnatrz ---
         let dry = level < 0.963 * k.level;
         self.hosed = if self.trucks && k.primary.is_none() && !k.open && dry { k.rated / 3926.0 * HOSE[0] * (1.0 - v.p / HOSE[1]).max(0.0) } else { 0.0 };
