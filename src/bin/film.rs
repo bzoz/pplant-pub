@@ -105,7 +105,17 @@ fn main() {
                 "sync" => app.run.as_mut().unwrap().plant.sync(),
                 "reset" => assert!(app.run.as_mut().unwrap().plant.reset()),
                 "topic" => app.topic = num(1) as usize,
-                "map" => { app.layer = num(1) as usize; app.map = app.layer < 4 }
+                "map" => { app.layer = num(1) as usize; app.map = app.layer < 5 }
+                "month" => { app.run.as_mut().unwrap().month(); }
+                "open" => assert!(app.run.as_mut().unwrap().open_up()),
+                "shut" => app.run.as_mut().unwrap().close_up(),
+                "swap" => assert!(app.run.as_mut().unwrap().plant.change(num(1) as usize)),
+                "enrich" => {
+                    let i = app.plan.first(Kind::Core).unwrap().id;
+                    app.plan.item_mut(i).unwrap().enrich = num(1);
+                    app.check = app.plan.check();
+                    app.chosen = Some(i);
+                }
                 "real" => app.real = true,
                 "blocks" => app.real = false,
                 "lesson" => app.learn(num(1) as usize),

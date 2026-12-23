@@ -32,6 +32,17 @@ Większy rdzeń ma więcej komórek: od 6 do 30 kolumn i od 8 do 24 pięter, raz
 - **Ksenon** wypala się tam, gdzie moc jest duża. W RBMK moc potrafi przez to sama uciec na jedną stronę. Automat wyrównuje ją pojedynczymi prętami, a bez automatu nikt tego nie robi.
 - **Wyrwany pręt** podnosi moc głównie wokół siebie. Jego waga jest zadana z góry.
 
+## Paliwo
+
+Kod: `src/fuel.rs`. Każda kolumna siatki ma własne wypalenie w MWd/kg. Fabryczne paliwo ma na początku mieszankę kaset w różnym wieku i niczego nie zmienia w reaktywności. Liczą się tylko różnice względem niego.
+
+- **Wzbogacenie** ustawia się w edytorze, od 1,8% do 93%. Mocniejsze paliwo ma większy zapas reaktywności i dłużej pracuje, a w RBMK pokonuje też jamę jodową. Mniej uranu-238 to za to słabsze hamowanie po rozgrzaniu. W reaktorach bez boru rośnie też waga prętów, więc wyrwany pręt jest groźniejszy. Zbyt słabe paliwo nie utrzymuje pełnej mocy.
+- **RBMK od 2,4%** dostaje dodatkowe pochłaniacze i jego para dodaje mniej mocy. Tak [zmieniono te reaktory po 1986 roku](https://world-nuclear.org/information-library/nuclear-fuel-cycle/nuclear-power-reactors/appendices/rbmk-reactors). W modelu noc z Czarnobyla kończy się wybuchem przy 2,0%, a przy 2,4% już nie.
+- **Wypalanie** zabiera reaktywność tam, gdzie była moc. „Miesiąc pracy” liczy trzy kroki po dziesięć dób i za każdym razem szuka nowej równowagi mocy, pary, ksenonu, prętów i boru. Zegar wtedy stoi.
+- **Wymiana** odświeża najstarszą trzecią część paliwa w kolumnie. W RBMK robi to maszyna w czasie pracy, przez pół godziny na kolumnę. Naprawdę kolumna z rysunku to kilkadziesiąt kanałów i trwałoby to wiele dni. Pozostałe reaktory trzeba wyłączyć, ostudzić i otworzyć, a gra przeskakuje te kilka dni. Świeżego paliwa nie da się dołożyć tyle, żeby wsunięte pręty nie utrzymały zimnego rdzenia.
+
+Przyjęte, a nie policzone z budowy kaset, są: masa uranu, wypalenie przy wyjmowaniu, tempo utraty reaktywności, zapas na początku i wpływ wzbogacenia na zapas. Czas pracy na jednym wsadzie jest więc orientacyjny. Zwykłe paliwo wystarcza w modelu na ok. 8 miesięcy w BWR, 10 w PWR i 2 w RBMK bez wymiany. Przy bardzo mocnym paliwie nadmiar zjada umowny wypalający się pochłaniacz.
+
 ## Porównanie z podręcznikiem
 
 Dane BWR pochodzą z podręcznika IAEA *Boiling Water Reactor Simulator with Active Safety Systems*, Training Course Series No. 23, wyd. 2.

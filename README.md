@@ -44,6 +44,15 @@ Naczynie możesz zbudować ze ścian: dno i dwa boki trzymają wodę, a czwarta 
 
 Karta **Rdzeń** w czasie pracy pokazuje przekrój paliwa: gdzie jest moc, temperatura, para i ksenon oraz jak głęboko siedzi każdy pręt. W PWR bez automatu sterujesz też borem w wodzie.
 
+## Paliwo
+
+Zaznacz rdzeń w projekcie i ustaw **wzbogacenie**. Słabe paliwo nie utrzyma pełnej mocy, a okrętowe pracuje dziesiątki lat i nie boi się ksenonu, ale gorzej hamuje, gdy się rozgrzeje. RBMK z paliwem 2,4% przetrwa noc, która zniszczyła Czarnobyl.
+
+W czasie pracy otwórz kartę **Rdzeń** i zakładkę **Zużycie**. Przycisk **Miesiąc pracy** przeskakuje trzydzieści dób. Gdy paliwo się kończy, trzeba je wymienić:
+
+- **RBMK** robi to w czasie pracy. Kliknij kolumnę, a maszyna nad reaktorem włoży świeże paliwo.
+- **Pozostałe reaktory** trzeba wyłączyć i otworzyć. Potem klikasz kolumny, zamykasz reaktor i robisz rozruch.
+
 ## Dyżur
 
 Gdy znasz już podstawy, weź **dyżur** z ekranu startowego: jedną dobę w BWR. Miasto chce raz więcej, raz mniej prądu, a Ty prowadzisz moc za żółtą linią na wykresie. Gdy zabraknie prądu, w widoku realistycznym gasną okna w mieście.

@@ -70,6 +70,9 @@ pub struct Lattice {
     /// Wklad pretow do reaktywnosci i polozenie, dla ktorego go policzono.
     pub held: Grid,
     pub seen: (Vec<f64>, Vec<f64>),
+    /// Wypalenie kazdej kolumny [MWd/kg] i jej reaktywnosc wzgledem paliwa wzorcowego.
+    pub burn: Vec<f64>,
+    pub rich: Vec<f64>,
     spread: [f64; 2],
     /// Strumien z ramka dookola, do liczenia przeplywu miedzy komorkami.
     frame: Vec<f64>,
@@ -100,6 +103,8 @@ impl Lattice {
             trim: vec![0.0; nx],
             share: vec![1.0; nx],
             local: vec![0.0; nx],
+            burn: vec![0.0; nx],
+            rich: vec![0.0; nx],
             pulled: None,
             flux,
             design: vec![0.0; cells],

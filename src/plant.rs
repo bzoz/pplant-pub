@@ -3,6 +3,10 @@
 //!
 //! Dane BWR z podrecznika IAEA TCS-23 (2. wyd.), s. 20-27 i 62, 88-90.
 
+#[path = "fuel.rs"]
+mod fuel;
+pub use fuel::Feed;
+
 use crate::auto::{defaults, wants, watch, Act, Rule, Sensor};
 use crate::lattice::{bank, mean, most, Grid, Lattice};
 use crate::steam::{at_p, at_t, expand, solve, Sat, State};
@@ -85,6 +89,9 @@ pub struct Spec {
     pub xenon: [f64; 2],
     /// Obieg pierwotny PWR. Wtedy `volume`, `area`, `level` i `pressure` opisuja wytwornice pary.
     pub primary: Option<Circuit>,
+    /// Paliwo wzorcowe i wybrane wzbogacenie [%].
+    pub feed: Feed,
+    pub enrich: f64,
     /// Zamiast rdzenia stoi zrodlo ciepla z samouczka: gracz nastawia jego temperature albo moc.
     pub magic: bool,
 }
@@ -162,6 +169,8 @@ pub const BWR: Spec = Spec {
     flux_trip: 1.13,
     xenon: [0.025, 7.0e-5],
     primary: None,
+    feed: Feed { normal: 4.2, tons: 150.0, span: 45.0, wear: 0.00013, hold: 0.0008, most: 0.01 },
+    enrich: 4.2,
     magic: false,
 };
 
@@ -207,6 +216,8 @@ pub const POOL: Spec = Spec {
     flux_trip: 1.2,
     xenon: [0.010, 2.5e-5],
     primary: None,
+    feed: Feed { normal: 20.0, tons: 0.017, span: 150.0, wear: 0.0004, hold: 0.0235, most: 0.02 },
+    enrich: 20.0,
     magic: false,
 };
 
@@ -253,6 +264,8 @@ pub const LIDDED: Spec = Spec {
     flux_trip: 1.2,
     xenon: [0.015, 3.0e-5],
     primary: None,
+    feed: Feed { normal: 93.0, tons: 0.015, span: 500.0, wear: 0.0002, hold: 0.023, most: 0.02 },
+    enrich: 93.0,
     magic: false,
 };
 
@@ -299,6 +312,8 @@ pub const RBMK: Spec = Spec {
     flux_trip: 1.1,
     xenon: [0.030, 9.0e-5],
     primary: None,
+    feed: Feed { normal: 2.0, tons: 190.0, span: 20.0, wear: 0.01, hold: 0.0105, most: 0.05 },
+    enrich: 2.0,
     magic: false,
 };
 
@@ -345,6 +360,8 @@ pub const PWR: Spec = Spec {
     flux_trip: 1.1,
     xenon: [0.027, 8.0e-5],
     primary: Some(Circuit { pressure: 150.0, volume: 290.0, cushion: 42.0, ua: 109.0, opens: 155.5, shuts: 152.0, hole: 6.5e-4, high: 162.4, low: 131.0, inject: 110.0, bare: [145.0, 80.0], boron: 800.0 }),
+    feed: Feed { normal: 3.0, tons: 82.0, span: 35.0, wear: 0.008, hold: 0.083, most: 0.05 },
+    enrich: 3.0,
     magic: false,
 };
 
@@ -668,6 +685,12 @@ pub struct Plant {
     pub drift: f64,
     pub seep: f64,
     pub worn: f64,
+    /// Doby pracy na pelnej mocy; kolumna, w ktorej maszyna wymienia paliwo: numer, dawne wypalenie i postep.
+    pub days: f64,
+    pub changing: Option<(usize, f64, f64)>,
+    /// Reaktor otwarty do wymiany paliwa; paliwo za slabe na pelna moc.
+    pub outage: bool,
+    pub weak: bool,
     /// Promieniotworczosc poza paliwem i mierniki.
     pub dose: crate::dose::Dose,
 }
@@ -1091,6 +1114,10 @@ impl Plant {
             drift: 0.0,
             seep: 0.0,
             worn: 0.0,
+            days: 0.0,
+            changing: None,
+            outage: false,
+            weak: false,
             dose: Default::default(),
         };
         if let Some(l) = k.primary {
@@ -1108,6 +1135,7 @@ impl Plant {
             if k.open { (p.fuel, p.neutrons) = (20.0, 0.0) }
         } else {
             p.assemble();
+            p.load();
         }
         if !k.turbine {
             p.turbine_on = false;
@@ -1294,7 +1322,7 @@ impl Plant {
             self.log("Źródło włączone");
             return true;
         }
-        if self.lost || self.scram.is_none() || self.rods < 0.98 || self.shattered || self.ruptured {
+        if self.outage || self.lost || self.scram.is_none() || self.rods < 0.98 || self.shattered || self.ruptured {
             return false;
         }
         self.scram = None;
@@ -1442,6 +1470,7 @@ impl Plant {
             let part = self.neutrons.min(3.0) * 50.0 * dt / 3600.0;
             let c = &mut self.core;
             for (p, f) in c.past.iter_mut().zip(&c.flux) { *p += (f - *p) * part }
+            self.consume(50.0 * dt);
         }
         self.flows(dt);
         if self.slag > 0.0 && !self.spec.open {
@@ -1681,7 +1710,7 @@ impl Plant {
         let n = g.len();
         let (design, fuel, void, xenon) = (&c.design[..n], &c.fuel[..n], &c.void[..n], &c.xenon[..n]);
         for i in 0..n {
-            g[i] += design[i] - k.doppler * (fuel[i] - self.fuel0) + k.void_coef * (void[i] - k.void0) - k.xenon[0] * (xenon[i] - 1.0);
+            g[i] += design[i] + c.rich[i / nz] - k.doppler * (fuel[i] - self.fuel0) + k.void_coef * (void[i] - k.void0) - k.xenon[0] * (xenon[i] - 1.0);
         }
         if bare > 0.0 {
             // Bez wody nie ma moderatora, a tam, gdzie paliwo splynelo, nie ma co sie rozszczepiac.

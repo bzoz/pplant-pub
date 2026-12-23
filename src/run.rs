@@ -97,6 +97,33 @@ impl Run {
         Some(r)
     }
 
+    /// Zwykla praca, bez scenariusza i dyzuru: mozna przeskakiwac miesiace i wymieniac paliwo.
+    pub fn calm(&self) -> bool {
+        self.shift.is_none() && !self.fuku && self.tmi.is_none() && !self.plant.spec.magic
+    }
+    pub fn month(&mut self) -> bool {
+        let done = self.plant.month();
+        self.rods_goal = self.plant.rods;
+        done
+    }
+    /// Postoj zeruje zegar, wiec wykresy zaczynaja sie od nowa.
+    fn anew(&mut self) {
+        (self.next, self.every, self.left, self.seen) = (0.0, 0.5, 0.0, 0);
+        self.history.clear();
+        self.rods_goal = 1.0;
+    }
+    pub fn open_up(&mut self) -> bool {
+        if !self.plant.open_up() { return false }
+        self.anew();
+        self.steps = None;
+        true
+    }
+    pub fn close_up(&mut self) {
+        self.plant.close_up();
+        self.anew();
+        self.steps = Some([false; 5]);
+    }
+
     /// Noc 26 kwietnia 1986: mala moc, prety wyciagniete, pompy zwalniaja.
     pub fn night(&mut self) {
         let p = &mut self.plant;

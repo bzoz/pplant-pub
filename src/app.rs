@@ -244,6 +244,16 @@ pub fn num(v: f64, places: usize) -> String {
 fn length(m: f32) -> String {
     if m < 1.0 { format!("{} cm", num(m as f64 * 100.0, 0)) } else { format!("{} m", num(m as f64, 1)) }
 }
+/// Wzbogacenia do wyboru [%]: od slabego paliwa RBMK po okretowe.
+const ENRICH: [f32; 12] = [1.8, 2.0, 2.4, 3.0, 3.6, 4.2, 5.0, 7.0, 10.0, 20.0, 45.0, 93.0];
+/// Dlugi czas w dobach, miesiacach albo latach.
+fn span(days: f64) -> String {
+    match days {
+        d if d < 90.0 => format!("{} {}", num(d, 0), tr("dni")),
+        d if d < 1825.0 => format!("{} {}", num(d / 30.4, 0), tr("mies.")),
+        d => format!("{} {}", num(d / 365.0, 0), tr("lat")),
+    }
+}
 /// Moc w dobranych jednostkach.
 pub fn watts(mw: f64) -> (String, &'static str) {
     match mw.abs() {
@@ -1819,9 +1829,26 @@ impl App {
                 y += 14.0 * s;
                 for (n, f) in Fuel::ALL.into_iter().chain([Fuel::Magic]).filter(|&f| f != Fuel::Magic || self.plan.first(Kind::Pool).is_none()).enumerate() {
                     let r = [x + (n % 2) as f32 * 162.0 * s, y + (n / 2) as f32 * 52.0 * s, 156.0 * s, 44.0 * s];
-                    if k.button(r, tr(f.name()), i.fuel == f) { new.fuel = f }
+                    if k.button(r, tr(f.name()), i.fuel == f) && i.fuel != f { (new.fuel, new.enrich) = (f, 0.0) }
                 }
                 y += 180.0 * s;
+                if i.fuel != Fuel::Magic {
+                    let normal = i.fuel.spec().feed.normal as f32;
+                    let now = if i.enrich > 0.0 { i.enrich } else { normal };
+                    let end = (ENRICH.len() - 1) as f32;
+                    let at = ENRICH.iter().position(|&e| e >= now - 0.01).unwrap_or(0) as f32 / end;
+                    if let Some(v) = k.slider(30, &mut self.drag, x, y, wide, tr("Wzbogacenie paliwa"), &format!("{}%", num(now as f64, if now < 10.0 { 1 } else { 0 })), at) {
+                        let e = ENRICH[(v * end).round() as usize];
+                        new.enrich = if e == normal { 0.0 } else { e };
+                    }
+                    y += 54.0 * s;
+                    let t = match self.check.spec {
+                        Some(q) if q.days() > 1.0 => format!("{} {}.", tr("Przy pełnej mocy wystarczy go na ok."), span(q.days())),
+                        Some(_) => tr("Tego paliwa nie starczy na pełną moc.").to_string(),
+                        None => String::new(),
+                    };
+                    y = k.p.wrap(x, y, wide, &t, 16.5 * s, l.sub) + 26.0 * s;
+                }
             }
             if i.kind == Kind::Pump {
                 k.text(x, y, tr("Strona tłoczenia"), 17.5, Medium, l.sub);
@@ -2391,19 +2418,31 @@ impl App {
     /// Przekroj rdzenia: kazda komorka siatki osobno.
     fn core_map(&mut self, k: &mut Ink, h: f32) {
         if !self.map { return }
+        enum Do { Month, Open, Close, Swap(usize) }
+        let mut act = None;
         let Some(r) = self.run.as_ref().filter(|r| !r.plant.spec.magic) else { return };
         let p = &r.plant;
         let s = self.scale;
         let (nx, nz) = (p.core.nx, p.core.nz);
+        // Przyciski paliwa sa tylko w zwyklej pracy: lekcja, dyzur i scenariusz maja wlasny bieg.
+        let fuel = self.layer == 4 && r.calm() && self.lesson.is_none();
+        let more = if fuel { 52.0 * s } else { 0.0 };
         let (mut x0, mut y0, wide, tall) = (316.0 * s, 88.0 * s, 300.0 * s, 160.0 * s);
-        if self.small { (x0, y0) = (10.0 * s, h - if r.steps.is_some() { 520.0 } else { 390.0 } * s) }
+        if self.small { (x0, y0) = (10.0 * s, h - if r.steps.is_some() { 520.0 } else { 390.0 } * s - more) }
         let (cw, ch) = (wide / nx as f32, tall / nz as f32);
-        let card = [x0, y0, wide + 32.0 * s, tall + 112.0 * s];
+        let card = [x0, y0, wide + 32.0 * s, tall + 112.0 * s + more];
         k.p.rect(card[0], card[1], card[2], card[3], 10.0 * s, alpha(WORK.panel, 0.94));
-        let names = ["Moc", "Paliwo", "Para", "Ksenon"];
+        let names = ["Moc", "Paliwo", "Para", "Ksenon", "Zużycie"];
+        // Szerokosc idzie za napisem, a wszystkie napisy maja te sama wielkosc.
+        let long = names.map(|n| k.p.width(tr(n), 16.0 * s, Medium));
+        let pad = (card[2] - 32.0 * s - long.iter().sum::<f32>()) / 5.0;
+        let mut x = x0 + 8.0 * s;
         for (n, name) in names.into_iter().enumerate() {
-            let each = card[2] / 4.0;
-            if k.button([x0 + 6.0 * s + n as f32 * (each - 2.0 * s), y0 + 8.0 * s, each - 6.0 * s, 32.0 * s], tr(name), self.layer == n) { self.layer = n }
+            let r = [x, y0 + 8.0 * s, long[n] + pad, 32.0 * s];
+            x += r[2] + 4.0 * s;
+            if k.button(r, "", self.layer == n) { self.layer = n }
+            k.p.center(r[0] + r[2] / 2.0, r[1] + 21.5 * s, tr(name), 16.0 * s, Medium, if self.layer == n { INK } else { LINE });
+            k.mark(r, tr(name));
         }
         let c = &p.core;
         let (gx, gy) = (x0 + 16.0 * s, y0 + 54.0 * s);
@@ -2415,13 +2454,23 @@ impl App {
             0 => (ramp(0x10254A, 0x2A8FF0, 0xF0FCFF, c.flux[i] / 2.2), format!("{}×", num(c.flux[i], 2))),
             1 => (ramp(0x2A1A30, 0xD9481F, 0xFFF0B8, (c.fuel[i] - 100.0) / 2000.0), format!("{} °C", num(c.fuel[i], 0))),
             2 => (ramp(0x123A7A, 0x5FA8E8, 0xFFFFFF, c.void[i]), format!("{}%", num(c.void[i] * 100.0, 0))),
-            _ => (ramp(0x14251C, 0x3F9A55, 0xE6FFD0, c.xenon[i] / 2.4), format!("{}%", num(c.xenon[i] * 100.0, 0))),
+            3 => (ramp(0x14251C, 0x3F9A55, 0xE6FFD0, c.xenon[i] / 2.4), format!("{}%", num(c.xenon[i] * 100.0, 0))),
+            _ => (ramp(0x7BE08A, 0xC98A2E, 0x3A1A16, c.burn[i / nz] / (1.2 * p.spec.span())), format!("{} MWd/kg", num(c.burn[i / nz], 0))),
         };
         let mut tip = None;
         for i in 0..nx * nz {
             let r = [gx + (i / nz) as f32 * cw, gy + (nz - 1 - i % nz) as f32 * ch, cw - 1.0, ch - 1.0];
             k.p.rect(r[0], r[1], r[2], r[3], 0.0, if c.molten[i] { INK } else { look(i).0 });
             if k.over(r) { tip = Some(i) }
+        }
+        if let (true, Some(i)) = (fuel, tip) {
+            k.p.frame(gx + (i / nz) as f32 * cw - 1.0, gy - 1.0, cw + 1.0, tall + 1.0, 0.0, 2.0 * s, LINE);
+            if k.i.click() { act = Some(Do::Swap(i / nz)) }
+        }
+        if let Some((x, _, done)) = p.changing.filter(|_| self.layer == 4) {
+            k.p.rect(gx + x as f32 * cw, gy + tall + 3.0 * s, (cw - 1.0).max(1.0), 5.0 * s, 0.0, ACCENT);
+            k.p.frame(gx + x as f32 * cw - 1.0, gy - 1.0, cw + 1.0, tall + 1.0, 0.0, 2.0 * s, ACCENT);
+            k.p.right(gx + wide, y0 + tall + 104.0 * s, &format!("{}%", num(done * 100.0, 0)), 16.0 * s, Bold, ACCENT);
         }
         // Prety: cienka kreska na dlugosc wsuniecia.
         for x in 0..nx {
@@ -2437,6 +2486,7 @@ impl App {
         let (name, value) = match tip {
             Some(i) if c.molten[i] => ("Tu paliwo się stopiło", String::new()),
             Some(i) => ("W tym miejscu", look(i).1),
+            None if self.layer == 4 => ("Paliwa zostało na ok.", if p.left() > 1.0 { span(p.left()) } else { format!("0 {}", tr("dni")) }),
             None => {
                 let g = [&c.flux, &c.fuel, &c.void, &c.xenon][self.layer];
                 let top = (0..nx * nz).max_by(|&a, &b| g[a].total_cmp(&g[b])).unwrap();
@@ -2445,8 +2495,40 @@ impl App {
         };
         k.text(gx, y, tr(name), 17.0, Medium, WORK.sub);
         k.p.right(gx + wide, y, &value, 18.0 * s, Bold, LINE);
-        let about = ["Moc względem średniej", "Średnia temperatura pastylek", "Udział pary w wodzie", "100% to równowaga przy pełnej mocy"][self.layer];
+        let about = ["Moc względem średniej", "Średnia temperatura pastylek", "Udział pary w wodzie", "100% to równowaga przy pełnej mocy",
+            if !fuel { "Zielone paliwo jest świeże, ciemne zużyte" } else if p.changing.is_some() { "Maszyna wymienia paliwo" } else if p.outage || p.online() { "Kliknij kolumnę, aby dać jej świeże paliwo" } else { "Wymiana wymaga otwarcia reaktora" }][self.layer];
         k.text(gx, y + 24.0 * s, tr(about), 15.5, Regular, WORK.sub);
+        if fuel {
+            let half = wide / 2.0 - 4.0 * s;
+            let r = [gx, y0 + tall + 114.0 * s, half, 40.0 * s];
+            if p.outage {
+                if k.button([gx, r[1], wide, r[3]], tr("Zamknij reaktor"), true) { act = Some(Do::Close) }
+            } else if p.online() {
+                if k.button([gx, r[1], wide, r[3]], tr("Miesiąc pracy"), false) { act = Some(Do::Month) }
+            } else {
+                if k.button(r, tr("Miesiąc pracy"), false) { act = Some(Do::Month) }
+                if k.button([gx + half + 8.0 * s, r[1], half, r[3]], tr("Otwórz reaktor"), false) { act = Some(Do::Open) }
+            }
+        }
+        // Szuflada albo menu lezy na wierzchu, wiec klikniecie nalezy do nich.
+        let Some(act) = act.filter(|_| self.drawer.is_none() && !self.menu) else { return };
+        let r = self.run.as_mut().unwrap();
+        let said = match act {
+            Do::Month if !r.plant.steady() => "Miesiąc można przeskoczyć tylko przy spokojnej pracy z automatem",
+            Do::Month => if r.month() { "Minął miesiąc pracy" } else { "Paliwo się kończy: pręty są już wysunięte" },
+            Do::Open if r.plant.scram.is_none() => "Najpierw wyłącz reaktor przyciskiem SCRAM",
+            Do::Open => if r.open_up() { "Reaktor otwarty do wymiany paliwa" } else { "Teraz nie da się otworzyć reaktora" },
+            Do::Close => { r.close_up(); "Reaktor zamknięty, gotowy do rozruchu" }
+            Do::Swap(x) if r.plant.changeable() => match r.plant.change(x) {
+                true if r.plant.outage => "Najstarsza trzecia część paliwa w kolumnie jest teraz świeża",
+                true => "Maszyna zaczyna wymianę paliwa",
+                false => "Dość świeżego paliwa: więcej pręty by nie utrzymały",
+            },
+            Do::Swap(_) if r.plant.changing.is_some() => "Maszyna jest zajęta inną kolumną",
+            Do::Swap(_) if r.plant.online() => "Teraz nie da się wymienić paliwa",
+            Do::Swap(_) => "Najpierw wyłącz i otwórz reaktor",
+        };
+        self.say(tr(said).to_string());
     }
 
     /// Karta rozruchu: co juz zrobione i co teraz.
@@ -2652,7 +2734,7 @@ fn scram(k: &mut Ink, p: &mut Plant, b: R) {
         return;
     }
     let done = p.scram.is_some();
-    let back = done && !p.lost && p.rods >= 0.98 && !p.shattered && !p.ruptured && p.dry < 1200.0;
+    let back = done && !p.outage && !p.lost && p.rods >= 0.98 && !p.shattered && !p.ruptured && p.dry < 1200.0;
     k.p.rect(b[0], b[1], b[2], b[3], 8.0 * s, if back { ACCENT } else if done { alpha(RED, 0.4) } else { RED });
     let t = if back { tr("Skasuj SCRAM") } else if done { tr("Pręty w rdzeniu") } else { "SCRAM" };
     let px = if k.p.width(t, 23.0 * s, Bold) > b[2] - 10.0 * s { 18.0 } else { 23.0 };
@@ -2824,6 +2906,13 @@ fn story(p: &Plant) -> &'static str {
     let after = p.scram.is_some();
     if k.magic {
         if let Some(t) = story_magic(p) { return t }
+    }
+    if p.outage {
+        return "Reaktor jest zimny i otwarty. Pręty siedzą w rdzeniu, więc można wyjąć zużyte paliwo i włożyć świeże. Świeże daje więcej mocy, dlatego lepiej nie kłaść go obok siebie.";
+    }
+    if p.scram.is_none() && !p.starting && p.leak < 1.0 && p.power() < 1.5 * k.rated && p.core.pulled.is_none() {
+        if p.changing.is_some() { return "Maszyna nad reaktorem wyjmuje zużyte paliwo i wkłada świeże, a reaktor cały czas pracuje. W RBMK każdy kanał ma własny korek, więc nie trzeba zdejmować pokrywy. W tej kolumnie moc rośnie." }
+        if p.weak { return "Paliwo jest za słabe na pełną moc: zużyło się albo ma za mało uranu-235. Pręty są już wysunięte, więc nie ma czym dodać reaktywności. Potrzebne jest świeże paliwo." }
     }
     if p.fallen {
         return if p.slag_t > 1300.0 { "Stopiony rdzeń przepalił dno zbiornika i wgryza się w beton. Mieszanina paliwa, stali i betonu nazywa się corium. W Czarnobylu zastygła w kształt zwany stopą słonia." } else { "Stopiony rdzeń przepalił dno zbiornika. Woda pod nim ochłodziła go i zastygł, ale w środku długo jeszcze będzie gorący." };

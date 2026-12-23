@@ -875,6 +875,17 @@ impl Scene<'_> {
                 }
             }
         }
+        if let (Some((x, _, done)), Some(o)) = (self.run.and_then(|r| r.0.changing), home) {
+            // Maszyna jezdzi na szynach nad reaktorem i siega rura do kanalu.
+            let (cx, top) = (b[0] + (x as f32 + 0.5) * step, o.at[1] - 70.0);
+            let (dark, light) = (hex(0x59636E), if real { hex(0xB9C2CC) } else { LINE });
+            self.fill([o.at[0] - 10.0, top + 8.0, o.at[0] + o.size[0] + 10.0, top + 14.0], 1.0, dark);
+            // Rura opuszcza sie po zuzyte paliwo i wraca.
+            let deep = (done as f32 * std::f32::consts::PI).sin().min(0.5) * 2.0;
+            self.fill([cx - 5.0, top, cx + 5.0, top + 20.0 + (b[1] - top - 20.0) * deep], 1.0, light);
+            self.fill([cx - 26.0, top - 44.0, cx + 26.0, top + 8.0], 4.0, dark);
+            self.fill([cx - 20.0, top - 38.0, cx + 20.0, top - 14.0], 2.0, ACCENT);
+        }
         if self.look == Look::Edit {
             self.block([b[0] - 4.0, b[1] - 4.0, b[2] + 4.0, b[3] + 4.0], 2.0, 1.2 * self.ui / self.zoom, 0.0, alpha(LINE, 0.5), [0.0; 4], [0.0; 2]);
         }

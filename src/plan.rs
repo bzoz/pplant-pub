@@ -95,6 +95,13 @@ pub struct Item {
     pub power: f32,
     #[serde(default)]
     pub fuel: Fuel,
+    /// Wzbogacenie paliwa w rdzeniu [%]; 0 oznacza zwykle dla tego reaktora.
+    #[serde(default, skip_serializing_if = "plain")]
+    pub enrich: f32,
+}
+
+fn plain(e: &f32) -> bool {
+    *e == 0.0
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -448,7 +455,7 @@ impl Plan {
     }
     pub fn add(&mut self, kind: Kind, at: V2) -> u32 {
         let id = self.fresh();
-        self.items.push(Item { id, kind, at, size: kind.size(), rot: 0, flip: false, power: 1.0, fuel: Fuel::default() });
+        self.items.push(Item { id, kind, at, size: kind.size(), rot: 0, flip: false, power: 1.0, fuel: Fuel::default(), enrich: 0.0 });
         // Wieksze pojemniki leza pod spodem.
         self.items.sort_by_key(|i| match i.kind {
             Containment => 0,
@@ -463,7 +470,7 @@ impl Plan {
     pub fn walls(b: [f32; 4]) -> [Item; 3] {
         let (w, h) = (b[2] - b[0], b[3] - b[1]);
         [([b[0], b[3] - WALL], [w, WALL]), ([b[0], b[1]], [WALL, h]), ([b[2] - WALL, b[1]], [WALL, h])]
-            .map(|(at, size)| Item { id: 0, kind: Wall, at, size, rot: 0, flip: false, power: 1.0, fuel: Fuel::default() })
+            .map(|(at, size)| Item { id: 0, kind: Wall, at, size, rot: 0, flip: false, power: 1.0, fuel: Fuel::default(), enrich: 0.0 })
     }
     /// Gdy dno i dwa boki sie stykaja, robi z nich naczynie; z gorna sciana jest szczelne.
     pub fn enclose(&mut self) -> Option<u32> {
@@ -692,12 +699,19 @@ impl Plan {
         let was = |k: Kind| model.first(k).map(|i| i.size);
         let ratio = |i: &Item, axis: usize| (i.size[axis] / was(i.kind).unwrap_or(i.kind.size())[axis]) as f64;
         let rc = ratio(core, 0).powi(2) * ratio(core, 1);
-        for x in [&mut k.rated, &mut k.fuel_ua, &mut k.fuel_c, &mut k.zirc, &mut k.core_flow, &mut k.riser] {
+        for x in [&mut k.rated, &mut k.fuel_ua, &mut k.fuel_c, &mut k.zirc, &mut k.core_flow, &mut k.riser, &mut k.feed.tons] {
             *x *= rc;
         }
         // W wiekszym rdzeniu neutrony maja dalej z jednego konca na drugi.
         for a in 0..2 { k.spread[a] /= ratio(core, a).powi(2) }
         k.grid = crate::lattice::size(k.grid, [ratio(core, 0), ratio(core, 1)]);
+        if core.enrich > 0.0 && !magic {
+            let e = core.enrich as f64;
+            k = k.enriched(e);
+            if k.reserve() <= 0.0 { say(Warn, "Za słabe paliwo: reaktor nie utrzyma pełnej mocy") }
+            if e > 20.0 && e > k.feed.normal { say(Warn, "Paliwo jak na okręcie podwodnym: prawie nie ma uranu-238, więc rozgrzane słabo hamuje reakcję. Nadaje się też na bombę, dlatego zwykłe elektrownie go nie dostają") }
+            if k.tips > 0.0 && e >= 2.4 { say(Good, "Mocniejsze paliwo i dodatkowe pochłaniacze: para dodaje mniej mocy, tak jak w RBMK po 1986 roku") }
+        }
         let (rw, rh) = (ratio(home, 0), ratio(home, 1));
         if let Some(l) = &mut k.primary {
             // Zbiornik reaktora ustala ilosc wody w obiegu, a wytwornica reszte.
