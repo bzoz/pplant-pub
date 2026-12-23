@@ -48,6 +48,7 @@ fn mip(@builtin(global_invocation_id) id: vec3u) {
 }
 
 fn sky(d: vec2f) -> vec3f {
+    if (view.sea > 0.5) { return vec3f(0.05, 0.17, 0.22) * smoothstep(0.3, -1.0, d.y) * 1.6; }
     if (d.y > 0.06) { return vec3f(0.0); }
     let up = clamp(-d.y, 0.0, 1.0);
     let moon = pow(max(dot(d, normalize(vec2f(0.62, -0.78))), 0.0), 40.0);

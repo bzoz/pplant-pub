@@ -2,7 +2,7 @@
 //! Jednostka rysunku to 5 cm przy duzych blokach; `Plan::unit` mowi, ile jednostek ma metr.
 
 use crate::auto::Rule;
-use crate::plant::{Circle, Plant, Pump as Motor, Source, Spec, Unit, BWR, KETTLE, LIDDED, MAGIC, POOL, PWR, RBMK};
+use crate::plant::{Circle, Plant, Pump as Motor, Source, Spec, Unit, BWR, KETTLE, LIDDED, MAGIC, POOL, PWR, RBMK, SUB};
 use serde::{Deserialize, Serialize};
 
 pub type V2 = [f32; 2];
@@ -25,6 +25,8 @@ pub enum Kind {
     Condenser,
     Exchanger,
     Tower,
+    /// Czerpnia wody morskiej: zamiast chlodni na okrecie.
+    Sea,
     Boiler,
     Pressurizer,
     /// Sciana rysowana recznie; dno i dwa boki lacza sie w naczynie.
@@ -50,12 +52,14 @@ pub enum Fuel {
     Test,
     Rbmk,
     Pwr,
+    /// Okret podwodny.
+    Sub,
     /// Magiczne zrodlo ciepla z samouczka.
     Magic,
 }
 
 impl Fuel {
-    pub const ALL: [Fuel; 5] = [Fuel::Pool, Fuel::Test, Fuel::Bwr, Fuel::Pwr, Fuel::Rbmk];
+    pub const ALL: [Fuel; 6] = [Fuel::Pool, Fuel::Test, Fuel::Bwr, Fuel::Pwr, Fuel::Rbmk, Fuel::Sub];
     pub fn spec(self) -> Spec {
         match self {
             Fuel::Bwr => BWR,
@@ -63,6 +67,7 @@ impl Fuel {
             Fuel::Test => LIDDED,
             Fuel::Rbmk => RBMK,
             Fuel::Pwr => PWR,
+            Fuel::Sub => SUB,
             Fuel::Magic => MAGIC,
         }
     }
@@ -73,6 +78,7 @@ impl Fuel {
             Fuel::Test => "Płytowy",
             Fuel::Rbmk => "Grafitowy",
             Fuel::Pwr => "Wodny ciśnieniowy",
+            Fuel::Sub => "Okrętowy",
             Fuel::Magic => "Magiczne źródło",
         }
     }
@@ -129,8 +135,8 @@ pub struct Socket {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 21] =
-        [Vessel, Pool, Containment, Lid, Core, Pump, Valve, Relief, Injection, Turbine, Generator, Condenser, Exchanger, Tower, Boiler, Pressurizer, Wall, Diesel, Battery, Accumulator, Filter];
+    pub const ALL: [Kind; 22] =
+        [Vessel, Pool, Containment, Lid, Core, Pump, Valve, Relief, Injection, Turbine, Generator, Condenser, Exchanger, Tower, Sea, Boiler, Pressurizer, Wall, Diesel, Battery, Accumulator, Filter];
     pub fn name(self) -> &'static str {
         match self {
             Vessel => "Zbiornik ciśnieniowy",
@@ -147,6 +153,7 @@ impl Kind {
             Condenser => "Skraplacz",
             Exchanger => "Wymiennik ciepła",
             Tower => "Chłodnia",
+            Sea => "Czerpnia morska",
             Boiler => "Wytwornica pary",
             Pressurizer => "Stabilizator ciśnienia",
             Wall => "Ściana",
@@ -172,6 +179,7 @@ impl Kind {
             Condenser => "Skrapla parę po turbinie. Zimna woda płynie w rurkach w środku.",
             Exchanger => "Oddaje ciepło z jednej wody drugiej, bez mieszania.",
             Tower => "Gorąca woda spada kroplami, a powietrze ją chłodzi.",
+            Sea => "Bierze zimną wodę z morza i wypuszcza ciepłą za burtę. Morze się od tego nie nagrzeje.",
             Boiler => "Woda z reaktora płynie w rurkach i gotuje drugą wodę wokół nich. Obie się nie mieszają.",
             Pressurizer => "Poduszka pary, która trzyma ciśnienie. Dzięki niej woda w reaktorze nie wrze mimo 300 °C.",
             Wall => "Dno i dwa boki tworzą naczynie na wodę. Czwarta ściana u góry zamyka je w szczelny zbiornik.",
@@ -197,6 +205,7 @@ impl Kind {
             Condenser => [240.0, 160.0],
             Exchanger => [160.0, 100.0],
             Tower => [220.0, 420.0],
+            Sea => [140.0, 70.0],
             Boiler => [120.0, 360.0],
             Pressurizer => [70.0, 170.0],
             Wall => [200.0, WALL],
@@ -248,6 +257,7 @@ impl Kind {
                 (Port::Cold, [1.0, 0.8], [1.0, 0.0]),
             ],
             Tower => &[(Port::Hot, [0.18, 0.42], [-1.0, 0.0]), (Port::Cold, [0.0, 0.93], [-1.0, 0.0])],
+            Sea => &[(Port::Hot, [0.75, 0.0], [0.0, -1.0]), (Port::Cold, [0.25, 0.0], [0.0, -1.0])],
             Pump | Valve | Relief => &[(Port::In, [0.0, 0.5], [-1.0, 0.0]), (Port::Out, [1.0, 0.5], [1.0, 0.0])],
             Lid | Core | Generator | Wall | Diesel | Battery | Filter => &[],
         }
@@ -319,7 +329,15 @@ pub struct Plan {
     /// Zmieniona automatyka i paliwo, dla ktorego ja ulozono. Brak oznacza ustawienia fabryczne.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rules: Option<(Fuel, Vec<Rule>)>,
+    /// Okret: przedzial miedzy grodziami [lewo, gora, prawo, dol], w ktorym ma sie zmiescic elektrownia.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hull: Option<[f32; 4]>,
 }
+
+/// Ile kadlub wystaje poza przedzial: dziob, kiosk, rufa ze sruba, dno.
+pub const SHIP: [f32; 4] = [170.0, 165.0, 250.0, 60.0];
+/// Grubosc kadluba.
+pub const PLATE: f32 = 18.0;
 
 /// Do czego sluzy ciag rur.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -679,8 +697,8 @@ impl Plan {
                 ((Turbine, Port::Out), (Condenser, Port::In)) => Role::Exhaust,
                 ((Condenser, Port::Drain), (Vessel | Boiler, Port::Feed)) => Role::Feed,
                 // Dolne i gorne przylacze wolno zamienic: woda wejdzie wtedy od gory.
-                ((Condenser | Exchanger, Port::Hot | Port::Cold), (Tower, Port::Hot)) => Role::Hot,
-                ((Tower, Port::Cold), (Condenser | Exchanger, Port::Hot | Port::Cold)) => Role::Cold,
+                ((Condenser | Exchanger, Port::Hot | Port::Cold), (Tower | Sea, Port::Hot)) => Role::Hot,
+                ((Tower | Sea, Port::Cold), (Condenser | Exchanger, Port::Hot | Port::Cold)) => Role::Cold,
                 ((Vessel, Port::Steam | Port::Relief), (Containment, Port::Water)) => Role::Relief,
                 ((Vessel | Boiler, Port::Steam | Port::Relief), (Condenser, Port::In)) => Role::Bypass,
                 ((Injection, Port::Out), (Vessel | Pool, Port::Feed)) => Role::Injection,
@@ -787,7 +805,15 @@ impl Plan {
         if let Some(x) = self.first(cooler) {
             k.film *= ratio(x, 0) * ratio(x, 1);
         }
-        let ring = cold && hot && self.first(Tower).is_some();
+        // Do ktorej chlodnicy naprawde dochodzi rura.
+        k.sea = self.pipes.iter().any(|p| c.role(p.id).0 == Role::Cold && [p.from.0, p.to.0].iter().any(|&e| self.item(e).is_some_and(|i| i.kind == Sea)));
+        k.ship = self.hull.is_some();
+        if let Some(h) = self.hull {
+            if self.items.iter().any(|i| self.sticks(i)) { notes.push((Bad, "Coś wystaje poza kadłub. Zmniejsz to albo przesuń: okręt nie urośnie")) } else { notes.push((Good, "Wszystko mieści się w kadłubie")) }
+            if self.first(Tower).is_some() { notes.push((Bad, "Chłodnia potrzebuje powietrza, a okręt płynie pod wodą. Użyj czerpni morskiej")) }
+            if self.items.iter().any(|i| i.kind == Sea && { let b = i.bounds(); b[3] <= h[3] || b[1] > h[3] + 30.0 || b[0] < h[0] || b[2] > h[2] }) { notes.push((Bad, "Czerpnia musi wystawać przez dno kadłuba, prosto do morza")) }
+        }
+        let ring = cold && hot && (self.first(Tower).is_some() || k.sea);
         if ring && push != 0.0 {
             k.coolant *= push.abs();
             c.top = self.enters_top();
@@ -807,7 +833,7 @@ impl Plan {
         } else if ring {
             notes.push((Bad, "W obiegu chłodzenia brakuje pompy"));
         } else {
-            notes.push((if open { Warn } else { Bad }, if open { "Basen nie ma chłodzenia i będzie się grzał" } else { "Skraplacz nie jest połączony z chłodnią" }));
+            notes.push((if open { Warn } else { Bad }, if open { "Basen nie ma chłodzenia i będzie się grzał" } else if self.hull.is_some() { "Skraplacz nie jest połączony z czerpnią morską" } else { "Skraplacz nie jest połączony z chłodnią" }));
         }
         if open {
             let loop_ok = has(Role::PoolOut, &c) && has(Role::PoolIn, &c) && dir(Role::PoolOut, &c) + dir(Role::PoolIn, &c) > 0.0;
@@ -941,7 +967,16 @@ impl Plan {
     }
     /// Fala siega siedmiu i pol metra nad ziemie.
     pub fn dry(&self, i: &Item) -> bool {
-        self.extent()[3] + 20.0 - i.bounds()[3] >= 7.5 * self.unit
+        self.hull.is_some() || self.floor() - i.bounds()[3] >= 7.5 * self.unit
+    }
+    /// Podloga: ziemia, a na okrecie dno kadluba.
+    pub fn floor(&self) -> f32 {
+        self.hull.map_or(self.extent()[3] + 20.0, |h| h[3])
+    }
+    /// Czy element nie miesci sie w kadlubie. Czerpnia ma wystawac.
+    pub fn sticks(&self, i: &Item) -> bool {
+        let b = i.bounds();
+        i.kind != Sea && self.hull.is_some_and(|h| b[0] < h[0] || b[1] < h[1] || b[2] > h[2] || b[3] > h[3])
     }
     /// Cena zabezpieczenia [mln zl], przyjeta dla gry. Reszta elektrowni sie nie liczy.
     pub fn price(&self, i: &Item) -> f64 {
@@ -963,6 +998,7 @@ impl Plan {
             Fuel::Bwr => bwr(),
             Fuel::Rbmk => rbmk(),
             Fuel::Pwr => pwr(),
+            Fuel::Sub => submarine(),
             Fuel::Magic => magic(),
         }
     }
@@ -983,7 +1019,7 @@ impl Plan {
                 return Err(format!("rura {} nie ma do czego dojść", q.id));
             }
         }
-        if !(p.unit > 0.0) || p.items.iter().any(|i| !i.at.iter().chain(&i.size).all(|v| v.is_finite()) || i.size[0] < 10.0 || i.size[1] < 10.0) {
+        if !(p.unit > 0.0) || p.items.iter().any(|i| !i.at.iter().chain(&i.size).all(|v| v.is_finite()) || i.size[0] < 10.0 || i.size[1] < 10.0) || p.hull.is_some_and(|h| !h.iter().all(|v| v.is_finite()) || h[2] - h[0] < 100.0 || h[3] - h[1] < 100.0) {
             return Err("złe wymiary".into());
         }
         Ok(p)
@@ -1004,6 +1040,10 @@ impl Plan {
         }
         for p in &self.pipes {
             self.path(p).into_iter().for_each(&mut eat);
+        }
+        if let Some(h) = self.hull {
+            eat([h[0] - SHIP[0], h[1] - SHIP[1]]);
+            eat([h[2] + SHIP[2], h[3] + SHIP[3]]);
         }
         if e[0] > e[2] { [0.0, 0.0, 1200.0, 700.0] } else { e }
     }
@@ -1100,6 +1140,24 @@ fn pwr() -> Plan {
     let i = p.put(Injection, -140.0, 430.0, 90.0, 110.0);
     p.join((i, 0), (v, 3), &[]);
     p.put(Diesel, 850.0, 570.0, 100.0, 70.0);
+    p
+}
+
+/// Okret podwodny: ten sam uklad co PWR, ale trzy razy mniejszy, z czerpnia w dnie zamiast chlodni.
+fn submarine() -> Plan {
+    let mut p = Plan { name: "Okręt podwodny".into(), unit: 60.0, hull: Some([-170.0, -30.0, 1160.0, 690.0]), ..pwr() };
+    let w = p.first(Tower).unwrap().id;
+    let gone: Vec<u32> = p.chains().iter().filter(|c| c.role == Role::Cold).flat_map(|c| c.gear.iter().map(|g| g.0)).chain([w]).collect();
+    // Z rura znikaja pompy, ktore na niej stoja.
+    for id in &gone { p.pipes.retain(|q| q.from.0 != *id && q.to.0 != *id) }
+    p.items.retain(|i| !gone.contains(&i.id));
+    let core = p.first(Core).unwrap().id;
+    p.item_mut(core).unwrap().fuel = Fuel::Sub;
+    let c = p.first(Condenser).unwrap().id;
+    let s = p.put(Sea, 1010.0, 675.0, 140.0, 70.0);
+    p.join((c, 2), (s, 0), &[]);
+    let cold = p.join((s, 1), (c, 3), &[]);
+    p.gear(Pump, 1050.0, 520.0, cold);
     p
 }
 
@@ -1315,5 +1373,66 @@ mod tests {
                 });
             }
         });
+    }
+
+    /// Okret: szybkie zmiany mocy, cicha jazda bez pomp, ruszanie mimo ksenonu i brak pradu.
+    #[test]
+    fn okret_plynie() {
+        let start = || { let c = Plan::preset(Fuel::Sub).check(); assert!(c.notes.iter().all(|n| n.0 == Level::Good), "{:?}", c.notes); c.plant().unwrap() };
+        let show = |t: &str, p: &Plant| println!("{t}: {:.1} MW, prad {:.1}, {:.1} wezla, prety {:.3}, woda {:.0} C, {:.1} bar, stab {:.2}, ksenon {:.0} pcm, {:?}", p.power(), p.electric, p.knots, p.rods, p.primary.t, p.primary.p, p.primary.level, p.poisoning() * 1e5, p.events);
+        std::thread::scope(|t| {
+            t.spawn(move || {
+                let mut p = start();
+                p.run(300.0);
+                assert!((30.0..35.0).contains(&p.knots) && p.basin == crate::plant::SEA && p.boron == 0.0, "{}", p.knots);
+                for goal in [0.3, 1.0, 0.1] {
+                    p.target = goal;
+                    p.run(700.0);
+                    show(&format!("cel {goal}"), &p);
+                    assert!(p.scram.is_none() && (p.power() / 150.0 - goal).abs() < 0.04, "{:?}", p.events);
+                }
+            });
+            t.spawn(move || {
+                let mut p = start();
+                p.target = 0.25;
+                p.run(900.0);
+                p.recirc_on = false;
+                p.run(900.0);
+                show("bez pomp", &p);
+                assert!(p.scram.is_none() && p.recirc == 0.0 && p.knots > 15.0);
+            });
+            t.spawn(move || {
+                let mut p = start();
+                p.run(60.0);
+                p.trip(crate::plant::Trip::Manual);
+                p.run(3.0 * 3600.0);
+                assert!(p.reset(), "{:?}", p.events);
+                p.run(1200.0);
+                show("trzy godziny po SCRAM", &p);
+                assert!(p.power() > 12.0 && p.poisoning() > 0.04);
+            });
+            t.spawn(move || {
+                let mut p = start();
+                p.blackout();
+                p.run(6.0 * 3600.0);
+                show("bez pradu", &p);
+                assert!(p.bare() == 0.0 && p.dry < 400.0);
+                // Zimny ruszy, wiec prety musza trzymac takze wtedy.
+                p.cool_down();
+                assert!(p.rho < -0.01, "{}", p.rho);
+            });
+        });
+    }
+
+    /// Kadlub nie urosnie: za duzy element albo czerpnia w srodku zatrzymuja projekt.
+    #[test]
+    fn kadlub_ma_granice() {
+        let bad = |f: &dyn Fn(&mut Plan)| { let mut p = Plan::preset(Fuel::Sub); f(&mut p); !p.check().ready() };
+        assert!(!bad(&|_| ()));
+        assert!(bad(&|p| p.items.iter_mut().find(|i| i.kind == Containment).unwrap().size[1] += 100.0));
+        assert!(bad(&|p| p.items.iter_mut().find(|i| i.kind == Sea).unwrap().at[1] -= 200.0));
+        assert!(bad(&|p| { p.add(Tower, [500.0, 100.0]); }));
+        // Czerpnia dziala takze na ladzie, a chlodnia tam zostaje chlodnia.
+        assert!(!Plan::preset(Fuel::Pwr).check().spec.unwrap().sea);
     }
 }

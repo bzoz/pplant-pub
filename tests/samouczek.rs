@@ -5,7 +5,7 @@ use elektrownia::plan::{Kind, Role};
 use elektrownia::tr::{english, table};
 
 /// Ekrany, na ktorych robot gra: komputer z mysza i telefon z palcem, pionowo i poziomo.
-const SCREENS: [(&str, f32, f32, f32); 3] = [("mysz", 1600.0, 900.0, 1.0), ("pion", 1170.0, 2340.0, 3.0), ("poziom", 2532.0, 1170.0, 3.0)];
+const SCREENS: [(&str, f32, f32, f32); 4] = [("mysz", 1600.0, 900.0, 1.0), ("pion", 1170.0, 2340.0, 3.0), ("poziom", 2532.0, 1170.0, 3.0), ("laptop", 1280.0, 720.0, 1.0)];
 
 struct Bot {
     a: App,
@@ -63,6 +63,27 @@ fn app(n: usize, tag: &str, (_, w, h, dpi): (&str, f32, f32, f32)) -> Bot {
     b
 }
 
+/// Karta miesci sie na ekranie, a to, co trzeba kliknac na rysunku, nie lezy pod nia.
+fn clear(b: &Bot, what: &str) {
+    let l = b.lesson.as_ref().unwrap();
+    let c = l.card;
+    let bar = if b.touch { b.dpi * 0.75 * 72.0 } else { 0.0 };
+    assert!(c[0] >= 0.0 && c[0] + c[2] <= b.w && c[1] + c[3] <= b.h - bar, "{what}: karta {c:?} nie miesci sie na ekranie");
+    let mut spots: Vec<[f32; 2]> = vec![];
+    match &l.step().unwrap().goal {
+        Goal::Place(k) => { let i = l.model.first(*k).unwrap().bounds(); spots.extend([[i[0], i[1]], [i[2], i[3]]]) }
+        Goal::Wall(n) => { let i = l.wall(*n).unwrap().bounds(); spots.extend([[i[0], i[1]], [i[2], i[3]]]) }
+        Goal::Join(_, p, q, _) => spots.extend([p, q].map(|e| b.plan.end(find(&b.plan, *e).unwrap()).unwrap().at)),
+        Goal::Gear(k, r) => spots.extend(l.gear(*k, *r)),
+        _ => {}
+    }
+    for p in spots {
+        let q = place(b, p);
+        assert!(q[0] >= 0.0 && q[0] <= b.w && q[1] >= 0.0 && q[1] <= b.h - bar, "{what}: cel {q:?} poza ekranem");
+        assert!(q[0] < c[0] || q[0] > c[0] + c[2] || q[1] < c[1] || q[1] > c[1] + c[3], "{what}: karta {c:?} zaslania cel {q:?}");
+    }
+}
+
 fn act(a: &mut Bot) {
     let l = a.lesson.as_ref().unwrap();
     let step = l.step().unwrap();
@@ -94,7 +115,8 @@ fn act(a: &mut Bot) {
         }
         Goal::Join(_, from, to, _) => {
             spot(a, name);
-            for e in [from, to] {
+            // Kolejnosc klikania nie moze miec znaczenia, wiec na telefonie robot zaczyna od konca.
+            for e in if a.touch { [to, from] } else { [from, to] } {
                 let at = a.plan.end(find(&a.plan, *e).unwrap()).unwrap().at;
                 let p = place(a, at);
                 click(a, p);
@@ -106,19 +128,11 @@ fn act(a: &mut Bot) {
             let p = place(a, at);
             click(a, p);
         }
-        Goal::Do("Pręty wsunięte", _) => {
+        Goal::Set(..) => {
+            // Suwak ma sam doskoczyc do celu, wiec wystarczy trafic obok.
+            let k = match name { "Wysuń pręty" => 0.39, "Dodaj boru" => 0.355, "Nastaw 90 °C" => 0.37, "Nastaw 120 °C" => 0.53, "Nastaw 2 kW" => 0.70, _ => panic!("{name}") };
             let r = lit(a, name);
-            click(a, [r[0] + 0.36 * r[2], r[1] + r[3] / 2.0]);
-        }
-        Goal::Do("Zadany bor", _) => {
-            let r = lit(a, name);
-            click(a, [r[0] + 0.342 * r[2], r[1] + r[3] / 2.0]);
-        }
-        Goal::Do(b @ ("Temperatura źródła" | "Moc źródła"), _) => {
-            let r = lit(a, name);
-            let k = match name { "Nastaw 90 °C" => 0.39, "Nastaw 120 °C" => 0.556, _ => 0.667 };
-            assert!(name.starts_with("Nastaw"), "{b}");
-            click(a, [r[0] + k * r[2], r[1] + r[3] / 2.0]);
+            if r[2] > 0.0 { click(a, [r[0] + k * r[2], r[1] + r[3] / 2.0]) }
         }
         _ => if a.spot.is_some() { spot(a, name) },
     }
@@ -133,12 +147,13 @@ fn kazda_lekcje_da_sie_przejsc() {
                 for k in 0..COURSES[n].steps.len() {
                     let step = &COURSES[n].steps[k];
                     assert_eq!(a.lesson.as_ref().unwrap().at, k, "{} {}: {}", on.0, COURSES[n].name, step.title);
+                    clear(&a, &format!("{} {}: {}", on.0, COURSES[n].name, step.title));
                     act(&mut a);
                     // Najwyzej piec minut czekania przed ekranem; przycisk bywa gotowy pozniej, a zdarzenia zwalniaja tempo.
                     for _ in 0..300 {
                         if a.lesson.as_ref().unwrap_or_else(|| panic!("{} {}: {}: lekcja zamknieta", on.0, COURSES[n].name, step.title)).at != k { break }
                         frames(&mut a, 60);
-                        if matches!(step.goal, Goal::Do(..)) && a.spot.is_some() && a.lesson.as_ref().unwrap().at == k { act(&mut a) }
+                        if matches!(step.goal, Goal::Do(..) | Goal::Set(..) | Goal::Read) && a.spot.is_some() && a.lesson.as_ref().unwrap().at == k { act(&mut a) }
                     }
                     let p = a.run.as_ref().map(|r| (r.plant.time, r.plant.power(), r.plant.level(), r.plant.events.clone()));
                     assert_eq!(a.lesson.as_ref().unwrap().at, k + 1, "{} {}: {} {p:?} {:?}", on.0, COURSES[n].name, step.title, a.check.notes);
@@ -173,6 +188,152 @@ fn lekcja_zauwaza_pomylki() {
     a.check = a.plan.check();
     frames(&mut a, 2);
     assert_eq!(a.lesson.as_ref().unwrap().at, 4);
+}
+
+/// Przechodzi lekcje do kroku o tym tytule.
+fn until(b: &mut Bot, title: &str) {
+    for _ in 0..600 {
+        if b.lesson.as_ref().unwrap().step().unwrap().title == title { return }
+        act(b);
+        frames(b, 60);
+    }
+    panic!("nie doszlo do kroku {title}");
+}
+fn title(b: &Bot) -> &'static str {
+    b.lesson.as_ref().unwrap().step().map_or("", |s| s.title)
+}
+fn slip(b: &Bot) -> bool {
+    b.lesson.as_ref().unwrap().step().unwrap().goal.slip(&b.a).is_some()
+}
+/// Podswietlona kontrolka naprawia klopot.
+fn fix(b: &mut Bot) {
+    assert!(slip(b), "{}: nie ma podpowiedzi", title(b));
+    spot(b, "naprawa");
+    frames(b, 5);
+}
+
+/// Klikniecie nie tam, gdzie trzeba, niczego nie stawia, a zly element czeka na swoj krok.
+#[test]
+fn zlego_miejsca_nie_da_sie_kliknac() {
+    for s in &SCREENS[..2] {
+        let mut b = app(0, &format!("obok-{}", s.0), *s);
+        b.tool = Tool::Place(Kind::Pool);
+        let p = place(&b, [900.0, 300.0]);
+        click(&mut b, p);
+        assert!(b.plan.items.is_empty());
+        b.tool = Tool::Place(Kind::Vessel);
+        let p = place(&b, [130.0, 200.0]);
+        click(&mut b, p);
+        assert!(b.plan.items.is_empty());
+        until(&mut b, "Poprowadź rurę z basenu");
+        // Rura nie ruszy z przylacza innego niz zaznaczone.
+        b.tool = Tool::Pipe;
+        for e in [(Kind::Exchanger, 2), (Kind::Tower, 0)] {
+            let p = b.plan.end(find(&b.plan, e).unwrap()).unwrap().at;
+            let p = place(&b, p);
+            click(&mut b, p);
+        }
+        assert!(b.plan.pipes.is_empty());
+        b.tool = Tool::Select;
+        frames(&mut b, 1);
+        until(&mut b, "Wstaw drugą pompę");
+        // Druga pompa nie wejdzie w pierwszy obieg.
+        let n = b.plan.items.len();
+        b.tool = Tool::Place(Kind::Pump);
+        let at = b.lesson.as_ref().unwrap().gear(Kind::Pump, Role::PoolOut).unwrap();
+        let p = place(&b, [at[0] - 40.0, at[1]]);
+        click(&mut b, p);
+        assert_eq!(b.plan.items.len(), n, "{}", s.0);
+        assert_eq!(title(&b), "Wstaw drugą pompę");
+    }
+}
+
+/// Gdy gracz cofnie to, na czym stoi krok, lekcja wraca do tego miejsca, zamiast czekac bez konca.
+#[test]
+fn lekcja_wraca_do_cofnietego_kroku() {
+    let mut b = app(0, "wraca", SCREENS[0]);
+    // Uruchomienie w polowie budowy: podswietla sie powrot do projektu.
+    until(&mut b, "Poprowadź rurę z basenu");
+    b.start();
+    frames(&mut b, 3);
+    assert!(b.run.is_some());
+    fix(&mut b);
+    assert!(b.run.is_none());
+    until(&mut b, "Poczekaj, aż woda się nagrzeje");
+    b.run.as_mut().unwrap().plant.cooling_set = 1.0;
+    frames(&mut b, 2);
+    assert_eq!(title(&b), "Zatrzymaj chłodzenie");
+    until(&mut b, "Poczekaj, aż woda się nagrzeje");
+    // Wylaczony reaktor juz tak nie nagrzeje wody: trzeba zaczac prace od nowa.
+    b.run.as_mut().unwrap().plant.trip(elektrownia::plant::Trip::Manual);
+    frames(&mut b, 2);
+    fix(&mut b);
+    assert!(b.run.as_ref().unwrap().plant.scram.is_none());
+    assert_eq!(title(&b), "Zatrzymaj chłodzenie");
+
+    let mut b = app(6, "czajnik", SCREENS[1]);
+    until(&mut b, "Poczekaj, aż woda się nagrzeje");
+    b.run.as_mut().unwrap().plant.heat_set = 40.0;
+    frames(&mut b, 2);
+    assert_eq!(title(&b), "Nastaw 90 °C");
+    b.run.as_mut().unwrap().plant.dial(true);
+    frames(&mut b, 2);
+    fix(&mut b);
+    assert!(!b.run.as_ref().unwrap().plant.by_power);
+    until(&mut b, "Zagotuj wodę");
+    b.run.as_mut().unwrap().plant.trip(elektrownia::plant::Trip::Manual);
+    frames(&mut b, 2);
+    fix(&mut b);
+    assert!(b.run.as_ref().unwrap().plant.scram.is_none());
+    until(&mut b, "Dolej wody");
+
+    let mut b = app(3, "rozruch", SCREENS[0]);
+    until(&mut b, "Poczekaj na pełne obroty");
+    b.run.as_mut().unwrap().plant.stop_turbine("Turbina odcięta ręcznie");
+    frames(&mut b, 2);
+    assert_eq!(title(&b), "Włącz turbinę");
+    until(&mut b, "Dojdź do pełnej mocy");
+    b.run.as_mut().unwrap().plant.trip(elektrownia::plant::Trip::Manual);
+    frames(&mut b, 2);
+    fix(&mut b);
+    assert!(b.run.as_ref().unwrap().steps.is_some());
+    assert_eq!(title(&b), "Poczekaj na reakcję łańcuchową");
+
+    let mut b = app(1, "prety", SCREENS[2]);
+    until(&mut b, "Poczekaj na moc");
+    b.run.as_mut().unwrap().plant.trip(elektrownia::plant::Trip::Manual);
+    frames(&mut b, 300);
+    fix(&mut b);
+    assert!(b.run.as_ref().unwrap().plant.scram.is_none());
+    b.run.as_mut().unwrap().paused = true;
+    frames(&mut b, 2);
+    fix(&mut b);
+    assert!(!b.run.as_ref().unwrap().paused);
+    until(&mut b, "Wyrwij pręt");
+}
+
+/// Po kazdym kroku czas zwalnia, wiec nastepny nie minie, zanim ktos go przeczyta.
+#[test]
+fn czas_czeka_na_czytajacego() {
+    let mut b = app(6, "czas", SCREENS[0]);
+    until(&mut b, "Patrz, jak ubywa wody");
+    act(&mut b);
+    assert_eq!(b.run.as_ref().unwrap().speed, 60.0);
+    until(&mut b, "Zobacz, co robi suche źródło");
+    assert!(b.run.as_ref().unwrap().speed <= 10.0);
+    until(&mut b, "Dolej wody");
+    assert_eq!(b.run.as_ref().unwrap().speed, 1.0);
+}
+
+/// Krok z borem nie wylacza reaktora: suwak doskakuje do wartosci, przy ktorej prety maja jeszcze zapas.
+#[test]
+fn bor_nie_gasi_reaktora() {
+    let mut b = app(5, "bor", SCREENS[0]);
+    until(&mut b, "Zauważ zamianę");
+    assert_eq!(b.run.as_ref().unwrap().plant.boron_set, 850.0);
+    b.run.as_mut().unwrap().plant.run(3600.0);
+    let p = &b.run.as_ref().unwrap().plant;
+    assert!(p.scram.is_none() && p.power() > 0.98 * p.spec.rated && p.rods > 0.01, "{} {}", p.power(), p.rods);
 }
 
 #[test]
@@ -218,7 +379,7 @@ fn element_rysuje_sie_przeciagnieciem() {
 /// Na telefonie karta lekcji nie zaslania elektrowni, a obraz da sie przesunac palcem w kazda strone.
 #[test]
 fn karta_nie_zaslania_a_palec_przesuwa() {
-    for s in &SCREENS[1..] {
+    for s in &SCREENS[1..3] {
         for real in [false, true] {
             let mut b = app(4, &format!("widok-{}-{real}", s.0), *s);
             b.start();

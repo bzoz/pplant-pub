@@ -58,7 +58,7 @@ impl Run {
         plant.time = 0.0;
         plant.peak = 0.0;
         let mut fx = Fx::default();
-        fx.floor = plan.extent()[3] + 18.0;
+        fx.floor = plan.floor() - 2.0;
         fx.room = plan.first(Kind::Containment).map(|b| [b.at[0] + 22.0, b.at[1] + 22.0, b.at[0] + b.size[0] - 22.0, b.at[1] + b.size[1] - 22.0]);
         Some(Run {
             rods_goal: plant.rods,
@@ -245,7 +245,7 @@ impl Run {
             self.left -= 0.01;
             if self.plant.time >= self.next {
                 let p = &self.plant;
-                self.history.push([p.power() as f32, p.electric as f32, p.pressure() as f32, p.gauge() as f32, p.back() as f32 * 100.0, p.outlet() as f32, if p.spec.magic { p.fuel as f32 } else { (p.poisoning() * 1.0e5) as f32 }, if p.spec.magic { p.water_t() as f32 } else { p.primary.level as f32 * 100.0 }, if p.spec.magic { p.vapour as f32 * 1000.0 } else { p.boron as f32 }, (p.dose.outside / crate::dose::NATURAL).log10() as f32]);
+                self.history.push([p.power() as f32, p.electric as f32, p.pressure() as f32, p.gauge() as f32, p.back() as f32 * 100.0, p.outlet() as f32, if p.spec.magic { p.fuel as f32 } else { (p.poisoning() * 1.0e5) as f32 }, if p.spec.magic { p.water_t() as f32 } else { p.primary.level as f32 * 100.0 }, if p.spec.magic { p.vapour as f32 * 1000.0 } else if p.spec.ship { p.knots as f32 } else { p.boron as f32 }, (p.dose.outside / crate::dose::NATURAL).log10() as f32]);
                 self.next = p.time + self.every;
                 if self.history.len() > 1600 {
                     let mut k = 0;
@@ -296,6 +296,8 @@ impl Run {
         let rate = |a: f32, b: f32| if dt > 0.0 { (a - b) * 10.0 / dt } else { 0.0 };
         m.speed = [rate(m.main, old.main), rate(m.exhaust, old.exhaust), rate(m.bypass, old.bypass), rate(m.relief, old.relief), rate(m.primary, old.primary)];
         m.shaft += dt * 2.2 * p.speed as f32;
+        m.screw = (m.screw + dt * 0.35 * p.pace() as f32) % std::f32::consts::TAU;
+        m.sail = (m.sail + dt * 7.0 * p.knots as f32) % 100_000.0;
         if m.quake > 0.0 {
             m.quake -= dt;
             self.fx.shake = self.fx.shake.max(0.5 * (m.quake / 3.0).clamp(0.0, 1.0));
@@ -347,7 +349,7 @@ impl Run {
         }
         let m = self.motion;
         if m.wave > 0.0 && m.wave < 7.0 {
-            let (win, foot) = (crate::real::Window::around(plan.extent()), plan.extent()[3] + 20.0);
+            let (win, foot) = (crate::real::Window::around(plan.extent()), plan.floor());
             let x = crate::scene::front(&win, m.wave) + 90.0;
             if x > win.from[0] {
                 self.fx.jet(Puff::Water, [x, foot - 110.0], 30.0, [-300.0, -190.0], 130.0, 420.0, dt);
@@ -475,7 +477,7 @@ impl Run {
         let p = &self.plant;
         if p.fallen {
             let house = plan.items.iter().find(|h| h.kind == Kind::Containment && h.holds(home.center()));
-            let floor = house.map_or(plan.extent()[3] + 20.0, |h| h.at[1] + h.size[1] - 16.0);
+            let floor = house.map_or(plan.floor(), |h| h.at[1] + h.size[1] - 16.0);
             let (hot, under) = (((p.slag_t - 900.0) / 1500.0).clamp(0.0, 1.0) as f32, [c[0], home.at[1] + home.size[1] + 8.0]);
             if !self.fell {
                 self.fell = true;

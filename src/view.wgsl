@@ -13,7 +13,8 @@ struct View {
     top: f32,           // ile razy jasniej od bieli umie ekran
     srgb: f32,
     dim: f32,           // jaka czesc okien w miescie zgasla
-    p1: f32, p2: f32,
+    sea: f32,           // 1 pod woda
+    sail: f32,          // przeplynieta droga w pikselach sceny
 };
 const W: i32 = 960;
 const H: i32 = 672;

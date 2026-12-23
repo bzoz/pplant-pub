@@ -1,7 +1,7 @@
 //! Rysuje projekt na trzy sposoby: niebieska kreska (edycja), klocki i widok realistyczny.
 
 use crate::paint::{alpha, blend, hex, Col, Paint, Shape, Weight, V2};
-use crate::plan::{Check, Fuel, Item, Kind, Plan, Role, DIRS};
+use crate::plan::{Check, Fuel, Item, Kind, Plan, Role, DIRS, PLATE};
 use crate::plant::{Plant, Source};
 use Kind::*;
 
@@ -49,6 +49,9 @@ pub struct Motion {
     pub wave: f32,
     /// Woz strazacki: 0 za kadrem, 1 na miejscu.
     pub truck: f32,
+    /// Okret: kat sruby i przeplynieta droga na obrazie.
+    pub screw: f32,
+    pub sail: f32,
 }
 
 /// Czolo fali idzie z prawej strony na lewa.
@@ -206,6 +209,7 @@ impl Scene<'_> {
 
     pub fn draw(&mut self) {
         self.ground();
+        self.hull();
         if self.real() { self.pillars() }
         self.flood();
         self.draw_items();
@@ -249,7 +253,7 @@ impl Scene<'_> {
     /// Woz strazacki z wezem do zbiornika wtrysku i komin upustu na obudowie.
     fn rescue(&mut self) {
         let Some((p, m)) = self.run else { return };
-        let foot = self.plan.extent()[3] + 20.0;
+        let foot = self.plan.floor();
         let (iron, dull) = ([STEEL, 1.0, 0.0, 0.0], if self.real() { BEHIND } else { [0.0; 4] });
         let iron = if self.real() { iron } else { [0.0; 4] };
         if let Some(b) = self.plan.first(Containment).filter(|_| p.lost).map(|i| i.bounds()) {
@@ -302,6 +306,7 @@ impl Scene<'_> {
                 Generator => self.generator(i),
                 Condenser | Exchanger => self.condenser(i),
                 Tower => self.tower(i),
+                Sea => self.intake(i),
                 Diesel => self.diesel(i),
                 Battery => self.battery(i),
                 Filter => self.filter(i),
@@ -357,7 +362,7 @@ impl Scene<'_> {
 
     /// Slupy pod tym, co inaczej wisialoby w powietrzu.
     fn pillars(&mut self) {
-        let ground = self.plan.extent()[3] + 20.0;
+        let ground = self.plan.floor();
         let items = self.plan.items.clone();
         let house = items.iter().find(|i| i.kind == Containment);
         for i in &items {
@@ -365,7 +370,7 @@ impl Scene<'_> {
             let inside = house.filter(|h| h.id != i.id && h.holds(i.center()));
             let foot = inside.map_or(ground, |h| h.bounds()[3] - 14.0);
             let (wide, deck) = match i.kind {
-                Core | Lid | Pump | Valve | Relief => continue,
+                Core | Lid | Pump | Valve | Relief | Sea => continue,
                 Containment | Tower | Pool => (34.0, false),
                 Turbine | Generator | Diesel | Battery => (18.0, true),
                 _ => (20.0, false),
@@ -385,6 +390,7 @@ impl Scene<'_> {
     }
 
     fn ground(&mut self) {
+        if self.plan.hull.is_some() { return }
         let e = self.plan.extent();
         let y = e[3] + 20.0;
         match self.look {
@@ -409,6 +415,96 @@ impl Scene<'_> {
         }
     }
 
+    /// Okret podwodny w przekroju: kadlub, kiosk, ster i sruba. Elektrownia stoi miedzy dwiema grodziami.
+    pub fn hull(&mut self) {
+        let Some(h) = self.plan.hull else { return };
+        let (real, edit) = (self.real(), self.look == Look::Edit);
+        let mid = (h[1] + h[3]) / 2.0;
+        let out = [h[0] - 150.0, h[1] - PLATE, h[2] + 150.0, h[3] + PLATE];
+        let inner = [out[0] + PLATE, h[1], out[2] - PLATE, h[3]];
+        let r = 0.33 * (h[3] - h[1]);
+        let iron = if real { [STEEL, 0.0, 0.0, 0.0] } else { [0.0; 4] };
+        let skin = if edit { hex(0x2A5DB4) } else if real { hex(0x93A3AF) } else { hex(0x4E6289) };
+        let part = |s: &mut Self, b: [f32; 4], r: f32, c: Col| {
+            s.slab(b, r, c, iron);
+            if edit { s.block(b, r, 1.6 * s.ui / s.zoom, 0.0, LINE, [0.0; 4], [0.0; 2]) }
+        };
+        // --- na zewnatrz: kiosk z peryskopem, stery, wal i sruba ---
+        let x = h[0] + 0.3 * (h[2] - h[0]);
+        part(self, [x + 70.0, h[1] - 160.0, x + 78.0, h[1] - 100.0], 2.0, skin);
+        part(self, [x + 104.0, h[1] - 146.0, x + 116.0, h[1] - 100.0], 2.0, skin);
+        part(self, [x, h[1] - 122.0, x + 220.0, h[1] + 20.0], 24.0, skin);
+        for s in [-1.0, 1.0] {
+            let (a, b) = (mid + s * 0.17 * (h[3] - h[1]), mid + s * 0.36 * (h[3] - h[1]));
+            part(self, [out[2] - 40.0, a.min(b), out[2] + 34.0, a.max(b)], 10.0, skin);
+        }
+        let tip = out[2] + 72.0;
+        part(self, [out[2] - 10.0, mid - 14.0, tip, mid + 14.0], 4.0, if edit { skin } else { hex(0x6C7985) });
+        let turn = self.run.map_or(0.5, |r| r.1.screw);
+        let bronze = if edit { hex(0x2A5DB4) } else { hex(0xB98540) };
+        for n in 0..5 {
+            // Lopaty widac z boku: przy obrocie raz sa dlugie, raz krotkie.
+            let a = turn + n as f32 * std::f32::consts::TAU / 5.0;
+            let (long, wide) = (132.0 * a.cos(), 6.0 + 9.0 * a.sin().abs());
+            if long.abs() < 14.0 { continue }
+            let shade = if edit { bronze } else { blend(bronze, hex(0x4A3216), 0.45 * (0.5 - 0.5 * a.sin())) };
+            part(self, [tip - 12.0 - wide / 2.0, mid + long.min(0.0), tip - 12.0 + wide / 2.0, mid + long.max(0.0)], wide * 0.45, shade);
+        }
+        part(self, [tip - 26.0, mid - 20.0, tip + 14.0, mid + 20.0], 14.0, bronze);
+        // --- wnetrze ---
+        if edit { self.fill(out, r, FIELD) } else if real { self.slab(out, r, [1.0; 4], [HALL, 1.0 - self.lit(), 0.0, 0.0]) } else { self.fill(out, r, hex(0x101D38)) }
+        let dull = if real { BEHIND } else { [0.0; 4] };
+        let (deck, gear) = if edit { (alpha(LINE, 0.45), hex(0x23509E)) } else if real { (hex(0x55626D), hex(0x5F7264)) } else { (hex(0x33466B), hex(0x44587F)) };
+        for n in 0..3 {
+            // Dziob: torpedy na stojakach.
+            let y = mid + (n as f32 - 1.0) * 120.0;
+            self.slab([inner[0] + 8.0, y + 20.0, h[0] - 12.0, y + 26.0], 0.0, deck, dull);
+            self.slab([inner[0] + 14.0, y - 8.0, h[0] - 22.0, y + 18.0], 12.0, gear, dull);
+        }
+        // Rufa: silnik elektryczny, ktory kreci sruba.
+        self.slab([h[2] + 90.0, mid - 9.0, inner[2], mid + 9.0], 0.0, deck, dull);
+        self.slab([h[2] + 26.0, mid - 62.0, h[2] + 106.0, mid + 62.0], 10.0, gear, dull);
+        for n in 0..5 { let x = h[2] + 38.0 + 13.0 * n as f32; self.slab([x, mid - 48.0, x + 4.0, mid + 48.0], 0.0, deck, dull) }
+        for x in [h[0] - 12.0, h[2]] { self.slab([x, h[1], x + 12.0, h[3]], 0.0, if edit { alpha(LINE, 0.8) } else { deck }, dull) }
+        if real {
+            let n = ((h[2] - h[0]) / 200.0).max(2.0) as usize;
+            for k in 0..n {
+                let x = h[0] + (k as f32 + 0.5) * (h[2] - h[0]) / n as f32;
+                self.lamp([x - 16.0, h[1] + 4.0, x + 16.0, h[1] + 8.0], hex(0xFFE6B4), 4.0);
+            }
+            for x in [h[0] - 80.0, h[2] + 66.0] { self.lamp([x - 12.0, h[1] + 60.0, x + 12.0, h[1] + 64.0], hex(0xFF9A6A), 3.0) }
+        }
+        self.wall(out, r, PLATE, false);
+        // Co nie miesci sie miedzy grodziami, dostaje czerwona ramke.
+        if edit {
+            for b in self.plan.items.iter().filter(|i| self.plan.sticks(i)).map(|i| i.bounds()).collect::<Vec<_>>() {
+                let w = 4.0 * self.ui / self.zoom;
+                self.block([b[0] - w, b[1] - w, b[2] + w, b[3] + w], 6.0, w, 0.0, hex(0xFF5A4F), [0.0; 4], [0.0; 2]);
+            }
+        }
+    }
+
+    /// Czerpnia w dnie kadluba: jedna komora wpuszcza zimna wode, druga wypuszcza ciepla.
+    fn intake(&mut self, i: &Item) {
+        let b = i.bounds();
+        self.cavity(b, 6.0);
+        let mid = (b[0] + b[2]) / 2.0;
+        let hot = i.socket(0).at[0];
+        let warm = self.run.map_or(0.0, |(p, _)| ((p.outlet() - 5.0) / 60.0).clamp(0.0, 1.0) as f32);
+        for (l, r) in [(b[0], mid), (mid, b[2])] {
+            let k = if hot > l && hot < r { warm } else { 0.0 };
+            if self.run.is_some() { self.block([l + 5.0, b[1] + 7.0, r - 5.0, b[3] - 4.0], 0.0, 0.0, 0.0, [1.0; 4], [WATER, k, 0.0, 0.0], [0.0; 2]) }
+            // Krata, zeby nie wessac ryb.
+            for n in 1..5 {
+                let x = l + (r - l) * n as f32 / 5.0;
+                self.bar([x, b[3] - 16.0], [x, b[3]], if self.look == Look::Edit { 1.6 * self.ui / self.zoom } else { 3.0 }, self.steel(), if self.real() { BEHIND } else { [0.0; 4] });
+            }
+        }
+        for s in [[b[0], b[1], b[2], b[1] + 7.0], [b[0], b[1], b[0] + 7.0, b[3]], [mid - 4.0, b[1], mid + 4.0, b[3]], [b[2] - 7.0, b[1], b[2], b[3]]] {
+            self.slab(s, 0.0, if self.look == Look::Edit { LINE } else { self.steel() }, if self.real() { [STEEL, 0.0, 0.0, 0.0] } else { [0.0; 4] });
+        }
+    }
+
     fn containment(&mut self, i: &Item) {
         let b = i.bounds();
         let w = 16.0;
@@ -420,7 +516,8 @@ impl Scene<'_> {
         }
         if let Some((p, _)) = self.run {
             // To, co wycieklo, zbiera sie na dnie obudowy: ok. 90 m2 podlogi.
-            let rise = ((p.pool_mass - 5.0e6) / 1000.0 / 90.0) as f32 * self.plan.unit;
+            let floor = 90.0 * p.spec.primary.map_or(1.0, |l| l.scale.powf(2.0 / 3.0));
+            let rise = ((p.pool_mass - p.spec.sump()) / 1000.0 / floor) as f32 * self.plan.unit;
             let level = (top - rise).clamp(b[1] + 0.45 * i.size[1], inner[3] - 4.0);
             // Para w obudowie gestnieje razem z cisnieniem.
             let fog = ((p.containment - 1.1) * 0.35).clamp(0.0, 0.6) as f32;
@@ -487,7 +584,7 @@ impl Scene<'_> {
             }
         } else {
             let y = b[1] + 0.36 * i.size[1];
-            if self.plan.first(Core).is_none_or(|c| c.fuel != Fuel::Pwr) { self.dashed([inner[0], y], [inner[2], y], LINE) }
+            if self.plan.first(Core).is_none_or(|c| !matches!(c.fuel, Fuel::Pwr | Fuel::Sub)) { self.dashed([inner[0], y], [inner[2], y], LINE) }
         }
     }
 
@@ -720,7 +817,7 @@ impl Scene<'_> {
         let Some(o) = self.plan.items.iter().find(|h| matches!(h.kind, Vessel | Pool)).cloned() else { return };
         let (b, cx, real) = (o.bounds(), o.center()[0], self.real());
         let house = self.plan.items.iter().find(|h| h.kind == Containment && h.holds(o.center())).map(|h| h.bounds());
-        let ground = self.plan.extent()[3] + 20.0;
+        let ground = self.plan.floor();
         let floor = house.map_or(ground, |h| h[3] - 16.0);
         if p.puddle > 200.0 {
             let v = (p.puddle / 1000.0) as f32;
@@ -1616,6 +1713,11 @@ impl Scene<'_> {
         let q = self.at([i.at[0], i.at[1]]);
         let c = if self.look == Look::Edit { alpha(LINE, 0.8) } else { hex(0xA9B8D3) };
         let (s, px) = (crate::tr::tr(if i.kind == Pool && i.fuel == Fuel::Magic { "Czajnik" } else { i.kind.name() }), 17.0 * self.ui);
+        if i.kind == Sea {
+            let x = q[0] - self.p.width(s, px, Weight::Medium) - 10.0 * self.ui;
+            self.p.text(x, self.at([0.0, i.bounds()[3]])[1], s, px, Weight::Medium, c);
+            return;
+        }
         // Nad skraplaczem wchodza dwie rury: podpis stoi miedzy nimi a krawedzia.
         let q = if i.kind == Condenser { self.at([i.at[0] + if i.flip { 0.0 } else { 0.5 * i.size[0] }, i.at[1]]) } else { q };
         if i.kind == Tower {
@@ -1638,6 +1740,7 @@ impl Scene<'_> {
     pub fn background(&self) -> Col {
         match self.look {
             Look::Edit => FIELD,
+            Look::Blocks if self.plan.hull.is_some() => hex(0x08283C),
             Look::Blocks => NIGHT,
             Look::Real => DARK,
         }

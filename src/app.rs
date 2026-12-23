@@ -402,6 +402,9 @@ impl App {
     pub fn drawn(&self) -> bool {
         self.drawer.is_some()
     }
+    pub fn small(&self) -> bool {
+        self.small
+    }
     /// Czy gracz wpisuje nazwe projektu; na telefonie pyta o nia przegladarka.
     pub fn naming(&self) -> bool {
         self.naming
@@ -444,6 +447,7 @@ impl App {
         self.open(l.sheet());
         self.tool = Tool::Select;
         self.topic = 0;
+        self.real = false;
         self.lesson = Some(l);
     }
     fn diary(&self) -> std::path::PathBuf {
@@ -468,17 +472,38 @@ impl App {
                 if at < steps.len() && self.drag == Drag::None { at = k }
             }
         }
+        if self.run.is_some() && at < steps.len() {
+            if l.launched != self.launched {
+                // Elektrownia ruszyla od nowa, wiec to, co w niej zrobiono, przepadlo.
+                at = at.min(l.working());
+            } else if let Some(k) = l.undone(self) {
+                at = k;
+            }
+        }
         while steps.get(at).is_some_and(|s| s.goal.met(self)) { at += 1 }
+        self.lesson.as_mut().unwrap().launched = self.launched;
         self.advance(n, was, at);
     }
     fn advance(&mut self, n: usize, was: usize, at: usize) {
         if at == was { return }
         self.lesson.as_mut().unwrap().at = at;
-        // Nastepna wskazowka jest na karcie, ktora szuflada zaslania.
-        self.drawer = None;
         let steps = COURSES[n].steps;
+        if self.small && at > was && matches!(steps[was].goal, Goal::Do("Poziom wody" | "Bor w wodzie", _)) {
+            // Wzor, o ktory chodzi, jest na dole tego panelu.
+            self.scroll[1] = f32::MAX;
+        } else {
+            // Nastepna wskazowka jest na karcie, ktora szuflada zaslania.
+            self.drawer = None;
+        }
+        if let Some(r) = &mut self.run {
+            // Zaden krok nie moze minac, zanim gracz go przeczyta.
+            r.speed = r.speed.min(steps.get(at).and_then(|s| s.goal.pace()).unwrap_or(1.0));
+        }
         if at > was {
             self.sounds.push((Snd::Click, 0.35, 1.6));
+            // Zaznaczony element zaslania rysunek i zajmuje panel, a widok ma objac nastepne miejsce.
+            self.chosen = None;
+            if self.run.is_none() { self.fit = true }
             // Na ratunek ma byc czas do namyslu.
             if steps.get(at).is_some_and(|s| s.title == "Dolej wody!") {
                 if let Some(r) = &mut self.run { r.paused = true }
@@ -511,19 +536,66 @@ impl App {
     fn point(&self) -> &'static str {
         let Some(l) = self.lesson.as_ref().filter(|_| !self.menu) else { return "" };
         let Some(step) = l.step() else { return "" };
+        if let Some((_, fix)) = step.goal.trouble(self) {
+            return fix;
+        }
         match step.goal {
-            Goal::Place(k) if self.tool != Tool::Place(k) && self.plan.first(k).is_none() => self.called(k).0,
+            Goal::Place(k) if self.tool != Tool::Place(k) => self.called(k).0,
             Goal::Wall(_) if self.tool != Tool::Place(Kind::Wall) => Kind::Wall.name(),
-            Goal::Gear(k, ..) if self.tool != Tool::Place(k) && step.goal.slip(self).is_none() => k.name(),
+            Goal::Gear(k, ..) if self.tool != Tool::Place(k) => k.name(),
             Goal::Join(..) if self.tool != Tool::Pipe => "Rura",
             Goal::Start => "Uruchom",
             Goal::Read => "Dalej",
             // Tempo juz wybrane, zostaje czekac.
-            Goal::Do(b, _) if b.ends_with('×') && self.run.as_ref().is_some_and(|r| !r.paused && r.speed >= b.trim_end_matches('×').parse().unwrap_or(0.0)) => "",
-            // Suwak dziala dopiero po skasowaniu blokady.
-            Goal::Do("Pręty wsunięte", _) if self.run.as_ref().is_some_and(|r| r.plant.scram.is_some()) => "Skasuj SCRAM",
-            Goal::Do(b, _) => b,
+            Goal::Do(b, _) if step.goal.pace().is_none_or(|v| self.run.as_ref().is_some_and(|r| r.speed < v)) => b,
+            Goal::Set(b, ..) => b,
             _ => "",
+        }
+    }
+    /// Co teraz kliknac i gdzie to jest: na telefonie wiekszosc kontrolek siedzi w szufladach.
+    fn cue(&self) -> Option<String> {
+        let step = self.lesson.as_ref()?.step()?;
+        let small = self.small;
+        let name = self.point();
+        let at = match (name, &step.goal) {
+            ("", g) => {
+                if g.slip(self).is_some() { return None }
+                return Some(tr(match g {
+                    Goal::Place(_) if small => "Stuknij zaznaczone miejsce.",
+                    Goal::Place(_) => "Kliknij zaznaczone miejsce.",
+                    Goal::Wall(_) => "Przeciągnij od jednego końca zaznaczenia do drugiego.",
+                    Goal::Gear(..) if small => "Stuknij rurę w zielonym kółku.",
+                    Goal::Gear(..) => "Kliknij rurę w zielonym kółku.",
+                    Goal::Join(..) if self.trace.is_some() => "Teraz wybierz drugie zielone kółko.",
+                    Goal::Join(..) if small => "Stuknij jedno z zielonych kółek.",
+                    Goal::Join(..) => "Kliknij jedno z zielonych kółek.",
+                    _ => "Teraz wystarczy poczekać.",
+                }).to_string());
+            }
+            ("Dalej", _) => return None,
+            ("Projekt" | "Realistyczny" | "1×" | "10×" | "60×" | "600×", _) => "Naciśnij u góry:",
+            ("Uruchom" | "SCRAM" | "Skasuj SCRAM" | "Włącz źródło", _) if small => "Naciśnij na dole:",
+            ("Uruchom", _) => "Naciśnij po prawej na dole:",
+            ("Od nowa" | "Rozruch", _) if !small => "Naciśnij po lewej na dole:",
+            (_, g) if g.build() => if small { "Otwórz Elementy i wybierz:" } else { "Wybierz z listy po lewej:" },
+            ("Poziom wody" | "Bor w wodzie", _) => if small { "Otwórz Pomiary i wybierz:" } else { "Kliknij po prawej:" },
+            (n, Goal::Set(b, now, [lo, ..])) if n == *b => match (self.run.as_ref().is_some_and(|r| now(r) < *lo), small) {
+                (true, true) => "Otwórz Sterowanie i przesuń w prawo suwak:",
+                (true, false) => "W panelu po lewej przesuń w prawo suwak:",
+                (false, true) => "Otwórz Sterowanie i przesuń w lewo suwak:",
+                (false, false) => "W panelu po lewej przesuń w lewo suwak:",
+            },
+            _ => if small { "Otwórz Sterowanie i naciśnij:" } else { "Naciśnij po lewej:" },
+        };
+        Some(format!("{} {}", tr(at), tr(name)))
+    }
+    /// Czy w lekcji wolno teraz uzyc tego narzedzia na rysunku; inne czekaja, az przyjdzie ich krok.
+    fn allowed(&self, t: Tool) -> bool {
+        match self.lesson.as_ref().and_then(|l| l.step()).map(|s| &s.goal) {
+            Some(Goal::Place(k) | Goal::Gear(k, _)) => t == Tool::Place(*k),
+            Some(Goal::Wall(_)) => t == Tool::Place(Kind::Wall),
+            Some(Goal::Join(..)) => t == Tool::Pipe,
+            _ => true,
         }
     }
     fn mark(&mut self) {
@@ -673,10 +745,17 @@ impl App {
             let room = match &self.run { Some(r) if r.steps.is_some() || r.shift.is_some() => 280.0, Some(_) => 150.0, None => 60.0 } * self.scale * if self.small { 0.5 } else { 1.0 };
             let pad = if self.small { 30.0 } else { 70.0 };
             // Nad chlodnia zostaje miejsce na pare, a na pokrywe miejsce na lot.
-            let head = if self.small { if self.run.is_some() { 110.0 } else { 60.0 } } else if self.run.is_some() && self.map || self.lesson.is_some() { 250.0 } else if self.run.is_some() { 170.0 } else { 40.0 };
+            let mut head = if self.small { if self.run.is_some() { 110.0 } else { 60.0 } } else if self.run.is_some() && self.map || self.lesson.is_some() { 250.0 } else if self.run.is_some() { 170.0 } else { 40.0 };
             let (ww, hh) = (e[2] - e[0] + 2.0 * pad, e[3] - e[1] + pad + head);
             let c = self.clear(w, h);
             self.zoom = (c[2] / ww).min((c[3] - room) / hh).max(0.05);
+            if let Some(l) = self.lesson.as_ref().filter(|l| !self.small && f[0] + (f[2] + (e[2] - e[0]) * self.zoom) / 2.0 > l.card[0]) {
+                // Szeroka elektrownia siega pod karte lekcji, wiec zaczyna sie dopiero pod nia. Karty roznia sie
+                // wysokoscia, a rysunek nie powinien przez to skakac, dlatego liczy sie co najmniej typowa.
+                let low = l.card[1] - f[1] + l.card[3].max(300.0 * self.scale.max(0.75)) + 12.0 * self.scale;
+                self.zoom = self.zoom.min((c[3] - room - low) / (e[3] - e[1] + pad)).max(0.05);
+                head = head.max(low / self.zoom);
+            }
             let off = [0, 1].map(|a| (f[a] + f[a + 2] / 2.0 - c[a] - c[a + 2] / 2.0) / self.zoom);
             self.cam = [(e[0] + e[2]) / 2.0 + off[0], (e[1] - head + e[3] + pad) / 2.0 + room / 2.0 / self.zoom + off[1]];
         }
@@ -740,7 +819,9 @@ impl App {
                     shapes,
                     emits: r.fx.emits.clone(),
                     window: win,
-                    ground: e[3] + 20.0,
+                    // Pod okretem dna nie widac z bliska: grunt lezy pod obrazem.
+                    ground: if self.plan.hull.is_some() { win.from[1] + win.size()[1] + 300.0 } else { self.plan.floor() },
+                    sea: self.plan.hull.map(|_| r.motion.sail),
                     field: f,
                     dt: if r.paused { 0.0 } else { dt },
                     time: self.time,
@@ -1086,6 +1167,16 @@ impl App {
             }
             Goal::Gear(kind, role) => {
                 let Some(at) = l.gear(*kind, *role) else { return };
+                // Rura moze lezec troche inaczej niz we wzorze.
+                let near = |g: &[V2]| {
+                    let d = [g[1][0] - g[0][0], g[1][1] - g[0][1]];
+                    let t = (((at[0] - g[0][0]) * d[0] + (at[1] - g[0][1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1.0)).clamp(0.0, 1.0);
+                    [g[0][0] + t * d[0], g[0][1] + t * d[1]]
+                };
+                let far = |p: &V2| (p[0] - at[0]).hypot(p[1] - at[1]);
+                let at = self.plan.pipes.iter().filter(|p| self.check.role(p.id).0 == *role)
+                    .flat_map(|p| self.plan.path(p).windows(2).map(near).collect::<Vec<_>>())
+                    .min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(at);
                 let q = to(at);
                 k.p.ring(q[0], q[1], 34.0 * self.zoom + 5.0 * pulse * s, 3.0 * s, c);
             }
@@ -1096,10 +1187,12 @@ impl App {
     /// Karta lekcji w prawym gornym rogu rysunku.
     fn card(&mut self, k: &mut Ink, w: f32) {
         let Some(l) = &self.lesson else { return };
-        let s = self.scale;
+        // W malym oknie na komputerze panele sa drobne, ale karte trzeba czytac.
+        let s = if self.small { self.scale } else { self.scale.max(0.75) };
+        let ui = std::mem::replace(&mut k.s, s);
         let (n, at, course) = (l.n, l.at, l.course());
         let mut wide = 500.0 * s;
-        let (mut x0, mut y0) = (w - 394.0 * s - wide, 96.0 * s);
+        let (mut x0, mut y0) = (w - 394.0 * self.scale - wide, 96.0 * self.scale);
         if self.small {
             wide = if self.upright(w) { w - 20.0 * s } else { 410.0 * s };
             (x0, y0) = (w - wide - 10.0 * s, self.bars(w).0 + 10.0 * s);
@@ -1118,20 +1211,29 @@ impl App {
         let (title, text) = l.step().map_or(("Lekcja skończona", course.end), |s| (s.title, s.text));
         k.text(x, y0 + 80.0 * s, tr(title), 23.0, Bold, LINE);
         let mut y = k.p.wrap(x, y0 + 110.0 * s, inner, tr(text), 18.0 * s, hex(0xC9D5EA));
+        if let Some((f, r)) = l.step().and_then(|s| s.show).zip(self.run.as_ref()) {
+            y += 2.0 * s;
+            for (name, value) in f(r) {
+                k.text(x, y, tr(name), 17.0, Medium, WORK.sub);
+                k.p.right(x + inner, y, &value, 19.0 * s, Bold, LINE);
+                y += 26.0 * s;
+            }
+        }
         if let Some(t) = l.step().and_then(|s| s.goal.slip(self)) {
             y = k.p.wrap(x, y + 6.0 * s, inner, tr(t), 18.0 * s, ACCENT);
         }
+        if let Some(t) = self.cue() { y = k.p.wrap(x, y + 6.0 * s, inner, &t, 18.0 * s, GREEN) }
         y -= 6.0 * s;
         let old = k.l;
         k.l = &WORK;
-        let leave = k.button([x, y, 130.0 * s, 38.0 * s], tr("Zakończ"), false) && !self.menu;
+        let leave = k.button([x, y, 130.0 * s, 38.0 * s], tr(if l.step().is_some() { "Przerwij" } else { "Zakończ" }), false) && !self.menu;
         let read = matches!(l.step(), Some(s) if matches!(s.goal, Goal::Read));
         let next = [x + inner - 190.0 * s, y, 190.0 * s, 38.0 * s];
         let done = l.step().is_none();
         let more = read && k.button(next, tr("Dalej"), true) && !self.menu;
         let after = ORDER.iter().position(|&o| o == n).and_then(|p| ORDER.get(p + 1).copied());
         let other = done && after.is_some() && k.button(next, tr("Następna lekcja"), true) && !self.menu;
-        k.l = old;
+        (k.l, k.s) = (old, ui);
         let tall = y + 58.0 * s - y0;
         for q in &mut k.p.shapes[back..back + 2] { q.ab[3] = y0 + tall }
         self.lesson.as_mut().unwrap().card = [x0, y0, wide, tall];
@@ -1246,10 +1348,13 @@ impl App {
 
     /// Podglad: co sie pojawi, gdzie i jak daleko od sasiadow.
     fn ghost(&mut self, k: &mut Ink, kind: Kind, m: V2, to: &dyn Fn(V2) -> V2) {
+        if !self.allowed(Tool::Place(kind)) { return }
         let s = self.scale;
         let z = self.zoom;
         if kind.inline() {
-            let Some((pipe, seg)) = self.plan.pipe_at(m, 26.0) else {
+            // W lekcji pompa i zawor pasuja tylko do rury, o ktorej mowi karta.
+            let role = self.lesson.as_ref().and_then(|l| l.step()).and_then(|q| if let Goal::Gear(_, r) = q.goal { Some(r) } else { None });
+            let Some((pipe, seg)) = self.plan.pipe_at(m, 26.0).filter(|p| role.is_none_or(|r| self.check.role(p.0).0 == r)) else {
                 let q = k.i.mouse;
                 let r = kind.size()[0] / 2.0 * z;
                 k.p.frame(q[0] - r, q[1] - r, 2.0 * r, 2.0 * r, 3.0, 2.0 * s, alpha(RED, 0.8));
@@ -1302,6 +1407,9 @@ impl App {
             }
         }
         let done = matches!(self.drag, Drag::Draw(_)) && k.i.released;
+        // Krok lekcji czeka na ten element w zaznaczonym miejscu, wiec gdzie indziej nie da sie go postawic.
+        let aimed = self.lesson.as_ref().and_then(|l| l.step()).is_some_and(|q| matches!(q.goal, Goal::Place(_)));
+        let mut astray = aimed;
         if let Some(l) = &self.lesson {
             // W samouczku element ma od razu dobry rozmiar i wskakuje na zaznaczone miejsce.
             fuel = l.course().fuel;
@@ -1311,8 +1419,10 @@ impl App {
                 !drawn || done && (at[0] + size[0] / 2.0 - c[0]).hypot(at[1] + size[1] / 2.0 - c[1]) < reach
             }) {
                 size = i.size;
-                let c = i.center();
-                at = if drawn { i.at } else if (c[0] - m[0]).hypot(c[1] - m[1]) < 90.0 { i.at } else { [((m[0] - size[0] / 2.0) / SNAP).round() * SNAP, ((m[1] - size[1] / 2.0) / SNAP).round() * SNAP] };
+                let (c, b) = (i.center(), i.bounds());
+                let near = drawn || (c[0] - m[0]).hypot(c[1] - m[1]) < 90.0 || m[0] > b[0] && m[0] < b[2] && m[1] > b[1] && m[1] < b[3];
+                astray &= !near;
+                at = if near { i.at } else { [((m[0] - size[0] / 2.0) / SNAP).round() * SNAP, ((m[1] - size[1] / 2.0) / SNAP).round() * SNAP] };
             }
         }
         let mut trial = Plan { unit: self.plan.unit, ..Default::default() };
@@ -1329,6 +1439,7 @@ impl App {
             let holds = matches!(o.kind, Kind::Containment | Kind::Vessel | Kind::Pool | Kind::Wall) || matches!(kind, Kind::Containment | Kind::Vessel | Kind::Pool | Kind::Lid);
             !holds && !o.kind.inline() && b[0] < c[2] && b[2] > c[0] && b[1] < c[3] && b[3] > c[1]
         });
+        let clash = clash && !aimed;
         let col = if clash { RED } else { ACCENT };
         let check = trial.check();
         Scene { p: k.p, plan: &trial, check: &check, run: None, look: Look::Edit, org: to([0.0, 0.0]), zoom: z, ui: s, time: 0.0 }.draw_items();
@@ -1377,8 +1488,11 @@ impl App {
             }
             false => format!("{dims}. {}", tr("Kliknij, aby postawić, albo narysuj własny rozmiar, przeciągając.")),
         } };
-        self.tip(k, tr(self.called(kind).0), &body, clash);
-        if done && !clash {
+        let place = tr(if self.small { "Stuknij zaznaczone miejsce." } else { "Kliknij zaznaczone miejsce." });
+        self.tip(k, tr(self.called(kind).0), if aimed { place } else { &body }, clash);
+        if done && astray {
+            self.say(place);
+        } else if done && !clash {
             self.mark();
             let id = self.plan.add(kind, at);
             let i = self.plan.item_mut(id).unwrap();
@@ -1416,8 +1530,13 @@ impl App {
                 // Kreska narysowana blisko zaznaczenia wskakuje na miejsce; wystarczy tez stuknac zaznaczona sciane.
                 let line = Item { at, size, ..Plan::walls([0.0; 4])[0].clone() };
                 let goal = l.step().and_then(|g| if let Goal::Wall(n) = g.goal { l.wall(n) } else { None });
-                let hit = goal.filter(|w| if drawn { like(&line, w) } else { let b = w.bounds(); m[0] > b[0] - 30.0 && m[0] < b[2] + 30.0 && m[1] > b[1] - 30.0 && m[1] < b[3] + 30.0 });
-                if let Some(w) = hit { (at, size, ready) = (w.at, w.size, true) }
+                let hit = goal.clone().filter(|w| if drawn { like(&line, w) } else { let b = w.bounds(); m[0] > b[0] - 30.0 && m[0] < b[2] + 30.0 && m[1] > b[1] - 30.0 && m[1] < b[3] + 30.0 });
+                if let Some(w) = hit {
+                    (at, size, ready) = (w.at, w.size, true);
+                } else if goal.is_some() {
+                    ready = false;
+                    self.say(tr("Przeciągnij od jednego końca zaznaczenia do drugiego."));
+                }
             }
         }
         let (p, q) = (to(at), to([at[0] + size[0], at[1] + size[1]]));
@@ -1454,11 +1573,13 @@ impl App {
         let seen = k.i.mouse[0] > -1.0e5;
         let mut near: (f32, Option<End>) = (if touch { 36.0 } else { 24.0 } * s, None);
         let start = self.trace.as_ref().map(|t| t.0);
+        // W lekcji licza sie tylko dwa zaznaczone przylacza.
+        let aim = self.lesson.as_ref().and_then(|l| l.step()).and_then(|q| if let Goal::Join(_, p, q, bends) = &q.goal { Some((find(&self.plan, *p)?, find(&self.plan, *q)?, *bends)) } else { None });
         for i in &self.plan.items {
             for (n, q) in i.sockets().enumerate() {
                 let e = (i.id, n);
                 let at = to(q.at);
-                let ok = start.is_none_or(|a| self.plan.fits(a, e));
+                let ok = start.is_none_or(|a| self.plan.fits(a, e)) && aim.is_none_or(|(p, q, _)| e == p || e == q);
                 let busy = used(e) && !(q.port == crate::plan::Port::In && i.kind == Kind::Condenser) && q.port != crate::plan::Port::Relief && !matches!(q.port, crate::plan::Port::Feed);
                 let c = if start == Some(e) { ACCENT } else if busy { alpha(LINE, 0.25) } else if ok { if start.is_some() { GREEN } else { LINE } } else { alpha(LINE, 0.25) };
                 k.p.disc(at[0], at[1], 7.5 * s, FIELD);
@@ -1500,18 +1621,17 @@ impl App {
                     Some(e) => {
                         self.mark();
                         let mut via = via;
-                        // Rura z samouczka, polaczona bez zakretow, idzie droga z podgladu.
-                        if let Some(Goal::Join(_, p, q, bends)) = self.lesson.as_ref().and_then(|l| l.step()).map(|s| &s.goal) {
-                            let (p, q) = (find(&self.plan, *p), find(&self.plan, *q));
-                            if via.is_empty() && p == Some(a) && q == Some(e) { via = bends.to_vec() }
-                            if via.is_empty() && q == Some(a) && p == Some(e) { via = bends.iter().rev().copied().collect() }
-                        }
+                        let (mut a, mut e) = (a, e);
+                        // Rura z samouczka idzie droga z podgladu i zgodnie z woda, zeby pompa wstawila sie we wlasciwa strone.
+                        if let Some((p, q, bends)) = aim { (a, e, via) = (p, q, bends.to_vec()) }
                         self.chosen = Some(self.plan.join(a, e, &via));
                         self.trace = None;
                         self.tool = Tool::Select;
                         self.changed();
                         self.sounds.push((Snd::Click, 0.4, 1.3));
                     }
+                    // Zakrety w lekcji sa juz gotowe.
+                    None if aim.is_some() => {}
                     None => self.trace.as_mut().unwrap().1.push(snap),
                 }
             }
@@ -1572,6 +1692,7 @@ impl App {
                 Kind::Pool => tag([c[0], i.at[1] + i.size[1] * 0.2], format!("{} °C", num(p.vessel.s.t, 0)), !p.spec.magic && p.vessel.s.t > 70.0),
                 Kind::Condenser => tag([c[0], i.at[1] + i.size[1] * 0.42], format!("{} °C", num(p.condenser.s.t, 0)), p.back() > 0.3),
                 Kind::Tower => tag([c[0], i.at[1] + i.size[1] + 24.0], format!("{} °C", num(p.basin, 0)), p.basin > 45.0),
+                Kind::Sea => tag([c[0], i.at[1] + i.size[1] + 24.0], format!("{} °C", num(p.basin, 0)), false),
                 Kind::Core if p.spec.magic => tag([c[0], i.at[1] - 26.0], format!("{} °C", num(p.fuel, 0)), p.bare() > 0.02),
                 Kind::Core if p.bare() > 0.02 || p.shattered => tag([c[0], i.at[1] - 26.0], format!("{} °C", num(p.dry.max(if p.spec.primary.is_some() { 0.0 } else { p.fuel }), 0)), true),
                 _ => {}
@@ -1597,7 +1718,7 @@ impl App {
             list.push(([b.at[0] + if p.spec.primary.is_some() { 0.42 } else { 0.2 } * b.size[0], b.at[1] + 58.0], p.dose.inside, p.dose.alarm[0]));
         }
         let e = self.plan.extent();
-        list.push(([e[0] + 80.0, e[3] + 52.0], p.dose.outside, p.dose.alarm[1]));
+        list.push(([e[0] + if self.plan.hull.is_some() { 150.0 } else { 80.0 }, if self.plan.hull.is_some() { e[3] } else { e[3] + 52.0 }], p.dose.outside, p.dose.alarm[1]));
         if let Some(b) = self.plan.first(Kind::Boiler).filter(|_| p.dose.alarm[2]) { list.push(([b.center()[0], b.at[1] + 0.32 * b.size[1]], f64::NAN, true)) }
         for (at, v, alarm) in list {
             let t = if v.is_nan() { tr("skażona para").to_string() } else { sievert(v) };
@@ -1730,6 +1851,7 @@ impl App {
         k.p.rect(if on { cx } else { cx - tw }, 14.0 * s, tw, 44.0 * s, 22.0 * s, ACCENT);
         k.p.center(cx - tw / 2.0, 43.0 * s, tr("Projekt"), 20.0 * s, Bold, if on { l.text } else { INK });
         k.p.center(cx + tw / 2.0, 43.0 * s, tr("Praca"), 20.0 * s, Bold, if on { INK } else { l.text });
+        if on { k.mark([cx - tw, 14.0 * s, tw, 44.0 * s], tr("Projekt")) }
         if k.hit([cx - tw, 14.0 * s, tw, 44.0 * s]) && on {
             self.run = None;
             self.breaking = false;
@@ -1773,7 +1895,7 @@ impl App {
             ("Zbiorniki", &[Tool::Place(Kind::Wall), Tool::Place(Kind::Vessel), Tool::Place(Kind::Pool), Tool::Place(Kind::Containment), Tool::Place(Kind::Lid)]),
             ("Reaktor", &[Tool::Place(Kind::Core), Tool::Place(Kind::Injection), Tool::Place(Kind::Boiler), Tool::Place(Kind::Pressurizer)]),
             ("Rury i armatura", &[Tool::Pipe, Tool::Place(Kind::Pump), Tool::Place(Kind::Valve), Tool::Place(Kind::Relief)]),
-            ("Maszyny", &[Tool::Place(Kind::Turbine), Tool::Place(Kind::Generator), Tool::Place(Kind::Condenser), Tool::Place(Kind::Exchanger), Tool::Place(Kind::Tower)]),
+            ("Maszyny", &[Tool::Place(Kind::Turbine), Tool::Place(Kind::Generator), Tool::Place(Kind::Condenser), Tool::Place(Kind::Exchanger), Tool::Place(if self.plan.hull.is_some() { Kind::Sea } else { Kind::Tower })]),
             ("Zabezpieczenia", &[Tool::Place(Kind::Diesel), Tool::Place(Kind::Battery), Tool::Place(Kind::Accumulator), Tool::Place(Kind::Filter)]),
         ];
         let mut about = None;
@@ -1900,7 +2022,7 @@ impl App {
                 k.text(x, y, tr("Cena"), 17.5, Medium, l.sub);
                 k.p.right(x + wide, y, &format!("{} {}", num(price, 0), tr("mln zł")), 18.5 * s, Bold, l.text);
                 y += 34.0 * s;
-                if matches!(i.kind, Kind::Diesel | Kind::Battery) {
+                if matches!(i.kind, Kind::Diesel | Kind::Battery) && self.plan.hull.is_none() {
                     let high = self.plan.dry(&i);
                     k.p.disc(x + 7.0 * s, y - 6.0 * s, 6.0 * s, if high { GREEN } else { ACCENT });
                     y = k.p.wrap(x + 26.0 * s, y, wide - 26.0 * s, tr(if high { "Stoi wysoko, więc fala go nie dosięgnie. Kosztuje o połowę więcej." } else { "Stoi nisko, więc zaleje go fala. Bezpiecznie jest 7,5 m nad ziemią." }), 16.5 * s, l.sub) + 24.0 * s;
@@ -1951,7 +2073,7 @@ impl App {
             y = k.p.wrap(x + 26.0 * s, y, wide - 26.0 * s, tr(&t), 17.5 * s, l.text) + 9.0 * s;
         }
         let ready = self.check.ready();
-        if ready && self.lesson.is_none() && self.check.spec.is_some_and(|q| !q.open && !q.magic) {
+        if ready && self.lesson.is_none() && self.check.spec.is_some_and(|q| !q.open && !q.magic && !q.ship) {
             y += 20.0 * s;
             let paid = crate::trial::cost(&self.plan);
             k.text(x, y, tr("Zabezpieczenia"), 17.5, Medium, l.sub);
@@ -1978,7 +2100,8 @@ impl App {
         if on && !self.menu && !self.rules {
             self.core_map(k, h);
             self.latest(k, w, h);
-            self.mission(k, w, h);
+            // Na lezacym telefonie karta lekcji siega az tutaj, a mowi to samo.
+            if self.lesson.is_none() || self.upright(w) { self.mission(k, w, h) }
             self.demand(k, w, h);
             self.verdict(k, w, h);
         }
@@ -2011,6 +2134,7 @@ impl App {
         k.p.rect(if on { x + half } else { x }, y, half, tall, tall / 2.0, ACCENT);
         k.p.center(x + half / 2.0, y + 28.0 * s, tr("Projekt"), 19.0 * s, Bold, if on { l.text } else { INK });
         k.p.center(x + 1.5 * half, y + 28.0 * s, tr("Praca"), 19.0 * s, Bold, if on { INK } else { l.text });
+        if on { k.mark([x, y, half, tall], tr("Projekt")) }
         if k.hit([x, y, half, tall]) && on {
             self.run = None;
             self.breaking = false;
@@ -2064,8 +2188,12 @@ impl App {
                 self.led = "";
             }
             if let Some(q) = inner[n] {
-                if open { k.spot = Some(q) } else if k.spot.is_none() { k.pulse(r) }
+                // SCRAM jest i w panelu, i w pasku: wystarczy podswietlic ten w pasku.
+                let near = matches!(k.point, "SCRAM" | "Skasuj SCRAM" | "Włącz źródło");
+                if open { k.spot = Some(q) } else if k.spot.is_none() && !near { k.pulse(r) }
             }
+            // Dalszy ciag lekcji jest na karcie pod otwarta szuflada.
+            if open && k.point == "Dalej" { k.pulse(r) }
         }
         if let Some(r) = &mut self.run {
             scram(k, &mut r.plant, each(1.0, of));
@@ -2183,6 +2311,9 @@ impl App {
         let s = self.scale;
         let relief = self.check.relief;
         let injection = self.check.injection;
+        // Suwak doskakuje do liczby, o ktora prosi lekcja.
+        let step = self.lesson.as_ref().and_then(|l| l.step());
+        let snug = |name: &str, v: f64| step.map_or(v, |q| q.goal.snug(name, v));
         let Some(r) = &mut self.run else { return 0.0 };
         let open = r.plant.spec.open;
         let bypass = self.check.bypass;
@@ -2239,7 +2370,7 @@ impl App {
                 p.bypass_set = p.bypass_shown();
             }
         }
-        if p.spec.primary.is_some() {
+        if p.spec.primary.is_some_and(|l| l.boron > 0.0) {
             let e = p.boron_set - p.boron;
             let t = if !p.boron_auto || !p.auto { "wyłączony, sterujesz sam" } else if e > 3.0 { "dodaje bor" } else if e < -3.0 { "rozcieńcza bor" } else { "trzyma stężenie" };
             if sw(k, "Automat boru", tr(t).into(), p.boron_auto && p.auto) { p.boron_auto = !p.boron_auto || !p.auto }
@@ -2291,10 +2422,10 @@ impl App {
             if p.by_power {
                 let top = if open { 1.5 } else { 1.1 };
                 let (v, u) = watts(p.target * p.spec.rated);
-                if let Some(v) = k.slider(24, &mut self.drag, x, y, wide, tr("Moc źródła"), &format!("{v} {u}"), (p.target / top) as f32) { p.target = (v as f64 * top * 20.0).round() / 20.0 }
+                if let Some(v) = k.slider(24, &mut self.drag, x, y, wide, tr("Moc źródła"), &format!("{v} {u}"), (p.target / top) as f32) { p.target = snug("Moc źródła", (v as f64 * top * 20.0).round() / 20.0) }
             } else {
                 let (lo, hi) = if open { (20.0, 200.0) } else { (100.0, 400.0) };
-                if let Some(v) = k.slider(25, &mut self.drag, x, y, wide, tr("Temperatura źródła"), &format!("{} °C", num(p.heat_set, 0)), ((p.heat_set - lo) / (hi - lo)) as f32) { p.heat_set = (lo + v as f64 * (hi - lo)).round() }
+                if let Some(v) = k.slider(25, &mut self.drag, x, y, wide, tr("Temperatura źródła"), &format!("{} °C", num(p.heat_set, 0)), ((p.heat_set - lo) / (hi - lo)) as f32) { p.heat_set = snug("Temperatura źródła", (lo + v as f64 * (hi - lo)).round()) }
             }
             if open {
                 y += 48.0 * s;
@@ -2308,7 +2439,7 @@ impl App {
                 p.target = (v as f64).max(0.05);
             }
         } else if let Some(v) = k.slider(21, &mut self.drag, x, y, wide, tr("Pręty wsunięte"), &format!("{}%", num(p.rods * 100.0, 0)), r.rods_goal as f32) {
-            r.rods_goal = v as f64;
+            r.rods_goal = snug("Pręty wsunięte", v as f64);
         }
         if bypass && !r.plant.bypass_auto {
             y += 58.0 * s;
@@ -2317,7 +2448,7 @@ impl App {
                 p.bypass_set = v as f64;
             }
         }
-        if r.plant.spec.primary.is_some() {
+        if r.plant.spec.primary.is_some_and(|l| l.boron > 0.0) {
             y += 58.0 * s;
             let p = &mut r.plant;
             let text = format!("{} / {} ppm", num(p.boron, 0), num(p.boron_set, 0));
@@ -2325,7 +2456,7 @@ impl App {
                 // Suwak przejmuje bor od automatu i od razu pokazuje, czym on jest.
                 p.boron_auto = false;
                 self.topic = 8;
-                p.boron_set = (v as f64 * 250.0).round() * 10.0;
+                p.boron_set = snug("Zadany bor", (v as f64 * 250.0).round() * 10.0);
             }
         }
         let p = &mut r.plant;
@@ -2356,7 +2487,7 @@ impl App {
         }
         if !duty && !rescue && !(magic && open) && act(k, "Pęknięcie rury", self.breaking) { self.breaking = !self.breaking }
         if !duty && !rescue && !magic && act(k, "Wyrwany pręt", false) {
-            p.eject(match p.spec.name { "PWR" => 0.0070, "BWR" => 0.0085, "RBMK" => 0.010, "Reaktor basenowy" => 0.013, _ => 0.020 });
+            p.eject(match p.spec.name { "PWR" => 0.0070, "BWR" => 0.0085, "RBMK" => 0.010, "SUB" => 0.005, "Reaktor basenowy" => 0.013, _ => 0.020 });
         }
         if !duty && !rescue && !(magic && open) && act(k, "Brak prądu", p.lost) {
             if p.lost { p.restore() } else { p.blackout() }
@@ -2366,7 +2497,7 @@ impl App {
                 p.tube = true;
                 p.events.push((p.time, "Pęka rurka w wytwornicy"));
             }
-            if act(k, "Three Mile Island", false) { tmi = true }
+            if !p.spec.ship && act(k, "Three Mile Island", false) { tmi = true }
         }
         if p.spec.name == "BWR" && relief && injection && !rescue && !duty && act(k, "Fukushima", false) { fuku = true }
         if p.spec.tips > 0.0 && act(k, "Noc w Czarnobylu", false) {
@@ -2411,7 +2542,7 @@ impl App {
         let pwr = p.spec.primary.is_some();
         let mut y = 120.0 * s;
         let (big, unit) = watts(if open { p.power() } else { p.electric });
-        k.text(x, y, tr(if p.spec.magic && open { "Moc źródła" } else if open { "Moc reaktora" } else { "Prąd do sieci" }), 17.5, Medium, l.sub);
+        k.text(x, y, tr(if p.spec.magic && open { "Moc źródła" } else if open { "Moc reaktora" } else if p.spec.ship { "Prąd dla śruby" } else { "Prąd do sieci" }), 17.5, Medium, l.sub);
         y += 62.0 * s;
         let e = k.text(x, y, &big, 66.0, Bold, l.text);
         k.text(e + 14.0 * s, y, unit, 25.0, Medium, l.sub);
@@ -2438,7 +2569,8 @@ impl App {
             rows.push((4, "Próżnia w skraplaczu", format!("{} kPa", num(p.back() * 100.0, 1)), 4, hex(0xB79BE8), p.back() > 0.25));
         }
         if !pwr && !(p.spec.magic && open) { rows.push((5, "Ciepło do chłodni", { let (a, b) = watts(p.rejected); format!("{a} {b}") }, 5, hex(0xFF7A3C), false)); }
-        if pwr { rows.push((8, "Bor w wodzie", format!("{} ppm", num(p.boron, 0)), 8, hex(0xF2A6C8), false)) }
+        if p.spec.ship { rows.push((14, "Prędkość okrętu", format!("{} {} ({} km/h)", num(p.knots, 0), tr("w."), num(p.knots * 1.852, 0)), 8, hex(0xF2A6C8), false)) }
+        if p.spec.primary.is_some_and(|l| l.boron > 0.0) { rows.push((8, "Bor w wodzie", format!("{} ppm", num(p.boron, 0)), 8, hex(0xF2A6C8), false)) }
         if !p.spec.magic { rows.push((6, "Ksenon w paliwie", format!("{} pcm", num(p.poisoning() * 1.0e5, 0)), 6, hex(0x8FD694), p.starved)) }
         if !p.spec.magic { rows.push((13, "Dawka na zewnątrz", sievert(p.dose.outside), 9, hex(0xC8E45A), p.dose.alarm[1])) }
         // Przy wielu miernikach wykresy sa nizsze, zeby starczylo miejsca na opis.
@@ -2665,12 +2797,13 @@ impl App {
     fn projects(&mut self, k: &mut Ink, w: f32, h: f32) {
         let s = self.scale;
         if !self.small { k.p.rect(0.0, 72.0 * s, w, h, 0.0, alpha(INK, 0.94)) }
-        let cards: [(Fuel, &str, &str); 5] = [
+        let cards: [(Fuel, &str, &str); 6] = [
             (Fuel::Pool, "Reaktor szkolny w basenie", "Rdzeń stoi pod siedmioma metrami wody. Wyrwij pręt: moc skoczy i sama zgaśnie, bo gorące paliwo hamuje reakcję."),
             (Fuel::Test, "Reaktor testowy z pokrywą", "Mały, zamknięty i bez hamulca w paliwie. Jeden wyrwany pręt podrywa pokrywę, tak jak w SL-1 w 1961 roku."),
             (Fuel::Bwr, "BWR, wodny wrzący", "Prawdziwa elektrownia, 1385 MW. Woda wrze w reaktorze, a para idzie prosto na turbinę."),
             (Fuel::Pwr, "PWR, wodny ciśnieniowy", "Najczęstszy typ na świecie. Woda w reaktorze nie wrze, a parę robi wytwornica. Możesz powtórzyć awarię z Three Mile Island."),
             (Fuel::Rbmk, "RBMK, reaktor grafitowy", "Reaktor z Czarnobyla. Para dodaje mu mocy, a przycisk awaryjny w złej chwili robi to samo."),
+            (Fuel::Sub, "Okręt podwodny", "Mały reaktor w ciasnym kadłubie. Paliwo wystarcza na lata, a chłodnię zastępuje morze. Zatrzymaj pompy, a okręt ucichnie."),
         ];
         let (mut cw, ch, mut gap) = (400.0 * s, 330.0 * s, 26.0 * s);
         // Na telefonie jedna albo dwie kolumny.
@@ -2724,7 +2857,11 @@ impl App {
         k.text(x0, y0 - 26.0 * s, tr("Każdy projekt możesz przerobić: przesuń, powiększ, przepnij rury."), px, Regular, hex(0xB9C9E8));
         let mut open = None;
         let first = y0;
-        for (n, (f, name, text)) in cards.into_iter().enumerate() {
+        // Na komputerze wszystkie reaktory stoja w jednym rzedzie, wiec ich karty sa wezsze niz lekcje.
+        let (cw0, cols0) = (cw, cols);
+        let (cw, ch, cols) = if self.small { (cw, ch, cols) } else { let n = cards.len(); ((cols as f32 * (cw + gap) - n as f32 * gap) / n as f32, 340.0 * s, n) };
+        let spot = |n: usize, high: f32| [x0 + (n % cols) as f32 * (cw + gap), (n / cols) as f32 * (high + gap)];
+        for (n, (f, name, text)) in cards.iter().copied().enumerate() {
             let at = spot(n, ch);
             let (x, y0) = (at[0], first + at[1]);
             let r = [x, y0, cw, ch];
@@ -2737,12 +2874,15 @@ impl App {
             let e = plan.extent();
             let z = ((cw - 50.0 * s) / (e[2] - e[0])).min(150.0 * s / (e[3] - e[1]));
             let org = [x + cw / 2.0 - (e[0] + e[2]) / 2.0 * z, y0 + 100.0 * s - (e[1] + e[3]) / 2.0 * z];
-            Scene { p: k.p, plan: &plan, check: &check, run: None, look: Look::Edit, org, zoom: z, ui: 0.55 * s, time: 0.0 }.draw_items();
-            k.text(x + 24.0 * s, y0 + 216.0 * s, tr(name), 21.0, Bold, LINE);
-            k.p.wrap(x + 24.0 * s, y0 + 244.0 * s, cw - 48.0 * s, tr(text), 16.5 * s, hex(0xC5D4F0));
+            let mut view = Scene { p: k.p, plan: &plan, check: &check, run: None, look: Look::Edit, org, zoom: z, ui: 0.55 * s, time: 0.0 };
+            view.hull();
+            view.draw_items();
+            k.text(x + 24.0 * s, y0 + 206.0 * s, tr(name), 21.0, Bold, LINE);
+            k.p.wrap(x + 24.0 * s, y0 + 234.0 * s, cw - 48.0 * s, tr(text), 16.5 * s, hex(0xC5D4F0));
             if k.hit(r) { open = Some(plan) }
         }
-        let mut y = y0 + spot(4, ch)[1] + ch + 60.0 * s;
+        let mut y = y0 + spot(cards.len() - 1, ch)[1] + ch + 60.0 * s;
+        let (cw, cols) = (cw0, cols0);
         let e = k.text(x0, y, tr("Twoje projekty"), 23.0, Bold, LINE);
         if k.button([e + 24.0 * s, y - 27.0 * s, 160.0 * s, 38.0 * s], tr("Pusta kartka"), false) {
             open = Some(Plan { name: "Nowy projekt".into(), unit: 20.0, ..Default::default() });
@@ -2890,6 +3030,13 @@ fn icon(p: &mut Paint, t: Tool, x: f32, y: f32, s: f32, c: Col) {
                 p.frame(x - 6.0 * s, y - a, 12.0 * s, 2.0 * a, 6.0 * s, l, c);
                 p.line([x - 6.0 * s, y], [x + 6.0 * s, y], l * 0.7, c);
             }
+            Kind::Sea => {
+                p.frame(x - a, y - a, 2.0 * a, 10.0 * s, 2.0 * s, l, c);
+                for n in 0..2 {
+                    let y = y + (4.0 + 6.0 * n as f32) * s;
+                    (0..4).for_each(|m| { let x = x - a + 5.5 * s * m as f32; let d = if m % 2 == 0 { 2.0 } else { -2.0 } * s; p.line([x, y + d], [x + 5.5 * s, y - d], l, c) });
+                }
+            }
             Kind::Tower => {
                 p.line([x - 7.0 * s, y - a], [x - 5.0 * s, y - 2.0 * s], l, c);
                 p.line([x - 5.0 * s, y - 2.0 * s], [x - 10.0 * s, y + a], l, c);
@@ -2996,6 +3143,11 @@ fn story(p: &Plant) -> &'static str {
         if let Some(t) = story_backup(p) { return t }
     }
     if p.backup.gush > 0.0 { return "Ściśnięty azot wypycha wodę ze zbiornika do reaktora. Nie potrzeba do tego prądu ani pomp." }
+    if k.ship && p.grid && p.scram.is_none() && p.leak < 1.0 && !p.tube && p.relief < 0.02 && p.dry < 400.0 && (p.power() / k.rated - p.target).abs() < 0.1 {
+        return if p.recirc < 0.05 { "Pompy obiegowe stoją, a mimo to woda krąży: gorąca jest lżejsza i sama płynie w górę. Pompy to jedno z głośniejszych urządzeń na okręcie, więc bez nich trudniej go usłyszeć." }
+        else if p.poisoning() > 1.15 * k.xenon[0] { "Po zmniejszeniu mocy przybywa ksenonu, który łapie neutrony. Paliwo okrętowe ma taki zapas, że pręty bez trudu to wyrównują." }
+        else { "Reaktor robi parę, turbina prąd, a prąd kręci śrubą. Skraplacz chłodzi woda morska. Paliwo ma prawie sam uran-235, więc wystarcza na lata." };
+    }
     if p.spec.primary.is_some() {
         if let Some(t) = story_pwr(p) { return t }
     }
@@ -3242,6 +3394,7 @@ fn source(p: &Plant, topic: usize) -> (&'static str, String) {
             format!("{} m³ / {} m² = {} m", num(v, 0), num(k.area, 1), num(p.gauge(), 1))
         }),
         4 => ("Skraplająca się para ma ciśnienie zależne tylko od temperatury. Im zimniejszy skraplacz, tym lepsza próżnia", format!("{} °C → {} kPa", num(p.condenser.s.t, 1), num(p.condenser.s.p * 100.0, 1)) + &if p.air > 0.001 { format!(" + {} {} kPa", tr("powietrze"), num(p.air * 100.0, 0)) } else { String::new() }),
+        14 => ("Opór wody rośnie z kwadratem prędkości, dlatego dwa razy szybciej to osiem razy więcej mocy. W tym okręcie generator zasila silnik elektryczny, który kręci śrubą", format!("32 {kn} × {} ({} / {}) = {} {kn}", tr("pierwiastek sześcienny z"), num(p.electric, 1), num(k.rated * 0.33, 1), num(p.pace(), 1), kn = tr("w."))),
         8 => ("Bor to pierwiastek, który łapie neutrony. Rozpuszcza się go w wodzie reaktora: im go więcej, tym słabsza reakcja. Pręty poprawiają moc szybko, a bor powoli i równo w całym rdzeniu. 1 ppm to gram boru na tonę wody", format!("{} ppm × {} pcm = {} pcm", num(p.boron, 0), num(p.absorbed() / p.boron.max(0.1) * 1.0e5, 1), num(p.absorbed() * 1.0e5, 0))),
         6 => ("Ksenon przybywa z rozpadu jodu, a ubywa go przez rozpad i pochłanianie neutronów. 100% to równowaga przy pełnej mocy", format!("{} {}%, {} {}%, {}: {} pcm", tr("jod"), num(p.iodine * 100.0, 0), tr("ksenon"), num(p.xenon * 100.0, 0), tr("zabiera reaktywność"), num(p.poisoning() * 1.0e5, 0))),
         _ => {

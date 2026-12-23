@@ -50,6 +50,10 @@ impl Spec {
         if self.primary.is_none() { self.worth += self.spare().max(0.0) }
         self
     }
+    /// Ile wody ma zbiornik na dnie obudowy [kg].
+    pub fn sump(&self) -> f64 {
+        5.0e6 * self.primary.map_or(1.0, |l| l.scale)
+    }
     /// Zapas reaktywnosci ponad paliwo wzorcowe. Reszte nadmiaru zjada wypalajacy sie pochlaniacz.
     pub fn spare(&self) -> f64 {
         let d = grade(self.enrich) - grade(self.feed.normal);
@@ -121,7 +125,7 @@ impl Plant {
     }
     /// Szuka polozenia pretow (w PWR najpierw stezenia boru), przy ktorym reakcja sie rownowazy.
     fn balance(&mut self) -> bool {
-        if self.spec.primary.is_some() {
+        if self.spec.primary.is_some_and(|l| l.boron > 0.0) {
             self.rods = self.spec.rods;
             for _ in 0..3 {
                 let ppm = self.boron + self.reach() / (BORON * self.dense());

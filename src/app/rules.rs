@@ -227,7 +227,7 @@ impl App {
             Sensor::Shut => main().map(|i| [i.center()[0] + 17.0, i.center()[1] + 40.0]),
             Sensor::Containment => self.plan.first(Kind::Containment).map(|i| on(i, 0.0, 0.5)),
             Sensor::Water if k.open => home().map(|i| on(i, 0.0, 0.6)),
-            Sensor::Water => self.plan.first(Kind::Tower).map(|i| on(i, 0.0, 0.92)),
+            Sensor::Water => self.plan.first(Kind::Tower).or(self.plan.first(Kind::Sea)).map(|i| on(i, 0.0, 0.92)),
         }
     }
     /// Czym regula rusza: miejsca na rysunku.

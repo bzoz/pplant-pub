@@ -30,7 +30,7 @@ fn losowe_klikanie() {
                 let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
                 let mut a = App::new();
                 a.folder = std::env::temp_dir().join(format!("elektrownia-test-{seed}"));
-                a.open(Plan::preset(Fuel::ALL[seed as usize % 5]));
+                a.open(Plan::preset(Fuel::ALL[seed as usize % Fuel::ALL.len()]));
                 // Co trzeci robot stuka palcem w telefon, raz pionowy, raz poziomy.
                 let touch = seed % 3 == 0;
                 let (w, h) = if !touch { (1600.0, 900.0) } else if seed % 2 == 0 { (1170.0, 2340.0) } else { (2532.0, 1170.0) };
@@ -51,7 +51,7 @@ fn losowe_klikanie() {
                     if a.run.is_none() && r.below(8) == 0 {
                         a.tool = match r.below(4) { 0 => Tool::Pipe, 1 => Tool::Select, _ => Tool::Place(Kind::ALL[r.below(Kind::ALL.len())]) };
                     }
-                    if n % 700 == 699 { a.open(Plan::preset(Fuel::ALL[r.below(5)])); a.start() }
+                    if n % 700 == 699 { a.open(Plan::preset(Fuel::ALL[r.below(Fuel::ALL.len())])); a.start() }
                     a.frame(&i, w, h, 1.0 / 60.0);
                     if let Some(run) = &a.run { sane(&run.plant, "klikanie") }
                     // Kazdy stan edytora da sie zapisac i wczytac.
@@ -137,7 +137,7 @@ fn rozruch_przerobionych_elektrowni() {
         }
     });
     let good = good.into_inner();
-    assert!(good >= 10, "tylko {good} projektow z 15");
+    assert!(good >= 12, "tylko {good} projektow z 18");
 }
 
 /// Wylaczony gotowiec sam oddaje cieplo powylaczeniowe: przez osiem godzin nic nie peka.

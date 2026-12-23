@@ -28,6 +28,7 @@ fn main() {
             "bwr" => Plan::preset(Fuel::Bwr),
             "rbmk" => Plan::preset(Fuel::Rbmk),
             "pwr" => Plan::preset(Fuel::Pwr),
+            "okret" => Plan::preset(Fuel::Sub),
             "czajnik" => Plan::kettle(),
             "magiczny" => Plan::preset(Fuel::Magic),
             f => Plan::load(&std::fs::read_to_string(f).unwrap()).unwrap(),

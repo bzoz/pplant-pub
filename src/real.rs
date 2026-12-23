@@ -69,6 +69,8 @@ pub struct World {
     pub key: u32,
     /// Jaka czesc okien w miescie zgasla.
     pub dim: f32,
+    /// Okret pod woda: ile juz przeplynal [jednostki rysunku].
+    pub sea: Option<f32>,
 }
 
 #[repr(C)]
@@ -275,7 +277,7 @@ impl Real {
             light.push(make("mip", GRID.map(|n| (n >> k).div_ceil(8)), &[sm.clone(), (8, tv(&levels[k - 1])), (6, tv(&levels[k]))]));
         }
         for name in ["cast4", "cast3", "cast2", "cast1", "cast0"] {
-            light.push(make(name, [RAYS.div_ceil(64), 1], &[sm.clone(), (8, tv(&all)), (9, rays.as_entire_binding())]));
+            light.push(make(name, [RAYS.div_ceil(64), 1], &[vw.clone(), sm.clone(), (8, tv(&all)), (9, rays.as_entire_binding())]));
         }
         light.push(make("gather", GRID.map(|n| (n / 2).div_ceil(8)), &[(6, tv(&lamp[0])), (7, tv(&lamp[1])), (9, rays.as_entire_binding())]));
 
@@ -330,7 +332,7 @@ impl Real {
             frame: self.count,
             white: f.white,
             top: 1.0 + f.boost,
-            pad: [0.0, w.dim, 0.0, 0.0],
+            pad: [0.0, w.dim, w.sea.is_some() as u8 as f32, w.sea.unwrap_or(0.0) / u],
         }));
         q.write_buffer(&self.shapes, 0, bytemuck::cast_slice(&w.shapes));
         // Zrodla w komorkach i na klatke.

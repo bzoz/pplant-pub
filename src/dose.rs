@@ -82,7 +82,7 @@ pub fn spread(p: &mut Plant, dt: f64) {
         d.water -= part;
         part
     };
-    let tube = if p.tube { 3.0 * (p.primary.p - p.vessel.s.p).max(0.0).sqrt() } else { 0.0 };
+    let tube = if p.tube { 3.0 * k.primary.map_or(1.0, |l| l.scale) * (p.primary.p - p.vessel.s.p).max(0.0).sqrt() } else { 0.0 };
     let relief = if k.primary.is_some() { ((p.primary.lost - d.lost) / dt - p.leak - tube).max(0.0) * 0.3 } else { 1.1 * k.steam * p.relief * p.vessel.s.p / (1.146 * k.pressure) * steam };
     let hole = go(p.leak / mass * if matches!(p.hole, Some(Break::Steam(_))) { steam } else { 1.0 });
     // Basen pod reaktorem BWR zatrzymuje prawie wszystko, co przez niego przejdzie.

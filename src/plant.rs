@@ -97,6 +97,10 @@ pub struct Spec {
     pub enrich: f64,
     /// Zamiast rdzenia stoi zrodlo ciepla z samouczka: gracz nastawia jego temperature albo moc.
     pub magic: bool,
+    /// Skraplacz chlodzi woda z morza: zawsze tak samo zimna.
+    pub sea: bool,
+    /// Okret: prad z generatora kreci sruba.
+    pub ship: bool,
 }
 
 /// Obieg pierwotny: woda, ktora chlodzi rdzen i nie wrze.
@@ -118,8 +122,10 @@ pub struct Circuit {
     pub inject: f64,
     /// Przy tylu m3 wody odslania sie czubek rdzenia, a przy tylu caly rdzen.
     pub bare: [f64; 2],
-    /// Bor w wodzie przy pelnej mocy i ustalonym ksenonie [ppm].
+    /// Bor w wodzie przy pelnej mocy i ustalonym ksenonie [ppm]. Zero: reaktor bez boru, moca rzadza same prety.
     pub boron: f64,
+    /// Wielkosc obiegu wzgledem duzego PWR: tyle razy mniejsze sa dziury, zawory i obudowa.
+    pub scale: f64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -175,6 +181,8 @@ pub const BWR: Spec = Spec {
     feed: Feed { normal: 4.2, tons: 150.0, span: 45.0, wear: 0.00013, hold: 0.0008, most: 0.01 },
     enrich: 4.2,
     magic: false,
+    sea: false,
+    ship: false,
 };
 
 /// Reaktor basenowy do nauki: 1 MW, rdzen 5 m pod woda, paliwo samo hamuje reakcje (jak TRIGA).
@@ -222,6 +230,8 @@ pub const POOL: Spec = Spec {
     feed: Feed { normal: 20.0, tons: 0.017, span: 150.0, wear: 0.0004, hold: 0.0235, most: 0.02 },
     enrich: 20.0,
     magic: false,
+    sea: false,
+    ship: false,
 };
 
 /// Maly reaktor pod pokrywa, wzorowany na SL-1 (1961): jeden pret o ogromnej wadze,
@@ -270,6 +280,8 @@ pub const LIDDED: Spec = Spec {
     feed: Feed { normal: 93.0, tons: 0.015, span: 500.0, wear: 0.0002, hold: 0.023, most: 0.02 },
     enrich: 93.0,
     magic: false,
+    sea: false,
+    ship: false,
 };
 
 /// RBMK-1000: grafit zamiast wody jako moderator, dlatego para dodaje mocy.
@@ -318,6 +330,8 @@ pub const RBMK: Spec = Spec {
     feed: Feed { normal: 2.0, tons: 190.0, span: 20.0, wear: 0.01, hold: 0.0105, most: 0.05 },
     enrich: 2.0,
     magic: false,
+    sea: false,
+    ship: false,
 };
 
 /// PWR wzorowany na TMI-2: woda pod cisnieniem 150 bar nie wrze, a pare robi wytwornica.
@@ -362,11 +376,50 @@ pub const PWR: Spec = Spec {
     contained: true,
     flux_trip: 1.1,
     xenon: [0.027, 8.0e-5],
-    primary: Some(Circuit { pressure: 150.0, volume: 290.0, cushion: 42.0, ua: 109.0, opens: 155.5, shuts: 152.0, hole: 6.5e-4, high: 162.4, low: 131.0, inject: 110.0, bare: [145.0, 80.0], boron: 800.0 }),
+    primary: Some(Circuit { pressure: 150.0, volume: 290.0, cushion: 42.0, ua: 109.0, opens: 155.5, shuts: 152.0, hole: 6.5e-4, high: 162.4, low: 131.0, inject: 110.0, bare: [145.0, 80.0], boron: 800.0, scale: 1.0 }),
     feed: Feed { normal: 3.0, tons: 82.0, span: 35.0, wear: 0.008, hold: 0.083, most: 0.05 },
     enrich: 3.0,
     magic: false,
+    sea: false,
+    ship: false,
 };
+
+/// Ile razy reaktor okretowy jest mniejszy od wielkiego PWR.
+const S: f64 = 150.0 / 2772.0;
+/// Reaktor okretu podwodnego: maly PWR na silnie wzbogacone paliwo, bez boru.
+/// Prawdziwe dane sa tajne, wiec to PWR w pomniejszeniu, z krotszym rdzeniem i mocniejszymi pretami.
+pub const SUB: Spec = Spec {
+    name: "SUB",
+    rated: 150.0,
+    volume: 200.0 * S,
+    area: 15.0 * S,
+    core: [0.7, 1.9],
+    level: 3.0,
+    core_flow: 17400.0 * S,
+    natural: 0.25,
+    fuel_ua: 9.0 * S,
+    fuel_c: 20.0 * S,
+    zirc: 23_000.0 * S,
+    worth: 0.30,
+    rods: 0.5,
+    // Prawie nie ma uranu-238, ktory po rozgrzaniu lapalby neutrony.
+    doppler: 2.0e-6,
+    // Maly rdzen: wszystkie jego czesci czuja sie nawzajem.
+    spread: [4.4e-3, 4.4e-3],
+    steam: 1510.0 * S,
+    coolant: 25000.0 * S,
+    film: 149.0 * S,
+    basin: 8.6e6 * S,
+    primary: Some(Circuit { pressure: 150.0, volume: 290.0 * S, cushion: 80.0 * S, ua: 109.0 * S, opens: 155.5, shuts: 152.0, hole: 6.5e-4 * S, high: 162.4, low: 118.0, inject: 110.0, bare: [145.0 * S, 80.0 * S], boron: 0.0, scale: S }),
+    feed: Feed { normal: 93.0, tons: 0.9, span: 900.0, wear: 1.6e-4, hold: 0.08, most: 0.0 },
+    enrich: 93.0,
+    sea: true,
+    ship: true,
+    ..PWR
+};
+
+/// Woda morska na glebokosci [C].
+pub const SEA: f64 = 10.0;
 
 /// Czajnik z samouczka: poltora litra wody i zrodlo 2 kW.
 pub const KETTLE: Spec = Spec {
@@ -598,6 +651,8 @@ pub struct Plant {
     pub basin: f64,
     pub pool: f64,
     pub pool_mass: f64,
+    /// Predkosc okretu [wezly].
+    pub knots: f64,
     pub containment: f64,
     pub hole: Option<Break>,
     // wyniki
@@ -785,18 +840,18 @@ impl Plant {
         let dense = if full { 1.0 + 2.2 * (1.0 - c.void) } else { 1.0 };
         let gas = if full { c.void } else { 1.0 };
         // Drugi, wiekszy zawor bezpieczenstwa jest zawsze i nie ma go na rysunku.
-        let safety = 0.004 * ((c.p - 172.0) / 3.0).clamp(0.0, 1.0);
+        let safety = 0.004 * l.scale * ((c.p - 172.0) / 3.0).clamp(0.0, 1.0);
         let relief = (l.hole * self.relief + safety) * 145.0 * c.p * dense * out;
         let hr = sat.hf + gas * (sat.hg - sat.hf);
         let hole = match self.hole {
-            Some(Break::Loop(a)) => a * 145.0 * c.p * out * if c.void < 0.6 { 1.0 + 2.2 * (1.0 - c.void) } else { 1.0 },
+            Some(Break::Loop(a)) => a * l.scale * 145.0 * c.p * out * if c.void < 0.6 { 1.0 + 2.2 * (1.0 - c.void) } else { 1.0 },
             _ => 0.0,
         };
         let hh = if c.void < 0.6 { liquid } else { sat.hg };
-        let tube = if self.tube { 3.0 * (c.p - sg.p).max(0.0).sqrt() } else { 0.0 };
+        let tube = if self.tube { 3.0 * l.scale * (c.p - sg.p).max(0.0).sqrt() } else { 0.0 };
         self.vessel.add(tube, liquid, dt);
         // Uklad uzupelniania trzyma poziom w stabilizatorze; po uruchomieniu wtrysku stoi.
-        let trim = if self.injection > 0.0 || c.boiling || c.p < 20.0 { 0.0 } else { ((0.6 - c.level) * 100.0).clamp(-12.0, 5.0) };
+        let trim = if self.injection > 0.0 || c.boiling || c.p < 20.0 { 0.0 } else { ((0.6 - c.level) * 100.0).clamp(-12.0, 5.0) * l.scale };
         // Woda wynosi bor, para go zostawia, a wtrysk przynosi swoj.
         let wet = tube + trim.min(0.0).abs() + relief * (1.0 - gas) + if c.void < 0.6 { hole } else { 0.0 };
         self.boric = (self.boric + (inject * INJECTED + (trim.max(0.0) - wet) * self.boron) * 1.0e-6 * dt).max(0.0);
@@ -825,8 +880,8 @@ impl Plant {
             c.cushion.m += surge - relief * dt;
             c.cushion.u += surge * sat.hf - relief * hr * dt;
             // Grzalki podnosza cisnienie, prysznic z zimnej nitki je obniza.
-            let heater = 1.8 * ((l.pressure - c.p) / 1.0).clamp(0.0, 1.0) * if c.level > 0.1 { 1.0 } else { 0.0 };
-            let spray = 12.0 * ((c.p - l.pressure - 1.0) / 3.0).clamp(0.0, 1.0) * self.recirc;
+            let heater = 1.8 * l.scale * ((l.pressure - c.p) / 1.0).clamp(0.0, 1.0) * if c.level > 0.1 { 1.0 } else { 0.0 };
+            let spray = 12.0 * l.scale * ((c.p - l.pressure - 1.0) / 3.0).clamp(0.0, 1.0) * self.recirc;
             c.cushion.u += (heater * 1000.0 - spray * (sat.hf - liquid)) * dt;
             c.loop_.u += spray * (sat.hf - liquid) * dt;
             c.cushion.settle();
@@ -845,7 +900,7 @@ impl Plant {
             c.all.m += mass - relief * dt;
             c.all.u += net + feed - relief * hr * dt;
             // Resztka pary nie nagrzeje sie bardziej niz rury wokol niej.
-            c.all.m = c.all.m.max(100.0);
+            c.all.m = c.all.m.max(100.0 * l.scale);
             c.all.u = c.all.u.clamp(c.all.m * 100.0, c.all.m * 3300.0);
             c.all.settle();
             (c.p, c.t) = (c.all.s.p, c.all.s.t);
@@ -1059,10 +1114,11 @@ impl Plant {
             guards: false,
             loose: 0.0,
             exploded: false,
-            coil: 36.75,
-            basin: 28.0,
+            coil: if k.sea { 20.0 } else { 36.75 },
+            basin: if k.sea { SEA } else { 28.0 },
             pool: 32.0,
-            pool_mass: 5.0e6,
+            pool_mass: k.sump(),
+            knots: if k.ship { 33.0 } else { 0.0 },
             containment: 1.013,
             hole: None,
             steam: k.steam,
@@ -1160,6 +1216,11 @@ impl Plant {
         k.rated * (self.neutrons * (1.0 - all) + self.decay.iter().sum::<f64>())
     }
 
+    /// Predkosc, do ktorej okret rozpedzi sie na obecnym pradzie [wezly]. Opor rosnie z kwadratem predkosci, wiec moc z szescianem.
+    pub fn pace(&self) -> f64 {
+        32.0 * (self.electric / (self.spec.rated * 0.33).max(1.0e-6)).max(0.0).cbrt()
+    }
+
     /// Cieplo z produktow rozpadu [MW].
     pub fn residual(&self) -> f64 {
         self.spec.rated * self.decay.iter().sum::<f64>()
@@ -1174,6 +1235,7 @@ impl Plant {
         (self.coil + rise).min(hot.max(self.coil)).max(self.basin)
     }
     pub fn plume(&self) -> f64 {
+        if self.spec.sea { return 0.0 }
         (self.rejected / (self.spec.rated * 0.65)).clamp(0.0, 1.5) * ((self.basin - 12.0) / 16.0).clamp(0.2, 1.6)
     }
     pub fn level(&self) -> f64 {
@@ -1267,7 +1329,7 @@ impl Plant {
             self.align();
             self.dissolve(0.0);
             let over = self.solve() + self.critical + self.extra + self.common();
-            self.dissolve((over / (BORON * self.dense())).max(0.0));
+            if k.primary.is_some_and(|l| l.boron > 0.0) { self.dissolve((over / (BORON * self.dense())).max(0.0)) }
             self.boron_set = self.boron;
         }
         self.rods = 1.0;
@@ -1276,7 +1338,7 @@ impl Plant {
         self.rho = self.solve() + self.critical + self.extra + self.common();
         self.feed = 0.0;
         self.feed_temp = 30.0;
-        (self.coil, self.basin) = (22.0, 20.0);
+        (self.coil, self.basin) = if k.sea { (SEA + 2.0, SEA) } else { (22.0, 20.0) };
         (self.steam, self.electric, self.rejected) = (0.0, 0.0, 0.0);
         (self.valve, self.bypass, self.fbias) = (0.0, 0.0, 0.0);
         if k.turbine {
@@ -1285,6 +1347,7 @@ impl Plant {
         }
         (self.turbine_on, self.grid, self.speed) = (false, false, 0.0);
         self.starting = true;
+        self.knots = 0.0;
         self.demand = 0.0;
         self.warming = 0.0;
         self.scram = None;
@@ -1645,8 +1708,8 @@ impl Plant {
         }
         if k.banks { self.even(dt) }
         // Woda w PWR kurczy sie przy stygnieciu, wiec moc schodzi najwyzej o 6% na minute.
-        let floor = if k.primary.is_some() && self.grid { self.demand - dt / 1000.0 } else { 0.0 };
-        self.demand = goal.max(floor).min(self.demand + dt / if k.primary.is_some() { 900.0 } else { 200.0 });
+        let floor = if k.primary.is_some() && self.grid { self.demand - dt / if k.ship { 300.0 } else { 1000.0 } } else { 0.0 };
+        self.demand = goal.max(floor).min(self.demand + dt / if k.ship { 400.0 } else if k.primary.is_some() { 900.0 } else { 200.0 });
         let goal = self.demand;
         let part = self.power() / k.rated;
         let least = self.reserve();
@@ -1855,7 +1918,7 @@ impl Plant {
 
     pub(crate) fn water_mass(&self) -> f64 {
         let c = &self.primary;
-        if c.boiling { c.all.m * (1.0 - c.all.s.x) } else { c.loop_.m + c.cushion.m }.max(1000.0)
+        if c.boiling { c.all.m * (1.0 - c.all.s.x) } else { c.loop_.m + c.cushion.m }.max(1000.0 * self.spec.primary.map_or(1.0, |l| l.scale))
     }
     fn dissolve(&mut self, ppm: f64) {
         self.boron = ppm;
@@ -1871,7 +1934,10 @@ impl Plant {
         self.boron = self.boron.min(40_000.0);
         if self.auto && self.boron_auto {
             let c = self.boron;
-            self.boron_set = if self.scram.is_some() {
+            self.boron_set = if l.boron == 0.0 {
+                // Bez boru: po wtrysku awaryjnym automat go wyplukuje, gdy reaktor znow pracuje.
+                if self.scram.is_some() { c } else { 0.0 }
+            } else if self.scram.is_some() {
                 // Po wylaczeniu ksenon kiedys zniknie, wiec potrzebny jest zapas.
                 if self.rho > -0.02 { c + 50.0 } else { c }
             } else if self.rods < 0.10 && self.rho < 0.0005 && self.demand > 0.0 {
@@ -2201,6 +2267,10 @@ impl Plant {
         self.coil += (q - carried) * 1000.0 / (10.1 * k.coolant * CP) * dt;
         self.rejected = flow * CP * 0.636 * (outlet - 18.0).max(0.0) / 1000.0;
         self.basin += (carried - self.rejected) * 1000.0 / (k.basin * CP) * dt;
+        // Morze jest tak wielkie, ze sie nie nagrzeje.
+        if k.sea { (self.rejected, self.basin) = (carried, SEA) }
+        // Tysiace ton rozpedzaja sie i hamuja okolo minuty.
+        if k.ship { self.knots += (self.pace() - self.knots) * dt / 45.0 }
 
         // --- obudowa i basen ---
         if self.outside || !k.contained { self.puddle += (water_hole + if k.primary.is_some() { self.leak - steam_hole - water_hole } else { 0.0 }).max(0.0) * dt }

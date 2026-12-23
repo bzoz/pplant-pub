@@ -35,6 +35,7 @@ Najlepiej od **samouczka** na ekranie startowym. Osiem krótkich lekcji podświe
 | BWR | Elektrownia o mocy 1385 MW: para, turbina, skraplacz i chłodnia. Można powtórzyć awarię z Fukushimy i spróbować uratować rdzeń po tsunami. |
 | PWR | Najczęstszy typ na świecie. Woda w reaktorze nie wrze, a parę robi wytwornica. Można powtórzyć awarię z Three Mile Island i spróbować ją zatrzymać. |
 | RBMK | Dlaczego przycisk awaryjny w Czarnobylu wywołał wybuch. |
+| Okręt podwodny | Jak zmieścić reaktor w kadłubie, chłodzić go morzem i płynąć cicho. |
 
 Przycisk **Rozruch** zaczyna od zimnego, wyłączonego reaktora i prowadzi krok po kroku do pełnej mocy. Można to zostawić automatowi albo samemu wyciągać pręty.
 
@@ -58,6 +59,10 @@ W czasie pracy otwórz kartę **Rdzeń** i zakładkę **Zużycie**. Przycisk **M
 Do projektu możesz dołożyć **zabezpieczenia**: generator awaryjny, akumulatory, zbiornik pod azotem, filtr upustu i drugi wtrysk. Każde kosztuje. Przycisk **Próby awarii** przeprowadza elektrownię przez pięć wypadków, między innymi zanik sieci i tsunami, i mówi, co zawiodło.
 
 Gotowy BWR zdaje dwie próby z pięciu, bo jego jedyny generator stoi w piwnicy, jak w Fukushimie. Da się zdać wszystkie i zmieścić w budżecie.
+
+## Okręt podwodny
+
+Elektrownia stoi między dwiema grodziami i nic nie może wystawać poza kadłub. Zamiast chłodni jest **czerpnia morska** w dnie. Prąd z generatora kręci śrubą, więc suwak mocy steruje prędkością. Przy małej mocy zatrzymaj pompę obiegową: woda krąży wtedy sama, a okręt cichnie.
 
 ## Dyżur
 

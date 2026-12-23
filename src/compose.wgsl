@@ -139,6 +139,45 @@ fn backdrop(p: vec2i, light: vec3f) -> vec3f {
     return col;
 }
 
+// Pod woda: swiatlo z gory, plywajace drobiny, lawice ryb i dno. Wszystko zostaje za rufa, blizsze szybciej.
+fn deep(p: vec2i, light: vec3f) -> vec3f {
+    let f = vec2f(p);
+    let y = clamp(f.y / SCENE.y, 0.0, 1.0);
+    let k = bands(clamp(y, 0.0, 1.0), 26.0, p);
+    var col = mix(vec3f(0.090, 0.390, 0.470), vec3f(0.040, 0.185, 0.285), smoothstep(0.0, 0.45, k));
+    col = mix(col, vec3f(0.018, 0.062, 0.120), smoothstep(0.35, 0.95, k));
+    let slant = f.x + f.y * 0.42;
+    let ray = vnoise(vec2f(slant * 0.0055, view.time * 0.06)) * 0.65 + vnoise(vec2f(slant * 0.019, 7.0 - view.time * 0.09)) * 0.35;
+    col += vec3f(0.10, 0.22, 0.21) * bands(smoothstep(0.45, 0.85, ray), 5.0, p) * pow(1.0 - y, 1.7);
+    // Lawice.
+    let fx = vec2f(f.x - floor(view.sail * 0.22 - view.time * 9.0), f.y);
+    let row = floor(fx.y / 17.0);
+    let fx2 = vec2f(fx.x + 30.0 * hash(vec2f(row, 2.0)), fx.y);
+    let cell = floor(fx2 / vec2f(30.0, 17.0));
+    if (vnoise(cell * vec2f(0.11, 0.16) + 40.0) > 0.82 && hash(cell) > 0.5) {
+        let at = fx2 - (cell + 0.5) * vec2f(30.0, 17.0) - (vec2f(hash(cell + 5.0), hash(cell + 8.0)) - 0.5) * vec2f(14.0, 9.0);
+        let tail = at.x > 5.0 && at.x < 9.0 && abs(at.y) < (at.x - 4.0) * 0.7;
+        if (length(at * vec2f(0.38, 1.0)) < 2.5 || tail) { col = mix(col, vec3f(0.42, 0.62, 0.66), 0.55); }
+    }
+    // Dno: dwa grzbiety.
+    for (var n = 0; n < 2; n++) {
+        let l = f32(n);
+        let x = f.x - floor(view.sail * (0.10 + 0.16 * l));
+        let top = SCENE.y - 165.0 + 95.0 * l - vnoise(vec2f(x * 0.0045, 3.0 + 9.0 * l)) * 150.0 - vnoise(vec2f(x * 0.026, 11.0 + l)) * 22.0;
+        if (f.y > top) { col = mix(vec3f(0.024, 0.090, 0.140), vec3f(0.012, 0.045, 0.078), l) * (1.0 + 0.5 * bands(clamp(1.0 - (f.y - top) / 60.0, 0.0, 1.0), 4.0, p)); }
+    }
+    // Drobiny.
+    for (var n = 0; n < 3; n++) {
+        let l = f32(n);
+        let size = 46.0 + 34.0 * l;
+        let q = vec2f(f.x - view.sail * (0.35 + 0.35 * l), f.y - view.time * (3.0 + 2.0 * l));
+        let c = floor(q / size);
+        let at = q - (c + 0.15 + 0.7 * vec2f(hash(c + l * 7.0), hash(c + 3.0 + l * 7.0))) * size;
+        if (hash(c + 19.0) > 0.45 && max(abs(at.x), abs(at.y)) < 0.8 + 0.5 * l) { col += vec3f(0.16, 0.24, 0.25) * (0.35 + 0.65 * hash(c + 2.0)) * (1.0 - 0.6 * y); }
+    }
+    return lin(col) + light * vec3f(0.020, 0.040, 0.045);
+}
+
 // Zdzbla trawy wystajace nad grunt.
 fn grass(p: vec2i) -> f32 {
     let up = view.ground - f32(p.y);
@@ -194,6 +233,7 @@ fn compose_fs(i: FV) -> @location(0) vec4f {
 
     var col: vec3f;
     if (ground) { col = soil(p, scorch) * (0.42 + light * 0.9); }
+    else if (view.sea > 0.5) { col = deep(p, min(air, vec3f(6.0))); }
     else { col = backdrop(p, min(air, vec3f(6.0))); }
     if (!ground && grass(p) > 0.0) {
         col = lin(mix(mix(vec3f(0.22, 0.33, 0.15), vec3f(0.42, 0.55, 0.23), hash(vec2f(p))), vec3f(0.06, 0.05, 0.05), scorch)) * (0.35 + light);
@@ -288,12 +328,16 @@ fn final_fs(i: FV) -> @location(0) vec4f {
         w -= d / r * k * exp(-k * k) * 22.0 * exp(-view.since * 2.4);
     }
     let out = max(max(-w, w - SCENE), vec2f(0.0));
+    // Pod woda nie ma czego odbijac: za brzegiem obrazu morze ciagnie sie dalej.
+    let open = view.sea > 0.5 && max(out.x, out.y) > 0.0;
+    let far = floor(w);
     w = vec2f(fold(w.x, SCENE.x, 240.0, 240.0), fold(w.y, SCENE.y, 110.0, 260.0));
     // Piksele maja rowna wielkosc przy kazdym powiekszeniu: ostry srodek,
     // wygladzona tylko granica miedzy sasiadami.
     let t = w - 0.5;
     let uv = (floor(t) + 0.5 + clamp((fract(t) - 0.5) * max(view.scale, 1.0) + 0.5, vec2f(0.0), vec2f(1.0))) / SCENE;
     var col = textureSampleLevel(tex_a, samp, uv, 0.0).rgb + textureSampleLevel(tex_b, samp, w / SCENE, 0.0).rgb * 0.42;
+    if (open) { col = deep(vec2i(far), vec3f(0.0)); }
     col *= exp(-max(out.x, out.y) / 1100.0);
     let q = rel / view.field.zw - 0.5;
     col *= 1.0 - dot(q, q) * 0.45;

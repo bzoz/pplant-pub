@@ -59,6 +59,19 @@ Próby liczy ten sam model co zwykłą grę: brak sieci (4 h), trzęsienie ziemi
 
 Ceny, budżet, pojemności, wydajności i skuteczność filtra są przyjęte dla gry. Diesle nie zużywają paliwa, a woda dla wytwornicy PWR się nie kończy.
 
+## Okręt podwodny
+
+Dane prawdziwych reaktorów okrętowych są tajne. Ten jest zwykłym PWR pomniejszonym do 150 MW ciepła, z kilkoma zmianami:
+
+- **Rozmiar.** Woda, zawory, dziury i obudowa są mniejsze w tej samej proporcji co moc, a stabilizator jest na tę skalę dwa razy większy, żeby wytrzymał szybkie zmiany mocy. Projekt musi zmieścić się w przedziale 22 × 12 m. Kadłub nie rośnie.
+- **Paliwo.** 93% uranu-235. Uranu-238 prawie nie ma, więc rozgrzane paliwo słabo hamuje reakcję. Hamuje ją głównie grzejąca się woda. W modelu paliwa wystarcza na około 7 lat pełnej mocy.
+- **Bez boru.** Mocą rządzą same pręty. Mają duży zapas, więc reaktor rusza także kilka godzin po wyłączeniu, mimo ksenonu.
+- **Morze.** Woda chłodząca ma zawsze 10 °C.
+- **Obieg naturalny.** Bez pomp zostaje 25% przepływu. To założenie; prawdziwe wartości nie są publiczne.
+- **Prędkość.** Opór rośnie z kwadratem prędkości, więc moc z sześcianem: 32 węzły × ∛(prąd / 49,5 MW). Okręt rozpędza się i hamuje około minuty. Współczynnik jest dobrany dla gry.
+
+Nie ma prób awarii ani tsunami. Hałasu gra nie liczy, tylko o nim opowiada.
+
 ## Porównanie z podręcznikiem
 
 Dane BWR pochodzą z podręcznika IAEA *Boiling Water Reactor Simulator with Active Safety Systems*, Training Course Series No. 23, wyd. 2.
