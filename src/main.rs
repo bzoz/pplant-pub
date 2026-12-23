@@ -40,6 +40,19 @@ fn hdr_peak() -> Option<f32> {
     None
 }
 
+/// Gdzie zapisywac projekty: w katalogu ze zrodlami albo obok programu. Aplikacja na Macu
+/// startuje w katalogu systemowym i nie moze pisac do siebie, wiec tam sluza Dokumenty.
+fn folder() -> std::path::PathBuf {
+    let here = std::path::PathBuf::from("projekty");
+    if here.is_dir() || std::path::Path::new("Cargo.toml").exists() {
+        return here;
+    }
+    if cfg!(target_os = "macos") {
+        return std::env::var_os("HOME").map_or(here, |h| std::path::Path::new(&h).join("Documents").join("Elektrownia"));
+    }
+    std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join("projekty"))).unwrap_or(here)
+}
+
 fn start_audio(mix: Arc<Mutex<Mixer>>) -> Option<cpal::Stream> {
     let dev = cpal::default_host().default_output_device()?;
     let cfg = dev.default_output_config().ok()?;
@@ -164,8 +177,10 @@ impl ApplicationHandler for Shell {
         .expect("karta graficzna z DirectX 12, Vulkan albo Metal");
         let caps = surface.get_capabilities(&ad);
         // Mieszanie kolorow jest liniowe, wiec potrzebny jest format liniowy albo sRGB.
+        // HDR rozpoznajemy tylko w Windows, wiec gdzie indziej format zmiennoprzecinkowy nic nie daje.
         let want = [wgpu::TextureFormat::Rgba16Float, wgpu::TextureFormat::Bgra8UnormSrgb, wgpu::TextureFormat::Rgba8UnormSrgb];
-        let format = want.into_iter().find(|f| caps.formats.contains(f)).unwrap_or(caps.formats[0]);
+        let want = &want[if cfg!(windows) { 0 } else { 1 }..];
+        let format = want.iter().copied().find(|f| caps.formats.contains(f)).unwrap_or(caps.formats[0]);
         let size = window.inner_size();
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -196,7 +211,7 @@ impl ApplicationHandler for Shell {
                 }
             }
             WindowEvent::RedrawRequested => self.redraw(),
-            WindowEvent::ModifiersChanged(m) => i.ctrl = m.state().control_key(),
+            WindowEvent::ModifiersChanged(m) => i.ctrl = m.state().control_key() || cfg!(target_os = "macos") && m.state().super_key(),
             WindowEvent::CursorMoved { position, .. } => i.mouse = [position.x as f32, position.y as f32],
             WindowEvent::MouseInput { state, button, .. } => {
                 let down = state == ElementState::Pressed;
@@ -244,6 +259,7 @@ fn main() {
     el.set_control_flow(ControlFlow::Poll);
     let mut app = App::new();
     app.hdr = hdr_peak();
+    app.folder = folder();
     let mut shell = Shell { s: None, app, input: Input::default(), mix, _audio: audio, last: Instant::now(), checked: Instant::now() };
     el.run_app(&mut shell).expect("okno");
 }

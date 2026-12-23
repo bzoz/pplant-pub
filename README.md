@@ -6,7 +6,15 @@ Symulator elektrowni atomowej w przekroju. Rysujesz ją jak w prostym CAD, uruch
 
 ## Uruchomienie
 
-Potrzebny jest [Rust](https://rustup.rs) i karta graficzna z DirectX 12, Vulkanem albo Metalem. Program był sprawdzany tylko w Windows 11.
+Gotowe wersje dla Windows, macOS i Linuksa są w zakładce [Releases](https://github.com/bzoz/pplant-pub/releases). Potrzebna jest karta graficzna z DirectX 12, Vulkanem albo Metalem.
+
+- **Windows:** rozpakuj i uruchom `elektrownia.exe`. Program nie jest podpisany, więc system może ostrzec przed uruchomieniem.
+- **macOS:** działa na Apple Silicon i Intelu. Program nie jest podpisany przez Apple, więc za pierwszym razem trzeba go dopuścić w Ustawieniach, w części Prywatność i ochrona. Skróty działają też z Cmd.
+- **Linux:** rozpakuj i uruchom `./elektrownia`. Potrzebne są sterowniki Vulkan i ALSA.
+
+Na co dzień gra powstaje w Windows 11. Pozostałe systemy sprawdzają tylko testy automatyczne.
+
+Budowanie ze źródeł wymaga programu [Rust](https://rustup.rs), a w Linuksie także pakietu `libasound2-dev`:
 
 ```
 cargo run --release
@@ -41,7 +49,7 @@ Karta **Rdzeń** w czasie pracy pokazuje przekrój paliwa: gdzie jest moc, tempe
 | V | schemat albo widok realistyczny |
 | S | SCRAM, czyli natychmiastowe wsunięcie prętów |
 | F, R, Del | odwróć, obróć, usuń zaznaczony element |
-| Ctrl+Z, Ctrl+Y, Ctrl+S | cofnij, ponów, zapisz do `projekty/` |
+| Ctrl+Z, Ctrl+Y, Ctrl+S | cofnij, ponów, zapisz projekt |
 | L, H, F11 | język, HDR, pełny ekran |
 
 ## Skąd biorą się liczby
