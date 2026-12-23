@@ -293,6 +293,7 @@ impl Scene<'_> {
                 Boiler => self.boiler(i),
                 Pressurizer => self.pressurizer(i),
                 Pool => self.pool(i),
+                Wall => self.plank(i.bounds()),
                 Turbine => self.turbine(i),
                 Generator => self.generator(i),
                 Condenser | Exchanger => self.condenser(i),
@@ -618,25 +619,21 @@ impl Scene<'_> {
         }
     }
 
-    /// Czajnik: cienkie scianki, uchwyt i dziobek.
+    /// Jedna narysowana sciana.
+    fn plank(&mut self, b: [f32; 4]) {
+        if self.look == Look::Edit {
+            self.fill(b, 0.0, hex(0x2A5DB4));
+            self.block(b, 0.0, 1.8 * self.ui / self.zoom, 0.0, LINE, [0.0; 4], [0.0; 2]);
+        } else {
+            let col = self.steel();
+            self.fill(b, 0.0, col);
+        }
+    }
+
+    /// Czajnik: woda miedzy trzema scianami.
     fn kettle(&mut self, i: &Item) {
         let b = i.bounds();
-        let (wide, tall) = (i.size[0], i.size[1]);
-        let (w, edit) = (8.0, self.look == Look::Edit);
-        let col = if edit { LINE } else { self.steel() };
-        let line = if edit { 1.8 * self.ui / self.zoom } else { 0.0 };
-        // Uchwyt po lewej i dziobek po prawej stoja za naczyniem.
-        self.block([b[0] - 0.2 * wide, b[1] + 0.14 * tall, b[0] + 0.12 * wide, b[1] + 0.7 * tall], 0.12 * wide, if edit { line } else { 0.055 * wide }, 0.0, if edit { LINE } else { hex(0x2B3340) }, [0.0; 4], [0.0; 2]);
-        let lip = b[1] + 0.05 * tall;
-        let (out, deep) = (0.15 * wide, 0.26 * tall);
-        for n in 0..24 {
-            let k = n as f32 / 24.0;
-            self.fill([b[2] + k * out, lip, b[2] + (k + 1.0 / 24.0) * out + 0.3, lip + deep * (1.0 - k)], 0.0, if edit { hex(0x2A5DB4) } else { col });
-        }
-        if edit {
-            self.thin([b[2], lip], [b[2] + out, lip], LINE);
-            self.thin([b[2] + out, lip], [b[2], lip + deep], LINE);
-        }
+        let (tall, w) = (i.size[1], crate::plan::WALL);
         let inner = [b[0] + w, b[1], b[2] - w, b[3] - w];
         self.cavity(inner, 0.0);
         if let Some((p, _)) = self.run {
@@ -652,14 +649,7 @@ impl Scene<'_> {
             let y = b[1] + 0.2 * tall;
             self.dashed([inner[0], y], [inner[2], y], LINE);
         }
-        for s in [[b[0], b[1], b[0] + w, b[3]], [b[2] - w, b[1], b[2], b[3]], [b[0], b[3] - w, b[2], b[3]]] {
-            if edit {
-                self.fill(s, 0.0, hex(0x2A5DB4));
-                self.block(s, 0.0, line, 0.0, LINE, [0.0; 4], [0.0; 2]);
-            } else {
-                self.fill(s, 0.0, col);
-            }
-        }
+        for q in Plan::walls(b) { self.plank(q.bounds()) }
     }
 
     /// Magiczne zrodlo ciepla: plyta z wezownica, ktora swieci, gdy robi sie goraca.
@@ -1436,7 +1426,7 @@ impl Scene<'_> {
     }
 
     fn label(&mut self, i: &Item) {
-        if i.kind.inline() || matches!(i.kind, Core | Lid | Vessel) {
+        if i.kind.inline() || matches!(i.kind, Core | Lid | Vessel | Wall) {
             return;
         }
         let q = self.at([i.at[0], i.at[1]]);

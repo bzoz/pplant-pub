@@ -80,6 +80,7 @@ fn main() {
     for f in 0..frames {
         let t = f as f32 / fps as f32;
         input.pressed = false;
+        input.released = false;
         input.keys.clear();
         input.wheel = 0.0;
         while script.first().is_some_and(|c| c.0 <= t) {
@@ -171,8 +172,9 @@ fn main() {
                     if c.len() > 2 { input.mouse = app.screen([num(1), num(2)], w as f32, h as f32) }
                     input.pressed = true;
                     input.left = c[0] == "down";
+                    input.released = c[0] == "click";
                 }
-                "up" => input.left = false,
+                "up" => (input.left, input.released) = (false, true),
                 "press" => input.pressed = true,
                 "wheel" => input.wheel = num(1),
                 "key" => input.keys.push(match c[1].as_str() {

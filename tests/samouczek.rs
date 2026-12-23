@@ -78,6 +78,20 @@ fn act(a: &mut Bot) {
             click(a, p);
             assert_eq!(a.plan.first(*k).unwrap().at, model.first(*k).unwrap().at, "{name}");
         }
+        Goal::Wall(n) => {
+            let w = l.wall(*n).unwrap().bounds();
+            if a.tool != Tool::Place(Kind::Wall) { spot(a, name) }
+            assert_eq!(a.tool, Tool::Place(Kind::Wall));
+            // Kreska odrobine krzywa i za krotka.
+            let (p, q) = (place(a, [w[0] + 12.0, w[1] + 12.0]), place(a, [w[2] - 9.0, w[3] - 14.0]));
+            let (t, w, h) = (a.touch, a.w, a.h);
+            for i in [
+                Input { mouse: p, pressed: true, left: true, touch: t, ..Default::default() },
+                Input { mouse: q, left: true, touch: t, ..Default::default() },
+                Input { mouse: q, released: true, touch: t, ..Default::default() },
+            ] { a.a.frame(&i, w, h, 1.0 / 60.0); }
+            frames(a, 2);
+        }
         Goal::Join(_, from, to, _) => {
             spot(a, name);
             for e in [from, to] {
@@ -167,4 +181,36 @@ fn tresc_ma_tlumaczenie() {
     let all = COURSES.iter().flat_map(|c| [c.name, c.about, c.end].into_iter().chain(c.steps.iter().flat_map(|s| [s.title, s.text])));
     let missing: Vec<_> = all.filter(|t| !table().contains_key(*t)).collect();
     assert!(missing.is_empty(), "{missing:#?}");
+}
+
+/// Zbiornik i rdzen narysowane przeciagnieciem maja narysowany rozmiar, a od niego zalezy moc.
+#[test]
+fn element_rysuje_sie_przeciagnieciem() {
+    use elektrownia::plan::{Fuel, Plan};
+    for (tag, w, h, dpi) in SCREENS {
+        let mut a = App::new();
+        a.dpi = dpi;
+        a.open(Plan { unit: 20.0, ..Default::default() });
+        let mut b = Bot { a, w, h, touch: dpi > 1.0 };
+        frames(&mut b, 3);
+        for (kind, from, to) in [(Kind::Vessel, [500.0, 100.0], [700.0, 600.0]), (Kind::Core, [640.0, 520.0], [560.0, 420.0])] {
+            b.tool = Tool::Place(kind);
+            let (p, q) = (place(&b, from), place(&b, to));
+            let t = b.touch;
+            for i in [
+                Input { mouse: p, pressed: true, left: true, touch: t, ..Default::default() },
+                Input { mouse: q, left: true, touch: t, ..Default::default() },
+                Input { mouse: q, released: true, touch: t, ..Default::default() },
+            ] { b.a.frame(&i, w, h, 1.0 / 60.0); }
+            frames(&mut b, 2);
+            let i = b.plan.first(kind).unwrap_or_else(|| panic!("{tag}: {kind:?}")).clone();
+            let near = |a: f32, b: f32| (a - b).abs() <= 10.0;
+            assert!(near(i.at[0], from[0].min(to[0])) && near(i.at[1], from[1].min(to[1])) && near(i.size[0], (to[0] - from[0]).abs()) && near(i.size[1], (to[1] - from[1]).abs()), "{tag}: {i:?}");
+            assert_eq!(b.tool, Tool::Select);
+        }
+        let c = b.plan.first(Kind::Core).unwrap().size;
+        let was = Plan::preset(Fuel::Bwr).first(Kind::Core).unwrap().size;
+        let ratio = ((c[0] / was[0]).powi(2) * c[1] / was[1]) as f64;
+        assert!((b.check.spec.unwrap().rated / (Fuel::Bwr.spec().rated * ratio) - 1.0).abs() < 1e-3, "{tag}");
+    }
 }

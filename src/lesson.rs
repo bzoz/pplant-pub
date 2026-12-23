@@ -2,7 +2,7 @@
 
 use crate::app::App;
 use crate::paint::V2;
-use crate::plan::{Check, End, Fuel, Kind, Plan, Role};
+use crate::plan::{Check, End, Fuel, Item, Kind, Plan, Role};
 use Goal::*;
 
 /// Przylacze w projekcie: rodzaj elementu i numer przylacza.
@@ -11,6 +11,8 @@ pub type Spot = (Kind, usize);
 pub enum Goal {
     /// Postaw element.
     Place(Kind),
+    /// Narysuj sciane naczynia: 0 dno, 1 lewa, 2 prawa.
+    Wall(usize),
     /// Poprowadz rure i ewentualne zalamania po drodze.
     Join(Role, Spot, Spot, &'static [V2]),
     /// Wstaw armature w rure.
@@ -183,7 +185,9 @@ pub const COURSES: [Course; 8] = [
         fuel: Fuel::Magic,
         given: Given::Kettle,
         steps: &[
-            s("Postaw czajnik", "Każda elektrownia cieplna to wielki czajnik. Zacznijmy od małego. Wybierz Czajnik z listy po lewej i kliknij w zaznaczonym miejscu.", Place(Kind::Pool)),
+            s("Narysuj dno czajnika", "Każda elektrownia cieplna to wielki czajnik. Zbudujmy mały, ze ścian. Wybierz Ścianę z listy po lewej i przeciągnij wzdłuż zaznaczonego miejsca.", Wall(0)),
+            s("Dorysuj lewy bok", "Woda rozlałaby się po samym dnie. Pociągnij ścianę z góry do dna.", Wall(1)),
+            s("Dorysuj prawy bok", "Gdy ostatnia ściana zetknie się z dnem, naczynie będzie szczelne i utrzyma wodę. Góra zostaje otwarta.", Wall(2)),
             s("Wstaw źródło ciepła", "To źródło jest magiczne: grzeje, a my na razie nie pytamy dlaczego. Postaw je na dnie, pod wodą.", Place(Kind::Core)),
             s("Uruchom", "W środku jest półtora litra wody o temperaturze 20 °C. Naciśnij Uruchom.", Start),
             s("Nastaw 90 °C", "Najpierw sterujemy temperaturą źródła. Przesuń suwak na mniej więcej 90 °C.", Do("Temperatura źródła", |a| plant(a, |p| !p.by_power && (80.0..=97.0).contains(&p.heat_set)))),
@@ -251,6 +255,10 @@ impl Lesson {
         let id = c.chains.iter().filter(|c| c.role == r).flat_map(|c| &c.gear).find(|g| self.model.item(g.0).is_some_and(|i| i.kind == k))?.0;
         self.model.item(id).map(|i| i.center())
     }
+    /// Sciana naczynia we wzorze.
+    pub fn wall(&self, n: usize) -> Option<Item> {
+        self.model.first(Kind::Pool).map(|p| Plan::walls(p.bounds())[n].clone())
+    }
     /// Biezacy krok albo nic, gdy lekcja jest skonczona.
     pub fn step(&self) -> Option<&'static Step> {
         COURSES[self.n].steps.get(self.at)
@@ -283,6 +291,12 @@ impl Lesson {
     }
 }
 
+/// Czy sciana lezy mniej wiecej tam, gdzie wzor.
+pub fn like(a: &Item, b: &Item) -> bool {
+    let (p, q) = (a.bounds(), b.bounds());
+    (0..4).all(|n| (p[n] - q[n]).abs() < 60.0)
+}
+
 pub fn find(plan: &Plan, s: Spot) -> Option<End> {
     plan.first(s.0).map(|i| (i.id, s.1))
 }
@@ -290,13 +304,14 @@ pub fn find(plan: &Plan, s: Spot) -> Option<End> {
 impl Goal {
     /// Czy to budowanie: takie kroki sprawdzamy stale, bo element mozna usunac.
     pub fn build(&self) -> bool {
-        matches!(self, Place(_) | Join(..) | Gear(..))
+        matches!(self, Place(_) | Wall(_) | Join(..) | Gear(..))
     }
     pub fn met(&self, a: &App) -> bool {
         match self {
             Start => a.run.is_some(),
             Do(_, done) => done(a),
             Read => false,
+            Wall(n) => a.plan.first(Kind::Pool).is_some() || a.lesson.as_ref().and_then(|l| l.wall(*n)).is_some_and(|w| a.plan.items.iter().any(|i| i.kind == Kind::Wall && like(i, &w))),
             _ => self.built(&a.plan, &a.check),
         }
     }

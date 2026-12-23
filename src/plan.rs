@@ -27,8 +27,13 @@ pub enum Kind {
     Tower,
     Boiler,
     Pressurizer,
+    /// Sciana rysowana recznie; dno i dwa boki lacza sie w naczynie.
+    Wall,
 }
 use Kind::*;
+
+/// Grubosc sciany na rysunku.
+pub const WALL: f32 = 10.0;
 
 /// Rodzaj paliwa i sterowania: decyduje o fizyce rdzenia.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
@@ -112,8 +117,8 @@ pub struct Socket {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 16] =
-        [Vessel, Pool, Containment, Lid, Core, Pump, Valve, Relief, Injection, Turbine, Generator, Condenser, Exchanger, Tower, Boiler, Pressurizer];
+    pub const ALL: [Kind; 17] =
+        [Vessel, Pool, Containment, Lid, Core, Pump, Valve, Relief, Injection, Turbine, Generator, Condenser, Exchanger, Tower, Boiler, Pressurizer, Wall];
     pub fn name(self) -> &'static str {
         match self {
             Vessel => "Zbiornik ciśnieniowy",
@@ -132,6 +137,7 @@ impl Kind {
             Tower => "Chłodnia",
             Boiler => "Wytwornica pary",
             Pressurizer => "Stabilizator ciśnienia",
+            Wall => "Ściana",
         }
     }
     pub fn about(self) -> &'static str {
@@ -152,6 +158,7 @@ impl Kind {
             Tower => "Gorąca woda spada kroplami, a powietrze ją chłodzi.",
             Boiler => "Woda z reaktora płynie w rurkach i gotuje drugą wodę wokół nich. Obie się nie mieszają.",
             Pressurizer => "Poduszka pary, która trzyma ciśnienie. Dzięki niej woda w reaktorze nie wrze mimo 300 °C.",
+            Wall => "Dno i dwa boki tworzą naczynie na wodę. Czwarta ściana u góry zamyka je w szczelny zbiornik.",
         }
     }
     pub fn size(self) -> V2 {
@@ -172,6 +179,7 @@ impl Kind {
             Tower => [220.0, 420.0],
             Boiler => [120.0, 360.0],
             Pressurizer => [70.0, 170.0],
+            Wall => [200.0, WALL],
         }
     }
     /// Wstawia sie w rure.
@@ -217,7 +225,7 @@ impl Kind {
             ],
             Tower => &[(Port::Hot, [0.18, 0.42], [-1.0, 0.0]), (Port::Cold, [0.0, 0.93], [-1.0, 0.0])],
             Pump | Valve | Relief => &[(Port::In, [0.0, 0.5], [-1.0, 0.0]), (Port::Out, [1.0, 0.5], [1.0, 0.0])],
-            Lid | Core | Generator => &[],
+            Lid | Core | Generator | Wall => &[],
         }
     }
 }
@@ -451,6 +459,44 @@ impl Plan {
         });
         id
     }
+    /// Sciany naczynia: dno, lewa i prawa.
+    pub fn walls(b: [f32; 4]) -> [Item; 3] {
+        let (w, h) = (b[2] - b[0], b[3] - b[1]);
+        [([b[0], b[3] - WALL], [w, WALL]), ([b[0], b[1]], [WALL, h]), ([b[2] - WALL, b[1]], [WALL, h])]
+            .map(|(at, size)| Item { id: 0, kind: Wall, at, size, rot: 0, flip: false, power: 1.0, fuel: Fuel::default() })
+    }
+    /// Gdy dno i dwa boki sie stykaja, robi z nich naczynie; z gorna sciana jest szczelne.
+    pub fn enclose(&mut self) -> Option<u32> {
+        const NEAR: f32 = 25.0;
+        let close = |a: f32, b: f32| (a - b).abs() <= NEAR;
+        let (flat, tall): (Vec<Item>, Vec<Item>) = self.items.iter().filter(|i| i.kind == Wall).cloned().partition(|i| i.size[0] > i.size[1]);
+        // Gorna sciana polozona na gotowym, jeszcze niepodlaczonym naczyniu tez je zamyka.
+        for t in &flat {
+            let b = t.bounds();
+            let open = self.items.iter().find(|p| p.kind == Pool && { let q = p.bounds(); close(b[0], q[0]) && close(b[2], q[2]) && close(t.center()[1], q[1]) });
+            let Some(id) = open.map(|p| p.id).filter(|&id| self.pipes.iter().all(|q| q.from.0 != id && q.to.0 != id)) else { continue };
+            self.item_mut(id).unwrap().kind = Vessel;
+            self.items.retain(|i| i.id != t.id);
+            return Some(id);
+        }
+        for f in &flat {
+            let b = f.bounds();
+            let side = |x: f32| tall.iter().find(|w| close(w.center()[0], x) && close(w.bounds()[3], b[3])).cloned();
+            let (Some(l), Some(r)) = (side(b[0]), side(b[2])) else { continue };
+            if l.id == r.id { continue }
+            // Woda przelewa sie przez nizszy bok.
+            let (x0, y0, x1, y1) = (l.at[0], l.at[1].max(r.at[1]), r.bounds()[2], b[3]);
+            if x1 - x0 < 40.0 || y1 - y0 < 40.0 { continue }
+            let top = flat.iter().find(|t| { let q = t.bounds(); t.id != f.id && close(q[0], x0) && close(q[2], x1) && close(t.center()[1], y0) }).map(|t| t.id);
+            let used = [Some(f.id), Some(l.id), Some(r.id), top];
+            self.items.retain(|i| !used.contains(&Some(i.id)));
+            let id = self.add(if top.is_some() { Vessel } else { Pool }, [x0, y0]);
+            let i = self.item_mut(id).unwrap();
+            (i.size, i.fuel) = ([x1 - x0, y1 - y0], f.fuel);
+            return Some(id);
+        }
+        None
+    }
     pub fn join(&mut self, from: End, to: End, via: &[V2]) -> u32 {
         let id = self.fresh();
         self.pipes.push(Pipe { id, from, to, via: via.to_vec() });
@@ -624,6 +670,7 @@ impl Plan {
         let mut c = Check { chains, notes: vec![], spec: None, cooling: 0.0, top: false, feed: false, relief: false, bypass: false, injection: false, generator: false, valve: false, pumps: vec![], rules: None };
         let mut say = |l: Level, s: &str| c.notes.push((l, s.to_string()));
         use Level::*;
+        if self.first(Wall).is_some() { say(Warn, "Ściany nie trzymają jeszcze wody: potrzebne jest dno i dwa boki, które się stykają") }
         let Some(core) = self.first(Core) else {
             say(Bad, "Brak rdzenia");
             return c;
@@ -1048,6 +1095,22 @@ mod tests {
         p.run(900.0);
         assert!(p.scram.is_some() && !p.ruptured && p.power() < 1.0, "{} {:?}", p.vessel.s.p, p.events);
         println!("{:?}", p.events);
+    }
+
+    #[test]
+    fn sciany_lacza_sie_w_naczynie() {
+        let mut p = Plan { unit: 20.0, ..Default::default() };
+        let wall = |p: &mut Plan, at: V2, size: V2| { let id = p.add(Wall, at); p.item_mut(id).unwrap().size = size; p.enclose() };
+        assert!(wall(&mut p, [0.0, 200.0], [300.0, 10.0]).is_none());
+        assert!(wall(&mut p, [10.0, 0.0], [10.0, 200.0]).is_none());
+        // Za daleko od dna: woda by wyciekla.
+        assert!(wall(&mut p, [360.0, 50.0], [10.0, 150.0]).is_none());
+        let id = wall(&mut p, [290.0, 50.0], [10.0, 150.0]).unwrap();
+        let b = p.item(id).unwrap();
+        assert!(b.kind == Pool && b.bounds() == [10.0, 50.0, 300.0, 210.0] && p.items.len() == 2, "{:?}", p.items);
+        assert_eq!(wall(&mut p, [10.0, 45.0], [290.0, 10.0]), Some(id));
+        assert_eq!(p.item(id).unwrap().kind, Vessel);
+        assert_eq!(Plan::load(&p.save()).unwrap(), p);
     }
 
     #[test]

@@ -26,7 +26,7 @@ cargo run --release
 
 ## Od czego zacząć
 
-Najlepiej od **samouczka** na ekranie startowym. Pięć krótkich lekcji podświetla, co kliknąć: budowa reaktora w basenie, sterowanie prętami, budowa całej elektrowni, rozruch od zera i ratowanie rdzenia bez wody. Potem weź pustą kartkę albo gotowy projekt:
+Najlepiej od **samouczka** na ekranie startowym. Osiem krótkich lekcji podświetla, co kliknąć. Zaczynają się od czajnika z magicznym źródłem ciepła, z którego powstaje elektrownia. Dalej jest reaktor w basenie, sterowanie prętami, budowa całego BWR, rozruch od zera, ratowanie rdzenia bez wody i bor. Potem weź pustą kartkę albo gotowy projekt:
 
 | Projekt | Co pokazuje |
 |---|---|
@@ -40,7 +40,7 @@ Przycisk **Rozruch** zaczyna od zimnego, wyłączonego reaktora i prowadzi krok 
 
 Po SCRAM można skasować blokadę i spróbować wrócić do pracy. RBMK po kilku godzinach postoju nie ruszy: ksenon pochłania za dużo neutronów.
 
-Każdy można przerobić: przesuwać, powiększać, wstawiać pompy i zawory, przepinać rury. Rozmiar ma znaczenie: większy rdzeń daje więcej mocy, a mniejszy skraplacz gorzej trzyma próżnię.
+Naczynie możesz zbudować ze ścian: dno i dwa boki trzymają wodę, a czwarta ściana u góry robi z niego szczelny zbiornik. Pozostałe elementy rysujesz, przeciągając od rogu do rogu. Każdy projekt można przerobić: przesuwać, powiększać, wstawiać pompy i zawory, przepinać rury. Rozmiar ma znaczenie: większy rdzeń daje więcej mocy, a mniejszy skraplacz gorzej trzyma próżnię.
 
 Karta **Rdzeń** w czasie pracy pokazuje przekrój paliwa: gdzie jest moc, temperatura, para i ksenon oraz jak głęboko siedzi każdy pręt. W PWR bez automatu sterujesz też borem w wodzie.
 

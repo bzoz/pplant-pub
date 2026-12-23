@@ -4,8 +4,8 @@
 use crate::audio::{Snd, LOOPS};
 use crate::paint::{alpha, hex, Col, Frame, Paint, Weight, V2};
 use crate::paint::blend;
-use crate::lesson::{find, Goal, Lesson, COURSES, ORDER};
-use crate::plan::{dist, route, Check, End, Fuel, Item, Kind, Level, Plan, Role, Socket, SNAP};
+use crate::lesson::{find, like, Goal, Lesson, COURSES, ORDER};
+use crate::plan::{dist, route, Check, End, Fuel, Item, Kind, Level, Plan, Role, Socket, SNAP, WALL};
 use crate::plant::{Circle, Plant, Spec, Trip};
 use crate::run::Run;
 use crate::real::{Window, World};
@@ -97,6 +97,8 @@ enum Drag {
     Size(u32, usize),
     Bend(u32),
     View(V2),
+    /// Rysowanie nowego elementu od tego rogu.
+    Draw(V2),
 }
 
 /// Wysuwany panel na malym ekranie.
@@ -496,6 +498,7 @@ impl App {
         let Some(step) = l.step() else { return "" };
         match step.goal {
             Goal::Place(k) if self.tool != Tool::Place(k) && self.plan.first(k).is_none() => self.called(k).0,
+            Goal::Wall(_) if self.tool != Tool::Place(Kind::Wall) => Kind::Wall.name(),
             Goal::Gear(k, ..) if self.tool != Tool::Place(k) && step.goal.slip(self).is_none() => k.name(),
             Goal::Join(..) if self.tool != Tool::Pipe => "Rura",
             Goal::Start => "Uruchom",
@@ -937,7 +940,7 @@ impl App {
                 if let Some(i) = self.plan.item_mut(id) {
                     let (x, y) = (snap(m[0]), snap(m[1]));
                     let (x0, y0, x1, y1) = (i.at[0], i.at[1], i.at[0] + i.size[0], i.at[1] + i.size[1]);
-                    let least = if i.kind == Kind::Lid { 20.0 } else { 40.0 };
+                    let least = match i.kind { Kind::Wall => 10.0, Kind::Lid => 20.0, _ => 40.0 };
                     let (nx0, nx1) = if corner % 2 == 0 { (x.min(x1 - least), x1) } else { (x0, x.max(x0 + least)) };
                     let (ny0, ny1) = if corner < 2 { (y.min(y1 - least), y1) } else { (y0, y.max(y0 + least)) };
                     i.at = [nx0, ny0];
@@ -1031,8 +1034,9 @@ impl App {
         let pulse = 0.5 + 0.5 * (self.time * 4.5).sin();
         let c = alpha(GREEN, 0.95 - 0.4 * pulse);
         match &step.goal {
-            Goal::Place(kind) => {
-                let Some(b) = l.model.first(*kind).map(|i| i.bounds()) else { return };
+            Goal::Place(_) | Goal::Wall(_) => {
+                let model = match &step.goal { Goal::Wall(n) => l.wall(*n), Goal::Place(kind) => l.model.first(*kind).cloned(), _ => None };
+                let Some(b) = model.map(|i| i.bounds()) else { return };
                 let (p, q) = (to([b[0], b[1]]), to([b[2], b[3]]));
                 k.p.rect(p[0], p[1], q[0] - p[0], q[1] - p[1], 4.0 * s, alpha(GREEN, 0.10));
                 for (a, e) in [(p, [q[0], p[1]]), ([q[0], p[1]], q), (q, [p[0], q[1]]), ([p[0], q[1]], p)] {
@@ -1244,19 +1248,41 @@ impl App {
             }
             return;
         }
+        if kind == Kind::Wall { return self.plank(k, m, to) }
         let mut size = Plan::preset(self.plan.first(Kind::Core).map_or(Fuel::Bwr, |c| c.fuel)).first(kind).map_or(kind.size(), |i| i.size);
         if kind == Kind::Lid {
             if let Some(v) = self.plan.first(Kind::Vessel) { size[0] = v.size[0] + 20.0 }
         }
         let mut at = [((m[0] - size[0] / 2.0) / SNAP).round() * SNAP, ((m[1] - size[1] / 2.0) / SNAP).round() * SNAP];
         let mut fuel = self.plan.first(Kind::Core).map_or(Fuel::Bwr, |c| c.fuel);
+        // Rdzen stawiany w basenie dostaje paliwo, ktore w nim pracuje.
+        if kind == Kind::Core && self.plan.first(kind).is_none() && self.plan.items.iter().any(|i| i.kind == Kind::Pool && i.holds(m)) { fuel = Fuel::Pool }
+        // Przeciagniecie rysuje element od rogu do rogu, a samo klikniecie stawia zwykly rozmiar.
+        if k.i.pressed { self.drag = Drag::Draw(m) }
+        let mut drawn = false;
+        if let Drag::Draw(a) = self.drag {
+            if (m[0] - a[0]).abs().max((m[1] - a[1]).abs()) * z > 24.0 * s {
+                drawn = true;
+                let least = if kind == Kind::Lid { 20.0 } else { 40.0 };
+                for n in 0..2 {
+                    let (p, q) = ((a[n] / SNAP).round() * SNAP, (m[n] / SNAP).round() * SNAP);
+                    size[n] = (q - p).abs().max(least);
+                    at[n] = if q < p { p - size[n] } else { p };
+                }
+            }
+        }
+        let done = matches!(self.drag, Drag::Draw(_)) && k.i.released;
         if let Some(l) = &self.lesson {
             // W samouczku element ma od razu dobry rozmiar i wskakuje na zaznaczone miejsce.
             fuel = l.course().fuel;
-            if let Some(i) = l.model.first(kind) {
+            if let Some(i) = l.model.first(kind).filter(|i| {
+                // To, co narysowano mniej wiecej na miejscu, tez wskakuje, ale dopiero po puszczeniu.
+                let (c, reach) = (i.center(), 0.35 * i.size[0].max(i.size[1]).max(90.0));
+                !drawn || done && (at[0] + size[0] / 2.0 - c[0]).hypot(at[1] + size[1] / 2.0 - c[1]) < reach
+            }) {
                 size = i.size;
                 let c = i.center();
-                at = if (c[0] - m[0]).hypot(c[1] - m[1]) < 90.0 { i.at } else { [((m[0] - size[0] / 2.0) / SNAP).round() * SNAP, ((m[1] - size[1] / 2.0) / SNAP).round() * SNAP] };
+                at = if drawn { i.at } else if (c[0] - m[0]).hypot(c[1] - m[1]) < 90.0 { i.at } else { [((m[0] - size[0] / 2.0) / SNAP).round() * SNAP, ((m[1] - size[1] / 2.0) / SNAP).round() * SNAP] };
             }
         }
         let mut trial = Plan { unit: self.plan.unit, ..Default::default() };
@@ -1270,7 +1296,7 @@ impl App {
         let b = i.bounds();
         let clash = self.plan.items.iter().any(|o| {
             let c = o.bounds();
-            let holds = matches!(o.kind, Kind::Containment | Kind::Vessel | Kind::Pool) || matches!(kind, Kind::Containment | Kind::Vessel | Kind::Pool | Kind::Lid);
+            let holds = matches!(o.kind, Kind::Containment | Kind::Vessel | Kind::Pool | Kind::Wall) || matches!(kind, Kind::Containment | Kind::Vessel | Kind::Pool | Kind::Lid);
             !holds && !o.kind.inline() && b[0] < c[2] && b[2] > c[0] && b[1] < c[3] && b[3] > c[1]
         });
         let col = if clash { RED } else { ACCENT };
@@ -1306,9 +1332,23 @@ impl App {
             k.p.center(x, y + 5.5 * s, &t, 15.5 * s, Medium, ACCENT);
         }
         let dims = format!("{} × {}", length(size[0] / self.plan.unit), length(size[1] / self.plan.unit));
-        let body = if clash { format!("{dims}. {}", tr("Tu coś już stoi")) } else { format!("{dims}. {}", tr("Kliknij, aby postawić.")) };
+        let body = if clash { format!("{dims}. {}", tr("Tu coś już stoi")) } else { match drawn {
+            // Rdzen od razu mowi, jaka bedzie mial moc.
+            true => {
+                let mut whole = self.plan.clone();
+                if let Some(c) = (kind == Kind::Core).then(|| whole.first(Kind::Core).map(|c| c.id)).flatten() { whole.remove(c) }
+                let id = whole.add(kind, at);
+                let i = whole.item_mut(id).unwrap();
+                (i.size, i.fuel) = (size, fuel);
+                match whole.check().spec.filter(|_| kind == Kind::Core) {
+                    Some(q) => { let (v, u) = watts(q.rated); format!("{dims}, {v} {u}") }
+                    None => dims,
+                }
+            }
+            false => format!("{dims}. {}", tr("Kliknij, aby postawić, albo narysuj własny rozmiar, przeciągając.")),
+        } };
         self.tip(k, tr(self.called(kind).0), &body, clash);
-        if k.i.drop() && !clash {
+        if done && !clash {
             self.mark();
             let id = self.plan.add(kind, at);
             let i = self.plan.item_mut(id).unwrap();
@@ -1320,6 +1360,60 @@ impl App {
             self.changed();
             self.sounds.push((Snd::Click, 0.4, 1.3));
         }
+    }
+
+    /// Rysowanie sciany: prosta kreska w poziomie albo w pionie. Narzedzie zostaje w rece na nastepna.
+    fn plank(&mut self, k: &mut Ink, m: V2, to: &dyn Fn(V2) -> V2) {
+        let (s, z) = (self.scale, self.zoom);
+        let snap = |v: f32| (v / SNAP).round() * SNAP;
+        if k.i.pressed { self.drag = Drag::Draw(m) }
+        let a = if let Drag::Draw(a) = self.drag { a } else { m };
+        let d = [(m[0] - a[0]).abs(), (m[1] - a[1]).abs()];
+        let flat = d[0] >= d[1];
+        let n = if flat { 0 } else { 1 };
+        let drawn = d[n] * z > 24.0 * s;
+        let mut size = [WALL; 2];
+        let mut at = [snap(a[0]) - WALL / 2.0, snap(a[1]) - WALL / 2.0];
+        if drawn {
+            let (p, q) = (snap(a[n].min(m[n])), snap(a[n].max(m[n])));
+            (at[n], size[n]) = (p, (q - p).max(20.0));
+        }
+        let done = matches!(self.drag, Drag::Draw(_)) && k.i.released;
+        let (mut ready, mut fuel) = (drawn, self.plan.first(Kind::Core).map_or(Fuel::Bwr, |c| c.fuel));
+        if let Some(l) = &self.lesson {
+            fuel = l.course().fuel;
+            if done {
+                // Kreska narysowana blisko zaznaczenia wskakuje na miejsce; wystarczy tez stuknac zaznaczona sciane.
+                let line = Item { at, size, ..Plan::walls([0.0; 4])[0].clone() };
+                let goal = l.step().and_then(|g| if let Goal::Wall(n) = g.goal { l.wall(n) } else { None });
+                let hit = goal.filter(|w| if drawn { like(&line, w) } else { let b = w.bounds(); m[0] > b[0] - 30.0 && m[0] < b[2] + 30.0 && m[1] > b[1] - 30.0 && m[1] < b[3] + 30.0 });
+                if let Some(w) = hit { (at, size, ready) = (w.at, w.size, true) }
+            }
+        }
+        let (p, q) = (to(at), to([at[0] + size[0], at[1] + size[1]]));
+        k.p.rect(p[0], p[1], q[0] - p[0], q[1] - p[1], 0.0, ACCENT);
+        let body = if drawn { length(size[n] / self.plan.unit) } else { tr("Przeciągnij, aby narysować ścianę.").to_string() };
+        self.tip(k, tr(Kind::Wall.name()), &body, false);
+        if done && ready {
+            self.mark();
+            let id = self.plan.add(Kind::Wall, at);
+            let i = self.plan.item_mut(id).unwrap();
+            (i.size, i.fuel) = (size, fuel);
+            self.chosen = None;
+            self.fit = false;
+            self.close_up();
+            self.sounds.push((Snd::Click, 0.4, 1.3));
+        }
+    }
+    /// Sprawdza, czy sciany juz trzymaja wode.
+    fn close_up(&mut self) {
+        if let Some(id) = self.plan.enclose() {
+            let sealed = self.plan.item(id).is_some_and(|i| i.kind == Kind::Vessel);
+            self.say(tr(if sealed { "Zbiornik jest zamknięty ze wszystkich stron i utrzyma ciśnienie." } else { "Ściany się zetknęły: naczynie trzyma wodę." }).to_string());
+            self.chosen = None;
+            self.tool = Tool::Select;
+        }
+        self.changed();
     }
 
     /// Prowadzenie rury od przylacza do przylacza.
@@ -1611,7 +1705,7 @@ impl App {
         let s = self.scale;
         let mut y = 104.0 * s;
         let groups: [(&str, &[Tool]); 4] = [
-            ("Zbiorniki", &[Tool::Place(Kind::Vessel), Tool::Place(Kind::Pool), Tool::Place(Kind::Containment), Tool::Place(Kind::Lid)]),
+            ("Zbiorniki", &[Tool::Place(Kind::Wall), Tool::Place(Kind::Vessel), Tool::Place(Kind::Pool), Tool::Place(Kind::Containment), Tool::Place(Kind::Lid)]),
             ("Reaktor", &[Tool::Place(Kind::Core), Tool::Place(Kind::Injection), Tool::Place(Kind::Boiler), Tool::Place(Kind::Pressurizer)]),
             ("Rury i armatura", &[Tool::Pipe, Tool::Place(Kind::Pump), Tool::Place(Kind::Valve), Tool::Place(Kind::Relief)]),
             ("Maszyny", &[Tool::Place(Kind::Turbine), Tool::Place(Kind::Generator), Tool::Place(Kind::Condenser), Tool::Place(Kind::Exchanger), Tool::Place(Kind::Tower)]),
@@ -1621,6 +1715,8 @@ impl App {
             k.text(28.0 * s, y + 14.0 * s, tr(name), 17.0, Medium, k.l.sub);
             y += 28.0 * s;
             for &t in tools {
+                // Czajnik buduje sie ze scian, wiec nie ma go na liscie gotowych elementow.
+                if t == Tool::Place(Kind::Pool) && self.magic() { continue }
                 let r = [14.0 * s, y, 272.0 * s, 44.0 * s];
                 let on = self.tool == t;
                 if on { k.p.rect(r[0], r[1], r[2], r[3], 7.0 * s, ACCENT) } else if k.over(r) { k.p.rect(r[0], r[1], r[2], r[3], 7.0 * s, k.l.edge) }
@@ -1714,7 +1810,7 @@ impl App {
                 };
                 y = k.p.wrap(x, y + 70.0 * s, wide, tr(t), 16.5 * s, l.sub) + 22.0 * s;
             }
-            if !i.kind.inline() {
+            if !i.kind.inline() && i.kind != Kind::Wall {
                 let u = self.plan.unit;
                 for (n, name) in [(0, "Szerokość"), (1, "Wysokość")] {
                     let std = i.kind.size()[n];
@@ -2522,6 +2618,7 @@ fn icon(p: &mut Paint, t: Tool, x: f32, y: f32, s: f32, c: Col) {
                 p.frame(x - a, y - a, 2.0 * a, 2.0 * a, 5.0 * s, l, c);
                 p.frame(x - 4.0 * s, y - 6.0 * s, 8.0 * s, 12.0 * s, 4.0 * s, l * 0.7, c);
             }
+            Kind::Wall => p.rect(x - 13.0 * s, y - 2.5 * s, 26.0 * s, 5.0 * s, 0.0, c),
             Kind::Lid => p.rect(x - 13.0 * s, y - 4.0 * s, 26.0 * s, 8.0 * s, 2.0 * s, c),
             Kind::Core => (0..4).for_each(|n| p.rect(x - 11.0 * s + n as f32 * 6.5 * s, y - 10.0 * s, 3.0 * s, 20.0 * s, 0.0, c)),
             Kind::Pump => {
