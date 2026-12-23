@@ -14,7 +14,8 @@ Krok czasu wynosi 0,01 s.
 - **Rozruch**: reaktor od poziomu źródła neutronów, grzanie najwyżej 55 °C/h, upust puchnącej wody, rozpędzanie turbiny przez 10 minut i synchronizacja z siecią.
 - **Ciepło powyłączeniowe**: cztery składniki o różnym czasie zaniku.
 - **Turbina**: przepływ zależny od różnicy ciśnień, rozprężanie izentropowe i sprawność 0,862.
-- **Chłodzenie**: skraplacz, obieg wody i chłodnia, z bezwładnością cieplną.
+- **Chłodzenie**: skraplacz, obieg wody i chłodnia, z bezwładnością cieplną. W reaktorze basenowym obieg basenu i obieg chłodni to dwa osobne przepływy, każdy z własną pompą.
+- **Promieniotwórczość poza paliwem**: ułamek lotnych produktów rozpadu, który wyszedł z paliwa, i jego droga: woda reaktora, obudowa, powietrze na zewnątrz. Mierniki stoją w obudowie i przy ogrodzeniu, a nie w rdzeniu.
 - **Wyciek**: przepływ zależy od pola dziury i ciśnienia. Zawór między reaktorem a dziurą go zatrzymuje.
 - **Odsłonięty rdzeń**: piętra nad wodą nagrzewają się, koszulki utleniają się w parze i powstaje wodór. Każda komórka topi się osobno. Przegrzane paliwo po zalaniu stygnie powoli, bo oddziela je warstwa pary. Gdy dość wodoru ucieknie z obudowy, wybucha.
 - **Pokrywa**: unosi się, gdy siła od ciśnienia pokona jej ciężar i śruby.
@@ -90,6 +91,14 @@ Kod: `src/shift.rs`. Każda narasta powoli i zmienia model, a nie tylko obraz:
 - **Pompa chłodząca** traci do 75% wydajności w ciągu 3 godzin. Psuje się próżnia, a przy dużej mocy automat odcina turbinę.
 
 Tempo usterek, krzywa zapotrzebowania i punktacja są przyjęte dla gry. W prawdziwym reaktorze poziom mierzy kilka niezależnych czujników, więc jeden zepsuty nie oszukałby zabezpieczeń.
+
+## Promieniotwórczość
+
+W zwykłej pracy woda reaktora niesie ślad z pojedynczych nieszczelnych prętów: 0,00005% lotnych produktów rozpadu z rdzenia. Pęknięte koszulki oddają 5%, a stopione paliwo 60%. Dalej wynosi je to, co ucieka z reaktora: woda w całości, para dziesięć razy słabiej, dopóki rdzeń jest pod wodą. Basen pod reaktorem BWR przepuszcza 2%.
+
+Cała obudowa prawie nic nie oddaje. Oddaje ją upust gazu, dziura po wybuchu wodoru, rura pęknięta poza obudową, pęknięta rurka wytwornicy PWR albo brak obudowy. Alarm włącza się powyżej 50 µSv/h w obudowie i 1 µSv/h na zewnątrz, a w PWR także wtedy, gdy skażona jest para w wytwornicy.
+
+Te ułamki, progi i przeliczenie na dawkę są przyjęte, tylko co do rzędu wielkości. Nie ma pogody, zaniku jodu z czasem ani odległości innej niż ogrodzenie.
 
 ## Uproszczenia
 

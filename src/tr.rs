@@ -29,7 +29,7 @@ mod tests {
     #[test]
     fn nic_nie_zostalo_po_polsku() {
         let mut missing = vec![];
-        for src in [include_str!("app.rs"), include_str!("lesson.rs"), include_str!("plan.rs"), include_str!("plant.rs"), include_str!("run.rs"), include_str!("auto.rs"), include_str!("app/rules.rs"), include_str!("app/duty.rs"), include_str!("shift.rs")] {
+        for src in [include_str!("app.rs"), include_str!("lesson.rs"), include_str!("plan.rs"), include_str!("plant.rs"), include_str!("run.rs"), include_str!("auto.rs"), include_str!("app/rules.rs"), include_str!("app/duty.rs"), include_str!("shift.rs"), include_str!("dose.rs")] {
             let code = src.split("#[cfg(test)]").next().unwrap();
             for line in code.lines().filter(|l| !l.trim_start().starts_with("//") && !l.contains("Err(") && !l.contains("starts_with")) {
                 for s in line.split('"').skip(1).step_by(2) {

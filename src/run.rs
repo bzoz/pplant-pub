@@ -10,7 +10,7 @@ use crate::shift::Shift;
 
 /// Punkt historii: moc, prad, cisnienie, poziom, proznia [kPa], woda chlodzaca [C], ksenon [pcm], stabilizator [%], bor [ppm].
 /// Magiczne zrodlo ma na koncu wlasna temperature, temperature wody i pare [g/s].
-pub type Point = [f32; 9];
+pub type Point = [f32; 10];
 
 pub struct Run {
     pub plant: Plant,
@@ -218,7 +218,7 @@ impl Run {
             self.left -= 0.01;
             if self.plant.time >= self.next {
                 let p = &self.plant;
-                self.history.push([p.power() as f32, p.electric as f32, p.pressure() as f32, p.gauge() as f32, p.back() as f32 * 100.0, (2.0 * p.coil - p.basin) as f32, if p.spec.magic { p.fuel as f32 } else { (p.poisoning() * 1.0e5) as f32 }, if p.spec.magic { p.water_t() as f32 } else { p.primary.level as f32 * 100.0 }, if p.spec.magic { p.vapour as f32 * 1000.0 } else { p.boron as f32 }]);
+                self.history.push([p.power() as f32, p.electric as f32, p.pressure() as f32, p.gauge() as f32, p.back() as f32 * 100.0, p.outlet() as f32, if p.spec.magic { p.fuel as f32 } else { (p.poisoning() * 1.0e5) as f32 }, if p.spec.magic { p.water_t() as f32 } else { p.primary.level as f32 * 100.0 }, if p.spec.magic { p.vapour as f32 * 1000.0 } else { p.boron as f32 }, (p.dose.outside / crate::dose::NATURAL).log10() as f32]);
                 self.next = p.time + self.every;
                 if self.history.len() > 1600 {
                     let mut k = 0;
@@ -252,8 +252,13 @@ impl Run {
         let m = &mut self.motion;
         m.main += part(p.steam - p.around) * 16.0 * flow;
         m.exhaust += part(p.steam - p.around) * 11.0 * flow;
-        m.feed += if k.open { p.cooling as f32 } else { part(p.feed) } * 5.0 * flow;
+        m.feed += if k.open { p.circling as f32 } else { part(p.feed) } * 5.0 * flow;
         m.cooling += p.cooling as f32 * 6.0 * flow;
+        // Wirnik rusza i staje razem ze swoja pompa, a nie z cala rura.
+        for n in 0..p.pumps.len().min(m.wheels.len()) {
+            m.spins[n] += (p.running(n) as u8 as f32 - m.spins[n]) * (dt * 1.5).min(1.0);
+            m.wheels[n] = (m.wheels[n] + m.spins[n] * 1.3 * flow).fract();
+        }
         m.relief += (p.relief * 18.0) as f32 * flow;
         m.bypass += (p.bypass * 16.0) as f32 * flow;
         m.injection += if p.injection > 0.0 { 6.0 * flow } else { 0.0 };
@@ -350,7 +355,8 @@ impl Run {
         let leak = (p.leak / (0.3 * k.steam.max(20.0))).min(1.0) as f32;
         self.loops[STEAM] = (0.6 * leak + 0.5 * p.relief as f32).min(0.8);
         if m.wave > 0.0 && m.wave < 14.0 { self.loops[STEAM] = 0.7 * (1.0 - m.wave / 14.0) }
-        self.loops[ALARM] = if p.scram.is_some_and(|s| p.time - s.1 < 6.0 * self.speed as f64) { 0.16 } else { 0.0 };
+        let fresh = |t: f64, secs: f64| p.time - t < secs * self.speed as f64;
+        self.loops[ALARM] = if p.scram.is_some_and(|s| fresh(s.1, 6.0)) || p.dose.any() && fresh(p.dose.since, 10.0) { 0.16 } else { 0.0 };
         if self.paused {
             self.loops = [0.0; LOOPS];
         }

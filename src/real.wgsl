@@ -56,21 +56,26 @@ fn shade(i: V) -> Out {
     if (d >= 0.0 || i.col.a <= 0.001) { discard; }
     let axis = b - a;
     let dir = axis / max(length(axis), 1.0e-3);
+    // Wstega (alt.w): wzor liczony wzdluz rury, od jej poczatku, takze przez kolanka. alt.x to przebyta droga, alt.y numer rury.
+    let ribbon = i.alt.w > 0.5;
+    let pipe = k == 1u || k == 8u;
+    let lane = along(i);
     let flow = select(vec2f(0.0), dir, k == 1u) * i.mat.w;
-    let run = q - flow * 10.0;
+    let run = select(q - flow * 10.0, vec2f(lane.x / fr.zoom + i.alt.x - i.mat.w * 10.0, lane.y / fr.zoom + i.alt.y), ribbon);
+    let whole = select(length(axis), abs(i.geo.w) * 1.5707963, k == 8u);
     let depth = clamp((w.y - i.alt.x) / max(i.alt.y - i.alt.x, 1.0), 0.0, 1.0);
     o.col = vec4f(lin(i.col.rgb) * i.col.a, i.col.a);
 
     if (id == 1u || id == 4u || id == 8u) {
         var h = i.mat.y;
         var b0 = 0.0;
-        if (id == 8u) { h = mix(i.mat.y, i.mat.z, clamp(dot(i.p - a, dir) / max(length(axis), 1.0), 0.0, 1.0)); }
+        if (id == 8u) { h = mix(i.mat.y, i.mat.z, clamp(lane.x / max(whole, 1.0), 0.0, 1.0)); }
         if (id == 4u) { b0 = i.mat.y * 0.35 * (1.0 - depth); h = i.mat.z; }
         var c = liquid(run, h, px);
-        if (i.geo.w > 0.0 && i.p.y < i.geo.w + wave + 2.0) { c = vec3f(0.62, 0.92, 0.95); }
-        if (k == 1u) {
+        if (!pipe && i.geo.w > 0.0 && i.p.y < i.geo.w + wave + 2.0) { c = vec3f(0.62, 0.92, 0.95); }
+        if (pipe) {
             // Rura w przekroju: ciemniej przy sciankach.
-            let y = abs(cross2(dir, i.p - a)) / (r * 0.5);
+            let y = abs(lane.y) / (r * 0.5);
             c *= 1.12 - 0.42 * bands(y * y, 4.0, px);
         }
         o.col = vec4f(lin(c), 1.0);
@@ -90,7 +95,8 @@ fn shade(i: V) -> Out {
         var gas = 0.0;
         var v = vec2f(0.0);
         if (id == 2u) {
-            gas = mix(0.16, 0.50, i.mat.y) * smoothstep(0.22, 0.78, fbm(run * vec2f(0.045, 0.06) + vec2f(-t * 0.10, t * 0.16))) * 1.9 + 0.06;
+            gas = mix(0.16, 0.50, i.mat.y) * smoothstep(0.22, 0.78, fbm(run * select(vec2f(0.045, 0.06), vec2f(0.022, 0.09), ribbon) + select(vec2f(-t * 0.10, t * 0.16), vec2f(0.0, t * 0.10), ribbon))) * 1.9 + 0.06;
+            gas *= i.col.a;
             v = select(vec2f(0.0), dir, k == 1u) * i.mat.z;
         }
         if (id == 5u) {
@@ -110,22 +116,24 @@ fn shade(i: V) -> Out {
         var c = i.col.rgb * (0.66 + brush + 0.13 * hash(px));
         // Plaskie blachy maja laczenia i nity, grube sciany takze zacieki rdzy.
         let thick = select(min(b.x - a.x, b.y - a.y), stroke, stroke > 0.0);
-        if (k != 1u && thick > 5.0) {
+        if (!pipe && thick > 5.0) {
             let s = q % vec2f(26.0, 26.0);
             if (s.x < 1.0 || s.y < 1.0) { c *= 0.62; }
             let rust = fbm(q * vec2f(0.045, 0.03) + 3.0);
             c = mix(c, vec3f(0.46, 0.25, 0.14) * (0.7 + 0.5 * hash(px + 5.0)), step(0.62, rust + 0.08 * hash(px)) * 0.8);
         }
         var n = vec2f(0.0);
-        if (k == 1u) {
-            let y = cross2(dir, i.p - a) / (r * 0.5);
+        if (k == 8u) {
+            n = normalize(a - i.p + 1.0e-3) * lane.y * sign(i.geo.w) / (r * 0.5);
+        } else if (k == 1u) {
+            let y = lane.y / (r * 0.5);
             n = vec2f(-dir.y, dir.x) * y;
         } else if (stroke > 0.0) {
             n = slope * clamp((d0 + stroke * 0.5) / (stroke * 0.5), -1.0, 1.0);
         } else {
             n = slope * smoothstep(-4.0, 0.0, d);
         }
-        c *= 1.0 - 0.30 * step(-1.0, d);
+        c *= 1.0 - 0.30 * step(-1.0, select(d, abs(lane.y) - r * 0.5, ribbon));
         o.col = vec4f(lin(c), 1.0);
         o.norm = vec4f(n, 0.0, 1.0);
         o.stuff = vec4f(0.0, 0.0, 2.0, 1.0) * step(i.mat.y, 0.5);
@@ -259,7 +267,7 @@ fn shade(i: V) -> Out {
         return o;
     }
     if (id == 18u) { o.col = vec4f(0.0); o.stuff = vec4f(0.0, i.mat.z, 3.0 + i.mat.y, 1.0); return o; }
-    if (id == 19u) { let s = i.col.a * smoothstep(0.0, -4.0, d); o.col = vec4f(0.0, 0.0, 0.0, s); return o; }
+    if (id == 19u) { let s = i.col.a * smoothstep(0.0, -4.0, select(d, abs(lane.y) - r * 0.5, ribbon)); o.col = vec4f(0.0, 0.0, 0.0, s); return o; }
     if (id == 20u) {
         // Pret pochlaniajacy: ukosne pasy, zeby bylo widac ruch.
         let s = step(0.5, fract((i.p.x - a.x + i.p.y - i.mat.y) / 9.0));
@@ -281,7 +289,7 @@ fn shade(i: V) -> Out {
 fn fs(i: V) -> Out {
     var o = shade(i);
     // Rura nie jest przegroda: gaz przechodzi przed nia, a para w srodku to tylko barwa.
-    if (i.alt.z > 0.5 && i.geo.x < 1.5) {
+    if (i.alt.z > 0.5 && (i.geo.x < 1.5 || i.geo.x > 7.5)) {
         if (u32(i.mat.x) == 2u && o.col.a > 0.5) { o.col = vec4f(mix(o.col.rgb, lin(vec3f(0.66, 0.72, 0.76)), clamp(o.stuff.z, 0.0, 0.85)), 1.0); }
         o.stuff = vec4f(0.0);
     }

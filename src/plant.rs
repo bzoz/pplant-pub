@@ -535,6 +535,8 @@ pub struct Plant {
     /// Pompa chlodzaca: 0..1.
     pub cooling: f64,
     pub cooling_set: f64,
+    /// Przeplyw miedzy basenem reaktora a wymiennikiem: 0..1. To osobny obieg z wlasna pompa.
+    pub circling: f64,
     pub valve: f64,
     pub bypass: f64,
     pub bypass_stuck: bool,
@@ -666,6 +668,8 @@ pub struct Plant {
     pub drift: f64,
     pub seep: f64,
     pub worn: f64,
+    /// Promieniotworczosc poza paliwem i mierniki.
+    pub dose: crate::dose::Dose,
 }
 
 /// Obieg, w ktorym stoi pompa.
@@ -999,6 +1003,7 @@ impl Plant {
             feed_temp: 215.6,
             cooling: 1.0,
             cooling_set: 1.0,
+            circling: 1.0,
             valve: 1.0,
             bypass: 0.0,
             bypass_stuck: false,
@@ -1086,6 +1091,7 @@ impl Plant {
             drift: 0.0,
             seep: 0.0,
             worn: 0.0,
+            dose: Default::default(),
         };
         if let Some(l) = k.primary {
             p.primary = Primary::ready(&l, l.pressure, 305.0, 0.6);
@@ -1127,6 +1133,13 @@ impl Plant {
     }
 
     /// Ile pary leci z chlodni, 1 przy pelnej mocy.
+    /// Woda chlodzaca za wymiennikiem [C]. `coil` to srednia z rurek; bez przeplywu cala woda ma te temperature,
+    /// a nigdy nie jest cieplejsza od tego, co ja grzeje.
+    pub fn outlet(&self) -> f64 {
+        let hot = if self.spec.turbine { self.condenser.s.t } else { self.vessel.s.t };
+        let rise = (self.coil - self.basin) * (self.cooling / 0.1).min(1.0);
+        (self.coil + rise).min(hot.max(self.coil)).max(self.basin)
+    }
     pub fn plume(&self) -> f64 {
         (self.rejected / (self.spec.rated * 0.65)).clamp(0.0, 1.5) * ((self.basin - 12.0) / 16.0).clamp(0.2, 1.6)
     }
@@ -1331,7 +1344,7 @@ impl Plant {
         self.condenser.s.p + self.air
     }
 
-    fn log(&mut self, s: &'static str) {
+    pub(crate) fn log(&mut self, s: &'static str) {
         // To samo zdarzenie powtarzane w kolko zasypaloby os czasu.
         if !self.events.iter().rev().take(8).any(|e| e.1 == s && self.time - e.0 < 900.0) {
             self.events.push((self.time, s));
@@ -1445,6 +1458,7 @@ impl Plant {
         if self.spec.turbine { self.condenser.settle(); }
         self.warming += ((self.vessel.s.t - before) / dt * 3600.0 - self.warming) * dt / 60.0;
         self.fate(dt);
+        if self.ticks % 10 == 0 && !self.spec.magic { crate::dose::spread(self, 10.0 * dt) }
     }
 
     fn rotor(&mut self, dt: f64) {
@@ -1485,9 +1499,11 @@ impl Plant {
                 _ => {}
             }
         }
-        let (cool, recirc, feed) = (self.share(Circle::Cool) * self.share(Circle::Basin), self.share(Circle::Recirc), self.share(Circle::Feed));
+        let (cool, recirc, feed) = (self.share(Circle::Cool), self.share(Circle::Recirc), self.share(Circle::Feed));
         let toward = |x: &mut f64, goal: f64, rate: f64| *x += (goal - *x).clamp(-rate * dt, rate * dt);
-        toward(&mut self.cooling, if self.cooling_ok && self.basin_on { self.cooling_set * cool * (1.0 - self.worn) } else { 0.0 }, 0.12);
+        toward(&mut self.cooling, if self.cooling_ok { self.cooling_set * cool * (1.0 - self.worn) } else { 0.0 }, 0.12);
+        let round = if self.basin_on { self.share(Circle::Basin) } else { 0.0 };
+        toward(&mut self.circling, round, 0.12);
         toward(&mut self.air, if self.air_leak { 0.9 } else { 0.0 }, 0.02);
         toward(&mut self.recirc, if self.recirc_on { recirc } else { 0.0 }, 0.12);
         // Zawory turbiny trzymaja cisnienie: pelny skok na 2 bary.
@@ -1802,7 +1818,7 @@ impl Plant {
         self.log("Pręt wyrwany z rdzenia");
     }
 
-    fn water_mass(&self) -> f64 {
+    pub(crate) fn water_mass(&self) -> f64 {
         let c = &self.primary;
         if c.boiling { c.all.m * (1.0 - c.all.s.x) } else { c.loop_.m + c.cushion.m }.max(1000.0)
     }
@@ -2138,12 +2154,14 @@ impl Plant {
 
         // --- skraplacz, rurki, chlodnia ---
         let flow = k.coolant * self.cooling.max(0.01);
-        let film = k.film * (0.35 + 0.65 * self.cooling.powf(0.6));
+        // Bez pompy w obiegu basenu goraca woda nie dochodzi do wymiennika.
+        let near = if k.open { 0.01 + 0.99 * self.circling.powf(0.6) } else { 1.0 };
+        let film = k.film * (0.35 + 0.65 * self.cooling.powf(0.6)) * near;
         let hot = if k.turbine { c.t } else { v.t };
         let q = film * (hot - self.coil);
         if k.turbine { self.condenser.u -= q * 1000.0 * dt } else { self.vessel.u -= q * 1000.0 * dt }
         let inlet = self.basin;
-        let outlet = (2.0 * self.coil - inlet).max(inlet);
+        let outlet = self.outlet();
         let carried = flow * CP * (outlet - inlet) / 1000.0;
         self.coil += (q - carried) * 1000.0 / (10.1 * k.coolant * CP) * dt;
         self.rejected = flow * CP * 0.636 * (outlet - 18.0).max(0.0) / 1000.0;
@@ -2280,6 +2298,24 @@ mod tests {
         p.run(200.0);
         assert!(p.scram.is_none());
         near(p.power(), 0.6 * BWR.rated, 0.03);
+    }
+
+    /// Dwie pompy basenu to dwa osobne obiegi, a woda chlodzaca nie robi sie goretsza od basenu.
+    #[test]
+    fn obiegi_basenu_sa_osobne() {
+        for off in [[true, false], [false, true], [true, true]] {
+            let mut p = Plant::new(POOL);
+            p.run(20.0);
+            if off[0] { p.basin_on = false }
+            if off[1] { p.cooling_set = 0.0 }
+            p.run(30.0);
+            assert_eq!([p.circling < 0.01, p.cooling < 0.01], off);
+            for _ in 0..40 {
+                p.run(600.0);
+                assert!(p.outlet() <= p.vessel.s.t + 0.5, "{off:?} woda za wymiennikiem {} C, basen {} C", p.outlet(), p.vessel.s.t);
+            }
+            assert!(p.vessel.s.t > 60.0, "{off:?} {}", p.vessel.s.t);
+        }
     }
 
     #[test]

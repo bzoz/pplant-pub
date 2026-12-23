@@ -30,7 +30,9 @@ fn material(i: V) -> vec4f {
     if (id == 5u) {
         let depth = clamp((w.y - i.alt.x) / max(i.alt.y - i.alt.x, 1.0), 0.0, 1.0);
         c3 = vec3f(0.55, 0.68, 0.80);
-        a *= step(hash(up + 9.0), i.mat.y * (1.0 - 0.75 * depth));
+        // W chlodni para zaczyna sie nad zraszaczem i siega az do wylotu.
+        let thin = select(0.75, 0.45, u32(i.geo.x) == 6u);
+        a *= step(hash(up + 9.0), i.mat.y * (1.0 - thin * depth)) * step(w.y, select(1.0e9, i.alt.y, u32(i.geo.x) == 6u));
     }
     if (id == 8u) {
         let k = clamp(dot(i.p - i.box_.xy, dir) / max(length(axis), 1.0), 0.0, 1.0);

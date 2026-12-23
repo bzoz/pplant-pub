@@ -30,6 +30,9 @@ pub struct Motion {
     pub injection: f32,
     pub shaft: f32,
     pub primary: f32,
+    /// Kat i predkosc wirnika kazdej pompy, w kolejnosci z `Plant::pumps`.
+    pub wheels: [f32; 12],
+    pub spins: [f32; 12],
     /// Predkosc przeplywu [jednostki rysunku na sekunde]: para, wylot, obejscie, zawor bezpieczenstwa, obieg pierwotny.
     pub speed: [f32; 5],
     /// Dziura w rurze: miejsce, kierunek i rodzaj rury.
@@ -913,6 +916,18 @@ impl Scene<'_> {
         let inner = [b[0] + 8.0, b[1] + 9.0, b[2] - 8.0, b[3] - 9.0];
         let spin = self.run.map_or(0.0, |r| r.1.shaft);
         let live = self.run.is_some_and(|r| r.0.steam > 0.02 * r.0.spec.steam && r.0.valve > 0.01);
+        // Krociec wylotowy: siega w glab kadluba, bo jego spod jest skosny.
+        let end = i.socket(1).at;
+        let density = self.steam_in(Role::Exhaust);
+        let first = self.p.shapes.len();
+        let mat = match self.run {
+            Some((_, m)) if density > 0.0 => [STEAM, 0.1, (m.speed[1] * self.zoom / 120.0).min(4.0), m.exhaust],
+            _ => [0.0; 4],
+        };
+        let neck = [[end[0], b[1] + 0.7 * i.size[1]], [end[0], end[1] + 1.0]];
+        self.tube(&neck, pipe_width(Role::Exhaust), [0.0; 4], 1.0);
+        if self.look != Look::Edit { self.contents(&neck, pipe_width(Role::Exhaust), mat, density) }
+        self.aside(first);
         if self.look == Look::Edit {
             self.p.push(shape(self, b, hex(0x2A5DB4), [0.0; 4], 0.0));
             self.p.push(shape(self, b, LINE, [0.0; 4], 1.8 * self.ui / self.zoom));
@@ -1067,8 +1082,7 @@ impl Scene<'_> {
     fn coolant(&self) -> (f32, f32, f32) {
         let Some((p, m)) = self.run else { return (0.0, 0.0, 0.0) };
         let k = |t: f64| ((t - 22.0) / 34.0).clamp(0.02, 1.0) as f32;
-        let out = 2.0 * p.coil - p.basin;
-        (k(p.basin), k(out.max(p.basin)), m.cooling)
+        (k(p.basin), k(p.outlet()), m.cooling)
     }
 
     /// Rura: scianka, zawartosc i ruch.
@@ -1084,9 +1098,10 @@ impl Scene<'_> {
         };
         if self.real() {
             // Cien pod rura: widac, ktora biegnie z przodu.
-            for s in pts.windows(2) {
-                self.bar(s[0], s[1], w + 2.0 * wall + 12.0, [0.0, 0.0, 0.0, 0.55], [SHADE, 0.0, 0.0, 0.0]);
-            }
+            self.ribbon(pts, w, w + 2.0 * wall + 12.0, [0.0, 0.0, 0.0, 0.55], [SHADE, 0.0, 0.0, 0.0]);
+            self.ribbon(pts, w, w + 2.0 * wall, steel, [stuff, 0.0, 0.0, 0.0]);
+            self.ribbon(pts, w, w, self.hollow(), void);
+            return self.contents(pts, w, mat, fade);
         }
         for s in pts.windows(2) {
             self.bar(s[0], s[1], w + 2.0 * wall, steel, [stuff, 0.0, 0.0, 0.0]);
@@ -1105,11 +1120,67 @@ impl Scene<'_> {
         self.contents(pts, w, mat, fade);
     }
 
+    /// Rura o osi `pts` z okraglymi kolankami, rysowana jedna ciagla wstega szerokosci `wide`. `w` to srednica rury.
+    fn ribbon(&mut self, pts: &[V2], w: f32, wide: f32, col: Col, mat: [f32; 4]) {
+        let span = |s: &[V2]| (s[0][0] - s[1][0]).abs() + (s[0][1] - s[1][1]).abs();
+        // Zakret o zerowej dlugosci albo na wprost nie jest zakretem.
+        let mut way: Vec<V2> = vec![];
+        for q in pts {
+            if way.last().is_some_and(|l| span(&[*l, *q]) < 0.5) { continue }
+            if let [.., a, b] = way[..] {
+                if (a[0] - b[0]).abs() < 0.1 && (b[0] - q[0]).abs() < 0.1 || (a[1] - b[1]).abs() < 0.1 && (b[1] - q[1]).abs() < 0.1 { way.pop(); }
+            }
+            way.push(*q);
+        }
+        if way.len() < 2 { return }
+        let n = way.len();
+        let turn = |j: usize| {
+            if j == 0 || j == n - 1 { return 0.0 }
+            let room = |k: usize, end: bool| span(&way[k..k + 2]) * if end { 1.0 } else { 0.5 };
+            (w * 0.5 + 9.0).min(room(j - 1, j == 1)).min(room(j, j == n - 2))
+        };
+        const QUARTER: f32 = std::f32::consts::FRAC_PI_2;
+        let total: f32 = (0..n - 1).map(|k| span(&way[k..k + 2]) - turn(k) - turn(k + 1)).sum::<f32>() + (1..n - 1).map(|j| turn(j) * QUARTER).sum::<f32>();
+        let grade = |from: f32, to: f32| {
+            let mut m = mat;
+            if mat[0] == GRADIENT {
+                m[1] = mat[1] + (mat[2] - mat[1]) * from / total.max(1.0);
+                m[2] = mat[1] + (mat[2] - mat[1]) * to / total.max(1.0);
+            }
+            m
+        };
+        // Kazda rura ma inny kawalek wzoru.
+        let own = (pts[0][0] * 1.7 + pts[0][1] * 3.1) % 900.0;
+        let mut done = 0.0;
+        for k in 0..n - 1 {
+            let (a, b) = (way[k], way[k + 1]);
+            let len = span(&way[k..k + 2]);
+            let d = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+            let (r0, r1) = (turn(k), turn(k + 1));
+            let straight = len - r0 - r1;
+            if straight > 0.01 {
+                let on = |u: f32| [a[0] + d[0] * u, a[1] + d[1] * u];
+                self.bar(on(r0), on(len - r1), wide, col, grade(done, done + straight));
+                self.p.shapes.last_mut().unwrap().alt = [done, own, 0.0, 1.0];
+                done += straight;
+            }
+            if r1 > 0.0 {
+                let c = way[k + 2];
+                let side = if d[0] * (c[1] - b[1]) - d[1] * (c[0] - b[0]) > 0.0 { 1.0 } else { -1.0 };
+                let mid = self.at([b[0] - d[0] * r1 - d[1] * side * r1, b[1] - d[1] * r1 + d[0] * side * r1]);
+                let arc = r1 * QUARTER;
+                self.p.shapes.push(Shape { ab: [mid[0], mid[1], d[0], d[1]], geo: [8.0, wide * self.zoom, 0.0, side * r1 * self.zoom], col, alt: [done, own, 0.0, 1.0], mat: grade(done, done + arc) });
+                done += arc;
+            }
+        }
+    }
+
     /// To, co plynie w rurze.
     fn contents(&mut self, pts: &[V2], w: f32, mat: [f32; 4], fade: f32) {
         if mat[0] == 0.0 {
             return;
         }
+        if self.real() { return self.ribbon(pts, w, w, [1.0, 1.0, 1.0, fade], mat) }
         let total: f32 = pts.windows(2).map(|s| (s[0][0] - s[1][0]).abs() + (s[0][1] - s[1][1]).abs()).sum();
         let mut done = 0.0;
         let last = pts.len() - 2;
@@ -1128,6 +1199,18 @@ impl Scene<'_> {
         }
     }
 
+    /// Ile pary jest w rurze (0..1). Za turbina jest tylko ta, ktora wlasnie plynie, a przed nia ta, ktora trzyma cisnienie.
+    fn steam_in(&self, role: Role) -> f32 {
+        let Some((p, _)) = self.run else { return 1.0 };
+        let flow = ((p.steam - p.around) / p.spec.steam.max(1.0e-6)).clamp(0.0, 1.0) as f32;
+        let k = match role {
+            Role::Exhaust => flow.sqrt(),
+            Role::Main => flow.sqrt().max(((p.vessel.s.p - 1.1) / (0.3 * p.spec.pressure).max(0.5)).clamp(0.0, 1.0) as f32),
+            _ => 1.0,
+        };
+        if k < 0.08 { 0.0 } else { k }
+    }
+
     fn pipe(&mut self, pts: &[V2], role: Role, fwd: bool, span: [f32; 2]) {
         if pts.len() < 2 {
             return;
@@ -1137,6 +1220,7 @@ impl Scene<'_> {
         if !fwd {
             pts.reverse();
         }
+        let steam = self.steam_in(role);
         let mat = match self.run {
             None => [0.0; 4],
             Some((p, m)) => {
@@ -1145,8 +1229,8 @@ impl Scene<'_> {
                 let warm = |t: f64| ((t - 20.0) / 330.0).clamp(0.0, 1.0) as f32;
                 let (t0, t1, move_) = self.coolant();
                 match role {
-                    Role::Main => [STEAM, 1.0, fast(0), m.main],
-                    Role::Exhaust => [STEAM, 0.1, fast(1), m.exhaust],
+                    Role::Main if steam > 0.0 => [STEAM, 1.0, fast(0), m.main],
+                    Role::Exhaust if steam > 0.0 => [STEAM, 0.1, fast(1), m.exhaust],
                     Role::Bypass if p.bypass > 0.01 => [STEAM, 1.0, fast(2), m.bypass],
                     Role::Relief if p.relief > 0.02 => [STEAM, 1.0, fast(3), m.relief],
                     Role::Feed => {
@@ -1172,7 +1256,8 @@ impl Scene<'_> {
             }
         };
         let w = pipe_width(role);
-        self.tube(&pts, w, mat, 1.0);
+        self.tube(&pts, w, [0.0; 4], 1.0);
+        self.contents(&pts, w, mat, steam);
         if !self.real() {
             return;
         }
@@ -1203,7 +1288,7 @@ impl Scene<'_> {
     /// Rury biegna przed reszta albo za nia: para je oplywa, wiec nie dziela przestrzeni na zamkniete komory.
     fn aside(&mut self, first: usize) {
         for s in &mut self.p.shapes[first..] {
-            if s.geo[0] < 2.0 { s.alt[2] = 1.0 }
+            if s.geo[0] < 2.0 || s.geo[0] == 8.0 { s.alt[2] = 1.0 }
         }
     }
 
@@ -1227,12 +1312,9 @@ impl Scene<'_> {
         };
         if i.kind == Pump {
             let r = i.size[0] * 0.5 * (0.75 + 0.25 * i.power.min(1.6));
-            let (turn, live) = match role {
-                Role::Feed | Role::PoolOut | Role::PoolIn => (m.feed, if p.spec.open { p.cooling } else { p.feed / p.spec.steam }),
-                Role::Hot | Role::Cold => (m.cooling, p.cooling),
-                Role::HotLeg | Role::ColdLeg => (m.primary, p.recirc),
-                _ => (0.0, 0.0),
-            };
+            // Kazda pompa ma wlasny wirnik i lampke.
+            let own = p.pumps.iter().position(|x| x.id == i.id);
+            let (turn, live) = own.map_or((0.0, false), |n| (m.wheels[n % 12], p.running(n)));
             // Silnik z zebrami i sprzegielko.
             self.bar(pt(0.0, r - 2.0), pt(0.0, r + 7.0), 12.0, self.steel(), steel);
             self.bar(pt(0.0, r + 6.0), pt(0.0, r + 30.0), 28.0, hex(0x3F6E86), steel);
@@ -1241,11 +1323,11 @@ impl Scene<'_> {
                 self.bar(pt(0.0, y), pt(0.0, y + 1.2), 28.0, hex(0x24424F), [0.0; 4]);
             }
             disc(self, r + 2.0, self.steel(), steel);
-            disc(self, r - 5.0, [1.0; 4], [WHEEL, turn * 0.25, 0.0, 0.0]);
+            disc(self, r - 5.0, [1.0; 4], [WHEEL, turn, 0.0, 0.0]);
             for a in [-r - 1.0, r + 1.0] {
                 self.flange(pt(a, 0.0), u, pipe_width(role));
             }
-            status(self, pt(9.0, r + 26.0), live > 0.05);
+            status(self, pt(9.0, r + 26.0), live);
             return;
         }
         let open = match role {
@@ -1317,12 +1399,7 @@ impl Scene<'_> {
                 let r = i.size[0] * 0.5 * (0.75 + 0.25 * i.power.min(1.6));
                 self.p.disc(q[0], q[1], r * z, body);
                 self.p.ring(q[0], q[1], r * z, s, line);
-                let live = self.run.map_or(1.0, |(p, _)| match role {
-                    Role::Feed | Role::PoolOut | Role::PoolIn => if p.spec.open { p.cooling as f32 } else { (p.feed / p.spec.steam) as f32 },
-                    Role::Hot | Role::Cold => p.cooling as f32,
-                    Role::HotLeg | Role::ColdLeg => p.recirc as f32,
-                    _ => 0.0,
-                });
+                let live = self.run.map_or(1.0, |(p, m)| p.pumps.iter().position(|x| x.id == i.id).map_or(0.0, |n| m.spins[n % 12]));
                 let c = ghost.unwrap_or(blend(hex(0x4A5A7A), ACCENT, live.clamp(0.0, 1.0)));
                 let k = r * 0.62;
                 self.p.tri(pt(k, 0.0), pt(-k * 0.6, k * 0.85), pt(-k * 0.6, -k * 0.85), 0.0, c);
@@ -1372,6 +1449,13 @@ impl Scene<'_> {
             let c = if self.look == Look::Real { hex(0xB9B7AE) } else { hex(0x7587A8) };
             self.p.push(hyper(self, shell, c, [STONE, 0.0, 0.0, 0.0], 0.0));
             self.p.push(hyper(self, [shell[0] + 9.0, shell[1] - 1.0, shell[2] - 9.0, shell[3]], self.hollow(), [if self.real() { HOLLOW } else { 0.0 }, 0.0, 0.0, 0.0], 0.0));
+            if let (false, Some((p, _))) = (self.real(), self.run) {
+                // Na schemacie tak samo: para od zraszacza az po wylot.
+                let load = p.plume() as f32;
+                let mut s = hyper(self, [shell[0] + 9.0, shell[1] - 1.0, shell[2] - 9.0, shell[3]], [1.0; 4], [MIST, 0.8 * load.min(1.0), 0.0, self.time * 6.0 * load.max(0.1)], 0.0);
+                s.alt = [shell[1], spray, 0.0, 0.0];
+                self.p.push(s);
+            }
             if let (true, Some((p, _))) = (self.real(), self.run) {
                 // Para wznosi sie z kropel przez cala szerokosc plaszcza.
                 let load = p.plume() as f32;

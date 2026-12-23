@@ -36,6 +36,7 @@ fn vs(@builtin(vertex_index) i: u32, q: In) -> V {
     let k = u32(q.geo.x);
     if (k == 1u) { lo -= q.geo.y; hi += q.geo.y; }
     if (k == 3u) { lo = min(lo, q.alt.xy); hi = max(hi, q.alt.xy); lo -= q.geo.z; hi += q.geo.z; }
+    if (k == 8u) { let e = abs(q.geo.w) + q.geo.y * 0.5; lo = q.box_.xy - e; hi = q.box_.xy + e; }
     if (k == 5u || k == 7u) { lo = q.box_.xy - q.geo.y; hi = q.box_.xy + q.geo.y; }
     lo -= 1.5; hi += 1.5;
     let c = vec2f(f32(i & 1u), f32(i >> 1u));
@@ -93,6 +94,22 @@ fn heat(t: f32) -> vec3f {
     return mix(mix(vec3f(0.118, 0.482, 0.878), vec3f(0.604, 0.357, 0.816), min(k, 1.0)), vec3f(1.0, 0.478, 0.235), max(k - 1.0, 0.0));
 }
 
+// Miejsce w rurze: x wzdluz osi liczone od poczatku odcinka, y w poprzek (piksele). Kolanko (rodzaj 8) to cwiartka
+// pierscienia: srodek, kierunek wejscia i promien osi ze znakiem skretu, wiec wzor idzie przez nie bez zerwania.
+fn along(i: V) -> vec2f {
+    let a = i.box_.xy;
+    if (u32(i.geo.x) == 8u) {
+        let d = i.box_.zw;
+        let turn = sign(i.geo.w);
+        let from_ = vec2f(d.y, -d.x) * turn;
+        let v = i.p - a;
+        return vec2f(atan2(dot(v, d), dot(v, from_)) * abs(i.geo.w), (abs(i.geo.w) - length(v)) * turn);
+    }
+    let v = i.box_.zw - a;
+    let u = v / max(length(v), 1.0e-3);
+    return vec2f(dot(i.p - a, u), cross2(u, i.p - a));
+}
+
 // Odleglosc od krawedzi ksztaltu, ujemna w srodku. `wave` faluje lustro wody.
 fn dist_to(i: V, wave: f32) -> f32 {
     let k = u32(i.geo.x);
@@ -132,5 +149,10 @@ fn dist_to(i: V, wave: f32) -> f32 {
         d = max((abs(i.p.x - (a.x + b.x) * 0.5) - half) * 0.95, max(a.y - i.p.y, i.p.y - b.y));
     }
     if (k == 7u) { d = length(i.p - a) - r; }
+    if (k == 8u) {
+        let q = along(i);
+        let end = abs(i.geo.w) * 1.5707963;
+        d = max(abs(q.y) - r * 0.5, max(-q.x, q.x - end));
+    }
     return d;
 }

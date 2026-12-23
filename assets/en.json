@@ -748,5 +748,13 @@
  "Dyżur": "Shift",
  "Doba w BWR": "A day at the BWR",
  "Najlepszy wynik:": "Best score:",
- "Dawaj miastu tyle prądu, ile potrzebuje. Po drodze coś się zepsuje i nikt nie powie co. Na końcu czeka ocena.": "Give the city as much power as it needs. Something will break along the way and nobody will tell you what. You get a score at the end."
+ "Dawaj miastu tyle prądu, ile potrzebuje. Po drodze coś się zepsuje i nikt nie powie co. Na końcu czeka ocena.": "Give the city as much power as it needs. Something will break along the way and nobody will tell you what. You get a score at the end.",
+ "Dawka na zewnątrz": "Radiation outside",
+ "W obudowie": "In the containment",
+ "Uciekło lotnych produktów rozpadu z rdzenia": "Volatile fission products released from the core",
+ "skażona para": "contaminated steam",
+ "Miernik przy ogrodzeniu pokazuje tylko to, co wydostało się z elektrowni: to, co właśnie leci z wiatrem, i to, co opadło na ziemię. Zwykłe tło to 0,1 µSv/h": "The meter at the fence shows only what has escaped from the plant: what the wind is carrying now and what has settled on the ground. Normal background is 0.1 µSv/h",
+ "Alarm: rośnie promieniowanie w obudowie": "Alarm: radiation is rising in the containment",
+ "Alarm: promieniowanie wydostaje się na zewnątrz": "Alarm: radiation is escaping outside",
+ "Alarm: promieniotwórcza para w wytwornicy": "Alarm: radioactive steam in the steam generator"
 }

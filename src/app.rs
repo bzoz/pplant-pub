@@ -749,6 +749,7 @@ impl App {
         self.chips(&mut ink, org);
         if self.run.is_some() {
             self.tags(&mut ink, org);
+            self.counters(&mut ink, org);
             let probe = !self.menu && !self.rules && !self.breaking && self.sensors(&mut ink, org, inside);
             if probe {
             } else if inside && self.breaking && !self.menu {
@@ -1563,8 +1564,42 @@ impl App {
             if self.check.role(q.id).0 == Role::Hot {
                 let pts = self.plan.path(q);
                 let g = pts.windows(2).max_by(|a, b| dist(a[0], a[1], a[1]).total_cmp(&dist(b[0], b[1], b[1]))).unwrap();
-                tag([(g[0][0] + g[1][0]) / 2.0, (g[0][1] + g[1][1]) / 2.0 - 34.0], format!("{} °C", num(2.0 * p.coil - p.basin, 0)), false);
+                tag([(g[0][0] + g[1][0]) / 2.0, (g[0][1] + g[1][1]) / 2.0 - 34.0], format!("{} °C", num(p.outlet(), 0)), false);
             }
+        }
+    }
+
+    /// Mierniki promieniowania: w obudowie i przy ogrodzeniu. W alarmie mrugaja.
+    fn counters(&self, k: &mut Ink, org: V2) {
+        let Some(r) = &self.run else { return };
+        let p = &r.plant;
+        if p.spec.magic { return }
+        let s = self.scale * if self.small { 0.72 } else { 1.0 };
+        let mut list = vec![];
+        if let Some(b) = self.plan.first(Kind::Containment).filter(|_| p.spec.contained) {
+            list.push(([b.at[0] + if p.spec.primary.is_some() { 0.42 } else { 0.2 } * b.size[0], b.at[1] + 58.0], p.dose.inside, p.dose.alarm[0]));
+        }
+        let e = self.plan.extent();
+        list.push(([e[0] + 80.0, e[3] + 52.0], p.dose.outside, p.dose.alarm[1]));
+        if let Some(b) = self.plan.first(Kind::Boiler).filter(|_| p.dose.alarm[2]) { list.push(([b.center()[0], b.at[1] + 0.32 * b.size[1]], f64::NAN, true)) }
+        for (at, v, alarm) in list {
+            let t = if v.is_nan() { tr("skażona para").to_string() } else { sievert(v) };
+            let w = k.p.width(&t, 18.0 * s, Bold) + 54.0 * s;
+            let (x, y) = (org[0] + at[0] * self.zoom - w / 2.0, org[1] + at[1] * self.zoom - 17.0 * s);
+            let lit = alarm && self.time * 2.0 % 1.0 < 0.6;
+            k.p.rect(x, y, w, 34.0 * s, 6.0 * s, if lit { RED } else { alpha(INK, 0.9) });
+            k.p.frame(x, y, w, 34.0 * s, 6.0 * s, 1.5 * s, if alarm { RED } else { WORK.edge });
+            // Znak promieniowania: trzy skrzydla.
+            let c = [x + 20.0 * s, y + 17.0 * s];
+            k.p.disc(c[0], c[1], 11.0 * s, ACCENT);
+            for n in 0..3 {
+                let a = std::f32::consts::FRAC_PI_6 * (4.0 * n as f32 + 1.0);
+                let pt = |r: f32, a: f32| [c[0] + r * s * a.cos(), c[1] + r * s * a.sin()];
+                k.p.tri(c, pt(9.5, a - 0.5), pt(9.5, a + 0.5), 0.0, INK);
+            }
+            k.p.disc(c[0], c[1], 3.4 * s, ACCENT);
+            k.p.disc(c[0], c[1], 2.0 * s, INK);
+            k.p.text(x + 38.0 * s, y + 23.5 * s, &t, 18.0 * s, Bold, LINE);
         }
     }
 
@@ -2328,16 +2363,19 @@ impl App {
         if !pwr && !(p.spec.magic && open) { rows.push((5, "Ciepło do chłodni", { let (a, b) = watts(p.rejected); format!("{a} {b}") }, 5, hex(0xFF7A3C), false)); }
         if pwr { rows.push((8, "Bor w wodzie", format!("{} ppm", num(p.boron, 0)), 8, hex(0xF2A6C8), false)) }
         if !p.spec.magic { rows.push((6, "Ksenon w paliwie", format!("{} pcm", num(p.poisoning() * 1.0e5, 0)), 6, hex(0x8FD694), p.starved)) }
+        if !p.spec.magic { rows.push((13, "Dawka na zewnątrz", sievert(p.dose.outside), 9, hex(0xC8E45A), p.dose.alarm[1])) }
+        // Przy wielu miernikach wykresy sa nizsze, zeby starczylo miejsca na opis.
+        let each = if self.small { 96.0 } else { ((h / s - 226.0 - 330.0) / rows.len() as f32).clamp(66.0, 96.0) };
         for (topic, name, value, col, c, bad) in rows {
-            let b = [x - 12.0 * s, y - 24.0 * s, wide + 24.0 * s, 92.0 * s];
+            let b = [x - 12.0 * s, y - 24.0 * s, wide + 24.0 * s, (each - 4.0) * s];
             if self.topic == topic { k.p.rect(b[0], b[1], b[2], b[3], 8.0 * s, l.deep) } else if k.over(b) { k.p.rect(b[0], b[1], b[2], b[3], 8.0 * s, alpha(l.edge, 0.5)) }
             k.text(x, y, tr(name), 18.5, Medium, l.text);
             k.p.right(x + wide, y, &value, 20.0 * s, Bold, if bad { RED } else { l.text });
-            spark(k.p, &r.history, col, [x, y + 14.0 * s, wide, 42.0 * s], c, s);
+            spark(k.p, &r.history, col, [x, y + 14.0 * s, wide, (each - 54.0) * s], c, s);
             // Przy magicznym zrodle tak samo nazywaja sie suwaki i to je pokazuje lekcja.
             if !matches!(name, "Moc źródła" | "Temperatura źródła") { k.mark(b, tr(name)) }
             if k.hit(b) { self.topic = topic }
-            y += 96.0 * s;
+            y += each * s;
         }
         y += 14.0 * s;
         k.text(x, y, tr("Co się dzieje"), 21.0, Bold, l.text);
@@ -2945,6 +2983,12 @@ fn story_pwr(p: &Plant) -> Option<&'static str> {
 }
 
 /// Wzor i podstawione liczby.
+/// Moc dawki z jednostka: od tla po wnetrze zniszczonego bloku. Wejscie w uSv/h.
+fn sievert(v: f64) -> String {
+    let (v, u) = if v < 1000.0 { (v, "µSv/h") } else if v < 1.0e6 { (v / 1000.0, "mSv/h") } else { (v / 1.0e6, "Sv/h") };
+    format!("{} {u}", num(v, if v < 1.0 { 2 } else if v < 10.0 { 1 } else { 0 }))
+}
+
 fn source(p: &Plant, topic: usize) -> (&'static str, String) {
     let k = p.spec;
     if k.magic && matches!(topic, 1 | 9) {
@@ -2979,6 +3023,12 @@ fn source(p: &Plant, topic: usize) -> (&'static str, String) {
         }),
         4 => ("Skraplająca się para ma ciśnienie zależne tylko od temperatury. Im zimniejszy skraplacz, tym lepsza próżnia", format!("{} °C → {} kPa", num(p.condenser.s.t, 1), num(p.condenser.s.p * 100.0, 1)) + &if p.air > 0.001 { format!(" + {} {} kPa", tr("powietrze"), num(p.air * 100.0, 0)) } else { String::new() }),
         8 => ("Bor to pierwiastek, który łapie neutrony. Rozpuszcza się go w wodzie reaktora: im go więcej, tym słabsza reakcja. Pręty poprawiają moc szybko, a bor powoli i równo w całym rdzeniu. 1 ppm to gram boru na tonę wody", format!("{} ppm × {} pcm = {} pcm", num(p.boron, 0), num(p.absorbed() / p.boron.max(0.1) * 1.0e5, 1), num(p.absorbed() * 1.0e5, 0))),
+        13 => ("Miernik przy ogrodzeniu pokazuje tylko to, co wydostało się z elektrowni: to, co właśnie leci z wiatrem, i to, co opadło na ziemię. Zwykłe tło to 0,1 µSv/h", {
+            let out = 100.0 * p.dose.out;
+            let part = if out < 1.0e-4 { format!("< {}", num(1.0e-4, 4)) } else { num(out, if out < 0.01 { 4 } else { 2 }) };
+            let kept = if k.contained { format!("{}: {}. ", tr("W obudowie"), sievert(p.dose.inside)) } else { String::new() };
+            format!("{kept}{}: {part}%", tr("Uciekło lotnych produktów rozpadu z rdzenia"))
+        }),
         6 => ("Ksenon przybywa z rozpadu jodu, a ubywa go przez rozpad i pochłanianie neutronów. 100% to równowaga przy pełnej mocy", format!("{} {}%, {} {}%, {}: {} pcm", tr("jod"), num(p.iodine * 100.0, 0), tr("ksenon"), num(p.xenon * 100.0, 0), tr("zabiera reaktywność"), num(p.poisoning() * 1.0e5, 0))),
         _ => {
             let flow = k.coolant * p.cooling;
