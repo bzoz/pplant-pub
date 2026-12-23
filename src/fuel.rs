@@ -162,8 +162,12 @@ impl Plant {
                     near(&mut c.past[i], f);
                     near(&mut c.iodine[i], n * f);
                     near(&mut c.xenon[i], (XENON + burn) * n * f / (XENON + burn * n * f));
-                    near(&mut c.fuel[i], tw + f * heat / k.fuel_ua);
+                    if k.gas.is_none() { near(&mut c.fuel[i], tw + f * heat / k.fuel_ua) }
                     near(&mut c.given[i], f * heat / cells as f64);
+                }
+                if k.gas.is_some() {
+                    let t = self.rest(&self.core.flux, heat);
+                    for (x, t) in self.core.fuel.iter_mut().zip(t) { *x += (t - *x) * 0.08 }
                 }
                 if k.primary.is_none() {
                     let v = self.bubbles(0.0);
@@ -214,7 +218,7 @@ impl Plant {
 
     /// RBMK wymienia paliwo w czasie pracy: kazdy kanal ma wlasny korek w pokrywie.
     pub fn online(&self) -> bool {
-        self.spec.tips > 0.0
+        self.spec.tips > 0.0 || self.spec.gas.is_some()
     }
     fn whole(&self) -> bool {
         !self.shattered && !self.ruptured && self.hole.is_none() && self.slag == 0.0 && self.lid[0] == 0.0 && self.melted() == 0.0 && !self.lost

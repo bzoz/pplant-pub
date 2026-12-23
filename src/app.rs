@@ -246,7 +246,7 @@ fn length(m: f32) -> String {
     if m < 1.0 { format!("{} cm", num(m as f64 * 100.0, 0)) } else { format!("{} m", num(m as f64, 1)) }
 }
 /// Wzbogacenia do wyboru [%]: od slabego paliwa RBMK po okretowe.
-const ENRICH: [f32; 12] = [1.8, 2.0, 2.4, 3.0, 3.6, 4.2, 5.0, 7.0, 10.0, 20.0, 45.0, 93.0];
+const ENRICH: [f32; 13] = [1.8, 2.0, 2.4, 3.0, 3.6, 4.2, 5.0, 7.0, 8.5, 10.0, 20.0, 45.0, 93.0];
 /// Dlugi czas w dobach, miesiacach albo latach.
 fn span(days: f64) -> String {
     match days {
@@ -288,6 +288,8 @@ pub struct App {
     redo: Vec<Plan>,
     cam: V2,
     zoom: f32,
+    /// Okret: widok dopasowuje sie do calego kadluba zamiast do silowni.
+    pub whole: bool,
     pub fit: bool,
     pub menu: bool,
     /// Czekamy na klikniecie rury do rozerwania.
@@ -358,6 +360,7 @@ impl App {
             redo: vec![],
             cam: [0.0; 2],
             zoom: 1.0,
+            whole: false,
             fit: true,
             menu: true,
             breaking: false,
@@ -435,6 +438,7 @@ impl App {
         self.undo.clear();
         self.redo.clear();
         self.fit = true;
+        self.whole = false;
         self.menu = false;
         self.saved = true;
         self.breaking = false;
@@ -736,7 +740,7 @@ impl App {
         self.attempt();
         let f = self.field(w, h);
         if self.fit {
-            let mut e = self.plan.extent();
+            let mut e = self.plan.whole().filter(|_| self.whole).unwrap_or(self.plan.extent());
             if let Some(l) = &self.lesson {
                 // Od poczatku widac miejsce na cala budowe.
                 let m = l.model.extent();
@@ -744,8 +748,8 @@ impl App {
             }
             let room = match &self.run { Some(r) if r.steps.is_some() || r.shift.is_some() => 280.0, Some(_) => 150.0, None => 60.0 } * self.scale * if self.small { 0.5 } else { 1.0 };
             let pad = if self.small { 30.0 } else { 70.0 };
-            // Nad chlodnia zostaje miejsce na pare, a na pokrywe miejsce na lot.
-            let mut head = if self.small { if self.run.is_some() { 110.0 } else { 60.0 } } else if self.run.is_some() && self.map || self.lesson.is_some() { 250.0 } else if self.run.is_some() { 170.0 } else { 40.0 };
+            // Nad chlodnia zostaje miejsce na pare, a na pokrywe miejsce na lot. Z okretu nic nie leci w gore.
+            let mut head = if self.small { if self.plan.hull.is_some() { 10.0 } else if self.run.is_some() { 110.0 } else { 60.0 } } else if self.run.is_some() && self.map || self.lesson.is_some() { 250.0 } else if self.run.is_some() { 170.0 } else { 40.0 };
             let (ww, hh) = (e[2] - e[0] + 2.0 * pad, e[3] - e[1] + pad + head);
             let c = self.clear(w, h);
             self.zoom = (c[2] / ww).min((c[3] - room) / hh).max(0.05);
@@ -759,7 +763,8 @@ impl App {
             let off = [0, 1].map(|a| (f[a] + f[a + 2] / 2.0 - c[a] - c[a + 2] / 2.0) / self.zoom);
             self.cam = [(e[0] + e[2]) / 2.0 + off[0], (e[1] - head + e[3] + pad) / 2.0 + room / 2.0 / self.zoom + off[1]];
         }
-        let inside = i.mouse[0] > f[0] && i.mouse[0] < f[0] + f[2] && i.mouse[1] > f[1] && i.mouse[1] < f[1] + f[3] && self.drawer.is_none() && !self.rules && !self.judged() && !self.tried() && !self.lesson.as_ref().is_some_and(|l| {
+        let map = self.ship_map(w, h);
+        let inside = !map.is_some_and(|r| i.mouse[0] > r[0] && i.mouse[1] > r[1] && i.mouse[0] < r[0] + r[2] && i.mouse[1] < r[1] + r[3]) && i.mouse[0] > f[0] && i.mouse[0] < f[0] + f[2] && i.mouse[1] > f[1] && i.mouse[1] < f[1] + f[3] && self.drawer.is_none() && !self.rules && !self.judged() && !self.tried() && !self.lesson.as_ref().is_some_and(|l| {
             let c = l.card;
             i.mouse[0] > c[0] && i.mouse[0] < c[0] + c[2] && i.mouse[1] > c[1] && i.mouse[1] < c[1] + c[3]
         });
@@ -778,7 +783,7 @@ impl App {
         if self.run.is_some() && self.real {
             // Scena ma brzegi. Na duzym ekranie wypelnia cale pole; na telefonie miesci sie
             // cala obok karty lekcji i ma luz, a za jej brzegiem ciagnie sie niebo i grunt.
-            let win = Window::around(self.plan.extent());
+            let win = self.plan.whole().map_or_else(|| Window::around(self.plan.extent()), Window::entire);
             let size = win.size();
             let c = self.clear(w, h);
             let fill = [c[2] / size[0], c[3] / size[1]];
@@ -792,6 +797,7 @@ impl App {
                 self.cam[a] = win.from[a] + (middle - at) / self.zoom;
             }
         }
+        let remote = self.plan.remote(f[2] / self.zoom);
         let mut org = self.origin(w, h);
         if let Some(r) = &self.run {
             let k = r.fx.shake * r.fx.shake * 14.0 * self.scale;
@@ -808,13 +814,14 @@ impl App {
             if let (Look::Real, Some(r)) = (look, &self.run) {
                 // Elektrownia w pikselach sceny; karta doda gaz, swiatlo i tlo, a na wierzchu zostaja podpisy.
                 let e = self.plan.extent();
-                let win = Window::around(e);
+                let half = f[2] / 2.0 / self.zoom;
+                let win = self.plan.whole().map_or_else(|| Window::around(e), |all| Window::along(e, all, [self.cam[0] - half, self.cam[0] + half]));
                 (s.org, s.zoom) = ([-win.from[0] / win.unit, -win.from[1] / win.unit], 1.0 / win.unit);
                 s.draw();
                 r.fx.grains(s.p, s.org, s.zoom);
                 let shapes = std::mem::take(&mut s.p.shapes);
                 (s.org, s.zoom) = (org, self.zoom);
-                s.labels();
+                if remote { s.rooms() } else { s.labels() }
                 s.p.world = Some(World {
                     shapes,
                     emits: r.fx.emits.clone(),
@@ -837,17 +844,21 @@ impl App {
                     grid(s.p, f, org, self.zoom, self.plan.unit, self.scale);
                 }
                 s.draw();
+                if remote { s.rooms() } else if self.plan.hull.is_some() { s.labels() }
                 if let Some(r) = &self.run {
                     r.fx.draw(&mut paint, org, self.zoom);
                 }
             }
         }
         let mut ink = Ink { p: &mut paint, i, s: self.scale, l: if self.run.is_some() { &WORK } else { &EDIT }, point: self.point(), spot: None, time: self.time };
-        self.chips(&mut ink, org);
+        // Z daleka plakietki zaslonilyby cala silownie.
+        if !remote { self.chips(&mut ink, org) }
         if self.run.is_some() {
-            self.tags(&mut ink, org);
-            self.counters(&mut ink, org);
-            let probe = !self.menu && !self.rules && !self.breaking && self.sensors(&mut ink, org, inside);
+            if !remote {
+                self.tags(&mut ink, org);
+                self.counters(&mut ink, org);
+            }
+            let probe = !remote && !self.menu && !self.rules && !self.breaking && self.sensors(&mut ink, org, inside);
             if probe {
             } else if inside && self.breaking && !self.menu {
                 self.rupture(&mut ink, w, h);
@@ -864,6 +875,7 @@ impl App {
                 ink.p.rect(f[0], f[1], f[2], f[3], 0.0, alpha(hex(0xFFF2D8), k * k * 0.85));
             }
         }
+        if let Some(r) = map.filter(|_| !self.menu && !self.rules) { self.ship_view(&mut ink, r, remote) }
         if self.small {
             self.pocket(&mut ink, w, h);
         } else {
@@ -1010,7 +1022,7 @@ impl App {
     fn navigate(&mut self, i: &Input, w: f32, h: f32) {
         if i.wheel != 0.0 {
             let a = self.world(i.mouse, w, h);
-            self.zoom = (self.zoom * 1.15f32.powf(i.wheel)).clamp(0.2, 8.0);
+            self.zoom = (self.zoom * 1.15f32.powf(i.wheel)).clamp(if self.plan.hull.is_some() { 0.05 } else { 0.2 }, 8.0);
             let b = self.world(i.mouse, w, h);
             self.cam = [self.cam[0] + a[0] - b[0], self.cam[1] + a[1] - b[1]];
             self.fit = false;
@@ -1652,6 +1664,30 @@ impl App {
         Some(if i.kind == Kind::Pump { [c[0] + 32.0, c[1] - 32.0] } else { [c[0], i.at[1] + i.size[1] - 26.0] })
     }
 
+    /// Miejsce na maly rysunek calego okretu: morze nad kadlubem, po prawej.
+    fn ship_map(&self, w: f32, h: f32) -> Option<R> {
+        self.plan.hull?;
+        let (f, s) = (self.field(w, h), self.scale);
+        // Na lezacym telefonie nad kadlubem jest malo miejsca.
+        let (wide, tall) = if self.small && !self.upright(w) { (230.0 * s, 74.0 * s) } else { (330.0 * s, 96.0 * s) };
+        Some([f[0] + f[2] - wide - 12.0 * s, f[1] + 12.0 * s, wide, tall])
+    }
+    /// Caly okret w pomniejszeniu z ramka tego, co widac. Klikniecie pokazuje caly okret albo wraca do silowni.
+    fn ship_view(&mut self, k: &mut Ink, r: R, remote: bool) {
+        let (Some(e), s) = (self.plan.whole(), self.scale) else { return };
+        let over = k.over(r);
+        k.p.rect(r[0], r[1], r[2], r[3], 8.0 * s, alpha(k.l.panel, 0.88));
+        k.p.frame(r[0], r[1], r[2], r[3], 8.0 * s, 1.5 * s, if over { ACCENT } else { k.l.edge });
+        let z = (r[2] - 20.0 * s) / (e[2] - e[0]);
+        let org = [r[0] + 10.0 * s - e[0] * z, r[1] + 4.0 * s - e[1] * z];
+        let look = if self.run.is_some() { Look::Blocks } else { Look::Edit };
+        Scene { p: k.p, plan: &self.plan, check: &self.check, run: None, look, org, zoom: z, ui: 0.4 * s, time: 0.0 }.hull();
+        // Silownia na zolto, zeby bylo wiadomo, gdzie jest reaktor.
+        if let Some(h) = self.plan.hull { k.p.rect(org[0] + h[0] * z, org[1] + h[1] * z, (h[2] - h[0]) * z, (h[3] - h[1]) * z, 2.0 * s, alpha(ACCENT, 0.75)) }
+        k.p.center(r[0] + r[2] / 2.0, r[1] + r[3] - 9.0 * s, tr(if remote { "Pokaż siłownię" } else { "Pokaż cały okręt" }), 16.0 * s, Medium, k.l.text);
+        if k.hit(r) { (self.whole, self.fit) = (!remote, true) }
+    }
+
     /// Numery pomp: te same, co w panelu po lewej.
     fn chips(&self, k: &mut Ink, org: V2) {
         let s = self.scale * if self.small { 0.72 } else { 1.0 };
@@ -1687,6 +1723,8 @@ impl App {
         for i in &self.plan.items {
             let c = i.center();
             match i.kind {
+                Kind::Vessel if p.spec.gas.is_some() => {}
+                Kind::Core if p.spec.gas.is_some() => tag([c[0], i.at[1] + i.size[1] + 40.0], format!("{} °C", num(p.dry, 0)), p.dry > crate::plant::TRISO),
                 Kind::Vessel => tag([c[0], i.at[1] + i.size[1] * 0.17], format!("{} °C", num(p.water_t(), 0)), p.primary.boiling || p.spec.primary.is_none() && p.vessel.s.p > p.spec.pressure * 1.12),
                 Kind::Boiler => tag([c[0], i.at[1] + i.size[1] * 0.2], format!("{} °C", num(p.vessel.s.t, 0)), p.level() < 0.2 * p.spec.level),
                 Kind::Pool => tag([c[0], i.at[1] + i.size[1] * 0.2], format!("{} °C", num(p.vessel.s.t, 0)), !p.spec.magic && p.vessel.s.t > 70.0),
@@ -1757,7 +1795,8 @@ impl App {
                 self.sounds.push((Snd::Click, 0.5, 1.0));
             }
             let (x, on) = (p.pumps[n], p.running(n));
-            self.tip(k, &format!("P{}  {}", x.number, tr(pump_name(x.of))), tr(if on { "Kliknij, aby zatrzymać pompę." } else { "Kliknij, aby włączyć pompę." }), false);
+            let name = pump_name(x.of, &p.spec);
+            self.tip(k, &format!("P{}  {}", x.number, tr(name)), tr(if on { "Kliknij, aby zatrzymać pompę." } else { "Kliknij, aby włączyć pompę." }), false);
             return;
         }
         let Some(i) = gear else { return };
@@ -1963,7 +2002,7 @@ impl App {
                     let r = [x + (n % 2) as f32 * 162.0 * s, y + (n / 2) as f32 * 52.0 * s, 156.0 * s, 44.0 * s];
                     if k.button(r, tr(f.name()), i.fuel == f) && i.fuel != f { (new.fuel, new.enrich) = (f, 0.0) }
                 }
-                y += 180.0 * s;
+                y += (((Fuel::ALL.len() + 1 + self.plan.first(Kind::Pool).is_none() as usize) / 2) as f32 * 52.0 + 24.0) * s;
                 if i.fuel != Fuel::Magic {
                     let normal = i.fuel.spec().feed.normal as f32;
                     let now = if i.enrich > 0.0 { i.enrich } else { normal };
@@ -2052,8 +2091,14 @@ impl App {
             y += 78.0 * s;
         } else if let Some(p) = self.chosen.and_then(|id| self.plan.pipes.iter().find(|p| p.id == id).cloned()) {
             let role = self.check.role(p.id).0;
-            k.text(x, y, tr(role_name(role)), 25.0, Bold, l.text);
-            y = k.p.wrap(x, y + 32.0 * s, wide, tr(role_about(role)), 16.5 * s, l.sub) + 10.0 * s;
+            let helium = self.plan.pebbles() && matches!(role, Role::HotLeg | Role::ColdLeg);
+            let (name, about) = match role {
+                Role::HotLeg if helium => ("Gorący hel z reaktora", "Hel ma tu 750 °C. To gaz szlachetny: nie pali się, nie wrze i nie staje się promieniotwórczy."),
+                Role::ColdLeg if helium => ("Hel wraca do reaktora", "Hel oddał ciepło w wytwornicy, ma teraz 250 °C i dmuchawa pcha go z powrotem na górę złoża."),
+                _ => (role_name(role), role_about(role)),
+            };
+            k.text(x, y, tr(name), 25.0, Bold, l.text);
+            y = k.p.wrap(x, y + 32.0 * s, wide, tr(about), 16.5 * s, l.sub) + 10.0 * s;
             y = k.p.wrap(x, y + 12.0 * s, wide, tr("Przeciągnij rurę, aby poprowadzić ją inaczej."), 16.5 * s, l.sub) + 22.0 * s;
             if k.button([x, y, wide, 42.0 * s], tr("Usuń"), false) { self.delete() }
             y += 78.0 * s;
@@ -2318,7 +2363,7 @@ impl App {
         let open = r.plant.spec.open;
         let bypass = self.check.bypass;
         let mut hover = None;
-        let (mut night, mut tmi, mut fuku) = (false, false, false);
+        let (mut night, mut tmi, mut fuku, mut alone) = (false, false, false, false);
         let rescue = r.fuku;
         let mut shift = r.shift.take();
         let duty = shift.is_some();
@@ -2348,8 +2393,8 @@ impl App {
                 Circle::Cool | Circle::Basin => tr("pracuje").into(),
             };
             let r = [14.0 * s, at.get(), 272.0 * s, 56.0 * s];
-            let hit = sw(k, &format!("P{}  {}", x.number, tr(pump_name(x.of))), t, on);
-            k.mark(r, tr(pump_name(x.of)));
+            let hit = sw(k, &format!("P{}  {}", x.number, tr(pump_name(x.of, &p.spec))), t, on);
+            k.mark(r, tr(pump_name(x.of, &p.spec)));
             if k.over(r) { hover = Some(x.id) }
             if hit { p.press(n) }
         }
@@ -2487,12 +2532,17 @@ impl App {
         }
         if !duty && !rescue && !(magic && open) && act(k, "Pęknięcie rury", self.breaking) { self.breaking = !self.breaking }
         if !duty && !rescue && !magic && act(k, "Wyrwany pręt", false) {
-            p.eject(match p.spec.name { "PWR" => 0.0070, "BWR" => 0.0085, "RBMK" => 0.010, "SUB" => 0.005, "Reaktor basenowy" => 0.013, _ => 0.020 });
+            p.eject(match p.spec.name { "PWR" => 0.0070, "BWR" => 0.0085, "RBMK" => 0.010, "SUB" => 0.005, "HTR" => 0.004, "Reaktor basenowy" => 0.013, _ => 0.020 });
         }
         if !duty && !rescue && !(magic && open) && act(k, "Brak prądu", p.lost) {
             if p.lost { p.restore() } else { p.blackout() }
         }
-        if p.spec.primary.is_some() {
+        if p.spec.gas.is_some() {
+            if act(k, "Wyłącz wszystko", p.lost && !p.auto) {
+                alone = true;
+                self.message = Some((tr("Stoją dmuchawa, pompy i automat, a prętów nikt nie wsunął. Patrz na najgorętszą kulę. Najcieplej będzie po kilkunastu godzinach.").into(), 12.0));
+            }
+        } else if p.spec.primary.is_some() {
             if act(k, "Pęknięta rurka wytwornicy", p.tube) && !p.tube {
                 p.tube = true;
                 p.events.push((p.time, "Pęka rurka w wytwornicy"));
@@ -2504,6 +2554,7 @@ impl App {
             night = true;
             self.message = Some((tr("Tak wyglądał reaktor chwilę przed katastrofą. Naciśnij SCRAM.").into(), 9.0));
         }
+        if alone { r.leave_alone() }
         r.shift = shift;
         self.hover = hover;
         if self.small {
@@ -2539,6 +2590,7 @@ impl App {
         let p = &r.plant;
         let (x, wide) = (w - 344.0 * s, 318.0 * s);
         let open = p.spec.open;
+        let gas = p.spec.gas.is_some();
         let pwr = p.spec.primary.is_some();
         let mut y = 120.0 * s;
         let (big, unit) = watts(if open { p.power() } else { p.electric });
@@ -2553,9 +2605,12 @@ impl App {
         if !open {
             rows.push((1, if p.spec.magic { "Moc źródła" } else { "Moc reaktora" }, format!("{pw} {pu}"), 0, ACCENT, p.power() > 1.13 * p.spec.rated));
             let bad = p.spec.primary.map_or(p.vessel.s.p > 1.12 * p.spec.pressure, |l| p.primary.p > l.high || p.primary.p < l.low);
-            rows.push((2, if pwr { "Ciśnienie w reaktorze" } else { "Ciśnienie" }, format!("{} bar", num(p.pressure(), 1)), 2, hex(0xFFE6BF), bad));
+            rows.push((2, if gas { "Ciśnienie helu" } else if pwr { "Ciśnienie w reaktorze" } else { "Ciśnienie" }, format!("{} bar", num(p.pressure(), 1)), 2, hex(0xFFE6BF), bad));
         }
-        if pwr {
+        if gas {
+            rows.push((15, "Najgorętsza kula", format!("{} °C", num(p.dry, 0)), 7, hex(0xFF7A3C), p.dry > crate::plant::TRISO));
+            rows.push((16, "Ciepło przez ścianę", format!("{} MW", num(p.bed.lost, 2)), 8, hex(0xF2A6C8), false));
+        } else if pwr {
             rows.push((7, "Woda w stabilizatorze", format!("{}%", num(p.primary.level * 100.0, 0)), 7, hex(0x63D2E0), p.primary.level < 0.1));
         }
         if p.spec.magic { rows.push((9, "Temperatura źródła", format!("{} °C", num(p.fuel, 0)), 6, hex(0xFF7A3C), p.bare() > 0.02)) }
@@ -2724,7 +2779,7 @@ impl App {
         let hint = match now {
             _ if p.scram.is_some() => "Reaktor się wyłączył. Usuń przyczynę, skasuj SCRAM i spróbuj jeszcze raz.",
             None => "Gotowe. Ksenon będzie narastał jeszcze przez dwie doby, a automat powoli wysunie pręty.",
-            Some(0) if p.auto && p.spec.primary.is_some() && p.rods < 0.12 => "Automat rozcieńcza bor czystą wodą. To powolne: kilka ppm na minutę.",
+            Some(0) if p.auto && p.spec.primary.is_some_and(|l| l.boron > 0.0) && p.rods < 0.12 => "Automat rozcieńcza bor czystą wodą. To powolne: kilka ppm na minutę.",
             Some(0) if p.auto => "Automat wyciąga pręty. Neutronów jest miliard razy mniej niż przy pełnej mocy, więc potrwa to kilkanaście minut.",
             Some(0) => "Wyciągaj pręty po trochu i czekaj. Reaktywność ma być dodatnia, ale poniżej 100 pcm.",
             Some(1) if p.warming > 1.5 * crate::plant::WARMING => "Za szybko! Gruba ściana zbiornika nie nadąża się nagrzewać i powstają w niej naprężenia. Wsuń trochę pręty.",
@@ -2797,13 +2852,14 @@ impl App {
     fn projects(&mut self, k: &mut Ink, w: f32, h: f32) {
         let s = self.scale;
         if !self.small { k.p.rect(0.0, 72.0 * s, w, h, 0.0, alpha(INK, 0.94)) }
-        let cards: [(Fuel, &str, &str); 6] = [
+        let cards: [(Fuel, &str, &str); 7] = [
             (Fuel::Pool, "Reaktor szkolny w basenie", "Rdzeń stoi pod siedmioma metrami wody. Wyrwij pręt: moc skoczy i sama zgaśnie, bo gorące paliwo hamuje reakcję."),
             (Fuel::Test, "Reaktor testowy z pokrywą", "Mały, zamknięty i bez hamulca w paliwie. Jeden wyrwany pręt podrywa pokrywę, tak jak w SL-1 w 1961 roku."),
             (Fuel::Bwr, "BWR, wodny wrzący", "Prawdziwa elektrownia, 1385 MW. Woda wrze w reaktorze, a para idzie prosto na turbinę."),
             (Fuel::Pwr, "PWR, wodny ciśnieniowy", "Najczęstszy typ na świecie. Woda w reaktorze nie wrze, a parę robi wytwornica. Możesz powtórzyć awarię z Three Mile Island."),
             (Fuel::Rbmk, "RBMK, reaktor grafitowy", "Reaktor z Czarnobyla. Para dodaje mu mocy, a przycisk awaryjny w złej chwili robi to samo."),
             (Fuel::Sub, "Okręt podwodny", "Mały reaktor w ciasnym kadłubie. Paliwo wystarcza na lata, a chłodnię zastępuje morze. Zatrzymaj pompy, a okręt ucichnie."),
+            (Fuel::Pebble, "HTR, reaktor z kulami", "Paliwo jest w grafitowych kulach, a chłodzi je hel. Wyłącz wszystko i patrz, jak reaktor sam stygnie."),
         ];
         let (mut cw, ch, mut gap) = (400.0 * s, 330.0 * s, 26.0 * s);
         // Na telefonie jedna albo dwie kolumny.
@@ -2871,8 +2927,8 @@ impl App {
             // Miniatura to prawdziwy projekt.
             let plan = Plan::preset(f);
             let check = plan.check();
-            let e = plan.extent();
-            let z = ((cw - 50.0 * s) / (e[2] - e[0])).min(150.0 * s / (e[3] - e[1]));
+            let e = plan.whole().unwrap_or(plan.extent());
+            let z = ((cw - if plan.hull.is_some() { 24.0 } else { 50.0 } * s) / (e[2] - e[0])).min(150.0 * s / (e[3] - e[1]));
             let org = [x + cw / 2.0 - (e[0] + e[2]) / 2.0 * z, y0 + 100.0 * s - (e[1] + e[3]) / 2.0 * z];
             let mut view = Scene { p: k.p, plan: &plan, check: &check, run: None, look: Look::Edit, org, zoom: z, ui: 0.55 * s, time: 0.0 };
             view.hull();
@@ -3071,8 +3127,9 @@ fn spark(p: &mut Paint, h: &[crate::run::Point], col: usize, r: R, c: Col, s: f3
     }
 }
 
-fn pump_name(c: Circle) -> &'static str {
+fn pump_name(c: Circle, k: &crate::plant::Spec) -> &'static str {
     match c {
+        Circle::Recirc if k.gas.is_some() => "Dmuchawa helu",
         Circle::Feed => "Pompa zasilająca",
         Circle::Cool => "Pompa chłodząca",
         Circle::Basin => "Pompa basenu",
@@ -3129,8 +3186,12 @@ fn story(p: &Plant) -> &'static str {
         return "Reaktor jest zimny i otwarty. Pręty siedzą w rdzeniu, więc można wyjąć zużyte paliwo i włożyć świeże. Świeże daje więcej mocy, dlatego lepiej nie kłaść go obok siebie.";
     }
     if p.scram.is_none() && !p.starting && p.leak < 1.0 && p.power() < 1.5 * k.rated && p.core.pulled.is_none() {
+        if p.changing.is_some() && k.gas.is_some() { return "Dołem wypadają zużyte kule, a górą dosypuje się świeże. Reaktor przez cały czas pracuje. W prawdziwym każda kula przechodzi przez złoże około piętnastu razy." }
         if p.changing.is_some() { return "Maszyna nad reaktorem wyjmuje zużyte paliwo i wkłada świeże, a reaktor cały czas pracuje. W RBMK każdy kanał ma własny korek, więc nie trzeba zdejmować pokrywy. W tej kolumnie moc rośnie." }
         if p.weak { return "Paliwo jest za słabe na pełną moc: zużyło się albo ma za mało uranu-235. Pręty są już wysunięte, więc nie ma czym dodać reaktywności. Potrzebne jest świeże paliwo." }
+    }
+    if k.gas.is_some() {
+        if let Some(t) = story_pebble(p) { return t }
     }
     if p.fallen {
         return if p.slag_t > 1300.0 { "Stopiony rdzeń przepalił dno zbiornika i wgryza się w beton. Mieszanina paliwa, stali i betonu nazywa się corium. W Czarnobylu zastygła w kształt zwany stopą słonia." } else { "Stopiony rdzeń przepalił dno zbiornika. Woda pod nim ochłodziła go i zastygł, ale w środku długo jeszcze będzie gorący." };
@@ -3148,7 +3209,7 @@ fn story(p: &Plant) -> &'static str {
         else if p.poisoning() > 1.15 * k.xenon[0] { "Po zmniejszeniu mocy przybywa ksenonu, który łapie neutrony. Paliwo okrętowe ma taki zapas, że pręty bez trudu to wyrównują." }
         else { "Reaktor robi parę, turbina prąd, a prąd kręci śrubą. Skraplacz chłodzi woda morska. Paliwo ma prawie sam uran-235, więc wystarcza na lata." };
     }
-    if p.spec.primary.is_some() {
+    if p.spec.primary.is_some() && k.gas.is_none() {
         if let Some(t) = story_pwr(p) { return t }
     }
     if p.lost { return story_dark(p) }
@@ -3286,6 +3347,43 @@ fn story_dark(p: &Plant) -> &'static str {
     }
 }
 
+/// Reaktor z kulami: dokad idzie cieplo, gdy nic nie dziala.
+fn story_pebble(p: &Plant) -> Option<&'static str> {
+    let k = p.spec;
+    let still = p.recirc < 0.05;
+    let empty = p.bed.fill < 0.2;
+    let cooling = p.bed.top - p.dry > 3.0;
+    Some(if p.core.scorched.contains(&true) {
+        "Kule są gorętsze niż 1620 °C. Grafit się nie topi, ale otoczki ziaren paliwa zaczynają przepuszczać. To złoże daje za dużo ciepła: nie zdążyło ono dojść do ściany."
+    } else if p.power() > 1.5 * k.rated {
+        "Moc skoczyła, więc kule szybko się grzeją. Gorące paliwo pochłania więcej neutronów i samo hamuje reakcję."
+    } else if p.leak > 0.05 && !empty {
+        "Hel ucieka przez pękniętą rurę. Im go mniej, tym słabiej chłodzi, ale paliwo zostaje zamknięte w kulach."
+    } else if still && cooling && p.scram.is_none() && p.bed.quiet() && !p.starting {
+        "Najgorsze minęło. Przez ścianę wychodzi już więcej ciepła, niż powstaje w najgorętszych kulach. Nikt nic nie zrobił: ani człowiek, ani pompa, ani pręty."
+    } else if (still || empty) && cooling && !p.starting {
+        "Najgorsze minęło i kule stygną. Ciepło przechodzi z kuli na kulę, przez grafit i stal, a na końcu zabiera je woda, która sama krąży w ścianach szybu."
+    } else if still && p.scram.is_none() && p.bed.quiet() && !p.starting {
+        "Hel stoi, więc kule się rozgrzały i same zgasiły reakcję, choć nikt nie wsunął prętów. Teraz grzeje tylko rozpad tego, co powstało wcześniej. Temperatura rośnie coraz wolniej."
+    } else if empty && !p.starting {
+        "Helu już prawie nie ma. Zostało przewodzenie i świecenie jednej kuli na drugą. Będzie cieplej niż z helem, ale wąskie złoże powinno wytrzymać."
+    } else if still && !p.starting && p.power() < 0.1 * k.rated {
+        "Dmuchawa stoi. Paliwo nadal grzeje, a kule i grafit wchłaniają to ciepło przez wiele godzin."
+    } else if still && !p.starting {
+        "Dmuchawa stanęła, a reakcja jeszcze trwa. Kule szybko się grzeją i za chwilę same ją zgaszą."
+    } else if p.core.pulled.is_some() && p.scram.is_none() {
+        "Brakuje jednego pręta. Kule rozgrzały się trochę bardziej i tym wyrównały dodaną reaktywność."
+    } else if p.scram.is_some() {
+        "Pręty są wsunięte i reakcja ustała. Dmuchawa pcha hel przez gorące kule i studzi je szybciej, niż zrobiłyby to same."
+    } else if p.starting && p.neutrons > 1.0e-4 && p.vessel.s.p < 0.95 * k.pressure {
+        "Reaktor powoli grzeje kule, grafit i wodę w wytwornicy. To setki ton, więc potrwa to kilka godzin."
+    } else if p.grid && !p.weak && !p.starved && p.leak < 0.05 && p.back() < 0.2 {
+        "Hel wpada górą, przeciska się między kulami i wychodzi dołem z temperaturą 750 °C. W wytwornicy robi parę gorętszą niż w reaktorach wodnych, więc z tego samego ciepła jest więcej prądu."
+    } else {
+        return None;
+    })
+}
+
 /// To, co dzieje sie tylko w PWR.
 fn story_pwr(p: &Plant) -> Option<&'static str> {
     let c = &p.primary;
@@ -3386,6 +3484,9 @@ fn source(p: &Plant, topic: usize) -> (&'static str, String) {
             let (b, ub) = watts(decay);
             ("Moc = rozszczepienia uranu teraz + ciepło z rozpadu ich produktów", format!("{a} {ua} + {b} {ub}. {}: {}", tr("Reaktywność"), num(p.rho * 1.0e5, 0)) + " pcm. " + &{ let (c, u) = watts(p.peak); format!("{}: {c} {u}", tr("Najwyższa moc")) })
         }
+        2 if k.gas.is_some() => ("Ciśnienie gazu zależy od jego ilości i temperatury. Hel nie wrze i się nie skrapla", format!("{}: {} kg ({}%), {} °C → {} °C", tr("hel"), num(p.helium(), 0), num(p.bed.fill * 100.0, 0), num(p.bed.cold, 0), num(p.bed.hot, 0))),
+        15 => ("Otoczki ziaren paliwa trzymają promieniotwórczość do ok. 1620 °C. Kula grzeje się, dopóki ciepło z rozpadu jest większe od tego, które od niej odchodzi", format!("{}: {} °C, {}: {} °C, {}: {} °C", tr("średnio w kulach"), num(p.fuel, 0), tr("w grafitowym murze"), num(crate::lattice::most(&p.bed.brick), 0), tr("najwięcej dotąd"), num(p.bed.top, 0))),
+        16 => ("Gorąca stal świeci w podczerwieni na chłodne ściany szybu. Taka moc rośnie z czwartą potęgą temperatury, więc im goręcej, tym lepiej się chłodzi", { let (v, u) = watts(p.residual()); format!("{}: {} °C → {} MW. {}: {v} {u}", tr("ściana zbiornika"), num(p.bed.shell, 0), num(p.bed.lost, 2), tr("Paliwo wciąż daje")) }),
         2 if k.primary.is_some() => ("Ciśnienie trzyma poduszka pary w stabilizatorze. Woda w reaktorze nie wrze, dopóki jest chłodniejsza od temperatury wrzenia przy tym ciśnieniu", format!("{} °C < {} °C", num(p.primary.t, 0), num(crate::steam::at_p(p.primary.p).t, 0))),
         7 => ("To tylko wysokość wody w stabilizatorze. Mówi, ile wody jest w reaktorze, pod warunkiem że nie ma w nim pary", format!("{}: {} m³, {}: {}%", tr("woda w całym obiegu"), num(p.primary.water, 0), tr("para w obiegu"), num(p.primary.void * 100.0, 0))),
         2 => ("Woda i para są w równowadze, więc ciśnienie zależy tylko od temperatury (tablice parowe)", format!("{} °C → {} bar", num(p.vessel.s.t, 1), num(p.vessel.s.p, 1))),
@@ -3394,7 +3495,7 @@ fn source(p: &Plant, topic: usize) -> (&'static str, String) {
             format!("{} m³ / {} m² = {} m", num(v, 0), num(k.area, 1), num(p.gauge(), 1))
         }),
         4 => ("Skraplająca się para ma ciśnienie zależne tylko od temperatury. Im zimniejszy skraplacz, tym lepsza próżnia", format!("{} °C → {} kPa", num(p.condenser.s.t, 1), num(p.condenser.s.p * 100.0, 1)) + &if p.air > 0.001 { format!(" + {} {} kPa", tr("powietrze"), num(p.air * 100.0, 0)) } else { String::new() }),
-        14 => ("Opór wody rośnie z kwadratem prędkości, dlatego dwa razy szybciej to osiem razy więcej mocy. W tym okręcie generator zasila silnik elektryczny, który kręci śrubą", format!("32 {kn} × {} ({} / {}) = {} {kn}", tr("pierwiastek sześcienny z"), num(p.electric, 1), num(k.rated * 0.33, 1), num(p.pace(), 1), kn = tr("w."))),
+        14 => ("Opór wody rośnie z kwadratem prędkości, dlatego dwa razy szybciej to osiem razy więcej mocy. W tym okręcie generator zasila silnik elektryczny, który kręci śrubą", format!("{} {kn} × {} ({} / {}) = {} {kn}", num(crate::plant::KNOTS, 0), tr("pierwiastek sześcienny z"), num(p.electric, 1), num(k.rated * crate::plant::MOTOR, 1), num(p.pace(), 1), kn = tr("w."))),
         8 => ("Bor to pierwiastek, który łapie neutrony. Rozpuszcza się go w wodzie reaktora: im go więcej, tym słabsza reakcja. Pręty poprawiają moc szybko, a bor powoli i równo w całym rdzeniu. 1 ppm to gram boru na tonę wody", format!("{} ppm × {} pcm = {} pcm", num(p.boron, 0), num(p.absorbed() / p.boron.max(0.1) * 1.0e5, 1), num(p.absorbed() * 1.0e5, 0))),
         6 => ("Ksenon przybywa z rozpadu jodu, a ubywa go przez rozpad i pochłanianie neutronów. 100% to równowaga przy pełnej mocy", format!("{} {}%, {} {}%, {}: {} pcm", tr("jod"), num(p.iodine * 100.0, 0), tr("ksenon"), num(p.xenon * 100.0, 0), tr("zabiera reaktywność"), num(p.poisoning() * 1.0e5, 0))),
         _ => {

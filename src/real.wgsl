@@ -112,15 +112,17 @@ fn shade(i: V) -> Out {
         return o;
     }
     if (id == 3u) {
+        // mat.z: 1 to malowana blacha, na ktorej nie widac rdzy.
         let brush = noise(q * vec2f(0.06, 0.5)) * 0.10 + noise(q * vec2f(0.5, 0.06)) * 0.08;
         var c = i.col.rgb * (0.66 + brush + 0.13 * hash(px));
         // Plaskie blachy maja laczenia i nity, grube sciany takze zacieki rdzy.
         let thick = select(min(b.x - a.x, b.y - a.y), stroke, stroke > 0.0);
         if (!pipe && thick > 5.0) {
-            let s = q % vec2f(26.0, 26.0);
+            // Reszta z dzielenia takze dla ujemnych wspolrzednych: `%` daje tam liczby ponizej zera, a wtedy cala blacha ciemnieje.
+            let s = q - floor(q / 26.0) * 26.0;
             if (s.x < 1.0 || s.y < 1.0) { c *= 0.62; }
             let rust = fbm(q * vec2f(0.045, 0.03) + 3.0);
-            c = mix(c, vec3f(0.46, 0.25, 0.14) * (0.7 + 0.5 * hash(px + 5.0)), step(0.62, rust + 0.08 * hash(px)) * 0.8);
+            c = mix(c, vec3f(0.46, 0.25, 0.14) * (0.7 + 0.5 * hash(px + 5.0)), step(0.62, rust + 0.08 * hash(px)) * 0.8 * (1.0 - i.mat.z));
         }
         var n = vec2f(0.0);
         if (k == 8u) {

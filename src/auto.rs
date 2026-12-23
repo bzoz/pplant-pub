@@ -274,8 +274,12 @@ pub fn defaults(k: &Spec) -> Vec<Rule> {
     }
     if let Some(l) = k.primary {
         v.push(Rule::new(Primary, true, l.opens / l.pressure, Act::Relief).to(l.opens / l.pressure, l.shuts / l.pressure));
-        v.push(Rule::new(Primary, false, l.inject / l.pressure, Act::Inject));
-        v.push(Rule::new(Containment, true, 1.25, Act::Inject));
+        if k.gas.is_none() {
+            v.push(Rule::new(Primary, false, l.inject / l.pressure, Act::Inject));
+            v.push(Rule::new(Containment, true, 1.25, Act::Inject));
+        } else {
+            v.push(Rule::new(Fuel, true, 1200.0, Act::Scram));
+        }
     } else {
         v.push(Rule::new(Pressure, true, 1.139, Act::Relief).to(1.1814, 1.089));
         v.push(Rule::new(Level, false, 0.815, Act::Inject).to(0.815, 0.963));

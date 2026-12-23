@@ -169,6 +169,13 @@ println!("{:?} {:?} poziom {:.2} P {:.1} zostalo {:.2}", t.case, t.done.unwrap()
     fn pwr_zdaje() {
         for k in [Kind::Injection, Kind::Accumulator] { assert_eq!(judge(&better(Fuel::Pwr, k)).map(|o| o.good), [true; 5], "{k:?}") }
     }
+    /// Zadnych zabezpieczen: kule same oddaja cieplo przez sciane zbiornika.
+    #[test]
+    fn kule_zdaja_bez_zabezpieczen() {
+        let p = Plan::preset(Fuel::Pebble);
+        assert_eq!(cost(&p), 0.0);
+        assert_eq!(judge(&p).map(|o| o.good), [true; 5]);
+    }
     /// Same akumulatory: pompa na pare dziala, dopoki nie zabraknie pradu.
     #[test]
     fn akumulatory_maja_swoj_czas() {

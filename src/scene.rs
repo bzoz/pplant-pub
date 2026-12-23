@@ -96,6 +96,10 @@ const GRAPHITE: f32 = 21.0;
 const FLOOD: f32 = 22.0;
 /// Stal i beton, ktore stoja w tle: gaz przechodzi przed nimi.
 const BEHIND: [f32; 4] = [STEEL, 1.0, 0.0, 0.0];
+/// Malowana blacha poszycia, bez rdzy.
+const PAINTED: [f32; 4] = [STEEL, 0.0, 1.0, 0.0];
+/// Wysokosc garbu nad wyrzutniami rakiet.
+const HUMP: f32 = 118.0;
 const PILLAR: [f32; 4] = [STONE, 1.0, 0.0, 0.0];
 
 pub fn pipe_width(r: Role) -> f32 {
@@ -333,7 +337,8 @@ impl Scene<'_> {
             self.gear(i, None);
         }
         if self.real() { self.gash() }
-        if !self.real() {
+        // Na okrecie podpisy wybiera aplikacja: z daleka widac nazwy przedzialow zamiast elementow.
+        if !self.real() && self.plan.hull.is_none() {
             self.labels();
         }
     }
@@ -415,72 +420,192 @@ impl Scene<'_> {
         }
     }
 
-    /// Okret podwodny w przekroju: kadlub, kiosk, ster i sruba. Elektrownia stoi miedzy dwiema grodziami.
+    /// Bryla kadluba: dziob to pol elipsy dlugosci `nose`, rufa zweza sie na dlugosci `tail` do polowy wysokosci `end`.
+    /// `top` zostawia tylko gorna polowe.
+    #[allow(clippy::too_many_arguments)]
+    fn body(&mut self, b: [f32; 4], nose: f32, tail: f32, end: f32, top: bool, stroke: f32, col: Col, mat: [f32; 4]) {
+        let (z, a, c) = (self.zoom, self.at([b[0], b[1]]), self.at([b[2], b[3]]));
+        self.p.push(Shape { ab: [a[0], a[1], c[0], c[1]], geo: [9.0, nose * z, stroke * z, tail * z], col, alt: [end * z, top as u8 as f32, 0.0, 0.0], mat });
+    }
+    /// Czesc poszycia: w edycji z kreska, w widoku realistycznym malowana blacha.
+    fn plate(&mut self, b: [f32; 4], r: f32, col: Col) {
+        let mat = if self.real() { PAINTED } else { [0.0; 4] };
+        self.slab(b, r, col, mat);
+        if self.look == Look::Edit { self.block(b, r, 1.6 * self.ui / self.zoom, 0.0, LINE, [0.0; 4], [0.0; 2]) }
+    }
+    /// Trojkatna czesc poszycia, bez kreski.
+    fn wedge(&mut self, a: V2, b: V2, c: V2, col: Col) {
+        let (p, q, r) = (self.at(a), self.at(b), self.at(c));
+        let mat = if self.real() { PAINTED } else { [0.0; 4] };
+        self.p.push(Shape { ab: [p[0], p[1], q[0], q[1]], geo: [3.0, 0.0, 0.0, 0.0], col, alt: [r[0], r[1], 0.0, 0.0], mat });
+        if self.look == Look::Edit { for (a, b) in [(a, b), (b, c), (c, a)] { self.thin(a, b, LINE) } }
+    }
+
+    /// Okret z rakietami balistycznymi w przekroju. Od dziobu: sonar i torpedy, centrum dowodzenia pod kioskiem, wyrzutnie rakiet,
+    /// a za nimi miedzy dwiema grodziami elektrownia; na koncu silnik elektryczny, stery i sruba.
     pub fn hull(&mut self) {
         let Some(h) = self.plan.hull else { return };
         let (real, edit) = (self.real(), self.look == Look::Edit);
-        let mid = (h[1] + h[3]) / 2.0;
-        let out = [h[0] - 150.0, h[1] - PLATE, h[2] + 150.0, h[3] + PLATE];
-        let inner = [out[0] + PLATE, h[1], out[2] - PLATE, h[3]];
-        let r = 0.33 * (h[3] - h[1]);
-        let iron = if real { [STEEL, 0.0, 0.0, 0.0] } else { [0.0; 4] };
-        let skin = if edit { hex(0x2A5DB4) } else if real { hex(0x93A3AF) } else { hex(0x4E6289) };
-        let part = |s: &mut Self, b: [f32; 4], r: f32, c: Col| {
-            s.slab(b, r, c, iron);
-            if edit { s.block(b, r, 1.6 * s.ui / s.zoom, 0.0, LINE, [0.0; 4], [0.0; 2]) }
-        };
-        // --- na zewnatrz: kiosk z peryskopem, stery, wal i sruba ---
-        let x = h[0] + 0.3 * (h[2] - h[0]);
-        part(self, [x + 70.0, h[1] - 160.0, x + 78.0, h[1] - 100.0], 2.0, skin);
-        part(self, [x + 104.0, h[1] - 146.0, x + 116.0, h[1] - 100.0], 2.0, skin);
-        part(self, [x, h[1] - 122.0, x + 220.0, h[1] + 20.0], 24.0, skin);
-        for s in [-1.0, 1.0] {
-            let (a, b) = (mid + s * 0.17 * (h[3] - h[1]), mid + s * 0.36 * (h[3] - h[1]));
-            part(self, [out[2] - 40.0, a.min(b), out[2] + 34.0, a.max(b)], 10.0, skin);
+        // Wymiary na 720 jednostek wysokosci: `f` w strone dziobu od przedniej grodzi, `a` w strone rufy od tylnej, `y` w dol od stropu.
+        let k = (h[3] - h[1]) / 720.0;
+        let (f, a, y) = (|d: f32| h[0] - d * k, |d: f32| h[2] + d * k, |d: f32| h[1] + d * k);
+        let mid = y(360.0);
+        let skin = if edit { hex(0x2A5DB4) } else if real { hex(0x5E6E79) } else { hex(0x4E6289) };
+        let dark = if edit { hex(0x23509E) } else if real { hex(0x46545F) } else { hex(0x3A4C70) };
+
+        // --- na zewnatrz: maszty, kiosk ze sterami glebokosci, garb nad rakietami, stery krzyzowe, wal i sruba ---
+        for (d, up, w) in [(1905.0, 395.0, 10.0), (1955.0, 430.0, 14.0), (2010.0, 372.0, 22.0), (2085.0, 410.0, 12.0)] {
+            self.plate([f(d), y(-up), f(d) + w * k, y(-250.0)], 4.0 * k, dark);
         }
-        let tip = out[2] + 72.0;
-        part(self, [out[2] - 10.0, mid - 14.0, tip, mid + 14.0], 4.0, if edit { skin } else { hex(0x6C7985) });
+        self.wedge([f(2250.0), y(-14.0)], [f(2160.0), y(-290.0)], [f(2160.0), y(-14.0)], skin);
+        self.plate([f(2175.0), y(-300.0), f(1800.0), y(40.0)], 22.0 * k, skin);
+        self.plate([f(2140.0), y(-204.0), f(1920.0), y(-170.0)], 17.0 * k, dark);
+        let hump = [f(1990.0), y(-HUMP), h[0] + 520.0 * k, y(720.0 + HUMP)];
+        let casing = if real { PAINTED } else { [0.0; 4] };
+        self.body(hump, 260.0 * k, 520.0 * k, 370.0 * k, true, 0.0, skin, casing);
+        if edit { self.body(hump, 260.0 * k, 520.0 * k, 370.0 * k, true, 1.6 * self.ui / self.zoom, LINE, [0.0; 4]) }
+        for s in [-1.0, 1.0] {
+            // Statecznik z ruchoma czescia z tylu.
+            let v = |d: f32| mid + s * d * k;
+            self.wedge([a(690.0), v(170.0)], [a(850.0), v(400.0)], [a(850.0), v(100.0)], skin);
+            self.plate([a(850.0), v(100.0).min(v(400.0)), a(925.0), v(100.0).max(v(400.0))], 6.0 * k, skin);
+            self.plate([a(931.0), v(95.0).min(v(392.0)), a(1035.0), v(95.0).max(v(392.0))], 14.0 * k, dark);
+        }
         let turn = self.run.map_or(0.5, |r| r.1.screw);
         let bronze = if edit { hex(0x2A5DB4) } else { hex(0xB98540) };
-        for n in 0..5 {
+        let tip = a(1225.0);
+        for n in 0..7 {
             // Lopaty widac z boku: przy obrocie raz sa dlugie, raz krotkie.
-            let a = turn + n as f32 * std::f32::consts::TAU / 5.0;
-            let (long, wide) = (132.0 * a.cos(), 6.0 + 9.0 * a.sin().abs());
-            if long.abs() < 14.0 { continue }
-            let shade = if edit { bronze } else { blend(bronze, hex(0x4A3216), 0.45 * (0.5 - 0.5 * a.sin())) };
-            part(self, [tip - 12.0 - wide / 2.0, mid + long.min(0.0), tip - 12.0 + wide / 2.0, mid + long.max(0.0)], wide * 0.45, shade);
-        }
-        part(self, [tip - 26.0, mid - 20.0, tip + 14.0, mid + 20.0], 14.0, bronze);
-        // --- wnetrze ---
-        if edit { self.fill(out, r, FIELD) } else if real { self.slab(out, r, [1.0; 4], [HALL, 1.0 - self.lit(), 0.0, 0.0]) } else { self.fill(out, r, hex(0x101D38)) }
-        let dull = if real { BEHIND } else { [0.0; 4] };
-        let (deck, gear) = if edit { (alpha(LINE, 0.45), hex(0x23509E)) } else if real { (hex(0x55626D), hex(0x5F7264)) } else { (hex(0x33466B), hex(0x44587F)) };
-        for n in 0..3 {
-            // Dziob: torpedy na stojakach.
-            let y = mid + (n as f32 - 1.0) * 120.0;
-            self.slab([inner[0] + 8.0, y + 20.0, h[0] - 12.0, y + 26.0], 0.0, deck, dull);
-            self.slab([inner[0] + 14.0, y - 8.0, h[0] - 22.0, y + 18.0], 12.0, gear, dull);
-        }
-        // Rufa: silnik elektryczny, ktory kreci sruba.
-        self.slab([h[2] + 90.0, mid - 9.0, inner[2], mid + 9.0], 0.0, deck, dull);
-        self.slab([h[2] + 26.0, mid - 62.0, h[2] + 106.0, mid + 62.0], 10.0, gear, dull);
-        for n in 0..5 { let x = h[2] + 38.0 + 13.0 * n as f32; self.slab([x, mid - 48.0, x + 4.0, mid + 48.0], 0.0, deck, dull) }
-        for x in [h[0] - 12.0, h[2]] { self.slab([x, h[1], x + 12.0, h[3]], 0.0, if edit { alpha(LINE, 0.8) } else { deck }, dull) }
-        if real {
-            let n = ((h[2] - h[0]) / 200.0).max(2.0) as usize;
-            for k in 0..n {
-                let x = h[0] + (k as f32 + 0.5) * (h[2] - h[0]) / n as f32;
-                self.lamp([x - 16.0, h[1] + 4.0, x + 16.0, h[1] + 8.0], hex(0xFFE6B4), 4.0);
+            let t = turn + n as f32 * std::f32::consts::TAU / 7.0;
+            let (long, wide) = (215.0 * k * t.cos(), (14.0 + 34.0 * t.sin().abs()) * k);
+            if long.abs() < 30.0 * k { continue }
+            let shade = if edit { bronze } else { blend(bronze, hex(0x4A3216), 0.45 * (0.5 - 0.5 * t.sin())) };
+            // Lopata odgina sie do tylu jak szabla.
+            for (from, to, lean) in [(0.0, 0.45, 0.0), (0.35, 0.8, 9.0), (0.7, 1.0, 24.0)] {
+                let x = tip + lean * k;
+                self.plate([x - wide / 2.0, mid + (long * from).min(long * to), x + wide / 2.0, mid + (long * from).max(long * to)], wide * 0.45, shade);
             }
-            for x in [h[0] - 80.0, h[2] + 66.0] { self.lamp([x - 12.0, h[1] + 60.0, x + 12.0, h[1] + 64.0], hex(0xFF9A6A), 3.0) }
         }
-        self.wall(out, r, PLATE, false);
+
+        // --- kadlub i wnetrze ---
+        let out = [f(3400.0), h[1] - PLATE, a(1190.0), h[3] + PLATE];
+        let (nose, tail, end) = (840.0 * k, 1120.0 * k, 42.0 * k);
+        if edit { self.body(out, nose, tail, end, false, 0.0, FIELD, [0.0; 4]) } else if real { self.body(out, nose, tail, end, false, 0.0, [1.0; 4], [HALL, 1.0 - self.lit(), 0.0, 0.0]) } else { self.body(out, nose, tail, end, false, 0.0, hex(0x101D38), [0.0; 4]) }
+        let dull = if real { [STEEL, 1.0, 1.0, 0.0] } else { [0.0; 4] };
+        let (deck, gear) = if edit { (alpha(LINE, 0.45), hex(0x23509E)) } else if real { (hex(0x55626D), hex(0x5F7264)) } else { (hex(0x33466B), hex(0x44587F)) };
+        let pale = if edit { hex(0x3A6CC4) } else if real { hex(0xB9C0BE) } else { hex(0x8FA3C4) };
+        // Sonar w dziobie i torpedy ze stojakami; wyrzutnie torped wychodza przez poszycie za sonarem.
+        self.slab([f(3365.0), mid - 165.0 * k, f(3035.0), mid + 165.0 * k], 165.0 * k, gear, dull);
+        if edit { self.block([f(3365.0), mid - 165.0 * k, f(3035.0), mid + 165.0 * k], 165.0 * k, 1.6 * self.ui / self.zoom, 0.0, LINE, [0.0; 4], [0.0; 2]) } else { self.slab([f(3345.0), mid - 145.0 * k, f(3055.0), mid + 145.0 * k], 145.0 * k, deck, dull) }
+        self.slab([f(2995.0), y(70.0), f(2983.0), y(650.0)], 0.0, deck, dull);
+        for n in 0..3 {
+            let v = 385.0 + 78.0 * n as f32;
+            self.slab([f(2950.0), y(v + 46.0), f(2460.0), y(v + 52.0)], 0.0, deck, dull);
+            self.slab([f(2985.0), y(v - 2.0), f(2900.0), y(v + 44.0)], 4.0 * k, gear, dull);
+            self.slab([f(2880.0), y(v), f(2520.0), y(v + 42.0)], 21.0 * k, if edit { gear } else { hex(0x5E8068) }, dull);
+            self.slab([f(2880.0), y(v), f(2830.0), y(v + 42.0)], 21.0 * k, if edit { deck } else { hex(0xA9502F) }, dull);
+        }
+        // Centrum dowodzenia pod kioskiem, nizej kabiny i zapasy.
+        for v in [190.0, 350.0, 530.0] { self.slab([f(if v == 350.0 { 2985.0 } else { 2430.0 }), y(v), f(1542.0), y(v + 10.0)], 0.0, deck, dull) }
+        for (d, up) in [(1955.0, 14.0), (2010.0, 22.0)] { self.slab([f(d), y(-20.0), f(d) + up * k, y(150.0)], 3.0 * k, pale, dull) }
+        for n in 0..5 {
+            let x = f(2360.0 - 160.0 * n as f32);
+            self.slab([x, y(120.0), x + 100.0 * k, y(190.0)], 6.0 * k, gear, dull);
+            let on = [x + 10.0 * k, y(128.0), x + 90.0 * k, y(156.0)];
+            if edit { self.fill(on, 3.0 * k, deck) } else if real { self.lamp(on, hex(0x3FCB9C), 0.9) } else { self.fill(on, 3.0 * k, hex(0x5FD0A0)) }
+            for v in [246.0, 300.0] { self.slab([x, y(v), x + 130.0 * k, y(v + 16.0)], 4.0 * k, pale, dull) }
+            self.slab([x, y(430.0), x + 110.0 * k, y(530.0)], 8.0 * k, gear, dull);
+        }
+        // Rufa: silnik elektryczny na wale sruby.
+        self.slab([a(270.0), mid - 15.0 * k, a(1200.0), mid + 15.0 * k], 0.0, if edit { LINE } else { hex(0x8C98A5) }, dull);
+        self.slab([a(300.0), mid - 34.0 * k, a(360.0), mid + 34.0 * k], 6.0 * k, gear, dull);
+        self.plate([a(44.0), mid - 130.0 * k, a(272.0), mid + 130.0 * k], 16.0 * k, gear);
+        for n in 0..9 { let x = a(66.0 + 21.0 * n as f32); self.slab([x, mid - 105.0 * k, x + 8.0 * k, mid + 105.0 * k], 0.0, if edit { alpha(LINE, 0.45) } else { hex(0xB0703A) }, dull) }
+        for x in [f(2442.0), f(1542.0), h[0] - 12.0, h[2], a(420.0)] {
+            let less = if x > h[2] + 1.0 { 38.0 * k } else { 0.0 };
+            self.slab([x, h[1] + less, x + 12.0, h[3] - less], 0.0, if edit { alpha(LINE, 0.8) } else { deck }, dull);
+        }
+        if real {
+            let warm = hex(0xFFE6B4);
+            let n = ((h[2] - h[0]) / 200.0).max(2.0) as usize;
+            for q in 0..n {
+                let x = h[0] + (q as f32 + 0.5) * (h[2] - h[0]) / n as f32;
+                self.lamp([x - 16.0, h[1] + 4.0, x + 16.0, h[1] + 8.0], warm, 4.0);
+            }
+            for (x, v) in [(2760.0, 90.0), (2560.0, 60.0), (2700.0, 364.0), (2290.0, 4.0), (2130.0, 4.0), (1810.0, 4.0), (1650.0, 4.0), (2250.0, 204.0), (1950.0, 204.0), (1650.0, 204.0), (2250.0, 364.0), (1950.0, 364.0), (1650.0, 364.0), (2200.0, 544.0), (1700.0, 544.0)] {
+                self.lamp([f(x), y(v), f(x) + 34.0 * k, y(v + 5.0)], warm, 3.0);
+            }
+            for x in [120.0, 330.0, 560.0] { self.lamp([a(x), y(64.0 + 0.00033 * x * x), a(x) + 30.0 * k, y(69.0 + 0.00033 * x * x)], hex(0xFF9A6A), 3.0) }
+        }
+        if edit {
+            let s = 1.8 * self.ui / self.zoom;
+            self.body(out, nose, tail, end, false, PLATE, hex(0x2A5DB4), [0.0; 4]);
+            self.body(out, nose, tail, end, false, s, LINE, [0.0; 4]);
+            self.body([out[0] + PLATE, h[1], out[2] - PLATE, h[3]], nose - PLATE, tail - PLATE, end - PLATE, false, s * 0.6, LINE, [0.0; 4]);
+        } else {
+            self.body(out, nose, tail, end, false, PLATE, self.steel(), if real { [STEEL, 0.0, 0.3, 0.0] } else { [0.0; 4] });
+        }
+        // Piasta stoi juz za rufa.
+        self.plate([tip - 45.0 * k, mid - 44.0 * k, tip + 50.0 * k, mid + 44.0 * k], 40.0 * k, bronze);
+        self.missiles(h, k);
         // Co nie miesci sie miedzy grodziami, dostaje czerwona ramke.
         if edit {
             for b in self.plan.items.iter().filter(|i| self.plan.sticks(i)).map(|i| i.bounds()).collect::<Vec<_>>() {
                 let w = 4.0 * self.ui / self.zoom;
                 self.block([b[0] - w, b[1] - w, b[2] + w, b[3] + w], 6.0, w, 0.0, hex(0xFF5A4F), [0.0; 4], [0.0; 2]);
             }
+        }
+    }
+
+    /// Osiem pionowych wyrzutni w jednym rzedzie; drugi rzad stoi za nimi. Rura idzie od dna przez kadlub az do pokrywy na garbie.
+    fn missiles(&mut self, h: [f32; 4], k: f32) {
+        let (real, edit) = (self.real(), self.look == Look::Edit);
+        let y = |d: f32| h[1] + d * k;
+        let dull = if real { BEHIND } else { [0.0; 4] };
+        let tube = if edit { LINE } else if real { hex(0x7C8892) } else { hex(0x6F84AA) };
+        let (shell, band) = if edit { (hex(0x3A6CC4), hex(0x1D4C9E)) } else if real { (hex(0xC9CCC4), hex(0x3B434A)) } else { (hex(0xC4D0E4), hex(0x4E6289)) };
+        let line = if edit { 1.6 * self.ui / self.zoom } else { 0.0 };
+        for n in 0..8 {
+            let c = h[0] - (115.0 + 180.0 * n as f32) * k;
+            let b = [c - 74.0 * k, y(20.0 - HUMP), c + 74.0 * k, y(690.0)];
+            self.cavity(b, 8.0 * k);
+            // Rakieta: ostrolukowy czub, trzy stopnie i dysza.
+            self.slab([c - 26.0 * k, y(640.0), c + 26.0 * k, y(678.0)], 6.0 * k, band, dull);
+            let (a, q) = (self.at([c - 56.0 * k, y(34.0 - HUMP)]), self.at([c + 56.0 * k, y(650.0)]));
+            self.p.push(Shape { ab: [a[0], a[1], q[0], q[1]], geo: [0.0, 52.0 * k * self.zoom, 0.0, 0.0], col: shell, alt: [0.0; 4], mat: if real { [STEEL, 1.0, 1.0, 0.0] } else { [0.0; 4] } });
+            for v in [120.0, 300.0, 330.0, 570.0] { self.slab([c - 56.0 * k, y(v), c + 56.0 * k, y(v + 7.0)], 0.0, band, dull) }
+            self.block(b, 8.0 * k, if edit { line } else { 9.0 * k }, 0.0, tube, if real { [STEEL, 0.0, 1.0, 0.0] } else { [0.0; 4] }, [0.0; 2]);
+            // Pokrywa na grzbiecie.
+            self.plate([c - 84.0 * k, y(-HUMP - 16.0), c + 84.0 * k, y(-HUMP + 12.0)], 9.0 * k, if edit { hex(0x2A5DB4) } else if real { hex(0x3D4A54) } else { hex(0x8FA3C4) });
+        }
+        if real {
+            // Lampy miedzy rurami.
+            for n in 0..9 {
+                let x = h[0] - (25.0 + 180.0 * n as f32) * k;
+                self.lamp([x - 5.0 * k, y(60.0), x + 5.0 * k, y(110.0)], hex(0xFFD9A0), 3.0);
+            }
+        }
+    }
+
+    /// Nazwy przedzialow pod kadlubem, gdy widac caly okret.
+    pub fn rooms(&mut self) {
+        let Some(h) = self.plan.hull else { return };
+        let k = (h[3] - h[1]) / 720.0;
+        let wall = self.plan.first(Containment).map_or([h[0], h[0] + 0.55 * (h[2] - h[0])], |i| [i.bounds()[0], i.bounds()[2]]);
+        let ui = self.ui.max(0.76);
+        let low = self.at([0.0, h[3] + PLATE + 62.0])[1];
+        for (n, (x, t)) in [
+            (h[0] - 2850.0 * k, "Sonar i torpedy"),
+            (h[0] - 1990.0 * k, "Centrum dowodzenia"),
+            (h[0] - 750.0 * k, "Wyrzutnie rakiet"),
+            ((wall[0] + wall[1]) / 2.0, "Reaktor"),
+            ((wall[1] + h[2]) / 2.0, "Maszynownia"),
+            (h[2] + 250.0 * k, "Silnik elektryczny"),
+        ].into_iter().enumerate() {
+            // Co druga nazwa nizej, zeby sie nie stykaly na telefonie.
+            let (q, y) = (self.at([x, 0.0])[0], low + (24.0 + 26.0 * (n % 2) as f32) * ui);
+            self.p.line([q, low - 8.0 * ui], [q, y - 17.0 * ui], 1.5 * ui, alpha(LINE, 0.55));
+            self.p.center(q, y, crate::tr::tr(t), 17.0 * ui, Weight::Medium, alpha(LINE, 0.9));
         }
     }
 
@@ -555,6 +680,7 @@ impl Scene<'_> {
         // Wysokosc zbiornika w metrach: rdzen na rysunku ustala skale.
         let k = p.spec;
         let Some(core) = self.plan.first(Core) else { return i.at[1] };
+        if k.gas.is_some() { return i.at[1] + i.size[1] }
         if let Some(l) = k.primary {
             if !p.primary.boiling { return i.at[1] + 8.0 }
             let down = ((l.bare[0] - p.primary.water) / (l.bare[0] - l.bare[1])) as f32;
@@ -571,6 +697,13 @@ impl Scene<'_> {
         let r = if square { 30.0 } else { i.size[0].min(i.size[1]) * 0.48 };
         let w = 11.0;
         let inner = [b[0] + w, b[1] + w, b[2] - w, b[3] - w];
+        if self.plan.pebbles() {
+            self.shaft();
+            self.cavity(b, r);
+            // Szary grafit i stal; hel jest niewidoczny.
+            if self.run.is_some() { self.fill(inner, r - w, if self.real() { hex(0x1B1F25) } else { hex(0x182541) }) }
+            return;
+        }
         self.cavity(b, r);
         if let Some((p, _)) = self.run {
             let y = self.surface(i, p);
@@ -629,6 +762,10 @@ impl Scene<'_> {
     /// Goraca i zimna nitka obiegu pierwotnego na skali barw oraz material: woda albo para.
     fn legs(&self) -> (f32, f32, f32, bool) {
         let Some((p, m)) = self.run else { return (0.0, 0.0, 0.0, false) };
+        if p.spec.gas.is_some() {
+            let warm = |t: f64| (t / 800.0).clamp(0.0, 1.0) as f32;
+            return (warm(p.bed.hot), warm(p.bed.cold), m.primary, false);
+        }
         let flow = p.spec.core_flow * (p.recirc + (1.0 - p.recirc) * p.spec.natural);
         let half = (p.primary.given.max(0.0) * 1000.0 / (flow * 5.7) / 2.0).min(40.0);
         // Skala rozciagnieta wokol temperatury pracy, bo nitki roznia sie tylko o trzydziesci stopni.
@@ -850,8 +987,111 @@ impl Scene<'_> {
         if !real && p.slag_t > 800.0 { self.glow([cx, floor - 8.0], half * 1.7, alpha(hex(0xFF6A1A), 0.6)) }
     }
 
+    /// Betonowy szyb, a w nim rury z woda, ktora krazy sama i zabiera cieplo ze sciany zbiornika.
+    fn shaft(&mut self) {
+        let Some(b) = self.plan.shaft() else { return };
+        let w = 14.0;
+        let edit = self.look == Look::Edit;
+        if !edit { self.slab(b, 0.0, if self.real() { [1.0; 4] } else { hex(0x0E1C39) }, if self.real() { [HOLLOW, 1.0, 0.0, 0.0] } else { [0.0; 4] }) }
+        for s in [[b[0], b[1], b[0] + w, b[3]], [b[2] - w, b[1], b[2], b[3]], [b[0], b[3] - w, b[2], b[3]]] {
+            if edit {
+                self.fill(s, 0.0, hex(0x2A5DB4));
+                self.block(s, 0.0, 1.8 * self.ui / self.zoom, 0.0, LINE, [0.0; 4], [0.0; 2]);
+            } else {
+                self.block(s, 0.0, 0.0, 0.0, if self.real() { hex(0xA2A29A) } else { hex(0x7587A8) }, [STONE, 0.0, 0.0, 0.0], [0.0; 2]);
+            }
+        }
+        // Im wiecej ciepla przechodzi przez sciane, tym cieplejsza woda w rurach.
+        let warm = self.run.map_or(0.0, |(p, _)| (p.bed.lost / 2.0).clamp(0.0, 1.0) as f32);
+        for x in [b[0] + w + 5.0, b[2] - w - 5.0] {
+            let pts = [[x, b[1] + 6.0], [x, b[3] - w - 6.0]];
+            if edit { self.thin(pts[0], pts[1], LINE) } else { self.straw(&pts, 7.0, [GRADIENT, 0.15 + 0.7 * warm, 0.1 + 0.4 * warm, self.time * 0.4]) }
+        }
+    }
+
+    /// Zloze kul. Na rysunku sa wieksze niz naprawde: prawdziwe maja 6 cm i jest ich 420 tysiecy.
+    fn bed(&mut self, i: &Item) {
+        let b = i.bounds();
+        let (edit, real) = (self.look == Look::Edit, self.real());
+        let home = self.plan.items.iter().find(|h| h.kind == Vessel && h.holds(i.center())).map(|h| h.bounds());
+        let core = self.run.map(|r| &r.0.core);
+        let m = 20.0;
+        let cx = i.center()[0];
+        let out = [b[0] - m, b[1] - 10.0, b[2] + m, b[3] + 26.0];
+        // Grafit wokol zloza: odbija neutrony i przejmuje cieplo.
+        self.slab(out, 6.0, if edit { hex(0x2A5DB4) } else { hex(0x363C46) }, if real { [GRAPHITE, 0.0, 0.0, 0.0] } else { [0.0; 4] });
+        if edit { self.block(out, 6.0, 1.4 * self.ui / self.zoom, 0.0, alpha(LINE, 0.7), [0.0; 4], [0.0; 2]) }
+        if let Some((p, _)) = self.run {
+            let n = p.bed.brick.len();
+            for (z, t) in p.bed.brick.iter().enumerate() {
+                if *t < 500.0 { continue }
+                let (y1, y0) = (b[3] - i.size[1] * z as f32 / n as f32, b[3] - i.size[1] * (z + 1) as f32 / n as f32);
+                let c = alpha(hex(0xC23A1C), (((t - 500.0) / 500.0) as f32).clamp(0.0, 0.8));
+                self.fill([b[0] - m, y0, b[0], y1 + 0.3], 0.0, c);
+                self.fill([b[2], y0, b[2] + m, y1 + 0.3], 0.0, c);
+            }
+        }
+        let dark = if edit { FIELD } else { hex(0x0B0D11) };
+        self.fill(b, 0.0, dark);
+        // Rura, ktora zuzyte kule wypadaja dolem.
+        let foot = home.map_or(b[3] + 60.0, |h| h[3] - 11.0);
+        let pipe = [cx - 9.0, b[3], cx + 9.0, foot];
+        self.fill(pipe, 0.0, dark);
+        let d = (i.size[0] / 9.0).clamp(7.0, 12.0).max((i.size[0] * i.size[1] / 520.0).sqrt());
+        let ball = |s: &mut Self, c: V2, t: Option<f64>| {
+            let q = [c[0] - d * 0.46, c[1] - d * 0.46, c[0] + d * 0.46, c[1] + d * 0.46];
+            let Some(t) = t else { return s.block(q, d * 0.46, 1.3 * s.ui / s.zoom, 0.0, alpha(LINE, 0.8), [0.0; 4], [0.0; 2]) };
+            let cold = blend(hex(0x474D57), hex(0x7A1E16), ((t - 350.0) / 200.0).clamp(0.0, 1.0) as f32);
+            let col = if t > 550.0 { ember(t) } else { cold };
+            s.slab(q, d * 0.46, blend(col, hex(0x0B0D11), 0.45), [0.0; 4]);
+            // Jasniejszy srodek robi z kolka kule.
+            let r = d * 0.30;
+            let c = [c[0] - d * 0.06, c[1] - d * 0.07];
+            s.slab([c[0] - r, c[1] - r, c[0] + r, c[1] + r], r, col, [0.0; 4]);
+        };
+        let rows = ((i.size[1] - d) / (d * 0.866)) as usize + 1;
+        let cols = (i.size[0] / d) as usize;
+        let side = (i.size[0] - cols as f32 * d) / 2.0;
+        for r in 0..rows {
+            let y = b[3] - d / 2.0 - r as f32 * d * 0.866;
+            let odd = r % 2;
+            for n in 0..cols - odd {
+                let x = b[0] + side + d * (0.5 + n as f32 + 0.5 * odd as f32);
+                let t = core.map(|c| {
+                    let u = (((x - b[0]) / i.size[0] * c.nx as f32) as usize).min(c.nx - 1);
+                    let z = (((b[3] - y) / i.size[1] * c.nz as f32) as usize).min(c.nz - 1);
+                    c.fuel[u * c.nz + z]
+                });
+                ball(self, [x, y], t);
+            }
+        }
+        let low = core.map(|c| c.fuel.iter().step_by(c.nz).sum::<f64>() / c.nx as f64);
+        let mut y = b[3] + d * 0.5;
+        while y + d * 0.5 < foot {
+            // Po drodze w dol kule stygna.
+            let t = low.map(|t| t + (120.0 - t) * ((y - b[3]) / (foot - b[3])) as f64);
+            ball(self, [cx, y], t);
+            y += d;
+        }
+        if let (Some((p, _)), false) = (self.run, edit) {
+            if p.dry > 700.0 { self.glow(i.center(), i.size[1] * 0.75, alpha(hex(0xFF6A1A), (((p.fuel - 450.0) / 1400.0) as f32).clamp(0.05, 0.42))) }
+        }
+        // Prety nie wchodza miedzy kule, tylko w kanaly w graficie po bokach.
+        let (depth, out) = core.map_or((0.3, false), |c| (c.depth.iter().sum::<f64>() as f32 / c.nx as f32, c.pulled.is_some()));
+        for (n, x) in [b[0] - m * 0.5, b[2] + m * 0.5].into_iter().enumerate() {
+            let gone = out && n == 1;
+            let len = if gone { 0.0 } else { i.size[1] * depth };
+            let c = if gone { hex(0xFF5A4F) } else if real { hex(0xD8B24A) } else { ACCENT };
+            let top = home.map_or(b[1] - 60.0, |h| h[1] - 26.0);
+            self.fill([x - 4.5, b[1], x + 4.5, b[3]], 0.0, dark);
+            self.fill([x - 1.4, top, x + 1.4, b[1] + len], 0.0, if real { hex(0x59636E) } else { alpha(c, 0.5) });
+            self.fill([x - 3.5, b[1] + len - (i.size[1] * 0.3).min(len + 40.0), x + 3.5, b[1] + len], 1.0, c);
+        }
+    }
+
     fn core(&mut self, i: &Item) {
         if i.fuel == Fuel::Magic { return self.source(i) }
+        if i.fuel == Fuel::Pebble { return self.bed(i) }
         let b = i.bounds();
         let home = self.plan.items.iter().find(|h| matches!(h.kind, Vessel | Pool) && h.holds(i.center()));
         let below = i.fuel == Fuel::Bwr;

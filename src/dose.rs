@@ -98,7 +98,7 @@ pub fn spread(p: &mut Plant, dt: f64) {
     if p.outside || !k.contained {
         air += hole;
         // Z wrzacej wody mniej wiecej dziesiata czesc jodu uchodzi z para, reszta zostaje w kaluzy.
-        if !matches!(p.hole, Some(Break::Steam(_))) { d.wet += 0.9 * hole }
+        if k.gas.is_none() && !matches!(p.hole, Some(Break::Steam(_))) { d.wet += 0.9 * hole }
     } else { d.house += hole }
     if k.contained { d.house += open } else { air += open }
     d.house += washed;

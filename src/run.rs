@@ -150,6 +150,16 @@ impl Run {
         self.speed = 1.0;
     }
 
+    /// Reaktor z kulami bez niczego: ani dmuchawy, ani pomp, ani automatu, a prety zostaja tam, gdzie byly.
+    pub fn leave_alone(&mut self) {
+        let p = &mut self.plant;
+        p.auto = false;
+        p.blackout();
+        p.events.push((p.time, "Wszystko wyłączone, pręty zostają na miejscu"));
+        self.rods_goal = p.rods;
+        self.speed = 60.0;
+    }
+
     /// 11 marca 2011, Fukushima: trzesienie ziemi odcina siec, a po 51 minutach fala zalewa diesle.
     pub fn fukushima(&mut self) {
         self.plant.quake();
@@ -245,7 +255,7 @@ impl Run {
             self.left -= 0.01;
             if self.plant.time >= self.next {
                 let p = &self.plant;
-                self.history.push([p.power() as f32, p.electric as f32, p.pressure() as f32, p.gauge() as f32, p.back() as f32 * 100.0, p.outlet() as f32, if p.spec.magic { p.fuel as f32 } else { (p.poisoning() * 1.0e5) as f32 }, if p.spec.magic { p.water_t() as f32 } else { p.primary.level as f32 * 100.0 }, if p.spec.magic { p.vapour as f32 * 1000.0 } else if p.spec.ship { p.knots as f32 } else { p.boron as f32 }, (p.dose.outside / crate::dose::NATURAL).log10() as f32]);
+                self.history.push([p.power() as f32, p.electric as f32, p.pressure() as f32, p.gauge() as f32, p.back() as f32 * 100.0, p.outlet() as f32, if p.spec.magic { p.fuel as f32 } else { (p.poisoning() * 1.0e5) as f32 }, if p.spec.magic { p.water_t() as f32 } else if p.spec.gas.is_some() { p.dry as f32 } else { p.primary.level as f32 * 100.0 }, if p.spec.magic { p.vapour as f32 * 1000.0 } else if p.spec.ship { p.knots as f32 } else if p.spec.gas.is_some() { p.bed.lost as f32 } else { p.boron as f32 }, (p.dose.outside / crate::dose::NATURAL).log10() as f32]);
                 self.next = p.time + self.every;
                 if self.history.len() > 1600 {
                     let mut k = 0;
@@ -343,7 +353,7 @@ impl Run {
             if matches!(role, Role::Main | Role::Bypass | Role::Relief | Role::Exhaust) || (hot && matches!(role, Role::Feed | Role::Injection | Role::Reserve | Role::HotLeg | Role::ColdLeg | Role::Surge)) {
                 self.fx.jet(Puff::Steam, at, 4.0, v, 60.0, 420.0 * push, dt);
             }
-            if !matches!(role, Role::Main | Role::Bypass | Role::Relief | Role::Exhaust) {
+            if !(matches!(role, Role::Main | Role::Bypass | Role::Relief | Role::Exhaust) || k.gas.is_some() && matches!(role, Role::HotLeg | Role::ColdLeg)) {
                 self.fx.jet(Puff::Water, at, 4.0, [v[0] * 0.6, v[1] * 0.6], 40.0, 380.0 * push, dt);
             }
         }

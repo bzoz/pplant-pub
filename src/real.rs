@@ -48,6 +48,25 @@ impl Window {
         let (w, h) = (SCENE[0] as f32 * unit, SCENE[1] as f32 * unit);
         Window { from: [(e[0] + e[2]) / 2.0 - w / 2.0, (e[1] + e[3]) / 2.0 - h / 2.0 + 10.0 * unit], unit }
     }
+    /// Okno na okret: im szerzej patrzymy, tym wiecej morza i tym wieksze piksele, az do calego kadluba.
+    /// Skoki sa rzadkie, bo zmiana okna czysci gaz.
+    pub fn along(near: [f32; 4], whole: [f32; 4], seen: [f32; 2]) -> Self {
+        let mut w = Window::around(near);
+        let most = Window::entire(whole);
+        while seen[0] < w.from[0] || seen[1] > w.from[0] + w.size()[0] {
+            let (size, unit) = (w.size(), w.unit * std::f32::consts::SQRT_2);
+            if unit >= most.unit { return most }
+            let grow = (unit / w.unit - 1.0) / 2.0;
+            w = Window { from: [w.from[0] - size[0] * grow, w.from[1] - size[1] * grow], unit };
+        }
+        w
+    }
+    /// Caly okret, z waskim pasem morza po bokach.
+    pub fn entire(e: [f32; 4]) -> Self {
+        let unit = (e[2] - e[0]) / (0.88 * SCENE[0] as f32);
+        let half = SCENE.map(|n| n as f32 * unit / 2.0);
+        Window { from: [(e[0] + e[2]) / 2.0 - half[0], (e[1] + e[3]) / 2.0 - half[1]], unit }
+    }
     pub fn size(&self) -> V2 {
         [SCENE[0] as f32 * self.unit, SCENE[1] as f32 * self.unit]
     }

@@ -154,5 +154,23 @@ fn dist_to(i: V, wave: f32) -> f32 {
         let end = abs(i.geo.w) * 1.5707963;
         d = max(abs(q.y) - r * 0.5, max(-q.x, q.x - end));
     }
+    if (k == 9u) {
+        // Kadlub okretu: dziob to pol elipsy dlugosci r, rufa zweza sie na dlugosci geo.w do polowy wysokosci alt.x.
+        let half = (b.y - a.y) * 0.5;
+        let y = i.p.y - (a.y + b.y) * 0.5;
+        let nose = a.x + r - i.p.x;
+        let s = 1.0 - (b.x - i.p.x) / max(i.geo.w, 1.0e-3);
+        d = abs(y) - half;
+        if (nose > 0.0) {
+            let k1 = length(vec2f(nose / r, y / half));
+            let k2 = length(vec2f(nose / (r * r), y / (half * half)));
+            d = k1 * (k1 - 1.0) / max(k2, 1.0e-9);
+        } else if (s > 0.0) {
+            let fall = (half - i.alt.x) * pow(s, 0.8);
+            d = max((abs(y) - half + fall * s) / sqrt(1.0 + pow(1.8 * fall / i.geo.w, 2.0)), i.p.x - b.x);
+        }
+        // Garb nad rakietami to sama gorna polowa.
+        if (i.alt.y > 0.5) { d = max(d, y); }
+    }
     return d;
 }

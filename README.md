@@ -36,6 +36,7 @@ Najlepiej od **samouczka** na ekranie startowym. Osiem krótkich lekcji podświe
 | PWR | Najczęstszy typ na świecie. Woda w reaktorze nie wrze, a parę robi wytwornica. Można powtórzyć awarię z Three Mile Island i spróbować ją zatrzymać. |
 | RBMK | Dlaczego przycisk awaryjny w Czarnobylu wywołał wybuch. |
 | Okręt podwodny | Jak zmieścić reaktor w kadłubie, chłodzić go morzem i płynąć cicho. |
+| HTR, reaktor z kulami | Reaktor, który po wyłączeniu wszystkiego sam stygnie. |
 
 Przycisk **Rozruch** zaczyna od zimnego, wyłączonego reaktora i prowadzi krok po kroku do pełnej mocy. Można to zostawić automatowi albo samemu wyciągać pręty.
 
@@ -62,7 +63,15 @@ Gotowy BWR zdaje dwie próby z pięciu, bo jego jedyny generator stoi w piwnicy,
 
 ## Okręt podwodny
 
+To okręt z rakietami balistycznymi, wzorowany na francuskim Le Triomphant. Siłownia stoi za wyrzutniami rakiet, od strony śruby. Mały rysunek nad kadłubem przełącza widok między siłownią a całym okrętem.
+
 Elektrownia stoi między dwiema grodziami i nic nie może wystawać poza kadłub. Zamiast chłodni jest **czerpnia morska** w dnie. Prąd z generatora kręci śrubą, więc suwak mocy steruje prędkością. Przy małej mocy zatrzymaj pompę obiegową: woda krąży wtedy sama, a okręt cichnie.
+
+## Reaktor z kulami
+
+Paliwo siedzi w grafitowych kulach, a zamiast wody chłodzi je hel. Przycisk **Wyłącz wszystko** zatrzymuje dmuchawę, pompy i automat, a pręty zostawia tam, gdzie były. Kule same gaszą reakcję, a ciepło wychodzi przez ścianę zbiornika. Najcieplej jest po kilkunastu godzinach, więc przyspiesz czas do 600×.
+
+Pęknięta rura z helem też nie niszczy paliwa. Uda się to dopiero wtedy, gdy zrobisz złoże szersze albo mocniejsze: ciepło nie zdąży wtedy dojść do ściany. Projekt ostrzega, kiedy to grozi.
 
 ## Dyżur
 

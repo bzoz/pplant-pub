@@ -2,7 +2,7 @@
 //! Jednostka rysunku to 5 cm przy duzych blokach; `Plan::unit` mowi, ile jednostek ma metr.
 
 use crate::auto::Rule;
-use crate::plant::{Circle, Plant, Pump as Motor, Source, Spec, Unit, BWR, KETTLE, LIDDED, MAGIC, POOL, PWR, RBMK, SUB};
+use crate::plant::{Circle, Plant, Pump as Motor, Source, Spec, Unit, BWR, KETTLE, LIDDED, MAGIC, PEBBLE, POOL, PWR, RBMK, SUB};
 use serde::{Deserialize, Serialize};
 
 pub type V2 = [f32; 2];
@@ -54,12 +54,14 @@ pub enum Fuel {
     Pwr,
     /// Okret podwodny.
     Sub,
+    /// Kule grafitowe chlodzone helem.
+    Pebble,
     /// Magiczne zrodlo ciepla z samouczka.
     Magic,
 }
 
 impl Fuel {
-    pub const ALL: [Fuel; 6] = [Fuel::Pool, Fuel::Test, Fuel::Bwr, Fuel::Pwr, Fuel::Rbmk, Fuel::Sub];
+    pub const ALL: [Fuel; 7] = [Fuel::Pool, Fuel::Test, Fuel::Bwr, Fuel::Pwr, Fuel::Rbmk, Fuel::Sub, Fuel::Pebble];
     pub fn spec(self) -> Spec {
         match self {
             Fuel::Bwr => BWR,
@@ -68,6 +70,7 @@ impl Fuel {
             Fuel::Rbmk => RBMK,
             Fuel::Pwr => PWR,
             Fuel::Sub => SUB,
+            Fuel::Pebble => PEBBLE,
             Fuel::Magic => MAGIC,
         }
     }
@@ -79,6 +82,7 @@ impl Fuel {
             Fuel::Rbmk => "Grafitowy",
             Fuel::Pwr => "Wodny ciśnieniowy",
             Fuel::Sub => "Okrętowy",
+            Fuel::Pebble => "Kule z grafitu",
             Fuel::Magic => "Magiczne źródło",
         }
     }
@@ -334,10 +338,15 @@ pub struct Plan {
     pub hull: Option<[f32; 4]>,
 }
 
-/// Ile kadlub wystaje poza przedzial: dziob, kiosk, rufa ze sruba, dno.
-pub const SHIP: [f32; 4] = [170.0, 165.0, 250.0, 60.0];
+/// Ile okretu widac dookola silowni w zwyklym widoku: ostatnia wyrzutnia rakiet, morze nad kadlubem, silnik i dno.
+pub const SHIP: [f32; 4] = [200.0, 145.0, 250.0, 60.0];
+/// Ile caly okret wystaje poza silownie: dziob, maszty, sruba, dno. Na 720 jednostek wysokosci kadluba.
+pub const LONG: [f32; 4] = [3420.0, 440.0, 1300.0, 60.0];
 /// Grubosc kadluba.
 pub const PLATE: f32 = 18.0;
+
+/// Ile betonowy szyb reaktora z kulami wystaje poza jego zbiornik.
+pub const SHAFT: [f32; 4] = [78.0, -30.0, 46.0, 74.0];
 
 /// Do czego sluzy ciag rur.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -687,8 +696,12 @@ impl Plan {
     fn role(&self, a: End, b: End) -> (Role, bool) {
         let side = |e: End| self.item(e.0).filter(|i| !i.kind.inline()).map(|i| (i.kind, i.socket(e.1).port));
         let (Some(a), Some(b)) = (side(a), side(b)) else { return (Role::None, false) };
+        let gas = self.pebbles();
         let one = |a: (Kind, Port), b: (Kind, Port)| -> Role {
             match (a, b) {
+                // Hel plynie przez kule z gory na dol, wiec goracy wychodzi dolem.
+                ((Vessel, _), (Boiler, Port::Hot)) if gas => Role::HotLeg,
+                ((Boiler, Port::Cold), (Vessel, _)) if gas => Role::ColdLeg,
                 ((Vessel, Port::Steam | Port::Relief), (Boiler, Port::Hot)) => Role::HotLeg,
                 ((Boiler, Port::Cold), (Vessel, Port::Feed)) => Role::ColdLeg,
                 ((Pressurizer, Port::Drain), (Vessel, Port::Steam | Port::Relief)) => Role::Surge,
@@ -712,6 +725,16 @@ impl Plan {
             Role::None => (one(b, a), one(b, a) != Role::None),
             r => (r, false),
         }
+    }
+
+    /// Czy to reaktor z kulami i helem.
+    pub fn pebbles(&self) -> bool {
+        self.first(Core).is_some_and(|c| c.fuel == Fuel::Pebble)
+    }
+    /// Betonowy szyb wokol zbiornika z kulami.
+    pub fn shaft(&self) -> Option<[f32; 4]> {
+        let b = self.first(Vessel).filter(|_| self.pebbles())?.bounds();
+        Some([b[0] - SHAFT[0], b[1] - SHAFT[1], b[2] + SHAFT[2], b[3] + SHAFT[3]])
     }
 
     /// Sprawdza polaczenia i przelicza wymiary z rysunku na liczby dla modelu.
@@ -745,6 +768,7 @@ impl Plan {
         for x in [&mut k.rated, &mut k.fuel_ua, &mut k.fuel_c, &mut k.zirc, &mut k.core_flow, &mut k.riser, &mut k.feed.tons] {
             *x *= rc;
         }
+        if let Some(g) = &mut k.gas { (g.wide, g.tall) = (ratio(core, 0), ratio(core, 1)) }
         // W wiekszym rdzeniu neutrony maja dalej z jednego konca na drugi.
         for a in 0..2 { k.spread[a] /= ratio(core, a).powi(2) }
         k.grid = crate::lattice::size(k.grid, [ratio(core, 0), ratio(core, 1)]);
@@ -853,6 +877,17 @@ impl Plan {
             if k.primary.is_some() {
                 let pump = dir(Role::ColdLeg, &c) + dir(Role::HotLeg, &c);
                 let ring = has(Role::HotLeg, &c) && has(Role::ColdLeg, &c);
+                if let Some(g) = k.gas {
+                    notes.push(match (ring, pump) {
+                        (false, _) => (Bad, "Hel z reaktora musi krążyć przez wytwornicę pary: dwie rury"),
+                        (_, f) if f > 0.0 => (Good, "Obieg helu jest zamknięty"),
+                        (_, f) if f < 0.0 => (Bad, "Dmuchawa helu stoi odwrotnie"),
+                        _ => (Bad, "W obiegu helu brakuje dmuchawy: wstaw pompę w jedną z rur"),
+                    });
+                    // Liczy sie moc na metr wysokosci. Zmierzone w modelu: przy 1,27 wzorca bez helu wychodzi 1640 C.
+                    notes.push(if k.rated / crate::plant::PEBBLE.rated / g.tall > 1.2 { (Warn, "Za szerokie albo za mocne złoże: ciepło nie zdąży wyjść przez ścianę, więc bez helu kule mogą przekroczyć 1620 °C") } else { (Good, "Złoże jest wąskie, więc ciepło samo zdąży wyjść przez ścianę") });
+                    if self.items.iter().any(|i| matches!(i.kind, Pressurizer | Injection | Accumulator | Lid)) { notes.push((Warn, "Ten reaktor nie używa wody awaryjnej, stabilizatora ani pokrywy: te elementy nic tu nie robią")) }
+                } else {
                 notes.push(match (ring, pump) {
                     (false, _) => (Bad, "Woda z reaktora musi krążyć przez wytwornicę pary: dwie rury"),
                     (_, f) if f > 0.0 => (Good, "Obieg pierwotny jest zamknięty"),
@@ -861,6 +896,7 @@ impl Plan {
                 });
                 if !has(Role::Surge, &c) { notes.push((Bad, "Reaktor nie jest połączony ze stabilizatorem ciśnienia")) }
                 if self.first(Lid).is_some() { notes.push((Warn, "Pokrywa nie działa w tym reaktorze")) }
+                }
             }
             for (role, bad) in [
                 (Role::Main, "Para z reaktora nie trafia do turbiny"),
@@ -886,11 +922,13 @@ impl Plan {
             c.bypass = c.chains.iter().any(|x| x.role == Role::Bypass && x.gear.iter().any(|g| self.item(g.0).is_some_and(|i| i.kind == Valve)));
             c.valve = c.chains.iter().any(|x| x.role == Role::Main && x.gear.iter().any(|g| self.item(g.0).is_some_and(|i| i.kind == Valve)));
             if !c.valve && !magic { notes.push((Warn, "Brak zaworu na rurze parowej: pęknięcia nie da się odciąć")) }
-            c.injection = has(Role::Injection, &c);
+            c.injection = has(Role::Injection, &c) && k.gas.is_none();
+            // Zawor na helu jest czescia zbiornika, a wody awaryjnej tu nie trzeba.
+            c.relief |= k.gas.is_some();
             // Zrodlo z samouczka da sie po prostu wylaczyc, wiec obywa sie bez zabezpieczen.
             if !c.relief && !magic { notes.push((Warn, "Brak zaworu bezpieczeństwa")) }
             if !c.bypass && !magic { notes.push((Warn, if has(Role::Bypass, &c) { "Obejście turbiny nie działa bez zaworu" } else { "Brak obejścia turbiny" })) }
-            if !c.injection && !magic { notes.push((Warn, "Brak wtrysku awaryjnego")) }
+            if !c.injection && !magic && k.gas.is_none() { notes.push((Warn, "Brak wtrysku awaryjnego")) }
             c.generator = self.first(Generator).is_some_and(|g| self.first(Turbine).is_some_and(|t| {
                 let end = t.at[0] + if t.flip { 0.0 } else { t.size[0] };
                 let near = if t.flip { g.at[0] + g.size[0] } else { g.at[0] };
@@ -898,7 +936,8 @@ impl Plan {
             }));
             if !c.generator { notes.push((Warn, "Generator nie jest na wale turbiny: nie będzie prądu")) }
             k.contained = self.first(Containment).is_some_and(|b| home.within(b));
-            if !k.contained && !magic { notes.push((Warn, "Brak obudowy: wyciek trafi na zewnątrz")) }
+            if k.gas.is_some() && !k.contained { notes.push((Good, "Promieniotwórczość trzymają same kule, więc szczelna obudowa nie jest konieczna")) }
+            if !k.contained && !magic && k.gas.is_none() { notes.push((Warn, "Brak obudowy: wyciek trafi na zewnątrz")) }
             match self.first(Lid) {
                 Some(l) => {
                     let mut lid = k.lid.unwrap_or(crate::plant::Lid { mass: 90.0, area: 36.0, bolts: 110.0, space: 100.0 });
@@ -999,6 +1038,7 @@ impl Plan {
             Fuel::Rbmk => rbmk(),
             Fuel::Pwr => pwr(),
             Fuel::Sub => submarine(),
+            Fuel::Pebble => pebble(),
             Fuel::Magic => magic(),
         }
     }
@@ -1045,7 +1085,22 @@ impl Plan {
             eat([h[0] - SHIP[0], h[1] - SHIP[1]]);
             eat([h[2] + SHIP[2], h[3] + SHIP[3]]);
         }
+        if let Some(h) = self.shaft() {
+            eat([h[0], h[1]]);
+            eat([h[2], h[3]]);
+        }
         if e[0] > e[2] { [0.0, 0.0, 1200.0, 700.0] } else { e }
+    }
+    /// Caly okret od dziobu do sruby.
+    pub fn whole(&self) -> Option<[f32; 4]> {
+        self.hull.map(|h| {
+            let k = (h[3] - h[1]) / 720.0;
+            [h[0] - LONG[0] * k, h[1] - LONG[1] * k, h[2] + LONG[2] * k, h[3] + LONG[3] * k]
+        })
+    }
+    /// Czy na tej szerokosci rysunku widac prawie caly okret: podpisy elementow silowni by sie wtedy nie zmiescily.
+    pub fn remote(&self, seen: f32) -> bool {
+        self.whole().is_some_and(|e| seen > 0.75 * (e[2] - e[0]))
     }
     fn put(&mut self, k: Kind, x: f32, y: f32, w: f32, h: f32) -> u32 {
         let id = self.add(k, [x, y]);
@@ -1140,6 +1195,26 @@ fn pwr() -> Plan {
     let i = p.put(Injection, -140.0, 430.0, 90.0, 110.0);
     p.join((i, 0), (v, 3), &[]);
     p.put(Diesel, 850.0, 570.0, 100.0, 70.0);
+    p
+}
+
+/// Reaktor z kulami jak w HTR-PM: wysoki i waski, hel wchodzi gora, a goracy wychodzi dolem do wytwornicy obok.
+fn pebble() -> Plan {
+    let mut p = Plan { name: "HTR, reaktor z kulami".into(), unit: 22.0, ..Default::default() };
+    let v = p.put(Vessel, 60.0, 90.0, 170.0, 430.0);
+    let core = p.put(Core, 105.0, 125.0, 80.0, 220.0);
+    p.item_mut(core).unwrap().fuel = Fuel::Pebble;
+    let g = p.put(Boiler, 350.0, 150.0, 120.0, 340.0);
+    let (t, c) = machines(&mut p, 680.0, 10.0);
+    p.join((v, 2), (g, 3), &[]);
+    let cold = p.join((g, 4), (v, 4), &[[440.0, 550.0], [20.0, 550.0]]);
+    p.gear(Pump, 340.0, 550.0, cold);
+    let main = p.join((g, 0), (t, 0), &[[410.0, 70.0]]);
+    p.gear(Valve, 620.0, 70.0, main);
+    let by = p.join((g, 1), (c, 4), &[[510.0, 200.0], [670.0, 200.0]]);
+    p.gear(Valve, 700.0, 200.0, by);
+    let feed = p.join((c, 1), (g, 2), &[]);
+    p.gear(Pump, 680.0, 460.0, feed);
     p
 }
 
@@ -1384,7 +1459,7 @@ mod tests {
             t.spawn(move || {
                 let mut p = start();
                 p.run(300.0);
-                assert!((30.0..35.0).contains(&p.knots) && p.basin == crate::plant::SEA && p.boron == 0.0, "{}", p.knots);
+                assert!((24.0..26.0).contains(&p.knots) && (29.0..32.0).contains(&p.electric) && p.basin == crate::plant::SEA && p.boron == 0.0, "{} {}", p.knots, p.electric);
                 for goal in [0.3, 1.0, 0.1] {
                     p.target = goal;
                     p.run(700.0);

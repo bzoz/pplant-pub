@@ -29,6 +29,7 @@ fn main() {
             "rbmk" => Plan::preset(Fuel::Rbmk),
             "pwr" => Plan::preset(Fuel::Pwr),
             "okret" => Plan::preset(Fuel::Sub),
+            "kule" => Plan::preset(Fuel::Pebble),
             "czajnik" => Plan::kettle(),
             "magiczny" => Plan::preset(Fuel::Magic),
             f => Plan::load(&std::fs::read_to_string(f).unwrap()).unwrap(),
@@ -136,10 +137,12 @@ fn main() {
                     app.chosen = Some(i);
                 }
                 "real" => app.real = true,
+                "whole" => (app.whole, app.fit) = (true, true),
                 "blocks" => app.real = false,
                 "lesson" => app.learn(num(1) as usize),
                 "rules" => { app.automation(true); app.rule = c.get(1).map(|n| n.parse().unwrap()) }
                 "phone" => app.dpi = num(1),
+                "alone" => if let Some(r) = &mut app.run { r.leave_alone() },
                 "full" => app.full = Some(false),
                 "drawer" => input.touch = true,
                 "menu" => app.menu = true,
