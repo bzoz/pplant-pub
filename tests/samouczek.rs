@@ -4,33 +4,66 @@ use elektrownia::lesson::{find, Goal, COURSES};
 use elektrownia::plan::{Kind, Role};
 use elektrownia::tr::{english, table};
 
-const W: f32 = 1600.0;
-const H: f32 = 900.0;
+/// Ekrany, na ktorych robot gra: komputer z mysza i telefon z palcem, pionowo i poziomo.
+const SCREENS: [(&str, f32, f32, f32); 3] = [("mysz", 1600.0, 900.0, 1.0), ("pion", 1170.0, 2340.0, 3.0), ("poziom", 2532.0, 1170.0, 3.0)];
 
-fn frames(a: &mut App, n: usize) {
-    for _ in 0..n { a.frame(&Input::default(), W, H, 1.0 / 60.0); }
-}
-fn click(a: &mut App, at: [f32; 2]) {
-    a.frame(&Input { mouse: at, pressed: true, left: true, ..Default::default() }, W, H, 1.0 / 60.0);
-    a.frame(&Input { mouse: at, released: true, ..Default::default() }, W, H, 1.0 / 60.0);
-    frames(a, 1);
-}
-fn spot(a: &mut App, what: &str) {
-    let r = a.spot.unwrap_or_else(|| panic!("{what}: nic nie jest podswietlone"));
-    assert!(r[0] >= 0.0 && r[1] >= 0.0 && r[0] + r[2] <= W && r[1] + r[3] <= H, "{what}: poza ekranem {r:?}");
-    click(a, [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0]);
+struct Bot {
+    a: App,
+    w: f32,
+    h: f32,
+    touch: bool,
 }
 
-fn app(n: usize, tag: &str) -> App {
+impl std::ops::Deref for Bot {
+    type Target = App;
+    fn deref(&self) -> &App { &self.a }
+}
+impl std::ops::DerefMut for Bot {
+    fn deref_mut(&mut self) -> &mut App { &mut self.a }
+}
+
+fn frames(b: &mut Bot, n: usize) {
+    for _ in 0..n { b.a.frame(&Input { touch: b.touch, mouse: [-1.0e6; 2], ..Default::default() }, b.w, b.h, 1.0 / 60.0); }
+}
+fn click(b: &mut Bot, at: [f32; 2]) {
+    let t = b.touch;
+    b.a.frame(&Input { mouse: at, pressed: true, left: true, touch: t, ..Default::default() }, b.w, b.h, 1.0 / 60.0);
+    b.a.frame(&Input { mouse: at, released: true, touch: t, tap: t, ..Default::default() }, b.w, b.h, 1.0 / 60.0);
+    frames(b, 2);
+}
+fn place(b: &Bot, p: [f32; 2]) -> [f32; 2] {
+    b.a.screen(p, b.w, b.h)
+}
+/// Miejsce podswietlonej kontrolki. Na telefonie moze najpierw trzeba wysunac panel, w ktorym jest.
+fn lit(b: &mut Bot, what: &str) -> [f32; 4] {
+    for _ in 0..2 {
+        let r = b.spot.unwrap_or_else(|| panic!("{what}: nic nie jest podswietlone"));
+        assert!(r[0] >= 0.0 && r[1] >= 0.0 && r[0] + r[2] <= b.w && r[1] + r[3] <= b.h, "{what}: poza ekranem {r:?}");
+        // Przycisk panelu lezy w dolnym pasku, a przyciski z paska dzialaja od razu.
+        if !b.touch || b.drawn() { return r }
+        click(b, [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0]);
+        if !b.drawn() { return [0.0; 4] }
+        frames(b, 3);
+    }
+    b.spot.unwrap_or_else(|| panic!("{what}: w panelu nic nie jest podswietlone"))
+}
+fn spot(b: &mut Bot, what: &str) {
+    let r = lit(b, what);
+    if r[2] > 0.0 { click(b, [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0]) }
+}
+
+fn app(n: usize, tag: &str, (_, w, h, dpi): (&str, f32, f32, f32)) -> Bot {
     let mut a = App::new();
+    a.dpi = dpi;
     a.folder = std::env::temp_dir().join(format!("elektrownia-lekcja-{tag}-{n}"));
     let _ = std::fs::remove_dir_all(&a.folder);
     a.learn(n);
-    frames(&mut a, 2);
-    a
+    let mut b = Bot { a, w, h, touch: dpi > 1.0 };
+    frames(&mut b, 3);
+    b
 }
 
-fn act(a: &mut App) {
+fn act(a: &mut Bot) {
     let l = a.lesson.as_ref().unwrap();
     let step = l.step().unwrap();
     let model = l.model.clone();
@@ -41,7 +74,7 @@ fn act(a: &mut App) {
             assert_eq!(a.tool, Tool::Place(*k));
             let c = model.first(*k).unwrap().center();
             // Troche obok: element ma sam wskoczyc na miejsce.
-            let p = a.screen([c[0] + 25.0, c[1] - 20.0], W, H);
+            let p = place(a, [c[0] + 25.0, c[1] - 20.0]);
             click(a, p);
             assert_eq!(a.plan.first(*k).unwrap().at, model.first(*k).unwrap().at, "{name}");
         }
@@ -49,18 +82,18 @@ fn act(a: &mut App) {
             spot(a, name);
             for e in [from, to] {
                 let at = a.plan.end(find(&a.plan, *e).unwrap()).unwrap().at;
-                let p = a.screen(at, W, H);
+                let p = place(a, at);
                 click(a, p);
             }
         }
         Goal::Gear(k, r) => {
             let at = l.gear(*k, *r).expect("armatura we wzorze");
             spot(a, name);
-            let p = a.screen(at, W, H);
+            let p = place(a, at);
             click(a, p);
         }
         Goal::Do("Pręty wsunięte", _) => {
-            let r = a.spot.expect("suwak");
+            let r = lit(a, name);
             click(a, [r[0] + 0.36 * r[2], r[1] + r[3] / 2.0]);
         }
         _ => if a.spot.is_some() { spot(a, name) },
@@ -70,12 +103,12 @@ fn act(a: &mut App) {
 #[test]
 fn kazda_lekcje_da_sie_przejsc() {
     std::thread::scope(|t| {
-        for n in 0..COURSES.len() {
+        for (n, on) in (0..COURSES.len()).flat_map(|n| SCREENS.map(|s| (n, s))) {
             t.spawn(move || {
-                let mut a = app(n, "cala");
+                let mut a = app(n, on.0, on);
                 for k in 0..COURSES[n].steps.len() {
                     let step = &COURSES[n].steps[k];
-                    assert_eq!(a.lesson.as_ref().unwrap().at, k, "{}: {}", COURSES[n].name, step.title);
+                    assert_eq!(a.lesson.as_ref().unwrap().at, k, "{} {}: {}", on.0, COURSES[n].name, step.title);
                     act(&mut a);
                     // Najwyzej piec minut czekania przed ekranem; przycisk bywa gotowy pozniej, a zdarzenia zwalniaja tempo.
                     for _ in 0..300 {
@@ -84,7 +117,7 @@ fn kazda_lekcje_da_sie_przejsc() {
                         if matches!(step.goal, Goal::Do(..)) && a.spot.is_some() && a.lesson.as_ref().unwrap().at == k { act(&mut a) }
                     }
                     let p = a.run.as_ref().map(|r| (r.plant.time, r.plant.power(), r.plant.level(), r.plant.events.clone()));
-                    assert_eq!(a.lesson.as_ref().unwrap().at, k + 1, "{}: {} {p:?} {:?}", COURSES[n].name, step.title, a.check.notes);
+                    assert_eq!(a.lesson.as_ref().unwrap().at, k + 1, "{} {}: {} {p:?} {:?}", on.0, COURSES[n].name, step.title, a.check.notes);
                 }
                 if let Some(r) = &a.run { assert!(r.plant.melted() < 0.01 && !r.plant.ruptured, "{}", COURSES[n].name) }
                 assert!(a.check.notes.iter().all(|n| n.0 == elektrownia::plan::Level::Good), "{:?}", a.check.notes);
@@ -98,7 +131,7 @@ fn kazda_lekcje_da_sie_przejsc() {
 /// Usuniety element cofa lekcje, a odwrocona pompa daje podpowiedz.
 #[test]
 fn lekcja_zauwaza_pomylki() {
-    let mut a = app(0, "bledy");
+    let mut a = app(0, "bledy", SCREENS[0]);
     for _ in 0..6 { act(&mut a) }
     assert_eq!(a.lesson.as_ref().unwrap().at, 6);
     let id = a.plan.items.iter().find(|i| i.kind == Kind::Pump).unwrap().id;

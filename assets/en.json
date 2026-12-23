@@ -1,4 +1,12 @@
 {
+ "Elementy": "Parts",
+ "Sprawdź": "Check",
+ "Właściwości": "Properties",
+ "Pomiary": "Readings",
+ "Cofnij": "Undo",
+ "Zapisz": "Save",
+ "Zmień nazwę": "Rename",
+ "Widok realistyczny wymaga przeglądarki z WebGPU, na przykład Chrome albo Edge.": "The realistic view needs a browser with WebGPU, such as Chrome or Edge.",
  "Wodny wrzący": "Boiling water",
  "Szkolny": "Training",
  "Płytowy": "Plate",

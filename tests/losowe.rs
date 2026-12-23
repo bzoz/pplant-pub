@@ -27,19 +27,25 @@ fn losowe_klikanie() {
     std::thread::scope(|t| {
         for seed in 1..=10u64 {
             t.spawn(move || {
-                let mut r = Rng(seed * 0x9E37_79B9_7F4A_7C15);
+                let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
                 let mut a = App::new();
                 a.folder = std::env::temp_dir().join(format!("elektrownia-test-{seed}"));
                 a.open(Plan::preset(Fuel::ALL[seed as usize % 5]));
-                let (w, h) = (1600.0, 900.0);
+                // Co trzeci robot stuka palcem w telefon, raz pionowy, raz poziomy.
+                let touch = seed % 3 == 0;
+                let (w, h) = if !touch { (1600.0, 900.0) } else if seed % 2 == 0 { (1170.0, 2340.0) } else { (2532.0, 1170.0) };
+                if touch { a.dpi = 3.0 }
                 let mut i = Input::default();
                 let keys = [Key::Space, Key::Escape, Key::Delete, Key::F, Key::R, Key::S, Key::V, Key::Z, Key::Y, Key::One, Key::Two, Key::Three, Key::Four, Key::Enter, Key::Backspace];
                 for n in 0..4000 {
                     i.keys.clear();
                     i.pressed = false;
+                    i.released = false;
                     i.wheel = if r.below(40) == 0 { r.next() * 4.0 - 2.0 } else { 0.0 };
                     if r.below(3) == 0 { i.mouse = [r.next() * w, r.next() * h] }
-                    if r.below(5) == 0 { i.pressed = !i.left; i.left = !i.left }
+                    if r.below(5) == 0 { i.pressed = !i.left; i.left = !i.left; i.released = !i.left }
+                    i.touch = touch;
+                    i.tap = touch && i.released && r.below(2) == 0;
                     if r.below(50) == 0 { i.pan = !i.pan }
                     if r.below(12) == 0 { i.ctrl = r.below(2) == 0; i.keys.push(keys[r.below(keys.len())]) }
                     if a.run.is_none() && r.below(8) == 0 {

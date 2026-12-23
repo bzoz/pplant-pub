@@ -132,7 +132,12 @@ impl Paint {
             if x + m.width + 1 > SIDE {
                 (x, y, row) = (0, y + row + 1, 0);
             }
-            assert!(y + m.height < SIDE, "atlas czcionki pelny");
+            if y + m.height >= SIDE {
+                // Po wielu zmianach wielkosci okna litery sie nie mieszcza: zaczynamy od nowa.
+                self.glyphs.clear();
+                self.atlas.fill(0);
+                (x, y, row) = (0, 0, 0);
+            }
             for r in 0..m.height {
                 let to = (y + r) * SIDE + x;
                 self.atlas[to..to + m.width].copy_from_slice(&bits[r * m.width..(r + 1) * m.width]);
@@ -212,11 +217,21 @@ pub struct Press {
     group: wgpu::BindGroup,
     format: wgpu::TextureFormat,
     real: Option<Real>,
+    /// Karta nie umie liczyc, wiec nie bedzie widoku realistycznego.
+    pub flat: bool,
 }
 
 impl Press {
-    pub fn new(adapter: &wgpu::Adapter, format: wgpu::TextureFormat) -> Self {
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default(), None)).expect("karta");
+    pub async fn new(adapter: &wgpu::Adapter, format: wgpu::TextureFormat) -> Self {
+        // WebGL daje mniej niz WebGPU, ale schematowi to wystarcza.
+        let flat = adapter.get_info().backend == wgpu::Backend::Gl;
+        let limits = if flat {
+            wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits())
+        } else {
+            wgpu::Limits::default()
+        };
+        let want = wgpu::DeviceDescriptor { required_limits: limits, ..Default::default() };
+        let (device, queue) = adapter.request_device(&want, None).await.expect("karta");
         let sh = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,
             source: wgpu::ShaderSource::Wgsl(concat!(include_str!("shape.wgsl"), include_str!("paint.wgsl")).into()),
@@ -265,7 +280,7 @@ impl Press {
         });
         let room = 4096;
         let shapes = Self::buffer(&device, room);
-        Press { device, queue, pipe, uniform, shapes, room, atlas, group, format, real: None }
+        Press { device, queue, pipe, uniform, shapes, room, atlas, group, format, real: None, flat }
     }
 
     pub(crate) fn buffer(d: &wgpu::Device, n: usize) -> wgpu::Buffer {

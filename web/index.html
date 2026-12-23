@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="theme-color" content="#123472">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="description" content="Elektrownia: zbuduj reaktor jądrowy i spróbuj go nie stopić. Build a nuclear reactor and try not to melt it.">
+<link rel="icon" href="data:,">
+<title>Elektrownia</title>
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1730; overscroll-behavior: none; }
+body { position: fixed; inset: 0; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+#stan { position: absolute; z-index: 1; inset: 0; display: flex; align-items: center; justify-content: center; padding: 2rem; color: #eef3fc; background: #0b1730; font: 1.1rem system-ui, sans-serif; text-align: center; white-space: pre-wrap; }
+#stan[hidden] { display: none; }
+</style>
+</head>
+<body>
+<div id="stan">Wczytuję… / Loading…</div>
+<script type="module">
+import init from './elektrownia.js';
+const box = document.getElementById('stan');
+// Prawy przycisk przesuwa widok, a Ctrl+S zapisuje projekt w grze.
+addEventListener('contextmenu', e => e.preventDefault());
+addEventListener('wheel', e => e.preventDefault(), { passive: false });
+addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && ['KeyS', 'KeyZ', 'KeyY'].includes(e.code)) e.preventDefault();
+  if (['Space', 'Backspace'].includes(e.code)) e.preventDefault();
+});
+// Safari ma wlasny gest powiekszania strony.
+addEventListener('gesturestart', e => e.preventDefault());
+new MutationObserver((_, o) => {
+  const c = document.querySelector('canvas');
+  if (c) { c.tabIndex = 0; c.focus(); box.hidden = true; o.disconnect(); }
+}).observe(document.body, { childList: true });
+try {
+  await init();
+} catch (e) {
+  box.textContent = 'Nie udało się uruchomić gry. / Could not start the game.\n\n' + e;
+  box.hidden = false;
+}
+</script>
+</body>
+</html>

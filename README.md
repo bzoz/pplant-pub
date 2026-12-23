@@ -6,6 +6,10 @@ Symulator elektrowni atomowej w przekroju. Rysujesz ją jak w prostym CAD, uruch
 
 ## Uruchomienie
 
+**Bez instalowania:** [zagraj w przeglądarce](https://bzoz.github.io/pplant-pub/), także na telefonie. Projekty zapisują się w pamięci przeglądarki. Widok realistyczny wymaga przeglądarki z WebGPU, schemat działa wszędzie. Gdyby obraz był pusty, dopisz `?gl` na końcu adresu.
+
+*Play it in the browser, on a phone too: https://bzoz.github.io/pplant-pub/*
+
 Gotowe wersje dla Windows, macOS i Linuksa są w zakładce [Releases](https://github.com/bzoz/pplant-pub/releases). Potrzebna jest karta graficzna z DirectX 12, Vulkanem albo Metalem.
 
 - **Windows:** rozpakuj i uruchom `elektrownia.exe`. Program nie jest podpisany, więc system może ostrzec przed uruchomieniem.
