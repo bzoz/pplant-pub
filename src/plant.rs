@@ -662,6 +662,10 @@ pub struct Plant {
     pub heat_set: f64,
     /// Para z otwartego naczynia [kg/s].
     pub vapour: f64,
+    /// Ukryte usterki: o ile czujnik poziomu zawyza [m], na ile obejscie sie nie domyka, ile wydajnosci stracila pompa chlodzaca.
+    pub drift: f64,
+    pub seep: f64,
+    pub worn: f64,
 }
 
 /// Obieg, w ktorym stoi pompa.
@@ -1079,6 +1083,9 @@ impl Plant {
             by_power: !k.open,
             heat_set: 20.0,
             vapour: 0.0,
+            drift: 0.0,
+            seep: 0.0,
+            worn: 0.0,
         };
         if let Some(l) = k.primary {
             p.primary = Primary::ready(&l, l.pressure, 305.0, 0.6);
@@ -1126,6 +1133,15 @@ impl Plant {
     pub fn level(&self) -> f64 {
         let k = self.spec;
         (self.vessel.water() + self.void * k.riser * (self.vessel.water() / (0.7 * k.level * k.area)).min(1.0)) / k.area
+    }
+
+    /// Poziom, jaki pokazuje czujnik. Automat i zabezpieczenia znaja tylko ten.
+    pub fn gauge(&self) -> f64 {
+        self.level() + self.drift
+    }
+    /// Otwarcie obejscia, jakie widac w panelu: nieszczelny zawor udaje, ze stoi tam, gdzie kazano.
+    pub fn bypass_shown(&self) -> f64 {
+        if self.seep == 0.0 { self.bypass } else if self.bypass_auto { wants(self, Act::Bypass) } else { self.bypass_set }
     }
 
     /// Jaka czesc rdzenia wystaje nad wode.
@@ -1471,7 +1487,7 @@ impl Plant {
         }
         let (cool, recirc, feed) = (self.share(Circle::Cool) * self.share(Circle::Basin), self.share(Circle::Recirc), self.share(Circle::Feed));
         let toward = |x: &mut f64, goal: f64, rate: f64| *x += (goal - *x).clamp(-rate * dt, rate * dt);
-        toward(&mut self.cooling, if self.cooling_ok && self.basin_on { self.cooling_set * cool } else { 0.0 }, 0.12);
+        toward(&mut self.cooling, if self.cooling_ok && self.basin_on { self.cooling_set * cool * (1.0 - self.worn) } else { 0.0 }, 0.12);
         toward(&mut self.air, if self.air_leak { 0.9 } else { 0.0 }, 0.02);
         toward(&mut self.recirc, if self.recirc_on { recirc } else { 0.0 }, 0.12);
         // Zawory turbiny trzymaja cisnienie: pelny skok na 2 bary.
@@ -1487,8 +1503,8 @@ impl Plant {
         // Obejscie: do tego samego skraplacza, wiec bez prozni jest zablokowane.
         let vacuum = self.back() < 0.6;
         let open = if self.bypass_stuck || !vacuum { 0.0 } else if !self.bypass_auto { self.bypass_set } else { wants(self, Act::Bypass) };
-        toward(&mut self.bypass, open, 1.0);
-        if self.bypass > 0.02 {
+        toward(&mut self.bypass, open.max(self.seep), 1.0);
+        if open > 0.02 {
             if self.bypass_auto && !self.starting && self.time - self.bypass_seen > 300.0 { self.log("Automat otwiera obejście turbiny") }
             self.bypass_seen = self.time;
         }
@@ -1523,7 +1539,7 @@ impl Plant {
             self.stop_turbine(if vacuum { "Utrata próżni: turbina odcięta" } else { "Reguła automatu odcina turbinę" });
         }
         // Zasilanie w wode z trzech wielkosci: para, woda, poziom.
-        let level = self.level();
+        let level = self.gauge();
         let e = (k.level - level) * 13.5 / k.level;
         self.fbias = (self.fbias + e * 0.0028 * k.steam * dt).clamp(-0.19 * k.steam, 0.19 * k.steam);
         let has = k.turbine && self.condenser.water() > 0.019 * k.steam;

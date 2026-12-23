@@ -6,6 +6,7 @@ use crate::paint::V2;
 use crate::plan::{Check, Item, Kind, Plan, Role};
 use crate::plant::{Break, Plant};
 use crate::scene::Motion;
+use crate::shift::Shift;
 
 /// Punkt historii: moc, prad, cisnienie, poziom, proznia [kPa], woda chlodzaca [C], ksenon [pcm], stabilizator [%], bor [ppm].
 /// Magiczne zrodlo ma na koncu wlasna temperature, temperature wody i pare [g/s].
@@ -41,6 +42,8 @@ pub struct Run {
     tmi: Option<usize>,
     /// Scenariusz Fukushimy trwa.
     pub fuku: bool,
+    /// Dyzur z ocena.
+    pub shift: Option<Shift>,
 }
 
 /// Od trzesienia ziemi do utraty pradu w bloku 1 minelo 51 minut.
@@ -81,6 +84,7 @@ impl Run {
             steps: None,
             tmi: None,
             fuku: false,
+            shift: None,
         })
     }
 
@@ -190,9 +194,14 @@ impl Run {
 
     pub fn step(&mut self, dt: f32, plan: &Plan) {
         self.news = false;
+        if self.shift.as_ref().is_some_and(|s| s.done) {
+            self.loops = [0.0; LOOPS];
+            return;
+        }
         if self.paused {
             return;
         }
+        if let Some(s) = &mut self.shift { s.watch(dt) }
         let sim = dt as f64 * self.speed as f64;
         self.left += sim;
         while self.left > 0.0 {
@@ -202,10 +211,14 @@ impl Run {
             }
             self.plant.step();
             self.follow();
+            if let Some(s) = &mut self.shift {
+                s.step(&mut self.plant, 0.01);
+                if s.done { self.left = 0.0 }
+            }
             self.left -= 0.01;
             if self.plant.time >= self.next {
                 let p = &self.plant;
-                self.history.push([p.power() as f32, p.electric as f32, p.pressure() as f32, p.level() as f32, p.back() as f32 * 100.0, (2.0 * p.coil - p.basin) as f32, if p.spec.magic { p.fuel as f32 } else { (p.poisoning() * 1.0e5) as f32 }, if p.spec.magic { p.water_t() as f32 } else { p.primary.level as f32 * 100.0 }, if p.spec.magic { p.vapour as f32 * 1000.0 } else { p.boron as f32 }]);
+                self.history.push([p.power() as f32, p.electric as f32, p.pressure() as f32, p.gauge() as f32, p.back() as f32 * 100.0, (2.0 * p.coil - p.basin) as f32, if p.spec.magic { p.fuel as f32 } else { (p.poisoning() * 1.0e5) as f32 }, if p.spec.magic { p.water_t() as f32 } else { p.primary.level as f32 * 100.0 }, if p.spec.magic { p.vapour as f32 * 1000.0 } else { p.boron as f32 }]);
                 self.next = p.time + self.every;
                 if self.history.len() > 1600 {
                     let mut k = 0;

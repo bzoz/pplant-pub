@@ -1,0 +1,160 @@
+//! Dyzur na ekranie: pasek zapotrzebowania, wysylanie ekipy i ocena na koncu.
+
+use super::*;
+use crate::shift::{Place, Shift, CHECK, DAY};
+
+const WANT: Col = ACCENT;
+
+impl App {
+    fn medals(&self) -> std::path::PathBuf {
+        self.folder.join("dyzur.txt")
+    }
+    /// Najlepszy dotychczasowy wynik.
+    pub(super) fn best(&self) -> Option<u32> {
+        store::read(&self.medals())?.trim().parse().ok()
+    }
+    /// Nowy dyzur w fabrycznym BWR. To samo ziarno daje ten sam dyzur.
+    pub fn duty(&mut self, seed: u64) {
+        self.open(Plan::preset(Fuel::Bwr));
+        self.start();
+        let Some(r) = &mut self.run else { return };
+        r.shift = Some(Shift::new(seed, r.plant.electric));
+        r.speed = 10.0;
+        self.message = Some((tr("Jest 18:00. Suwakiem Moc zadana prowadź prąd za żółtą linią na dole. W ciągu doby coś się zepsuje, a wskaźniki mogą kłamać.").into(), 14.0));
+    }
+    pub(super) fn new_duty(&mut self) {
+        let t = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+        self.duty(t);
+    }
+    pub(super) fn judged(&self) -> bool {
+        self.run.as_ref().and_then(|r| r.shift.as_ref()).is_some_and(|s| s.done)
+    }
+
+    /// Przyciski ekipy w lewym panelu. Zwraca, gdzie sie skonczyly.
+    pub(super) fn crew(k: &mut Ink, s: f32, y: f32, shift: &mut Shift, now: f64) -> f32 {
+        let mut y = y;
+        for to in Place::ALL {
+            let busy = shift.team.filter(|t| t.0 == to);
+            let left = busy.map(|t| (100.0 * (1.0 - (t.1 - now) / CHECK)).clamp(0.0, 100.0));
+            let r = [14.0 * s, y, 272.0 * s, 42.0 * s];
+            let name = left.map_or(tr(to.name()).to_string(), |p| format!("{} {}%", tr("Sprawdzają:"), num(p, 0)));
+            if k.button(r, &name, busy.is_some()) { shift.send(to, now) }
+            k.mark(r, tr(to.name()));
+            y += 48.0 * s;
+        }
+        y
+    }
+
+    /// Pasek pod rysunkiem: ile miasto chce, ile dostaje i co bylo dotad.
+    pub(super) fn demand(&self, k: &mut Ink, w: f32, h: f32) {
+        let s = self.scale;
+        let Some(r) = &self.run else { return };
+        let Some(d) = &r.shift else { return };
+        let p = &r.plant;
+        let (x0, x1, y0, tall) = if self.small { (10.0 * s, w - 10.0 * s, h - 224.0 * s, 142.0 * s) } else { (324.0 * s, w - 394.0 * s, h - 270.0 * s, 142.0 * s) };
+        k.p.rect(x0, y0, x1 - x0, tall, 10.0 * s, WORK.panel);
+        let (x, side) = (x0 + 18.0 * s, if self.small { 178.0 } else { 250.0 } * s);
+        k.text(x, y0 + 36.0 * s, &Shift::clock(p.time), 26.0, Bold, LINE);
+        let want = d.demand(p.time);
+        let gap = (p.electric - want) / d.full;
+        let far = gap.abs() > crate::shift::SLACK;
+        for (n, (name, v, c)) in [("Miasto chce", want, WANT), ("Dajesz", p.electric, if far { RED } else { LINE })].into_iter().enumerate() {
+            let y = y0 + (72.0 + 28.0 * n as f32) * s;
+            k.text(x, y, tr(name), 17.0, Medium, WORK.sub);
+            k.p.right(x + side - 14.0 * s, y, &format!("{} MW", num(v, 0)), 18.0 * s, Bold, c);
+        }
+        let state = if !far { "W sam raz" } else if gap < 0.0 { "Za mało prądu" } else { "Za dużo prądu" };
+        k.text(x, y0 + 128.0 * s, tr(state), 17.0, Bold, if far { RED } else { GREEN });
+        // --- wykres calej doby ---
+        let (gx, gw, top, low) = (x + side + 8.0 * s, x1 - 18.0 * s - x - side - 8.0 * s, y0 + 16.0 * s, y0 + 108.0 * s);
+        let at = |t: f64, v: f64| [gx + gw * (t / DAY).clamp(0.0, 1.0) as f32, low - (low - top) * ((v - 0.4) / 0.65).clamp(0.0, 1.0) as f32];
+        for n in 0..=4 {
+            let t = DAY * n as f64 / 4.0;
+            let q = at(t, 0.4);
+            k.p.line([q[0], top], [q[0], low], 1.0 * s, WORK.edge);
+            let name = Shift::clock(t);
+            let wide = k.p.width(&name, 15.0 * s, Regular);
+            k.text((q[0] - wide / 2.0).clamp(gx, gx + gw - wide), low + 22.0 * s, &name, 15.0, Regular, WORK.sub);
+        }
+        for n in 0..24 {
+            let (a, b) = (3600.0 * n as f64, 3600.0 * (n + 1) as f64);
+            k.p.line(at(a, d.demand(a) / d.full), at(b, d.demand(b) / d.full), 3.0 * s, WANT);
+        }
+        let step = 300.0;
+        for (n, v) in d.trace.windows(2).enumerate() {
+            k.p.line(at(n as f64 * step, v[0] as f64), at((n + 1) as f64 * step, v[1] as f64), 2.0 * s, LINE);
+        }
+        let q = at(p.time, p.electric / d.full);
+        k.p.disc(q[0], q[1], 6.0 * s, if far { RED } else { LINE });
+    }
+
+    /// Ocena: za co odjeto punkty i co sie naprawde zepsulo.
+    pub(super) fn verdict(&mut self, k: &mut Ink, w: f32, h: f32) {
+        let s = self.scale;
+        let Some(d) = self.run.as_ref().and_then(|r| r.shift.as_ref()).filter(|d| d.done) else { return };
+        let score = d.score();
+        let f = self.field(w, h);
+        k.p.rect(f[0], f[1], f[2], f[3], 0.0, alpha(INK, 0.72));
+        let wide = (720.0 * s).min(f[2] - 20.0 * s);
+        let (x0, y0) = (f[0] + (f[2] - wide) / 2.0, f[1] + if self.small { 10.0 } else { 150.0 } * s);
+        let (x, inner) = (x0 + 28.0 * s, wide - 56.0 * s);
+        let back = k.p.shapes.len();
+        k.p.rect(x0, y0, wide, 100.0, 12.0 * s, WORK.panel);
+        let c = if d.wreck.is_some() || score < 40 { RED } else if score < 70 { ACCENT } else { GREEN };
+        k.p.frame(x0, y0, wide, 100.0, 12.0 * s, 2.0 * s, c);
+        k.text(x, y0 + 52.0 * s, tr(d.verdict()), 32.0, Bold, LINE);
+        k.p.right(x + inner, y0 + 56.0 * s, &format!("{score} / 100"), 38.0 * s, Bold, c);
+        let mut y = y0 + 100.0 * s;
+        if d.wreck.is_none() {
+            for (name, value, minus) in d.lines() {
+                k.text(x, y, tr(name), 18.5, Regular, LINE);
+                k.p.right(x + inner - 110.0 * s, y, &value, 18.5 * s, Medium, WORK.sub);
+                let n = minus.round();
+                k.p.right(x + inner, y, &if n > 0.0 { format!("−{n}") } else { "0".into() }, 18.5 * s, Bold, if n > 0.0 { RED } else { GREEN });
+                y += 32.0 * s;
+            }
+        } else {
+            y = k.p.wrap(x, y, inner, tr("Paliwo się stopiło albo zbiornik pękł. Za taki dyżur nie ma punktów."), 18.5 * s, LINE);
+        }
+        y += 16.0 * s;
+        let end = self.run.as_ref().map_or(0.0, |r| r.plant.time);
+        if end > d.from {
+            let when = match d.fixed {
+                Some(t) => format!("{} {}, {} {}", tr("Usterka od"), Shift::clock(d.from), tr("naprawiona o"), Shift::clock(t)),
+                None => format!("{} {}, {}", tr("Usterka od"), Shift::clock(d.from), tr("nikt jej nie znalazł")),
+            };
+            k.text(x, y, &when, 19.0, Bold, ACCENT);
+            y = k.p.wrap(x, y + 30.0 * s, inner, tr(d.fault.truth()), 18.0 * s, hex(0xC9D5EA));
+        }
+        y += 4.0 * s;
+        let old = k.l;
+        k.l = &WORK;
+        let half = (inner - 14.0 * s) / 2.0;
+        let live = !self.menu;
+        let leave = k.button([x, y, half, 46.0 * s], tr("Zakończ"), false) && live;
+        let again = k.button([x + half + 14.0 * s, y, half, 46.0 * s], tr("Nowy dyżur"), true) && live;
+        k.l = old;
+        let tall = y + 70.0 * s - y0;
+        for q in &mut k.p.shapes[back..back + 2] { q.ab[3] = y0 + tall }
+        if leave {
+            self.run = None;
+            self.fit = true;
+            self.menu = true;
+        } else if again {
+            self.new_duty();
+        }
+    }
+
+    /// Zapisuje wynik, gdy dyzur wlasnie sie skonczyl i jest najlepszy.
+    pub(super) fn record(&mut self, was: bool) {
+        if was || !self.judged() { return }
+        self.message = None;
+        self.drawer = None;
+        self.rules = false;
+        self.breaking = false;
+        let score = self.run.as_ref().and_then(|r| r.shift.as_ref()).map_or(0, |d| d.score());
+        if self.best().is_none_or(|b| score > b) {
+            if let Err(e) = store::write(&self.medals(), &score.to_string()) { self.say(format!("{} {e}", tr("Nie udało się zapisać:"))) }
+        }
+    }
+}

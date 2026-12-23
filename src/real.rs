@@ -67,6 +67,8 @@ pub struct World {
     pub blast: Option<(V2, f32)>,
     /// Zmienia sie, gdy elektrownia rusza od nowa: wtedy gaz znika.
     pub key: u32,
+    /// Jaka czesc okien w miescie zgasla.
+    pub dim: f32,
 }
 
 #[repr(C)]
@@ -328,7 +330,7 @@ impl Real {
             frame: self.count,
             white: f.white,
             top: 1.0 + f.boost,
-            pad: [0.0; 4],
+            pad: [0.0, w.dim, 0.0, 0.0],
         }));
         q.write_buffer(&self.shapes, 0, bytemuck::cast_slice(&w.shapes));
         // Zrodla w komorkach i na klatke.

@@ -98,7 +98,7 @@ fn backdrop(p: vec2i, light: vec3f) -> vec3f {
         col = lin(mix(vec3f(0.060, 0.105, 0.135), vec3f(0.120, 0.180, 0.190), smoothstep(90.0, 0.0, up) * 0.8)) + light * 0.06;
         if (pipe && up >= hall && fract(up / 34.0) < 0.35) { col = lin(vec3f(0.20, 0.12, 0.12)) + light * 0.06; }
         let w = floor(vec2f(ux / 6.0, up / 9.0));
-        if (!pipe && up < hall - 9.0 && up > 34.0 && fract(ux / 6.0) < 0.6 && fract(up / 9.0) < 0.5 && hash(w + tile * 13.0) > 0.80) {
+        if (!pipe && up < hall - 9.0 && up > 34.0 && fract(ux / 6.0) < 0.6 && fract(up / 9.0) < 0.5 && hash(w + tile * 13.0) > 0.80 && hash(w.yx + tile * 7.0 + 3.0) >= view.dim) {
             col = lin(vec3f(0.86, 0.62, 0.30)) * 0.8;
         }
     }

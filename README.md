@@ -44,6 +44,12 @@ Naczynie możesz zbudować ze ścian: dno i dwa boki trzymają wodę, a czwarta 
 
 Karta **Rdzeń** w czasie pracy pokazuje przekrój paliwa: gdzie jest moc, temperatura, para i ksenon oraz jak głęboko siedzi każdy pręt. W PWR bez automatu sterujesz też borem w wodzie.
 
+## Dyżur
+
+Gdy znasz już podstawy, weź **dyżur** z ekranu startowego: jedną dobę w BWR. Miasto chce raz więcej, raz mniej prądu, a Ty prowadzisz moc za żółtą linią na wykresie. Gdy zabraknie prądu, w widoku realistycznym gasną okna w mieście.
+
+W ciągu doby psuje się jedno urządzenie i gra tego nie zapowiada. Panel dalej pokazuje, że wszystko jest w porządku, ale rysunek i pozostałe wskaźniki mówią prawdę. Gdy zgadniesz, co zawiodło, wyślij tam ekipę. Sprawdzenie trwa 20 minut. Na końcu dostajesz ocenę do 100 punktów i wyjaśnienie, po czym można było poznać usterkę.
+
 ## Klawisze
 
 | Klawisz | Działanie |

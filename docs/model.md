@@ -81,6 +81,16 @@ Wybuch przychodzi o wiele za wcześnie. W modelu wodór ucieka pod dach, gdy tyl
 
 Uratować cały rdzeń można tylko wtedy, gdy zawory otworzy się przed falą. Zrzut ciśnienia odparowuje mniej więcej jedną trzecią wody, a dolać ją szybko umieją tylko pompy zasilane z diesli. Po fali zostają wozy strażackie: do 70 kg/s bez oporu i nic powyżej 9 bar. Obie liczby są przyjęte, a nie wzięte ze źródła. Prawdziwy blok nie miał chłodni kominowej: chłodziła go woda z oceanu.
 
+## Usterki na dyżurze
+
+Kod: `src/shift.rs`. Każda narasta powoli i zmienia model, a nie tylko obraz:
+
+- **Czujnik poziomu** zawyża do 5,8 m w ciągu 5 godzin. Regulator wody i zabezpieczenia znają tylko jego wskazanie, więc wody naprawdę ubywa i nic nie wyłącza reaktora.
+- **Zawór obejścia** nie domyka się do 30% w ciągu półtorej godziny. Para omija turbinę.
+- **Pompa chłodząca** traci do 75% wydajności w ciągu 3 godzin. Psuje się próżnia, a przy dużej mocy automat odcina turbinę.
+
+Tempo usterek, krzywa zapotrzebowania i punktacja są przyjęte dla gry. W prawdziwym reaktorze poziom mierzy kilka niezależnych czujników, więc jeden zepsuty nie oszukałby zabezpieczeń.
+
 ## Uproszczenia
 
 - Pompy obiegowe TMI-2 zatrzymywano parami. W scenariuszu stają wszystkie naraz po 100 minutach.

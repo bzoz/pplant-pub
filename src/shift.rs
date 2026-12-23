@@ -1,0 +1,267 @@
+//! Dyzur: doba zmiennego zapotrzebowania, jedna ukryta usterka i ocena na koncu.
+
+use crate::plant::Plant;
+
+pub const DAY: f64 = 24.0 * 3600.0;
+/// Dyzur zaczyna sie o 18:00, na wieczornym szczycie.
+const BEGIN: f64 = 18.0 * 3600.0;
+/// Ile miasto chce co godzine od 18:00, jako czesc pelnej mocy.
+const LOAD: [f64; 25] = [
+    1.0, 0.98, 0.97, 0.93, 0.86, 0.77, 0.69, 0.64, 0.62, 0.61, 0.62, 0.66, 0.74, 0.83, 0.89, 0.90, 0.89, 0.87, 0.86, 0.84, 0.83, 0.85, 0.90, 0.96, 0.98,
+];
+/// Taka roznice (czesc pelnej mocy) siec wyrownuje sama.
+pub const SLACK: f64 = 0.03;
+/// Tyle trwa sprawdzenie jednego urzadzenia [s].
+pub const CHECK: f64 = 20.0 * 60.0;
+/// Co ile sekund zapamietujemy moc do wykresu.
+const EVERY: f64 = 300.0;
+
+/// Urzadzenie, do ktorego mozna wyslac ekipe.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Place {
+    Gauge,
+    Bypass,
+    Cooling,
+    Feed,
+    Relief,
+}
+
+impl Place {
+    pub const ALL: [Place; 5] = [Place::Gauge, Place::Bypass, Place::Cooling, Place::Feed, Place::Relief];
+    /// Te naprawde sie psuja; pozostale sa po to, zeby nie zgadywac.
+    pub const FAULTS: [Place; 3] = [Place::Gauge, Place::Bypass, Place::Cooling];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Place::Gauge => "Czujnik poziomu wody",
+            Place::Bypass => "Zawór obejścia turbiny",
+            Place::Cooling => "Pompa chłodząca",
+            Place::Feed => "Pompa zasilająca",
+            Place::Relief => "Zawór bezpieczeństwa",
+        }
+    }
+    /// Co sie stalo i po czym dalo sie to poznac.
+    pub fn truth(self) -> &'static str {
+        match self {
+            Place::Gauge => "Czujnik poziomu pokazywał coraz więcej wody, niż było naprawdę. Automat mu wierzył i dolewał za mało. Na rysunku woda opadała, a wskaźnik stał w miejscu.",
+            Place::Bypass => "Zawór obejścia nie domykał się, choć panel pokazywał 0%. Część pary omijała turbinę: reaktor grzał jak zwykle, a prądu było mniej. Na rysunku w rurze obejścia płynęła para.",
+            Place::Cooling => "Pompa chłodząca słabła, choć panel pokazywał, że pracuje. Skraplacz się grzał, próżnia była coraz gorsza i turbina dawała mniej prądu.",
+            _ => "",
+        }
+    }
+}
+
+/// Za co odjeto punkty: opis, wartosc i ile.
+pub type Line = (&'static str, String, f64);
+
+pub struct Shift {
+    load: Vec<f64>,
+    /// Prad przy pelnej mocy [MW].
+    pub full: f64,
+    pub fault: Place,
+    pub from: f64,
+    pub fixed: Option<f64>,
+    /// Ekipa w drodze: dokad i kiedy skonczy.
+    pub team: Option<(Place, f64)>,
+    pub wrong: usize,
+    /// Prad w MWh: potrzebny, brakujacy i nadmiarowy.
+    pub need: f64,
+    pub short: f64,
+    pub over: f64,
+    pub scrams: usize,
+    down: bool,
+    bare: bool,
+    pub trace: Vec<f32>,
+    /// Reaktor zniszczony: ile sekund przed ekranem juz na to patrzymy.
+    pub wreck: Option<f32>,
+    pub done: bool,
+}
+
+/// Mieszanie bitow: losy z jednego ziarna.
+fn roll(seed: &mut u64) -> f64 {
+    *seed = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *seed;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
+}
+
+impl Shift {
+    pub fn new(mut seed: u64, full: f64) -> Self {
+        let s = &mut seed;
+        // Poczatek zostaje bez zmian, bo elektrownia rusza z pelnej mocy.
+        let load = LOAD.iter().enumerate().map(|(n, l)| if n == 0 { *l } else { (l + 0.05 * (roll(s) - 0.5)).min(0.98) }).collect();
+        let fault = Place::FAULTS[(roll(s) * 3.0) as usize];
+        let from = 3600.0 * (3.0 + 11.0 * roll(s));
+        Shift {
+            load, full, fault, from,
+            fixed: None, team: None, wrong: 0,
+            need: 0.0, short: 0.0, over: 0.0,
+            scrams: 0, down: false, bare: false,
+            trace: vec![], wreck: None, done: false,
+        }
+    }
+
+    /// Ile pradu chce miasto po `t` sekundach dyzuru [MW].
+    pub fn demand(&self, t: f64) -> f64 {
+        let h = (t / 3600.0).clamp(0.0, 24.0);
+        let n = (h as usize).min(23);
+        self.full * (self.load[n] + (self.load[n + 1] - self.load[n]) * (h - n as f64))
+    }
+    /// Godzina na zegarze.
+    pub fn clock(t: f64) -> String {
+        let m = ((BEGIN + t) / 60.0) as u64 % 1440;
+        format!("{:02}:{:02}", m / 60, m % 60)
+    }
+    /// Jakiej czesci pradu teraz brakuje miastu, ponad to, co wyrowna siec.
+    pub fn lack(&self, p: &Plant) -> f64 {
+        let d = self.demand(p.time);
+        ((d - p.electric - SLACK * self.full) / d).clamp(0.0, 1.0)
+    }
+
+    pub fn send(&mut self, to: Place, now: f64) {
+        if self.team.is_none() && !self.done { self.team = Some((to, now + CHECK)) }
+    }
+
+    /// Krok razem z krokiem modelu.
+    pub fn step(&mut self, p: &mut Plant, dt: f64) {
+        if self.done { return }
+        // --- usterka narasta powoli, zeby bylo co zauwazyc ---
+        let age = if self.fixed.is_some() { 0.0 } else { (p.time - self.from).max(0.0) / 3600.0 };
+        match self.fault {
+            Place::Gauge => p.drift = 5.8 * (age / 5.0).min(1.0),
+            Place::Bypass => p.seep = 0.30 * (age / 1.5).min(1.0),
+            _ => p.worn = 0.75 * (age / 3.0).min(1.0),
+        }
+        if let Some((to, end)) = self.team {
+            if p.time >= end {
+                self.team = None;
+                if to == self.fault && end - CHECK >= self.from && self.fixed.is_none() {
+                    self.fixed = Some(p.time);
+                    p.events.push((p.time, "Ekipa znalazła usterkę i ją naprawiła"));
+                } else {
+                    self.wrong += 1;
+                    p.events.push((p.time, "Ekipa sprawdziła: tu wszystko działa"));
+                }
+            }
+        }
+        // --- rachunek ---
+        let (d, slack, hours) = (self.demand(p.time), SLACK * self.full, dt / 3600.0);
+        self.need += d * hours;
+        self.short += (d - p.electric - slack).max(0.0) * hours;
+        self.over += (p.electric - d - slack).max(0.0) * hours;
+        if p.scram.is_some() && !self.down { self.scrams += 1 }
+        self.down = p.scram.is_some();
+        if p.bare() > 0.02 && !self.bare {
+            self.bare = true;
+            p.events.push((p.time, "Woda poniżej czubka rdzenia"));
+        }
+        if p.time >= self.trace.len() as f64 * EVERY { self.trace.push((p.electric / self.full) as f32) }
+        if self.wreck.is_none() && (p.melted() > 0.0 || p.ruptured || p.exploded || p.shattered) { self.wreck = Some(0.0) }
+        if p.time >= DAY { self.done = true }
+    }
+    /// Po zniszczeniu reaktora jest chwila, zeby zobaczyc, co sie stalo.
+    pub fn watch(&mut self, dt: f32) {
+        if let Some(t) = &mut self.wreck {
+            *t += dt;
+            if *t > 8.0 { self.done = true }
+        }
+    }
+
+    pub fn lines(&self) -> Vec<Line> {
+        let part = |v: f64| 100.0 * v / self.need.max(1.0);
+        let pct = |v: f64| crate::app::num(part(v), 1) + "%";
+        let mut v = vec![
+            ("Miastu zabrakło prądu", pct(self.short), (2.0 * part(self.short)).min(60.0)),
+            ("Prąd, którego nikt nie chciał", pct(self.over), part(self.over).min(30.0)),
+            ("Wyłączenia reaktora (SCRAM)", self.scrams.to_string(), 10.0 * self.scrams as f64),
+            ("Ekipa wysłana na próżno", self.wrong.to_string(), 5.0 * self.wrong as f64),
+        ];
+        if self.fixed.is_none() { v.push(("Usterka nieznaleziona", String::new(), 15.0)) }
+        v
+    }
+    pub fn score(&self) -> u32 {
+        if self.wreck.is_some() { return 0 }
+        (100.0 - self.lines().iter().map(|l| l.2.round()).sum::<f64>()).max(0.0) as u32
+    }
+    pub fn verdict(&self) -> &'static str {
+        match self.score() {
+            _ if self.wreck.is_some() => "Reaktor zniszczony",
+            90.. => "Wzorowy dyżur",
+            70.. => "Dobry dyżur",
+            40.. => "Dyżur zaliczony",
+            _ => "Ciężki dyżur",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plan::{Fuel, Plan};
+    use crate::run::Run;
+
+    /// Gracz, ktory prowadzi suwak za zapotrzebowaniem; `find` po ilu godzinach od usterki wysyla ekipe.
+    fn play(fault: Place, find: Option<f64>) -> Run {
+        let plan = Plan::preset(Fuel::Bwr);
+        let check = plan.check();
+        let mut r = Run::new(&check, &plan).unwrap();
+        let mut s = Shift::new(7, r.plant.electric);
+        (s.fault, s.from) = (fault, 4.0 * 3600.0);
+        while !s.done && s.wreck.is_none() {
+            let p = &mut r.plant;
+            if p.scram.is_none() && (p.time * 100.0).round() as u64 % 6000 == 0 {
+                p.target = (p.target + 0.5 * (s.demand(p.time) - p.electric) / s.full).clamp(0.05, 1.0);
+            }
+            if find.is_some_and(|h| p.time > s.from + h * 3600.0) && s.fixed.is_none() { s.send(fault, p.time) }
+            p.step();
+            s.step(p, 0.01);
+        }
+        println!("{fault:?} {find:?}: {} pkt {:?} {:?} {:?}", s.score(), s.lines(), s.wreck, r.plant.events);
+        r.shift = Some(s);
+        r
+    }
+
+    #[test]
+    fn uwazny_gracz_dostaje_duzo_a_slepy_malo() {
+        std::thread::scope(|t| {
+            for f in Place::FAULTS {
+                t.spawn(move || {
+                    // Doba modelu trwa kilkanascie sekund, wiec oba dyzury licza sie naraz.
+                    let (good, bad) = std::thread::scope(|t| {
+                        let good = t.spawn(|| play(f, Some(1.0)).shift.unwrap());
+                        let bad = play(f, None).shift.unwrap();
+                        (good.join().unwrap(), bad)
+                    });
+                    assert!(good.score() >= 90 && good.scrams == 0 && good.fixed.is_some(), "{f:?} {}", good.score());
+                    assert!(bad.score() + 14 < good.score(), "{f:?} {} {}", bad.score(), good.score());
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn ekipa_w_zlym_miejscu_nic_nie_naprawia() {
+        let plan = Plan::preset(Fuel::Bwr);
+        let mut p = plan.check().plant().unwrap();
+        let mut s = Shift::new(1, 1385.0);
+        s.send(Place::Feed, 0.0);
+        s.send(s.fault, 0.0);
+        assert_eq!(s.team.unwrap().0, Place::Feed, "ekipa jest jedna");
+        p.time = CHECK;
+        s.step(&mut p, 0.01);
+        assert!(s.team.is_none() && s.fixed.is_none() && s.wrong == 1);
+    }
+
+    #[test]
+    fn kazdy_los_daje_sensowny_dyzur() {
+        let mut seen = std::collections::HashSet::new();
+        for seed in 0..60 {
+            let s = Shift::new(seed, 1385.0);
+            assert!(s.load.iter().all(|l| (0.55..=1.0).contains(l)) && s.from < 14.1 * 3600.0);
+            seen.insert(s.fault.name());
+        }
+        assert_eq!(seen.len(), 3);
+        assert_eq!((Shift::clock(0.0), Shift::clock(6.5 * 3600.0)), ("18:00".into(), "00:30".into()));
+    }
+}

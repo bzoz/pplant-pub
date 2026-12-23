@@ -4,6 +4,7 @@ pub mod auto;
 pub mod lattice;
 pub mod lesson;
 pub mod scene;
+pub mod shift;
 pub mod fx;
 pub mod paint;
 pub mod plan;

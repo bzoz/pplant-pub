@@ -14,6 +14,7 @@ use crate::scene::{Look, Scene, ACCENT, FIELD, LINE};
 use crate::tr::{english, set_english, tr};
 use Weight::*;
 
+mod duty;
 mod rules;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -629,6 +630,7 @@ impl App {
         }
         self.keys(i);
         self.teach();
+        let judged = self.judged();
         if let Some(r) = &mut self.run {
             r.step(dt, &self.plan);
             if r.news && r.speed > 1.0 && (r.plant.exploded || r.plant.ruptured || r.plant.lid[0] > 0.0) {
@@ -643,6 +645,7 @@ impl App {
         } else {
             self.loops = [0.0; LOOPS];
         }
+        self.record(judged);
         let f = self.field(w, h);
         if self.fit {
             let mut e = self.plan.extent();
@@ -651,7 +654,7 @@ impl App {
                 let m = l.model.extent();
                 e = if self.plan.items.is_empty() { m } else { [e[0].min(m[0]), e[1].min(m[1]), e[2].max(m[2]), e[3].max(m[3])] };
             }
-            let room = match &self.run { Some(r) if r.steps.is_some() => 280.0, Some(_) => 150.0, None => 60.0 } * self.scale * if self.small { 0.5 } else { 1.0 };
+            let room = match &self.run { Some(r) if r.steps.is_some() || r.shift.is_some() => 280.0, Some(_) => 150.0, None => 60.0 } * self.scale * if self.small { 0.5 } else { 1.0 };
             let pad = if self.small { 30.0 } else { 70.0 };
             // Nad chlodnia zostaje miejsce na pare, a na pokrywe miejsce na lot.
             let head = if self.small { if self.run.is_some() { 110.0 } else { 60.0 } } else if self.run.is_some() && self.map || self.lesson.is_some() { 250.0 } else if self.run.is_some() { 170.0 } else { 40.0 };
@@ -661,7 +664,7 @@ impl App {
             let off = [0, 1].map(|a| (f[a] + f[a + 2] / 2.0 - c[a] - c[a + 2] / 2.0) / self.zoom);
             self.cam = [(e[0] + e[2]) / 2.0 + off[0], (e[1] - head + e[3] + pad) / 2.0 + room / 2.0 / self.zoom + off[1]];
         }
-        let inside = i.mouse[0] > f[0] && i.mouse[0] < f[0] + f[2] && i.mouse[1] > f[1] && i.mouse[1] < f[1] + f[3] && self.drawer.is_none() && !self.rules && !self.lesson.as_ref().is_some_and(|l| {
+        let inside = i.mouse[0] > f[0] && i.mouse[0] < f[0] + f[2] && i.mouse[1] > f[1] && i.mouse[1] < f[1] + f[3] && self.drawer.is_none() && !self.rules && !self.judged() && !self.lesson.as_ref().is_some_and(|l| {
             let c = l.card;
             i.mouse[0] > c[0] && i.mouse[0] < c[0] + c[2] && i.mouse[1] > c[1] && i.mouse[1] < c[1] + c[3]
         });
@@ -727,6 +730,7 @@ impl App {
                     time: self.time,
                     blast: r.fx.blast,
                     key: self.launched,
+                    dim: r.shift.as_ref().map_or(0.0, |d| (3.0 * d.lack(&r.plant)) as f32).min(1.0),
                 });
             } else {
                 s.p.world = None;
@@ -769,6 +773,7 @@ impl App {
             if self.rules && !self.menu { self.rules_page(&mut ink, f) }
             self.panels(&mut ink, w, h);
             if !self.rules { self.card(&mut ink, w) }
+            self.verdict(&mut ink, w, h);
             if self.menu {
                 self.projects(&mut ink, w, h);
             }
@@ -1598,10 +1603,10 @@ impl App {
             if p.isolate { "Kliknij, aby otworzyć zawór." } else { "Kliknij, aby zamknąć zawór." }
         } else if i.kind == Kind::Valve && role == Role::Bypass {
             if click {
-                p.bypass_set = if p.bypass > 0.02 { 0.0 } else { 1.0 };
+                p.bypass_set = if p.bypass_shown() > 0.02 { 0.0 } else { 1.0 };
                 p.bypass_auto = false;
             }
-            match (p.bypass_auto, p.bypass > 0.02) {
+            match (p.bypass_auto, p.bypass_shown() > 0.02) {
                 (true, false) => "Pilnuje go automat. Kliknij, aby przejąć zawór i go otworzyć.",
                 (true, true) => "Otworzył go automat. Kliknij, aby przejąć zawór i go zamknąć.",
                 (false, false) => "Sterujesz sam. Kliknij, aby otworzyć zawór.",
@@ -1695,6 +1700,7 @@ impl App {
                 self.core_map(k, h);
                 self.timeline(k, w, h);
                 self.mission(k, w, h);
+                self.demand(k, w, h);
             }
         } else {
             let t = tr(if self.saved { "Zapisane" } else { "Niezapisane, Ctrl+S" });
@@ -1882,6 +1888,8 @@ impl App {
             self.core_map(k, h);
             self.latest(k, w, h);
             self.mission(k, w, h);
+            self.demand(k, w, h);
+            self.verdict(k, w, h);
         }
         if self.drawer.is_none() && !self.menu && !self.rules { self.card(k, w) }
         // Podswietlona kontrolka moze byc w zamknietej szufladzie: wtedy swieci jej przycisk.
@@ -2031,7 +2039,7 @@ impl App {
     /// Ostatnie zdarzenie, zamiast calej osi czasu.
     fn latest(&self, k: &mut Ink, w: f32, h: f32) {
         let s = self.scale;
-        let Some((t, name)) = self.run.as_ref().filter(|r| r.steps.is_none()).and_then(|r| r.plant.events.last().copied()) else { return };
+        let Some((t, name)) = self.run.as_ref().filter(|r| r.steps.is_none() && r.shift.is_none()).and_then(|r| r.plant.events.last().copied()) else { return };
         let y = h - self.bars(w).1 - 16.0 * s;
         let x = k.text(16.0 * s, y, &clock(t), 17.0, Bold, ACCENT);
         k.text(x + 10.0 * s, y, tr(name), 17.0, Regular, LINE);
@@ -2089,6 +2097,8 @@ impl App {
         let mut hover = None;
         let (mut night, mut tmi, mut fuku) = (false, false, false);
         let rescue = r.fuku;
+        let mut shift = r.shift.take();
+        let duty = shift.is_some();
         let p = &mut r.plant;
         let mut y = 104.0 * s;
         k.text(28.0 * s, y + 10.0 * s, tr("Sterowanie"), 17.0, Medium, k.l.sub);
@@ -2131,10 +2141,10 @@ impl App {
         }
         if bypass {
             let t = tr(if p.bypass_stuck { "zablokowane" } else if p.bypass_auto { "automat" } else { "sterujesz sam" });
-            let t = format!("{t}, {} {}%", tr("otwarte"), num(p.bypass * 100.0, 0));
+            let t = format!("{t}, {} {}%", tr("otwarte"), num(p.bypass_shown() * 100.0, 0));
             if sw(k, "Obejście turbiny", t, p.bypass_auto) {
                 p.bypass_auto = !p.bypass_auto;
-                p.bypass_set = p.bypass;
+                p.bypass_set = p.bypass_shown();
             }
         }
         if p.spec.primary.is_some() {
@@ -2200,11 +2210,20 @@ impl App {
             }
         }
         let p = &mut r.plant;
+        if let Some(d) = shift.as_ref().filter(|_| self.small) {
+            // Szuflada zaslania pasek z tymi liczbami.
+            y += 50.0 * s;
+            let far = (p.electric - d.demand(p.time)).abs() > crate::shift::SLACK * d.full;
+            let t = format!("{} {}, {} {} MW", tr("Miasto chce"), num(d.demand(p.time), 0), tr("dajesz"), num(p.electric, 0));
+            k.text(x, y, &t, 16.0, Medium, if far { RED } else { GREEN });
+            y -= 22.0 * s;
+        }
         y += 48.0 * s;
         scram(k, p, [14.0 * s, y, 272.0 * s, 58.0 * s]);
         y += 92.0 * s;
-        if !(magic && open) { k.text(28.0 * s, y, tr(if rescue { "Ratunek" } else { "Wywołaj awarię" }), 17.0, Medium, k.l.sub); }
+        if !(magic && open) { k.text(28.0 * s, y, tr(if duty { "Wyślij ekipę" } else if rescue { "Ratunek" } else { "Wywołaj awarię" }), 17.0, Medium, k.l.sub); }
         y += 14.0 * s;
+        if let Some(d) = &mut shift { y = Self::crew(k, s, y, d, p.time) }
         let mut act = |k: &mut Ink, t: &str, on: bool| {
             let hit = k.button([14.0 * s, y, 272.0 * s, 42.0 * s], tr(t), on);
             y += 48.0 * s;
@@ -2216,11 +2235,11 @@ impl App {
             if act(k, "Wozy strażackie", p.trucks) { p.trucks = !p.trucks }
             if act(k, "Upust gazu z obudowy", p.hatch) { p.hatch = !p.hatch }
         }
-        if !rescue && !(magic && open) && act(k, "Pęknięcie rury", self.breaking) { self.breaking = !self.breaking }
-        if !rescue && !magic && act(k, "Wyrwany pręt", false) {
+        if !duty && !rescue && !(magic && open) && act(k, "Pęknięcie rury", self.breaking) { self.breaking = !self.breaking }
+        if !duty && !rescue && !magic && act(k, "Wyrwany pręt", false) {
             p.eject(match p.spec.name { "PWR" => 0.0070, "BWR" => 0.0085, "RBMK" => 0.010, "Reaktor basenowy" => 0.013, _ => 0.020 });
         }
-        if !rescue && !(magic && open) && act(k, "Brak prądu", false) {
+        if !duty && !rescue && !(magic && open) && act(k, "Brak prądu", false) {
             p.feed_on = false;
             p.cooling_set = 0.0;
             p.recirc_on = false;
@@ -2237,11 +2256,12 @@ impl App {
             }
             if act(k, "Three Mile Island", false) { tmi = true }
         }
-        if p.spec.name == "BWR" && relief && injection && !rescue && act(k, "Fukushima", false) { fuku = true }
+        if p.spec.name == "BWR" && relief && injection && !rescue && !duty && act(k, "Fukushima", false) { fuku = true }
         if p.spec.tips > 0.0 && act(k, "Noc w Czarnobylu", false) {
             night = true;
             self.message = Some((tr("Tak wyglądał reaktor chwilę przed katastrofą. Naciśnij SCRAM.").into(), 9.0));
         }
+        r.shift = shift;
         self.hover = hover;
         if self.small {
             if k.button([14.0 * s, y + 10.0 * s, 272.0 * s, 44.0 * s], tr("Automatyka"), false) { self.automation(true) }
@@ -2249,8 +2269,10 @@ impl App {
         }
         let end = y;
         let again = k.button([14.0 * s, h - 66.0 * s, 132.0 * s, 44.0 * s], tr("Od nowa"), false);
-        let cold = !magic && k.button([154.0 * s, h - 66.0 * s, 132.0 * s, 44.0 * s], tr("Rozruch"), false);
-        if night || again || tmi || fuku {
+        let cold = !magic && !duty && k.button([154.0 * s, h - 66.0 * s, 132.0 * s, 44.0 * s], tr("Rozruch"), false);
+        if again && duty {
+            self.new_duty();
+        } else if night || again || tmi || fuku {
             self.start();
             if let Some(r) = self.run.as_mut().filter(|_| fuku) {
                 r.fukushima();
@@ -2299,7 +2321,7 @@ impl App {
             rows.push((11, "Ilość wody", format!("{} l", num(p.vessel.water() * 1000.0, 2)), 3, hex(0x4DA3FF), p.bare() > 0.02));
             rows.push((12, "Para", format!("{} g/s", num(p.vapour * 1000.0, 2)), 8, hex(0xE6EEF8), false));
         }
-        if !(p.spec.magic && open) { rows.push((3, if pwr { "Woda w wytwornicy" } else { "Poziom wody" }, format!("{} m", num(p.level(), 1)), 3, hex(0x4DA3FF), p.level() < 0.85 * p.spec.level)) }
+        if !(p.spec.magic && open) { rows.push((3, if pwr { "Woda w wytwornicy" } else { "Poziom wody" }, format!("{} m", num(p.gauge(), 1)), 3, hex(0x4DA3FF), p.gauge() < 0.85 * p.spec.level)) }
         if !open {
             rows.push((4, "Próżnia w skraplaczu", format!("{} kPa", num(p.back() * 100.0, 1)), 4, hex(0xB79BE8), p.back() > 0.25));
         }
@@ -2514,7 +2536,18 @@ impl App {
             k.p.wrap(r[0] + 24.0 * s, r[1] + 78.0 * s, cw - 48.0 * s, tr(c.about), 16.5 * s, hex(0xC5D4F0));
             if k.hit(r) { lesson = Some(n) }
         }
+        // --- dyzur ---
         let y0 = 324.0 * s + spot(COURSES.len() - 1, 116.0 * s)[1] + 116.0 * s;
+        k.text(x0, y0 - 62.0 * s, tr("Dyżur"), 38.0, Bold, LINE);
+        let r = [x0, y0 - 38.0 * s, if cols > 1 { 2.0 * cw + gap } else { cw }, if cols > 1 { 116.0 } else { 140.0 } * s];
+        let over = k.over(r);
+        k.p.rect(r[0], r[1], r[2], r[3], 12.0 * s, if over { hex(0x2A5DB4) } else { hex(0x17408A) });
+        k.p.frame(r[0], r[1], r[2], r[3], 12.0 * s, 2.0 * s, if over { ACCENT } else { hex(0x4A78C8) });
+        k.text(r[0] + 24.0 * s, r[1] + 43.0 * s, tr("Doba w BWR"), 21.0, Bold, LINE);
+        if let Some(b) = self.best() { k.p.right(r[0] + r[2] - 24.0 * s, r[1] + 43.0 * s, &format!("{} {b}", tr("Najlepszy wynik:")), 17.0 * s, Bold, GREEN) }
+        k.p.wrap(r[0] + 24.0 * s, r[1] + 78.0 * s, r[2] - 48.0 * s, tr("Dawaj miastu tyle prądu, ile potrzebuje. Po drodze coś się zepsuje i nikt nie powie co. Na końcu czeka ocena."), 16.5 * s, hex(0xC5D4F0));
+        let duty = k.hit(r);
+        let y0 = r[1] + r[3] + 124.0 * s;
         k.text(x0, y0 - 62.0 * s, tr("Gotowe reaktory"), 38.0, Bold, LINE);
         let px = if self.small { 15.5 } else { 19.0 };
         k.text(x0, y0 - 26.0 * s, tr("Każdy projekt możesz przerobić: przesuń, powiększ, przepnij rury."), px, Regular, hex(0xB9C9E8));
@@ -2559,6 +2592,7 @@ impl App {
         if !self.small && k.button(r, tr("Zamknij"), false) { self.menu = false }
         if let Some(p) = open { self.open(p) }
         if let Some(n) = lesson { self.learn(n) }
+        if duty { self.new_duty() }
     }
 }
 
@@ -2940,8 +2974,8 @@ fn source(p: &Plant, topic: usize) -> (&'static str, String) {
         7 => ("To tylko wysokość wody w stabilizatorze. Mówi, ile wody jest w reaktorze, pod warunkiem że nie ma w nim pary", format!("{}: {} m³, {}: {}%", tr("woda w całym obiegu"), num(p.primary.water, 0), tr("para w obiegu"), num(p.primary.void * 100.0, 0))),
         2 => ("Woda i para są w równowadze, więc ciśnienie zależy tylko od temperatury (tablice parowe)", format!("{} °C → {} bar", num(p.vessel.s.t, 1), num(p.vessel.s.p, 1))),
         3 => ("Poziom = objętość wody i bąbli / przekrój zbiornika", {
-            let v = p.level() * k.area;
-            format!("{} m³ / {} m² = {} m", num(v, 0), num(k.area, 1), num(p.level(), 1))
+            let v = p.gauge() * k.area;
+            format!("{} m³ / {} m² = {} m", num(v, 0), num(k.area, 1), num(p.gauge(), 1))
         }),
         4 => ("Skraplająca się para ma ciśnienie zależne tylko od temperatury. Im zimniejszy skraplacz, tym lepsza próżnia", format!("{} °C → {} kPa", num(p.condenser.s.t, 1), num(p.condenser.s.p * 100.0, 1)) + &if p.air > 0.001 { format!(" + {} {} kPa", tr("powietrze"), num(p.air * 100.0, 0)) } else { String::new() }),
         8 => ("Bor to pierwiastek, który łapie neutrony. Rozpuszcza się go w wodzie reaktora: im go więcej, tym słabsza reakcja. Pręty poprawiają moc szybko, a bor powoli i równo w całym rdzeniu. 1 ppm to gram boru na tonę wody", format!("{} ppm × {} pcm = {} pcm", num(p.boron, 0), num(p.absorbed() / p.boron.max(0.1) * 1.0e5, 1), num(p.absorbed() * 1.0e5, 0))),

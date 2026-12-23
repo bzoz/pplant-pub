@@ -90,6 +90,17 @@ fn main() {
             match c[0].as_str() {
                 "start" => app.start(),
                 "cold" => app.start_cold(),
+                "duty" => app.duty(num(1) as u64),
+                "goto" => {
+                    let r = app.run.as_mut().unwrap();
+                    let mut d = r.shift.take().unwrap();
+                    while !d.done && r.plant.time < num(1) as f64 * 3600.0 {
+                        r.plant.target = (r.plant.target + 2.0e-4 * (d.demand(r.plant.time) - r.plant.electric) / d.full).clamp(0.05, 1.0);
+                        r.plant.step();
+                        d.step(&mut r.plant, 0.01);
+                    }
+                    r.shift = Some(d);
+                }
                 "roll" => app.run.as_mut().unwrap().plant.roll(),
                 "sync" => app.run.as_mut().unwrap().plant.sync(),
                 "reset" => assert!(app.run.as_mut().unwrap().plant.reset()),

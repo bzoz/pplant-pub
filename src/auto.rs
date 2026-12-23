@@ -94,7 +94,7 @@ impl Sensor {
         match self {
             Sensor::Pressure => p.vessel.s.p / k.pressure,
             Sensor::Primary => k.primary.map_or(1.0, |l| p.primary.p / l.pressure),
-            Sensor::Level => p.level() / k.level,
+            Sensor::Level => p.gauge() / k.level,
             Sensor::Flux => p.neutrons,
             Sensor::Fuel => p.dry.max(p.fuel),
             Sensor::Vacuum => p.back(),
