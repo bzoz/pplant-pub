@@ -102,7 +102,7 @@ pub struct Spec {
     pub magic: bool,
     /// Skraplacz chlodzi woda z morza: zawsze tak samo zimna.
     pub sea: bool,
-    /// Okret: prad z generatora kreci sruba.
+    /// Okret: glowna turbina kreci sruba przez przekladnie, a mala robi prad.
     pub ship: bool,
     /// Kule grafitowe i hel zamiast wody. `primary` opisuje wtedy obieg helu.
     pub gas: Option<Gas>,
@@ -395,12 +395,12 @@ pub const PWR: Spec = Spec {
 };
 
 /// Ile razy reaktor okretowy jest mniejszy od wielkiego PWR.
-const S: f64 = 150.0 / 2772.0;
+const S: f64 = 220.0 / 2772.0;
 /// Reaktor okretu podwodnego: maly PWR na silnie wzbogacone paliwo, bez boru.
 /// Prawdziwe dane sa tajne, wiec to PWR w pomniejszeniu, z krotszym rdzeniem i mocniejszymi pretami.
 pub const SUB: Spec = Spec {
     name: "SUB",
-    rated: 150.0,
+    rated: 220.0,
     volume: 200.0 * S,
     area: 15.0 * S,
     core: [0.7, 1.9],
@@ -421,7 +421,7 @@ pub const SUB: Spec = Spec {
     film: 149.0 * S,
     basin: 8.6e6 * S,
     primary: Some(Circuit { pressure: 150.0, volume: 290.0 * S, cushion: 80.0 * S, ua: 109.0 * S, opens: 155.5, shuts: 152.0, hole: 6.5e-4 * S, high: 162.4, low: 118.0, inject: 110.0, bare: [145.0 * S, 80.0 * S], boron: 0.0, scale: S }),
-    feed: Feed { normal: 93.0, tons: 0.9, span: 900.0, wear: 1.6e-4, hold: 0.08, most: 0.0 },
+    feed: Feed { normal: 93.0, tons: 1.3, span: 900.0, wear: 1.6e-4, hold: 0.08, most: 0.0 },
     enrich: 93.0,
     sea: true,
     ship: true,
@@ -475,10 +475,11 @@ pub const PEBBLE: Spec = Spec {
     ..PWR
 };
 
-/// Predkosc pod woda przy pelnej mocy [wezly] i jaka czesc ciepla reaktora staje sie moca silnika.
-/// Jak na Le Triomphant: 25 wezlow, 150 MW ciepla, silnik 30,5 MW.
+/// Predkosc pod woda przy pelnej mocy [wezly], jaka czesc ciepla reaktora staje sie moca na wale sruby
+/// i ile pradu bierze sam okret. Jak na okretach typu Ohio: 220 MW ciepla, 60 000 KM (45 MW) na wale. Prad jest przyjety.
 pub const KNOTS: f64 = 25.0;
-pub const MOTOR: f64 = 30.5 / 150.0;
+pub const DRIVE: f64 = 45.0 / 220.0;
+pub const HOUSE: f64 = 4.0 / 220.0;
 /// Woda morska na glebokosci [C].
 pub const SEA: f64 = 10.0;
 
@@ -716,6 +717,8 @@ pub struct Plant {
     pub pool_mass: f64,
     /// Predkosc okretu [wezly].
     pub knots: f64,
+    /// Okret: moc na wale sruby [MW].
+    pub thrust: f64,
     pub containment: f64,
     pub hole: Option<Break>,
     // wyniki
@@ -1188,6 +1191,7 @@ impl Plant {
             pool: 32.0,
             pool_mass: k.sump(),
             knots: if k.ship { KNOTS } else { 0.0 },
+            thrust: 0.0,
             containment: 1.013,
             hole: None,
             steam: k.steam,
@@ -1287,9 +1291,9 @@ impl Plant {
         k.rated * (self.neutrons * (1.0 - all) + self.decay.iter().sum::<f64>())
     }
 
-    /// Predkosc, do ktorej okret rozpedzi sie na obecnym pradzie [wezly]. Opor rosnie z kwadratem predkosci, wiec moc z szescianem.
+    /// Predkosc, do ktorej okret rozpedzi sie przy obecnej mocy na wale [wezly]. Opor rosnie z kwadratem predkosci, wiec moc z szescianem.
     pub fn pace(&self) -> f64 {
-        KNOTS * (self.electric / (self.spec.rated * MOTOR).max(1.0e-6)).max(0.0).cbrt()
+        KNOTS * (self.thrust / (self.spec.rated * DRIVE).max(1.0e-6)).max(0.0).cbrt()
     }
 
     /// Cieplo z produktow rozpadu [MW].
@@ -1421,7 +1425,7 @@ impl Plant {
         }
         (self.turbine_on, self.grid, self.speed) = (false, false, 0.0);
         self.starting = true;
-        self.knots = 0.0;
+        (self.knots, self.thrust) = (0.0, 0.0);
         self.demand = 0.0;
         self.warming = 0.0;
         self.scram = None;
@@ -1503,7 +1507,7 @@ impl Plant {
         if self.in_step() {
             self.grid = true;
             self.starting = false;
-            self.log("Generator połączony z siecią");
+            self.log(if self.spec.ship { "Wał śruby połączony z turbiną" } else { "Generator połączony z siecią" });
         } else {
             self.stop_turbine("Złe obroty przy łączeniu z siecią: turbina odcięta");
         }
@@ -2331,8 +2335,13 @@ impl Plant {
         let drop = v.sat.hg - expand(v.p * 0.96, self.back()) + 0.55 * (hs - v.sat.hg);
         let bled = duty / (turbine * 1.9).max(1e-3);
         // Mala turbina okretowa oddaje mniej: ma sie zmiescic i szybko zmieniac moc, a czesc pary idzie na potrzeby okretu.
-        let work = turbine * drop / 1000.0 * if k.ship { 0.484 } else { 0.862 } * (1.0 - 0.45 * bled.min(1.0));
+        let work = turbine * drop / 1000.0 * if k.ship { 0.531 } else { 0.862 } * (1.0 - 0.45 * bled.min(1.0));
         self.electric = if self.grid && self.generator { work } else { 0.0 };
+        if k.ship {
+            // Para dzieli sie miedzy dwie turbiny: mala bierze tyle, ile trzeba na prad, a reszta kreci sruba.
+            self.electric = self.electric.min(HOUSE * k.rated);
+            self.thrust = if self.grid { (work - self.electric).max(0.0) } else { 0.0 };
+        }
         let hout = if turbine > 1.0 { hs - (work + duty) * 1000.0 / turbine } else { hc };
         self.condenser.add(turbine, hout, dt);
         self.condenser.add(bypass, hs, dt);

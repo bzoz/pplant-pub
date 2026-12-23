@@ -363,6 +363,7 @@ impl Scene<'_> {
         for i in self.plan.items.clone() {
             self.label(&i);
         }
+        self.drive_labels();
     }
 
     /// Slupy pod tym, co inaczej wisialoby w powietrzu.
@@ -442,7 +443,7 @@ impl Scene<'_> {
     }
 
     /// Okret z rakietami balistycznymi w przekroju. Od dziobu: sonar i torpedy, centrum dowodzenia pod kioskiem, wyrzutnie rakiet,
-    /// a za nimi miedzy dwiema grodziami elektrownia; na koncu silnik elektryczny, stery i sruba.
+    /// a za nimi miedzy dwiema grodziami elektrownia. Dalej glowna turbina, przekladnia, silnik awaryjny, stery i sruba.
     pub fn hull(&mut self) {
         let Some(h) = self.plan.hull else { return };
         let (real, edit) = (self.real(), self.look == Look::Edit);
@@ -454,26 +455,26 @@ impl Scene<'_> {
         let dark = if edit { hex(0x23509E) } else if real { hex(0x46545F) } else { hex(0x3A4C70) };
 
         // --- na zewnatrz: maszty, kiosk ze sterami glebokosci, garb nad rakietami, stery krzyzowe, wal i sruba ---
-        for (d, up, w) in [(1905.0, 395.0, 10.0), (1955.0, 430.0, 14.0), (2010.0, 372.0, 22.0), (2085.0, 410.0, 12.0)] {
+        for (d, up, w) in [(3315.0, 395.0, 10.0), (3365.0, 430.0, 14.0), (3420.0, 372.0, 22.0), (3495.0, 410.0, 12.0)] {
             self.plate([f(d), y(-up), f(d) + w * k, y(-250.0)], 4.0 * k, dark);
         }
-        self.wedge([f(2250.0), y(-14.0)], [f(2160.0), y(-290.0)], [f(2160.0), y(-14.0)], skin);
-        self.plate([f(2175.0), y(-300.0), f(1800.0), y(40.0)], 22.0 * k, skin);
-        self.plate([f(2140.0), y(-204.0), f(1920.0), y(-170.0)], 17.0 * k, dark);
-        let hump = [f(1990.0), y(-HUMP), h[0] + 520.0 * k, y(720.0 + HUMP)];
+        self.wedge([f(3660.0), y(-14.0)], [f(3570.0), y(-290.0)], [f(3570.0), y(-14.0)], skin);
+        self.plate([f(3585.0), y(-300.0), f(3210.0), y(40.0)], 22.0 * k, skin);
+        self.plate([f(3550.0), y(-204.0), f(3330.0), y(-170.0)], 17.0 * k, dark);
+        let hump = [f(3400.0), y(-HUMP), h[0] + 520.0 * k, y(720.0 + HUMP)];
         let casing = if real { PAINTED } else { [0.0; 4] };
         self.body(hump, 260.0 * k, 520.0 * k, 370.0 * k, true, 0.0, skin, casing);
         if edit { self.body(hump, 260.0 * k, 520.0 * k, 370.0 * k, true, 1.6 * self.ui / self.zoom, LINE, [0.0; 4]) }
         for s in [-1.0, 1.0] {
             // Statecznik z ruchoma czescia z tylu.
             let v = |d: f32| mid + s * d * k;
-            self.wedge([a(690.0), v(170.0)], [a(850.0), v(400.0)], [a(850.0), v(100.0)], skin);
-            self.plate([a(850.0), v(100.0).min(v(400.0)), a(925.0), v(100.0).max(v(400.0))], 6.0 * k, skin);
-            self.plate([a(931.0), v(95.0).min(v(392.0)), a(1035.0), v(95.0).max(v(392.0))], 14.0 * k, dark);
+            self.wedge([a(2230.0), v(60.0)], [a(2415.0), v(400.0)], [a(2415.0), v(60.0)], skin);
+            self.plate([a(2415.0), v(60.0).min(v(400.0)), a(2490.0), v(60.0).max(v(400.0))], 6.0 * k, skin);
+            self.plate([a(2496.0), v(55.0).min(v(392.0)), a(2600.0), v(55.0).max(v(392.0))], 14.0 * k, dark);
         }
         let turn = self.run.map_or(0.5, |r| r.1.screw);
         let bronze = if edit { hex(0x2A5DB4) } else { hex(0xB98540) };
-        let tip = a(1225.0);
+        let tip = a(2790.0);
         for n in 0..7 {
             // Lopaty widac z boku: przy obrocie raz sa dlugie, raz krotkie.
             let t = turn + n as f32 * std::f32::consts::TAU / 7.0;
@@ -488,41 +489,40 @@ impl Scene<'_> {
         }
 
         // --- kadlub i wnetrze ---
-        let out = [f(3400.0), h[1] - PLATE, a(1190.0), h[3] + PLATE];
-        let (nose, tail, end) = (840.0 * k, 1120.0 * k, 42.0 * k);
+        let out = [f(6000.0), h[1] - PLATE, a(2755.0), h[3] + PLATE];
+        let (nose, tail, end) = (1000.0 * k, 1850.0 * k, 42.0 * k);
         if edit { self.body(out, nose, tail, end, false, 0.0, FIELD, [0.0; 4]) } else if real { self.body(out, nose, tail, end, false, 0.0, [1.0; 4], [HALL, 1.0 - self.lit(), 0.0, 0.0]) } else { self.body(out, nose, tail, end, false, 0.0, hex(0x101D38), [0.0; 4]) }
         let dull = if real { [STEEL, 1.0, 1.0, 0.0] } else { [0.0; 4] };
         let (deck, gear) = if edit { (alpha(LINE, 0.45), hex(0x23509E)) } else if real { (hex(0x55626D), hex(0x5F7264)) } else { (hex(0x33466B), hex(0x44587F)) };
         let pale = if edit { hex(0x3A6CC4) } else if real { hex(0xB9C0BE) } else { hex(0x8FA3C4) };
         // Sonar w dziobie i torpedy ze stojakami; wyrzutnie torped wychodza przez poszycie za sonarem.
-        self.slab([f(3365.0), mid - 165.0 * k, f(3035.0), mid + 165.0 * k], 165.0 * k, gear, dull);
-        if edit { self.block([f(3365.0), mid - 165.0 * k, f(3035.0), mid + 165.0 * k], 165.0 * k, 1.6 * self.ui / self.zoom, 0.0, LINE, [0.0; 4], [0.0; 2]) } else { self.slab([f(3345.0), mid - 145.0 * k, f(3055.0), mid + 145.0 * k], 145.0 * k, deck, dull) }
-        self.slab([f(2995.0), y(70.0), f(2983.0), y(650.0)], 0.0, deck, dull);
+        self.slab([f(5965.0), mid - 165.0 * k, f(5635.0), mid + 165.0 * k], 165.0 * k, gear, dull);
+        if edit { self.block([f(5965.0), mid - 165.0 * k, f(5635.0), mid + 165.0 * k], 165.0 * k, 1.6 * self.ui / self.zoom, 0.0, LINE, [0.0; 4], [0.0; 2]) } else { self.slab([f(5945.0), mid - 145.0 * k, f(5655.0), mid + 145.0 * k], 145.0 * k, deck, dull) }
+        self.slab([f(5595.0), y(90.0), f(5583.0), y(630.0)], 0.0, deck, dull);
         for n in 0..3 {
             let v = 385.0 + 78.0 * n as f32;
-            self.slab([f(2950.0), y(v + 46.0), f(2460.0), y(v + 52.0)], 0.0, deck, dull);
-            self.slab([f(2985.0), y(v - 2.0), f(2900.0), y(v + 44.0)], 4.0 * k, gear, dull);
-            self.slab([f(2880.0), y(v), f(2520.0), y(v + 42.0)], 21.0 * k, if edit { gear } else { hex(0x5E8068) }, dull);
-            self.slab([f(2880.0), y(v), f(2830.0), y(v + 42.0)], 21.0 * k, if edit { deck } else { hex(0xA9502F) }, dull);
+            self.slab([f(5550.0), y(v + 46.0), f(4560.0), y(v + 52.0)], 0.0, deck, dull);
+            self.slab([f(5585.0), y(v - 2.0), f(5500.0), y(v + 44.0)], 4.0 * k, gear, dull);
+            for d in [5480.0, 5030.0] {
+                self.slab([f(d), y(v), f(d - 360.0), y(v + 42.0)], 21.0 * k, if edit { gear } else { hex(0x5E8068) }, dull);
+                self.slab([f(d), y(v), f(d - 50.0), y(v + 42.0)], 21.0 * k, if edit { deck } else { hex(0xA9502F) }, dull);
+            }
         }
         // Centrum dowodzenia pod kioskiem, nizej kabiny i zapasy.
-        for v in [190.0, 350.0, 530.0] { self.slab([f(if v == 350.0 { 2985.0 } else { 2430.0 }), y(v), f(1542.0), y(v + 10.0)], 0.0, deck, dull) }
-        for (d, up) in [(1955.0, 14.0), (2010.0, 22.0)] { self.slab([f(d), y(-20.0), f(d) + up * k, y(150.0)], 3.0 * k, pale, dull) }
-        for n in 0..5 {
-            let x = f(2360.0 - 160.0 * n as f32);
+        for v in [190.0, 350.0, 530.0] { self.slab([f(if v == 350.0 { 5585.0 } else { 4488.0 }), y(v), f(2790.0), y(v + 10.0)], 0.0, deck, dull) }
+        for (d, up) in [(3365.0, 14.0), (3420.0, 22.0)] { self.slab([f(d), y(-20.0), f(d) + up * k, y(150.0)], 3.0 * k, pale, dull) }
+        for n in 0..9 {
+            let x = f(4420.0 - 180.0 * n as f32);
             self.slab([x, y(120.0), x + 100.0 * k, y(190.0)], 6.0 * k, gear, dull);
             let on = [x + 10.0 * k, y(128.0), x + 90.0 * k, y(156.0)];
             if edit { self.fill(on, 3.0 * k, deck) } else if real { self.lamp(on, hex(0x3FCB9C), 0.9) } else { self.fill(on, 3.0 * k, hex(0x5FD0A0)) }
             for v in [246.0, 300.0] { self.slab([x, y(v), x + 130.0 * k, y(v + 16.0)], 4.0 * k, pale, dull) }
             self.slab([x, y(430.0), x + 110.0 * k, y(530.0)], 8.0 * k, gear, dull);
         }
-        // Rufa: silnik elektryczny na wale sruby.
-        self.slab([a(270.0), mid - 15.0 * k, a(1200.0), mid + 15.0 * k], 0.0, if edit { LINE } else { hex(0x8C98A5) }, dull);
-        self.slab([a(300.0), mid - 34.0 * k, a(360.0), mid + 34.0 * k], 6.0 * k, gear, dull);
-        self.plate([a(44.0), mid - 130.0 * k, a(272.0), mid + 130.0 * k], 16.0 * k, gear);
-        for n in 0..9 { let x = a(66.0 + 21.0 * n as f32); self.slab([x, mid - 105.0 * k, x + 8.0 * k, mid + 105.0 * k], 0.0, if edit { alpha(LINE, 0.45) } else { hex(0xB0703A) }, dull) }
-        for x in [f(2442.0), f(1542.0), h[0] - 12.0, h[2], a(420.0)] {
-            let less = if x > h[2] + 1.0 { 38.0 * k } else { 0.0 };
+        self.propulsion(h, k, gear, dull);
+        for x in [f(4500.0), f(2790.0), h[0] - 12.0, h[2], a(1180.0), a(1560.0)] {
+            // Na rufie kadlub juz sie zweza.
+            let less = if x > h[2] + 1.0 { 0.000135 * ((x - h[2]) / k - 860.0).powi(2) * k } else { 0.0 };
             self.slab([x, h[1] + less, x + 12.0, h[3] - less], 0.0, if edit { alpha(LINE, 0.8) } else { deck }, dull);
         }
         if real {
@@ -532,10 +532,15 @@ impl Scene<'_> {
                 let x = h[0] + (q as f32 + 0.5) * (h[2] - h[0]) / n as f32;
                 self.lamp([x - 16.0, h[1] + 4.0, x + 16.0, h[1] + 8.0], warm, 4.0);
             }
-            for (x, v) in [(2760.0, 90.0), (2560.0, 60.0), (2700.0, 364.0), (2290.0, 4.0), (2130.0, 4.0), (1810.0, 4.0), (1650.0, 4.0), (2250.0, 204.0), (1950.0, 204.0), (1650.0, 204.0), (2250.0, 364.0), (1950.0, 364.0), (1650.0, 364.0), (2200.0, 544.0), (1700.0, 544.0)] {
+            for n in 0..18 {
+                // Pietra centrum dowodzenia, a dalej dziob.
+                let d = 4330.0 - 290.0 * (n % 6) as f32;
+                self.lamp([f(d), y([4.0, 204.0, 364.0][n / 6]), f(d) + 34.0 * k, y([9.0, 209.0, 369.0][n / 6])], warm, 3.0);
+            }
+            for (x, v) in [(5350.0, 110.0), (5050.0, 80.0), (4750.0, 60.0), (5300.0, 364.0), (4900.0, 364.0), (4200.0, 544.0), (3700.0, 544.0), (3200.0, 544.0)] {
                 self.lamp([f(x), y(v), f(x) + 34.0 * k, y(v + 5.0)], warm, 3.0);
             }
-            for x in [120.0, 330.0, 560.0] { self.lamp([a(x), y(64.0 + 0.00033 * x * x), a(x) + 30.0 * k, y(69.0 + 0.00033 * x * x)], hex(0xFF9A6A), 3.0) }
+            for (x, v) in [(170.0, 36.0), (400.0, 36.0), (620.0, 60.0), (900.0, 16.0), (1110.0, 60.0), (1450.0, 130.0), (1750.0, 190.0)] { self.lamp([a(x), y(v), a(x) + 30.0 * k, y(v + 5.0)], hex(0xFF9A6A), 3.0) }
         }
         if edit {
             let s = 1.8 * self.ui / self.zoom;
@@ -557,7 +562,7 @@ impl Scene<'_> {
         }
     }
 
-    /// Osiem pionowych wyrzutni w jednym rzedzie; drugi rzad stoi za nimi. Rura idzie od dna przez kadlub az do pokrywy na garbie.
+    /// Dwanascie pionowych wyrzutni w jednym rzedzie; drugi rzad stoi za nimi. Rura idzie od dna przez kadlub az do pokrywy na garbie.
     fn missiles(&mut self, h: [f32; 4], k: f32) {
         let (real, edit) = (self.real(), self.look == Look::Edit);
         let y = |d: f32| h[1] + d * k;
@@ -565,8 +570,8 @@ impl Scene<'_> {
         let tube = if edit { LINE } else if real { hex(0x7C8892) } else { hex(0x6F84AA) };
         let (shell, band) = if edit { (hex(0x3A6CC4), hex(0x1D4C9E)) } else if real { (hex(0xC9CCC4), hex(0x3B434A)) } else { (hex(0xC4D0E4), hex(0x4E6289)) };
         let line = if edit { 1.6 * self.ui / self.zoom } else { 0.0 };
-        for n in 0..8 {
-            let c = h[0] - (115.0 + 180.0 * n as f32) * k;
+        for n in 0..12 {
+            let c = h[0] - (130.0 + 230.0 * n as f32) * k;
             let b = [c - 74.0 * k, y(20.0 - HUMP), c + 74.0 * k, y(690.0)];
             self.cavity(b, 8.0 * k);
             // Rakieta: ostrolukowy czub, trzy stopnie i dysza.
@@ -580,10 +585,79 @@ impl Scene<'_> {
         }
         if real {
             // Lampy miedzy rurami.
-            for n in 0..9 {
-                let x = h[0] - (25.0 + 180.0 * n as f32) * k;
+            for n in 0..12 {
+                let x = h[0] - (245.0 + 230.0 * n as f32) * k;
                 self.lamp([x - 5.0 * k, y(60.0), x + 5.0 * k, y(110.0)], hex(0xFFD9A0), 3.0);
             }
+        }
+    }
+
+    /// Naped: para z wytwornicy kreci glowna turbina, a przekladnia zwalnia obroty dla sruby.
+    /// Ta sama para napedza mniejsza turbine generatora, ktora stoi w silowni.
+    fn propulsion(&mut self, h: [f32; 4], k: f32, gear: Col, dull: [f32; 4]) {
+        let edit = self.look == Look::Edit;
+        let (a, y) = (|d: f32| h[2] + d * k, |d: f32| h[1] + d * k);
+        let mid = y(360.0);
+        let shine = if edit { LINE } else { hex(0x8C98A5) };
+        let slow = self.run.map_or(0.5, |r| r.1.screw);
+        // Waly: szybki od turbiny i wolny do sruby.
+        self.slab([a(490.0), y(142.0), a(850.0), y(158.0)], 0.0, shine, dull);
+        self.slab([a(960.0), mid - 15.0 * k, a(2765.0), mid + 15.0 * k], 0.0, shine, dull);
+        for x in [1090.0, 1620.0, 1960.0] { self.slab([a(x), mid - 34.0 * k, a(x + 60.0), mid + 34.0 * k], 6.0 * k, gear, dull) }
+        // Przekladnia z boku: male kolo na szybkim wale i wielkie na wale sruby.
+        self.plate([a(760.0), y(62.0), a(1050.0), y(552.0)], 26.0 * k, gear);
+        self.cavity([a(782.0), y(84.0), a(1028.0), y(530.0)], 14.0 * k);
+        for (r, c, turn) in [(55.0, 150.0, -slow * 2.8), (152.0, 360.0, slow)] {
+            let (u, v) = (y(c - r), y(c + r));
+            self.slab([a(800.0), y(c) - 13.0 * k, a(1010.0), y(c) + 13.0 * k], 0.0, shine, dull);
+            self.slab([a(840.0), u, a(970.0), v], 5.0 * k, if edit { gear } else { hex(0x6E7B86) }, dull);
+            // Zeby widziane z boku: im blizej brzegu kola, tym ciasniej.
+            let teeth = if r > 100.0 { 36 } else { 14 };
+            for n in 0..teeth {
+                let t = (turn + n as f32 * std::f32::consts::TAU / teeth as f32).rem_euclid(std::f32::consts::TAU);
+                if t > std::f32::consts::PI { continue }
+                let q = y(c) - r * k * 0.98 * t.cos();
+                self.slab([a(844.0), q - 1.8 * k, a(966.0), q + 1.8 * k], 0.0, if edit { alpha(LINE, 0.6) } else { hex(0xC3CCD4) }, dull);
+            }
+        }
+        // Silnik awaryjny na wale: na prad z akumulatorow albo diesla.
+        self.plate([a(1260.0), mid - 95.0 * k, a(1420.0), mid + 95.0 * k], 14.0 * k, gear);
+        for n in 0..6 { let x = a(1276.0 + 22.0 * n as f32); self.slab([x, mid - 76.0 * k, x + 8.0 * k, mid + 76.0 * k], 0.0, if edit { alpha(LINE, 0.45) } else { hex(0xB0703A) }, dull) }
+        let item = |kind: Kind, b: [f32; 4], flip: bool| Item { id: u32::MAX, kind, at: [a(b[0]), y(b[1])], size: [(b[2] - b[0]) * k, (b[3] - b[1]) * k], rot: 0, flip, power: 1.0, fuel: Default::default(), enrich: 0.0 };
+        // Morze chlodzi glowny skraplacz przez wlasna czerpnie.
+        let (cond, sea) = (item(Condenser, [40.0, 330.0, 540.0, 550.0], false), item(Sea, [570.0, 705.0, 710.0, 775.0], false));
+        self.intake(&sea);
+        let (t0, t1, m) = self.coolant();
+        let on = |t: f32| if self.run.is_some() { [GRADIENT, t, t, m] } else { [0.0; 4] };
+        let (warm, cold) = (on(t1), on(t0));
+        let (h1, c1, h0, c0) = (cond.socket(2).at, cond.socket(3).at, sea.socket(0).at, sea.socket(1).at);
+        self.tube(&[h1, [h0[0], h1[1]], h0], 20.0, warm, 1.0);
+        self.tube(&[c0, [c0[0], c1[1]], c1], 20.0, cold, 1.0);
+        self.condenser(&cond);
+        // Dwa korpusy: para wpada w srodku i rozchodzi sie na obie strony.
+        let halves = [item(Turbine, [70.0, 55.0, 290.0, 245.0], true), item(Turbine, [290.0, 55.0, 510.0, 245.0], false)];
+        let density = self.steam_in(Role::Exhaust);
+        let speed = |s: &Self, n: usize| s.run.map_or(0.0, |r| (r.1.speed[n] * s.zoom / 120.0).min(4.0));
+        let out = if self.run.is_some() && density > 0.0 { [STEAM, 0.1, speed(self, 1), self.run.map_or(0.0, |r| r.1.exhaust)] } else { [0.0; 4] };
+        for t in &halves {
+            let e = t.socket(1).at;
+            self.tube(&[[e[0], e[1] - 30.0 * k], [e[0], y(334.0)]], 40.0, out, density);
+        }
+        for t in &halves { self.turbine(t) }
+        // Rura parowa odchodzi przed turbina generatora i biegnie pod stropem.
+        let full = self.steam_in(Role::Main);
+        let live = if self.run.is_some() && full > 0.0 { [STEAM, 1.0, speed(self, 0), self.run.map_or(0.0, |r| r.1.main)] } else { [0.0; 4] };
+        let from = self.plan.first(Turbine).map_or([a(0.0), y(16.0)], |t| t.socket(0).at);
+        self.tube(&[from, [from[0], y(16.0)], [a(290.0), y(16.0)], [a(290.0), y(116.0)]], 20.0, live, full);
+    }
+
+    /// Podpisy napedu, ktory nie jest elementem projektu.
+    fn drive_labels(&mut self) {
+        let Some(h) = self.plan.hull else { return };
+        let k = (h[3] - h[1]) / 720.0;
+        for (x, v, t) in [(290.0, 585.0, "Turbina napędowa i skraplacz"), (905.0, 585.0, "Przekładnia"), (1340.0, 490.0, "Silnik awaryjny")] {
+            let q = self.at([h[2] + x * k, h[1] + v * k]);
+            self.p.center(q[0], q[1], crate::tr::tr(t), 17.0 * self.ui, Weight::Medium, alpha(LINE, 0.75));
         }
     }
 
@@ -595,12 +669,14 @@ impl Scene<'_> {
         let ui = self.ui.max(0.76);
         let low = self.at([0.0, h[3] + PLATE + 62.0])[1];
         for (n, (x, t)) in [
-            (h[0] - 2850.0 * k, "Sonar i torpedy"),
-            (h[0] - 1990.0 * k, "Centrum dowodzenia"),
-            (h[0] - 750.0 * k, "Wyrzutnie rakiet"),
+            (h[0] - 5150.0 * k, "Sonar i torpedy"),
+            (h[0] - 3640.0 * k, "Centrum dowodzenia"),
+            (h[0] - 1400.0 * k, "Wyrzutnie rakiet"),
             ((wall[0] + wall[1]) / 2.0, "Reaktor"),
-            ((wall[1] + h[2]) / 2.0, "Maszynownia"),
-            (h[2] + 250.0 * k, "Silnik elektryczny"),
+            ((wall[1] + h[2]) / 2.0, "Turbogenerator"),
+            (h[2] + 290.0 * k, "Turbina napędowa"),
+            (h[2] + 905.0 * k, "Przekładnia"),
+            (h[2] + 1500.0 * k, "Silnik awaryjny"),
         ].into_iter().enumerate() {
             // Co druga nazwa nizej, zeby sie nie stykaly na telefonie.
             let (q, y) = (self.at([x, 0.0])[0], low + (24.0 + 26.0 * (n % 2) as f32) * ui);
@@ -1342,7 +1418,7 @@ impl Scene<'_> {
             self.fill([a[0] + 6.0, u, a[2] - 6.0, v], 0.0, c);
         }
         if let Some((p, _)) = self.run {
-            let k = (p.electric / (p.spec.rated * 0.35)).clamp(0.0, 1.2) as f32;
+            let k = (p.electric / if p.spec.ship { p.spec.rated * crate::plant::HOUSE } else { p.spec.rated * 0.35 }).clamp(0.0, 1.2) as f32;
             if k > 0.0 && !self.real() {
                 self.glow(i.center(), i.size[0] * 0.8, alpha(ACCENT, 0.16 * k));
             }

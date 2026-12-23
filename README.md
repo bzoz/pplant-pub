@@ -63,9 +63,9 @@ Gotowy BWR zdaje dwie próby z pięciu, bo jego jedyny generator stoi w piwnicy,
 
 ## Okręt podwodny
 
-To okręt z rakietami balistycznymi, wzorowany na francuskim Le Triomphant. Siłownia stoi za wyrzutniami rakiet, od strony śruby. Mały rysunek nad kadłubem przełącza widok między siłownią a całym okrętem.
+To okręt z rakietami balistycznymi, wzorowany na amerykańskim typie Ohio: 170 metrów i 24 wyrzutnie. Cały nie mieści się na ekranie. Kliknij miejsce na małym rysunku nad kadłubem, żeby je obejrzeć.
 
-Elektrownia stoi między dwiema grodziami i nic nie może wystawać poza kadłub. Zamiast chłodni jest **czerpnia morska** w dnie. Prąd z generatora kręci śrubą, więc suwak mocy steruje prędkością. Przy małej mocy zatrzymaj pompę obiegową: woda krąży wtedy sama, a okręt cichnie.
+Elektrownia stoi między dwiema grodziami i nic nie może wystawać poza kadłub. Zamiast chłodni jest **czerpnia morska** w dnie. Para dzieli się między dwie turbiny: duża przez przekładnię kręci śrubą, a mała robi prąd. Suwak mocy steruje więc prędkością. Przy małej mocy zatrzymaj pompę obiegową: woda krąży wtedy sama, a okręt cichnie.
 
 ## Reaktor z kulami
 

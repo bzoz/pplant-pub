@@ -875,7 +875,7 @@ impl App {
                 ink.p.rect(f[0], f[1], f[2], f[3], 0.0, alpha(hex(0xFFF2D8), k * k * 0.85));
             }
         }
-        if let Some(r) = map.filter(|_| !self.menu && !self.rules) { self.ship_view(&mut ink, r, remote) }
+        if let Some(r) = map.filter(|_| !self.menu && !self.rules) { self.ship_view(&mut ink, r, [f[2], f[3]], remote) }
         if self.small {
             self.pocket(&mut ink, w, h);
         } else {
@@ -1664,6 +1664,11 @@ impl App {
         Some(if i.kind == Kind::Pump { [c[0] + 32.0, c[1] - 32.0] } else { [c[0], i.at[1] + i.size[1] - 26.0] })
     }
 
+    /// Przenosi widok w to miejsce w poziomie, bez zmiany skali.
+    pub fn look(&mut self, x: f32) {
+        (self.fit, self.whole) = (false, false);
+        self.cam[0] = x;
+    }
     /// Miejsce na maly rysunek calego okretu: morze nad kadlubem, po prawej.
     fn ship_map(&self, w: f32, h: f32) -> Option<R> {
         self.plan.hull?;
@@ -1672,8 +1677,8 @@ impl App {
         let (wide, tall) = if self.small && !self.upright(w) { (230.0 * s, 74.0 * s) } else { (330.0 * s, 96.0 * s) };
         Some([f[0] + f[2] - wide - 12.0 * s, f[1] + 12.0 * s, wide, tall])
     }
-    /// Caly okret w pomniejszeniu z ramka tego, co widac. Klikniecie pokazuje caly okret albo wraca do silowni.
-    fn ship_view(&mut self, k: &mut Ink, r: R, remote: bool) {
+    /// Caly okret w pomniejszeniu z ramka tego, co widac. Klikniecie przenosi widok w to miejsce, a silownia wraca do zwyklego dopasowania.
+    fn ship_view(&mut self, k: &mut Ink, r: R, seen: V2, remote: bool) {
         let (Some(e), s) = (self.plan.whole(), self.scale) else { return };
         let over = k.over(r);
         k.p.rect(r[0], r[1], r[2], r[3], 8.0 * s, alpha(k.l.panel, 0.88));
@@ -1684,8 +1689,20 @@ impl App {
         Scene { p: k.p, plan: &self.plan, check: &self.check, run: None, look, org, zoom: z, ui: 0.4 * s, time: 0.0 }.hull();
         // Silownia na zolto, zeby bylo wiadomo, gdzie jest reaktor.
         if let Some(h) = self.plan.hull { k.p.rect(org[0] + h[0] * z, org[1] + h[1] * z, (h[2] - h[0]) * z, (h[3] - h[1]) * z, 2.0 * s, alpha(ACCENT, 0.75)) }
-        k.p.center(r[0] + r[2] / 2.0, r[1] + r[3] - 9.0 * s, tr(if remote { "Pokaż siłownię" } else { "Pokaż cały okręt" }), 16.0 * s, Medium, k.l.text);
-        if k.hit(r) { (self.whole, self.fit) = (!remote, true) }
+        let half = [seen[0] / 2.0 / self.zoom, seen[1] / 2.0 / self.zoom];
+        let x = [0, 1].map(|n| (org[0] + (self.cam[0] + half[0] * [-1.0, 1.0][n]) * z).clamp(r[0] + 3.0 * s, r[0] + r[2] - 3.0 * s));
+        k.p.frame(x[0], r[1] + 3.0 * s, x[1] - x[0], r[3] - 28.0 * s, 4.0 * s, 1.5 * s, ACCENT);
+        k.p.center(r[0] + r[2] / 2.0, r[1] + r[3] - 9.0 * s, tr("Kliknij miejsce, które chcesz zobaczyć"), 15.0 * s, Medium, k.l.text);
+        if k.hit(r) {
+            let to = (k.i.mouse[0] - org[0]) / z;
+            self.whole = false;
+            self.fit = self.plan.hull.is_some_and(|h| to > h[0] && to < h[2]);
+            if !self.fit {
+                // Z daleka najpierw zbliza do wielkosci, w ktorej cos widac.
+                if remote { self.zoom = seen[0] / 2100.0 }
+                self.cam[0] = to.clamp(e[0], e[2]);
+            }
+        }
     }
 
     /// Numery pomp: te same, co w panelu po lewej.
@@ -1720,9 +1737,11 @@ impl App {
             k.p.frame(x, y, w, 34.0 * s, 6.0 * s, 1.5 * s, if hot { RED } else { WORK.edge });
             k.p.center(x + w / 2.0, y + 23.5 * s, &t, 18.0 * s, Bold, LINE);
         };
+        if let Some(b) = self.plan.drive() { tag([(b[0] + b[2]) / 2.0, b[3] + 42.0], format!("{} MW", num(p.thrust, if p.thrust < 9.95 { 1 } else { 0 })), false) }
         for i in &self.plan.items {
             let c = i.center();
             match i.kind {
+                Kind::Generator if p.spec.ship => tag([c[0], i.at[1] + i.size[1] + 26.0], format!("{} MW", num(p.electric, 1)), false),
                 Kind::Vessel if p.spec.gas.is_some() => {}
                 Kind::Core if p.spec.gas.is_some() => tag([c[0], i.at[1] + i.size[1] + 40.0], format!("{} °C", num(p.dry, 0)), p.dry > crate::plant::TRISO),
                 Kind::Vessel => tag([c[0], i.at[1] + i.size[1] * 0.17], format!("{} °C", num(p.water_t(), 0)), p.primary.boiling || p.spec.primary.is_none() && p.vessel.s.p > p.spec.pressure * 1.12),
@@ -2402,9 +2421,10 @@ impl App {
             if p.turbine_on { p.stop_turbine("Turbina odcięta ręcznie") } else { p.roll() }
         }
         if !open && p.generator {
-            let t = if p.grid { tr("połączona").to_string() } else { format!("{} {}%", tr("odłączona, obroty"), num(p.speed * 100.0, 0)) };
-            if sw(k, "Sieć", t, p.grid) {
-                if p.grid { p.stop_turbine("Odłączono od sieci: turbina odcięta") } else { p.sync() }
+            let ship = p.spec.ship;
+            let t = if p.grid { tr(if ship { "połączony z turbiną" } else { "połączona" }).to_string() } else { format!("{} {}%", tr(if ship { "odłączony, obroty turbiny" } else { "odłączona, obroty" }), num(p.speed * 100.0, 0)) };
+            if sw(k, if ship { "Wał śruby" } else { "Sieć" }, t, p.grid) {
+                if p.grid { p.stop_turbine(if ship { "Wał odłączony: turbiny odcięte" } else { "Odłączono od sieci: turbina odcięta" }) } else { p.sync() }
             }
         }
         if bypass {
@@ -2593,8 +2613,8 @@ impl App {
         let gas = p.spec.gas.is_some();
         let pwr = p.spec.primary.is_some();
         let mut y = 120.0 * s;
-        let (big, unit) = watts(if open { p.power() } else { p.electric });
-        k.text(x, y, tr(if p.spec.magic && open { "Moc źródła" } else if open { "Moc reaktora" } else if p.spec.ship { "Prąd dla śruby" } else { "Prąd do sieci" }), 17.5, Medium, l.sub);
+        let (big, unit) = watts(if open { p.power() } else if p.spec.ship { p.thrust } else { p.electric });
+        k.text(x, y, tr(if p.spec.magic && open { "Moc źródła" } else if open { "Moc reaktora" } else if p.spec.ship { "Moc na wale śruby" } else { "Prąd do sieci" }), 17.5, Medium, l.sub);
         y += 62.0 * s;
         let e = k.text(x, y, &big, 66.0, Bold, l.text);
         k.text(e + 14.0 * s, y, unit, 25.0, Medium, l.sub);
@@ -3207,7 +3227,7 @@ fn story(p: &Plant) -> &'static str {
     if k.ship && p.grid && p.scram.is_none() && p.leak < 1.0 && !p.tube && p.relief < 0.02 && p.dry < 400.0 && (p.power() / k.rated - p.target).abs() < 0.1 {
         return if p.recirc < 0.05 { "Pompy obiegowe stoją, a mimo to woda krąży: gorąca jest lżejsza i sama płynie w górę. Pompy to jedno z głośniejszych urządzeń na okręcie, więc bez nich trudniej go usłyszeć." }
         else if p.poisoning() > 1.15 * k.xenon[0] { "Po zmniejszeniu mocy przybywa ksenonu, który łapie neutrony. Paliwo okrętowe ma taki zapas, że pręty bez trudu to wyrównują." }
-        else { "Reaktor robi parę, turbina prąd, a prąd kręci śrubą. Skraplacz chłodzi woda morska. Paliwo ma prawie sam uran-235, więc wystarcza na lata." };
+        else { "Para dzieli się między dwie turbiny. Duża przez przekładnię kręci śrubą, a mała napędza generator i daje prąd załodze oraz pompom. Skraplacze chłodzi woda morska." };
     }
     if p.spec.primary.is_some() && k.gas.is_none() {
         if let Some(t) = story_pwr(p) { return t }
@@ -3474,6 +3494,10 @@ fn source(p: &Plant, topic: usize) -> (&'static str, String) {
         10 => ("Woda grzeje się, dopóki nie zawrze. Na 1 °C litr potrzebuje 4,2 kJ", format!("{} l × 4,2 kJ = {} kJ/°C", num(p.vessel.water() * 1000.0, 2), num(p.vessel.water() * 4180.0, 1))),
         11 => ("Wody ubywa tylko wtedy, gdy paruje", format!("{}: {} g", tr("wyparowało"), num(p.boiled * 1000.0, 0))),
         12 => ("Ilość pary = moc / 2257 kJ, bo tyle ciepła zabiera kilogram parującej wody", { let (v, u) = watts(p.power()); format!("{v} {u} / 2257 kJ/kg = {} g/s", num(p.vapour * 1000.0, 2)) }),
+        0 if k.ship => {
+            let all = p.thrust + p.electric;
+            ("Para oddaje energię w dwóch turbinach. Najpierw bierze swoje generator, a cała reszta idzie na wał śruby", format!("{} kg/s × {} kJ/kg = {} MW, {}: {} MW, {}: {} MW", num(p.steam, 0), num(if p.steam > 1.0e-6 { all * 1000.0 / p.steam } else { 0.0 }, 0), num(all, 1), tr("prąd"), num(p.electric, 1), tr("śruba"), num(p.thrust, 1)))
+        }
         0 => {
             let drop = if p.steam > 1.0e-6 { p.electric * 1000.0 / p.steam } else { 0.0 };
             ("Prąd = ilość pary × energia, którą turbina odbiera z kilograma", format!("{} kg/s × {} kJ/kg = {} MW", num(p.steam, if p.steam < 10.0 { 2 } else { 0 }), num(drop, 0), num(p.electric, if p.electric < 10.0 { 2 } else { 0 })))
@@ -3495,7 +3519,7 @@ fn source(p: &Plant, topic: usize) -> (&'static str, String) {
             format!("{} m³ / {} m² = {} m", num(v, 0), num(k.area, 1), num(p.gauge(), 1))
         }),
         4 => ("Skraplająca się para ma ciśnienie zależne tylko od temperatury. Im zimniejszy skraplacz, tym lepsza próżnia", format!("{} °C → {} kPa", num(p.condenser.s.t, 1), num(p.condenser.s.p * 100.0, 1)) + &if p.air > 0.001 { format!(" + {} {} kPa", tr("powietrze"), num(p.air * 100.0, 0)) } else { String::new() }),
-        14 => ("Opór wody rośnie z kwadratem prędkości, dlatego dwa razy szybciej to osiem razy więcej mocy. W tym okręcie generator zasila silnik elektryczny, który kręci śrubą", format!("{} {kn} × {} ({} / {}) = {} {kn}", num(crate::plant::KNOTS, 0), tr("pierwiastek sześcienny z"), num(p.electric, 1), num(k.rated * crate::plant::MOTOR, 1), num(p.pace(), 1), kn = tr("w."))),
+        14 => ("Opór wody rośnie z kwadratem prędkości, dlatego dwa razy szybciej to osiem razy więcej mocy. Śrubę kręci turbina przez przekładnię, która zwalnia obroty", format!("{} {kn} × {} ({} / {}) = {} {kn}", num(crate::plant::KNOTS, 0), tr("pierwiastek sześcienny z"), num(p.thrust, 1), num(k.rated * crate::plant::DRIVE, 1), num(p.pace(), 1), kn = tr("w."))),
         8 => ("Bor to pierwiastek, który łapie neutrony. Rozpuszcza się go w wodzie reaktora: im go więcej, tym słabsza reakcja. Pręty poprawiają moc szybko, a bor powoli i równo w całym rdzeniu. 1 ppm to gram boru na tonę wody", format!("{} ppm × {} pcm = {} pcm", num(p.boron, 0), num(p.absorbed() / p.boron.max(0.1) * 1.0e5, 1), num(p.absorbed() * 1.0e5, 0))),
         6 => ("Ksenon przybywa z rozpadu jodu, a ubywa go przez rozpad i pochłanianie neutronów. 100% to równowaga przy pełnej mocy", format!("{} {}%, {} {}%, {}: {} pcm", tr("jod"), num(p.iodine * 100.0, 0), tr("ksenon"), num(p.xenon * 100.0, 0), tr("zabiera reaktywność"), num(p.poisoning() * 1.0e5, 0))),
         _ => {

@@ -53,12 +53,17 @@ impl Window {
     pub fn along(near: [f32; 4], whole: [f32; 4], seen: [f32; 2]) -> Self {
         let mut w = Window::around(near);
         let most = Window::entire(whole);
-        while seen[0] < w.from[0] || seen[1] > w.from[0] + w.size()[0] {
+        if seen[0] >= w.from[0] && seen[1] <= w.from[0] + w.size()[0] { return w }
+        while seen[1] - seen[0] > 0.7 * w.size()[0] {
             let (size, unit) = (w.size(), w.unit * std::f32::consts::SQRT_2);
             if unit >= most.unit { return most }
             let grow = (unit / w.unit - 1.0) / 2.0;
             w = Window { from: [w.from[0] - size[0] * grow, w.from[1] - size[1] * grow], unit };
         }
+        // Dalej wzdluz okretu okno przesuwa sie skokami, wiec dziob widac tak samo ostro jak reaktor.
+        let wide = w.size()[0];
+        let step = 0.3 * wide;
+        w.from[0] += (((seen[0] + seen[1] - wide) / 2.0 - w.from[0]) / step).round() * step;
         w
     }
     /// Caly okret, z waskim pasem morza po bokach.

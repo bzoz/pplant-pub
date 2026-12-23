@@ -338,10 +338,11 @@ pub struct Plan {
     pub hull: Option<[f32; 4]>,
 }
 
-/// Ile okretu widac dookola silowni w zwyklym widoku: ostatnia wyrzutnia rakiet, morze nad kadlubem, silnik i dno.
-pub const SHIP: [f32; 4] = [200.0, 145.0, 250.0, 60.0];
+/// Ile okretu widac dookola silowni w zwyklym widoku: kawalek wyrzutni, morze nad kadlubem, glowna turbina i dno.
+pub const SHIP: [f32; 4] = [120.0, 145.0, 620.0, 60.0];
 /// Ile caly okret wystaje poza silownie: dziob, maszty, sruba, dno. Na 720 jednostek wysokosci kadluba.
-pub const LONG: [f32; 4] = [3420.0, 440.0, 1300.0, 60.0];
+/// Razem 170 m, tyle co prawdziwy okret typu Ohio.
+pub const LONG: [f32; 4] = [6020.0, 440.0, 2870.0, 60.0];
 /// Grubosc kadluba.
 pub const PLATE: f32 = 18.0;
 
@@ -1098,9 +1099,16 @@ impl Plan {
             [h[0] - LONG[0] * k, h[1] - LONG[1] * k, h[2] + LONG[2] * k, h[3] + LONG[3] * k]
         })
     }
-    /// Czy na tej szerokosci rysunku widac prawie caly okret: podpisy elementow silowni by sie wtedy nie zmiescily.
+    /// Czy widac tak duzy kawalek okretu, ze podpisy elementow silowni by sie nie zmiescily.
     pub fn remote(&self, seen: f32) -> bool {
-        self.whole().is_some_and(|e| seen > 0.75 * (e[2] - e[0]))
+        self.whole().is_some_and(|e| seen > 0.42 * (e[2] - e[0]))
+    }
+    /// Glowna turbina okretu, ktora kreci sruba. Stoi za silownia, wiec nie jest elementem projektu.
+    pub fn drive(&self) -> Option<[f32; 4]> {
+        self.hull.map(|h| {
+            let k = (h[3] - h[1]) / 720.0;
+            [h[2] + 70.0 * k, h[1] + 55.0 * k, h[2] + 510.0 * k, h[1] + 245.0 * k]
+        })
     }
     fn put(&mut self, k: Kind, x: f32, y: f32, w: f32, h: f32) -> u32 {
         let id = self.add(k, [x, y]);
@@ -1454,17 +1462,17 @@ mod tests {
     #[test]
     fn okret_plynie() {
         let start = || { let c = Plan::preset(Fuel::Sub).check(); assert!(c.notes.iter().all(|n| n.0 == Level::Good), "{:?}", c.notes); c.plant().unwrap() };
-        let show = |t: &str, p: &Plant| println!("{t}: {:.1} MW, prad {:.1}, {:.1} wezla, prety {:.3}, woda {:.0} C, {:.1} bar, stab {:.2}, ksenon {:.0} pcm, {:?}", p.power(), p.electric, p.knots, p.rods, p.primary.t, p.primary.p, p.primary.level, p.poisoning() * 1e5, p.events);
+        let show = |t: &str, p: &Plant| println!("{t}: {:.1} MW, wal {:.1}, prad {:.1}, {:.1} wezla, prety {:.3}, woda {:.0} C, {:.1} bar, stab {:.2}, ksenon {:.0} pcm, {:?}", p.power(), p.thrust, p.electric, p.knots, p.rods, p.primary.t, p.primary.p, p.primary.level, p.poisoning() * 1e5, p.events);
         std::thread::scope(|t| {
             t.spawn(move || {
                 let mut p = start();
                 p.run(300.0);
-                assert!((24.0..26.0).contains(&p.knots) && (29.0..32.0).contains(&p.electric) && p.basin == crate::plant::SEA && p.boron == 0.0, "{} {}", p.knots, p.electric);
+                assert!((24.0..26.0).contains(&p.knots) && (43.0..47.0).contains(&p.thrust) && (3.9..4.1).contains(&p.electric) && p.basin == crate::plant::SEA && p.boron == 0.0, "{} {} {}", p.knots, p.thrust, p.electric);
                 for goal in [0.3, 1.0, 0.1] {
                     p.target = goal;
                     p.run(700.0);
                     show(&format!("cel {goal}"), &p);
-                    assert!(p.scram.is_none() && (p.power() / 150.0 - goal).abs() < 0.04, "{:?}", p.events);
+                    assert!(p.scram.is_none() && (p.power() / 220.0 - goal).abs() < 0.04, "{:?}", p.events);
                 }
             });
             t.spawn(move || {
@@ -1474,7 +1482,7 @@ mod tests {
                 p.recirc_on = false;
                 p.run(900.0);
                 show("bez pomp", &p);
-                assert!(p.scram.is_none() && p.recirc == 0.0 && p.knots > 15.0);
+                assert!(p.scram.is_none() && p.recirc == 0.0 && p.knots > 13.0);
             });
             t.spawn(move || {
                 let mut p = start();

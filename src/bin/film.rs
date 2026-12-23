@@ -137,6 +137,7 @@ fn main() {
                     app.chosen = Some(i);
                 }
                 "real" => app.real = true,
+                "look" => app.look(num(1)),
                 "whole" => (app.whole, app.fit) = (true, true),
                 "blocks" => app.real = false,
                 "lesson" => app.learn(num(1) as usize),

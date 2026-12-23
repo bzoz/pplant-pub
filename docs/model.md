@@ -61,28 +61,29 @@ Ceny, budżet, pojemności, wydajności i skuteczność filtra są przyjęte dla
 
 ## Okręt podwodny
 
-Szczegóły prawdziwych reaktorów okrętowych są tajne, ale ogólny układ i kilka liczb podano do wiadomości publicznej. Wzorem jest francuski Le Triomphant z reaktorem K15. Sam reaktor to zwykły PWR pomniejszony do 150 MW ciepła.
+Szczegóły prawdziwych reaktorów okrętowych są tajne, ale ogólny układ i kilka liczb podano do wiadomości publicznej. Wzorem jest amerykański typ Ohio z reaktorem S8G. Sam reaktor to zwykły PWR pomniejszony do 220 MW ciepła.
 
 Co pochodzi ze źródeł:
 
 - **Kolejność przedziałów.** Od dziobu: sonar i torpedy, centrum dowodzenia pod kioskiem, wyrzutnie rakiet, reaktor, maszynownia, śruba. Na pierwszych amerykańskich okrętach rakietowych przedział rakiet wstawiono między centrum dowodzenia a reaktor [1]. Opis typu Ohio wymienia po kolei przedział dziobowy, rakietowy, reaktora i maszynowy [9]. Le Triomphant składa się z takich samych części, ale źródło nie podaje ich kolejności [2].
-- **Sylwetka.** 16 rakiet jak na Le Triomphant (na przekroju widać rząd ośmiu), długich na 12 m i grubych na 2,3 m [2]. Stery głębokości są na kiosku [2, 3], a śruba ma siedem łopat, jak na okrętach typu Ohio [4].
-- **Moc.** 150 MW ciepła i silnik 30,5 MW [2, 5]. Okręt płynie wtedy 25 węzłów [2, 5].
-- **Napęd.** Turbina kręci generatorem, a prąd silnikiem na wale śruby. Tak opisują Le Triomphant dwa źródła [5, 6]; trzecie mówi też o przekładni [2]. Napęd elektryczny mają mieć także amerykańskie okręty typu Columbia [3]. Rosja, USA i Wielka Brytania używały dotąd turbin połączonych ze śrubą przekładnią [6].
+- **Sylwetka.** Okręt ma [170 m długości](https://www.navy.mil/Resources/Fact-Files/Display-FactFiles/Article/2169580/ohio-class-ssgn/) i 24 wyrzutnie [4]; na przekroju widać rząd dwunastu. Stery głębokości są na kiosku, a śruba ma siedem łopat [4].
+- **Napęd.** Para z wytwornic idzie do dwóch miejsc: [główne turbiny kręcą śrubą przez przekładnię, a osobne turbogeneratory robią prąd](https://en.wikipedia.org/wiki/Nuclear_marine_propulsion). Tak pływają okręty USA, Rosji i Wielkiej Brytanii [6]. Francuski Le Triomphant ma napęd elektryczny [5], i taki mają mieć także okręty typu Columbia [3]. Na wale jest też silnik awaryjny.
+- **Moc.** [220 MW ciepła](https://www.wikiwand.com/en/articles/S8G). Dla wału źródła podają różne liczby: [60 000 KM, czyli 45 MW](https://man.fas.org/dod-101/sys/ship/ssgn-726.htm), albo 35 000 KM [7]. Gra przyjmuje 45 MW.
 - **Paliwo.** 93% uranu-235, jak na okrętach USA [6]. Uranu-238 prawie nie ma, więc rozgrzane paliwo słabo hamuje reakcję. Hamuje ją głównie grzejąca się woda. W modelu paliwa wystarcza na około 7 lat pełnej mocy. Okręty rzadko płyną pełną mocą (średnio poniżej 30% [6]), więc to ponad 20 lat służby. Francuskie K15 pracują na uranie wzbogaconym do kilku procent [2, 6] i częściej wymieniają paliwo.
 - **Bez boru.** Amerykańskie reaktory okrętowe nie mają boru w wodzie [6]. Mocą rządzą same pręty. W modelu mają duży zapas, więc reaktor rusza także kilka godzin po wyłączeniu, mimo ksenonu.
 - **Obieg naturalny.** Reaktor S8G z okrętów typu Ohio oddaje znaczną część mocy bez pomp obiegowych [7]. Dokładnej liczby nie podano.
-- **Osłony.** Przedział reaktora to odcinek kadłuba zamknięty grodziami z osłoną przed promieniowaniem [8]. W grze zastępuje go obudowa bezpieczeństwa. Na okrętach Ohio ma 17 m długości i 13 m średnicy [7]; tu obudowa ma 10 × 11 m, bo reaktor jest słabszy.
+- **Osłony.** Przedział reaktora to odcinek kadłuba zamknięty grodziami z osłoną przed promieniowaniem [8]. W grze zastępuje go obudowa bezpieczeństwa. Na okrętach Ohio ma 17 m długości i 13 m średnicy [7]; tu obudowa ma 10 × 11 m.
 
 Co jest założeniem:
 
 - **Rozmiar.** Woda, zawory, dziury i obudowa są mniejsze w tej samej proporcji co moc, a stabilizator jest na tę skalę dwa razy większy, żeby wytrzymał szybkie zmiany mocy. Projekt musi zmieścić się w przedziale 22 × 12 m. Kadłub nie rośnie.
-- **Długość.** Narysowany okręt ma około 100 m i 12,6 m średnicy. Prawdziwy Le Triomphant ma 138 m [2]. Skrócenie sprawia, że siłownia jest czytelna.
-- **Jeden zestaw maszyn.** Prawdziwy okręt ma dwa turbogeneratory [5], a tu jest jeden. Diesel stoi w maszynowni, a całą parę bierze jedna turbina.
-- **Sprawność.** Siłownia okrętowa ma niższą sprawność niż lądowa, bo musi być mała i szybko zmieniać moc [6]. Sprawność turbiny jest tak dobrana, żeby ze 150 MW ciepła wychodziło 30,5 MW dla śruby.
+- **Prędkość 25 węzłów** przy pełnej mocy. Dokładna wartość jest tajna.
+- **Prąd dla okrętu:** 4 MW. Generator bierze swoje pierwszy, więc przy bardzo małej mocy na śrubę prawie nic nie zostaje.
+- **Uproszczony obieg.** Prawdziwy okręt ma po dwa zestawy maszyn, a tu jest po jednym. Główna turbina i jej skraplacz są narysowane osobno, ale model liczy jeden wspólny strumień pary i jeden skraplacz, a dopiero potem dzieli moc. Dlatego głównej turbiny nie da się przesunąć ani zepsuć osobno.
+- **Sprawność** turbin dobrano tak, żeby z 220 MW ciepła wychodziło 45 MW na wale i 4 MW prądu.
 - **Obieg naturalny** daje 25% przepływu.
 - **Morze.** Woda chłodząca ma zawsze 10 °C.
-- **Prędkość.** Opór rośnie z kwadratem prędkości, więc moc z sześcianem: 25 węzłów × ∛(prąd / 30,5 MW). Okręt rozpędza się i hamuje około minuty.
+- **Prędkość.** Opór rośnie z kwadratem prędkości, więc moc z sześcianem: 25 węzłów × ∛(moc na wale / 45 MW). Okręt rozpędza się i hamuje około minuty.
 
 Nie ma prób awarii ani tsunami. Hałasu gra nie liczy, tylko o nim opowiada.
 
