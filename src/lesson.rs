@@ -40,6 +40,10 @@ pub struct Course {
 
 enum Given {
     Nothing,
+    /// Pusta kartka w skali czajnika.
+    Kettle,
+    /// Sama turbina z generatorem.
+    Turbine,
     /// Maszynownia i obudowa, bez reaktora.
     Machines,
     All,
@@ -56,7 +60,10 @@ fn stage(a: &App, n: usize) -> bool {
     a.run.as_ref().and_then(|r| r.steps).is_some_and(|s| s[n])
 }
 
-pub const COURSES: [Course; 6] = [
+/// Kolejnosc na liscie. Numery lekcji sa zapisane u graczy, wiec nowe dochodza na koncu tablicy.
+pub const ORDER: [usize; 8] = [6, 7, 0, 1, 2, 3, 4, 5];
+
+pub const COURSES: [Course; 8] = [
     Course {
         name: "Zbuduj pierwszy reaktor",
         about: "Od pustej kartki do działającego reaktora w basenie.",
@@ -170,6 +177,55 @@ pub const COURSES: [Course; 6] = [
         ],
         end: "Świeże paliwo ma zapas reaktywności, więc na początku boru jest dużo. Z miesiąca na miesiąc rozcieńcza się go czystą wodą, a gdy dojdzie prawie do zera, pora wymienić paliwo.",
     },
+    Course {
+        name: "Zacznij od czajnika",
+        about: "Magiczne źródło ciepła, trochę wody i pytanie, skąd się bierze para.",
+        fuel: Fuel::Magic,
+        given: Given::Kettle,
+        steps: &[
+            s("Postaw czajnik", "Każda elektrownia cieplna to wielki czajnik. Zacznijmy od małego. Wybierz Czajnik z listy po lewej i kliknij w zaznaczonym miejscu.", Place(Kind::Pool)),
+            s("Wstaw źródło ciepła", "To źródło jest magiczne: grzeje, a my na razie nie pytamy dlaczego. Postaw je na dnie, pod wodą.", Place(Kind::Core)),
+            s("Uruchom", "W środku jest półtora litra wody o temperaturze 20 °C. Naciśnij Uruchom.", Start),
+            s("Nastaw 90 °C", "Najpierw sterujemy temperaturą źródła. Przesuń suwak na mniej więcej 90 °C.", Do("Temperatura źródła", |a| plant(a, |p| !p.by_power && (80.0..=97.0).contains(&p.heat_set)))),
+            s("Poczekaj, aż woda się nagrzeje", "Ciepło płynie tylko od gorącego do zimnego. Im mniejsza różnica temperatur, tym słabiej grzeje źródło. Patrz na jego moc po prawej.", Do("10×", |a| plant(a, |p| p.by_power || p.vessel.s.t > p.heat_set - 4.0))),
+            s("Zauważ, że moc spadła", "Woda dogoniła źródło i przestała brać ciepło. Może tak stać cały dzień i nigdy się nie zagotuje.", Read),
+            s("Nastaw 120 °C", "Do wrzenia źródło musi być gorętsze niż 100 °C. Przesuń suwak na mniej więcej 120 °C.", Do("Temperatura źródła", |a| plant(a, |p| p.by_power || (106.0..=140.0).contains(&p.heat_set)))),
+            s("Zagotuj wodę", "Jeszcze chwila. Zwróć uwagę, na ilu stopniach woda się zatrzyma.", Do("10×", |a| plant(a, |p| p.vapour > 2.0e-4))),
+            s("Sprawdź temperaturę wody", "Źródło ma 120 °C, a woda stoi na 100 °C. Całe ciepło idzie teraz na zamianę wody w parę. Żeby odparować litr wody, trzeba ponad pięć razy więcej ciepła, niż żeby ogrzać go od 0 do 100 °C.", Read),
+            s("Nastawiaj moc zamiast temperatury", "Prawdziwe źródła nie mają nastawionej temperatury. Grzałka, węgiel i uran dają pewną moc, a temperatura wychodzi sama. Naciśnij Moc.", Do("Moc", |a| plant(a, |p| p.by_power))),
+            s("Nastaw 2 kW", "Tyle ma zwykły czajnik elektryczny. Przesuń suwak.", Do("Moc źródła", |a| plant(a, |p| (0.85..=1.15).contains(&p.target)))),
+            s("Nic nie rób", "Źródło jest teraz tylko trochę cieplejsze od wody, bo wrząca woda świetnie odbiera ciepło. Przyspiesz czas i patrz, jak jej ubywa.", Do("60×", |a| plant(a, |p| p.bare() > 0.5))),
+            s("Zobacz, co robi suche źródło", "Moc jest ta sama, ale nie ma już wody, która zabierała ciepło. Temperatura źródła rośnie, aż zacznie świecić.", Do("10×", |a| plant(a, |p| p.fuel > 600.0))),
+            s("Dolej wody", "Dokładnie tak topi się reaktor, w którym zabraknie wody. Tu wystarczy dolać.", Do("Dolej wody", |a| plant(a, |p| p.level() > 0.9 * p.spec.level))),
+        ],
+        end: "Zapamiętaj trzy rzeczy. Źródło daje moc, a temperatura zależy od tego, jak dobrze ktoś odbiera ciepło. Wrząca woda odbiera je świetnie. Bez wody robi się bardzo gorąco.",
+    },
+    Course {
+        name: "Z czajnika elektrownia",
+        about: "To samo źródło w szczelnym zbiorniku. Para kręci turbiną, a chłodnia zabiera resztę.",
+        fuel: Fuel::Magic,
+        given: Given::Turbine,
+        steps: &[
+            s("Postaw szczelny zbiornik", "Z czajnika para ucieka w powietrze. W zamkniętym zbiorniku zbiera się nad wodą i jej ciśnienie rośnie. Przy 70 barach woda wrze dopiero w 286 °C.", Place(Kind::Vessel)),
+            s("Wstaw źródło ciepła", "To samo magiczne źródło, tylko dwa miliony razy mocniejsze. Postaw je głęboko pod wodą.", Place(Kind::Core)),
+            s("Wypuść parę na turbinę", "Para pod ciśnieniem chce się rozprężyć. Niech po drodze popchnie łopatki. Połącz wierzch zbiornika z wlotem turbiny.", Join(Role::Main, (Kind::Vessel, 0), (Kind::Turbine, 0), &[[80.0, 70.0]])),
+            s("Postaw skraplacz", "Za turbiną para jest już słaba, ale to nadal nasza woda. Szkoda ją wypuścić. W skraplaczu dotknie zimnych rurek i znów będzie wodą.", Place(Kind::Condenser)),
+            s("Połącz turbinę ze skraplaczem", "Znikająca para zostawia po sobie próżnię, która ciągnie następną parę przez turbinę.", Join(Role::Exhaust, (Kind::Turbine, 1), (Kind::Condenser, 0), &[])),
+            s("Zawróć wodę do zbiornika", "Czajnik wysechł, bo woda uciekała. Tutaj wraca. Połącz dno skraplacza ze zbiornikiem.", Join(Role::Feed, (Kind::Condenser, 1), (Kind::Vessel, 2), &[])),
+            s("Wstaw pompę zasilającą", "W zbiorniku jest wysokie ciśnienie, więc wodę trzeba tam wepchnąć.", Gear(Kind::Pump, Role::Feed)),
+            s("Postaw chłodnię", "Rurki w skraplaczu muszą być stale zimne. Ciepło, które od nich odbierzemy, wypuści do powietrza chłodnia.", Place(Kind::Tower)),
+            s("Odprowadź ciepłą wodę", "To osobny obieg: jego woda nie miesza się z wodą ze zbiornika. Połącz górne przyłącze skraplacza z chłodnią.", Join(Role::Hot, (Kind::Condenser, 2), (Kind::Tower, 0), &[])),
+            s("Zamknij obieg chłodzenia", "Ochłodzona woda wraca z dołu chłodni do skraplacza.", Join(Role::Cold, (Kind::Tower, 1), (Kind::Condenser, 3), &[[710.0, 410.0]])),
+            s("Wstaw pompę chłodzącą", "Bez niej woda w rurkach stałaby w miejscu.", Gear(Kind::Pump, Role::Cold)),
+            s("Uruchom elektrownię", "Woda krąży w kółko, a ciepło idzie w jedną stronę: ze źródła do powietrza. Naciśnij Uruchom.", Start),
+            s("Policz, dokąd idzie ciepło", "Po prawej widać moc źródła, prąd i ciepło do chłodni. Z trzech części ciepła jedna staje się prądem, a dwie trzeba wyrzucić.", Read),
+            s("Wyłącz pompę chłodzącą", "Skoro to ciepło i tak przepada, może da się bez chłodzenia? Sprawdź.", Do("Pompa chłodząca", |a| plant(a, |p| p.cooling_set == 0.0))),
+            s("Patrz, co się stanie", "Skraplacz się nagrzewa i próżnia znika. Para nie ma się gdzie skroplić, turbina staje, a źródło dalej grzeje.", Do("10×", |a| plant(a, |p| p.scram.is_some()))),
+            s("Zobacz, kto wyłączył źródło", "Ciśnienie rosło, więc automat wyłączył źródło. Magiczne gaśnie od razu. Prawdziwy uran po wyłączeniu grzeje jeszcze przez wiele dni i dlatego potrzebuje tylu zabezpieczeń.", Read),
+            s("Włącz chłodzenie", "Elektrownia bez chłodzenia nie pracuje, choćby miała najlepsze źródło ciepła.", Do("Pompa chłodząca", |a| plant(a, |p| p.cooling_set > 0.0))),
+        ],
+        end: "Zamień magiczne źródło na rdzeń z uranem i masz reaktor wodny wrzący, czyli BWR. Reszta zostaje taka sama. W następnych lekcjach poznasz to prawdziwe źródło.",
+    },
 ];
 
 pub struct Lesson {
@@ -183,7 +239,8 @@ pub struct Lesson {
 
 impl Lesson {
     pub fn new(n: usize) -> Self {
-        Lesson { n, at: 0, model: Plan::preset(COURSES[n].fuel), card: [0.0; 4] }
+        let model = if matches!(COURSES[n].given, Given::Kettle) { Plan::kettle() } else { Plan::preset(COURSES[n].fuel) };
+        Lesson { n, at: 0, model, card: [0.0; 4] }
     }
     pub fn course(&self) -> &'static Course {
         &COURSES[self.n]
@@ -203,7 +260,11 @@ impl Lesson {
         let mut p = self.model.clone();
         match self.course().given {
             Given::All => return p,
-            Given::Nothing => (p.items, p.pipes) = (vec![], vec![]),
+            Given::Nothing | Given::Kettle => (p.items, p.pipes) = (vec![], vec![]),
+            Given::Turbine => {
+                p.items.retain(|i| matches!(i.kind, Kind::Turbine | Kind::Generator));
+                p.pipes.clear();
+            }
             Given::Machines => {
                 let keep = [Role::Exhaust, Role::Hot, Role::Cold];
                 for c in p.check().chains.iter().filter(|c| !keep.contains(&c.role)) {
@@ -213,7 +274,11 @@ impl Lesson {
                 p.items.retain(|i| !matches!(i.kind, Kind::Vessel | Kind::Core | Kind::Injection));
             }
         }
-        p.name = if self.course().fuel == Fuel::Pool { "Mój pierwszy reaktor" } else { "Moja elektrownia" }.into();
+        p.name = match self.course().given {
+            Given::Kettle => "Mój czajnik",
+            Given::Nothing => "Mój pierwszy reaktor",
+            _ => "Moja elektrownia",
+        }.into();
         p
     }
 }

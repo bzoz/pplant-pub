@@ -85,6 +85,8 @@ pub struct Spec {
     pub xenon: [f64; 2],
     /// Obieg pierwotny PWR. Wtedy `volume`, `area`, `level` i `pressure` opisuja wytwornice pary.
     pub primary: Option<Circuit>,
+    /// Zamiast rdzenia stoi zrodlo ciepla z samouczka: gracz nastawia jego temperature albo moc.
+    pub magic: bool,
 }
 
 /// Obieg pierwotny: woda, ktora chlodzi rdzen i nie wrze.
@@ -160,6 +162,7 @@ pub const BWR: Spec = Spec {
     flux_trip: 1.13,
     xenon: [0.025, 7.0e-5],
     primary: None,
+    magic: false,
 };
 
 /// Reaktor basenowy do nauki: 1 MW, rdzen 5 m pod woda, paliwo samo hamuje reakcje (jak TRIGA).
@@ -204,6 +207,7 @@ pub const POOL: Spec = Spec {
     flux_trip: 1.2,
     xenon: [0.010, 2.5e-5],
     primary: None,
+    magic: false,
 };
 
 /// Maly reaktor pod pokrywa, wzorowany na SL-1 (1961): jeden pret o ogromnej wadze,
@@ -249,6 +253,7 @@ pub const LIDDED: Spec = Spec {
     flux_trip: 1.2,
     xenon: [0.015, 3.0e-5],
     primary: None,
+    magic: false,
 };
 
 /// RBMK-1000: grafit zamiast wody jako moderator, dlatego para dodaje mocy.
@@ -294,6 +299,7 @@ pub const RBMK: Spec = Spec {
     flux_trip: 1.1,
     xenon: [0.030, 9.0e-5],
     primary: None,
+    magic: false,
 };
 
 /// PWR wzorowany na TMI-2: woda pod cisnieniem 150 bar nie wrze, a pare robi wytwornica.
@@ -339,6 +345,40 @@ pub const PWR: Spec = Spec {
     flux_trip: 1.1,
     xenon: [0.027, 8.0e-5],
     primary: Some(Circuit { pressure: 150.0, volume: 290.0, cushion: 42.0, ua: 109.0, opens: 155.5, shuts: 152.0, hole: 6.5e-4, high: 162.4, low: 131.0, inject: 110.0, bare: [145.0, 80.0], boron: 800.0 }),
+    magic: false,
+};
+
+/// Czajnik z samouczka: poltora litra wody i zrodlo 2 kW.
+pub const KETTLE: Spec = Spec {
+    name: "Czajnik",
+    rated: 0.002,
+    volume: 0.0025,
+    area: 0.0177,
+    riser: 0.0,
+    core: [0.010, 0.025],
+    level: 0.085,
+    core_flow: 0.05,
+    fuel_ua: 1.33e-4,
+    fuel_c: 4.0e-4,
+    melt: 1.0e9,
+    zirc: 0.0,
+    coolant: 1.0e-3,
+    film: 0.0,
+    basin: 1.0,
+    magic: true,
+    ..POOL
+};
+
+/// To samo zrodlo w szczelnym zbiorniku z turbina: BWR bez uranu.
+pub const MAGIC: Spec = Spec {
+    name: "Magiczne źródło",
+    natural: 1.0,
+    fuel_ua: 78.0,
+    melt: 1.0e9,
+    zirc: 0.0,
+    contained: false,
+    magic: true,
+    ..BWR
 };
 
 /// Tyle reaktywnosci zabiera 1 ppm boru w wodzie o gestosci z pelnej mocy.
@@ -395,10 +435,12 @@ impl Node {
     }
     fn settle_open(&mut self) -> f64 {
         let b = at_p(1.013);
-        let h = self.u / self.m.max(1.0);
-        let steam = (self.m * (h - b.hf) / (b.hg - b.hf)).max(0.0);
+        self.m = self.m.max(0.0);
+        let h = if self.m > 1.0e-6 { self.u / self.m } else { b.hf };
+        let steam = (self.m * (h - b.hf) / (b.hg - b.hf)).clamp(0.0, self.m);
         self.m -= steam;
-        self.u -= steam * b.hg;
+        // Gdy woda znika, nadmiar ciepla ucieka razem z para.
+        self.u = (self.u - steam * b.hg).min(self.m * b.hf);
         let t = if steam > 0.0 { b.t } else { t_of(h) };
         self.s = State { p: 1.013, t, x: 0.0, sat: Sat { vf: at_t(t).vf, ..b } };
         steam
@@ -615,6 +657,11 @@ pub struct Plant {
     pub hatch: bool,
     /// Woda z wozow [kg/s].
     pub hosed: f64,
+    /// Magiczne zrodlo: czy nastawia sie moc (`target`), a jezeli nie, to jaka ma miec temperature.
+    pub by_power: bool,
+    pub heat_set: f64,
+    /// Para z otwartego naczynia [kg/s].
+    pub vapour: f64,
 }
 
 /// Obieg, w ktorym stoi pompa.
@@ -919,7 +966,7 @@ impl Plant {
     pub fn new(k: Spec) -> Self {
         let mut p = Plant {
             time: 0.0,
-            vessel: if k.open { Node::pool(32.0, k.level * k.area) } else { Node::wet(k.pressure, k.level * k.area - k.void0 * k.riser, k.volume) },
+            vessel: if k.open { Node::pool(if k.magic { 20.0 } else { 32.0 }, k.level * k.area) } else { Node::wet(k.pressure, k.level * k.area - k.void0 * k.riser, k.volume) },
             condenser: Node::wet(0.1175, 0.19 * k.steam.max(1.0), 4.24 * k.steam.max(1.0)),
             neutrons: 1.0,
             groups: std::array::from_fn(|i| BETA[i] / (LAMBDA[i] * k.life)),
@@ -1029,6 +1076,9 @@ impl Plant {
             tube: false,
             vent: 0.0,
             burned: false,
+            by_power: !k.open,
+            heat_set: 20.0,
+            vapour: 0.0,
         };
         if let Some(l) = k.primary {
             p.primary = Primary::ready(&l, l.pressure, 305.0, 0.6);
@@ -1039,7 +1089,13 @@ impl Plant {
         p.water0 = p.water_t();
         p.dry = p.water_t();
         p.hf = p.vessel.s.sat.hf;
-        p.assemble();
+        if k.magic {
+            // Zrodlo nie ma pretow ani produktow rozpadu: po wylaczeniu nie grzeje.
+            p.decay = [0.0; 4];
+            if k.open { (p.fuel, p.neutrons) = (20.0, 0.0) }
+        } else {
+            p.assemble();
+        }
         if !k.turbine {
             p.turbine_on = false;
             p.valve = 0.0;
@@ -1053,6 +1109,7 @@ impl Plant {
     /// Moc cieplna [MW] razem z cieplem powylaczeniowym.
     pub fn power(&self) -> f64 {
         let k = self.spec;
+        if k.magic { return k.rated * self.neutrons }
         let all: f64 = DECAY.iter().map(|d| d[0]).sum();
         k.rated * (self.neutrons * (1.0 - all) + self.decay.iter().sum::<f64>())
     }
@@ -1087,6 +1144,9 @@ impl Plant {
         if self.scram.is_none() {
             self.scram = Some((why, self.time));
             self.log(match why {
+                Trip::Manual if self.spec.magic => "Źródło wyłączone",
+                Trip::Pressure if self.spec.magic => "Automat wyłącza źródło: za wysokie ciśnienie",
+                _ if self.spec.magic => "Automat wyłącza źródło",
                 Trip::Pressure => "SCRAM: za wysokie ciśnienie",
                 Trip::PressureLow => "SCRAM: za niskie ciśnienie",
                 Trip::LevelLow => "SCRAM: za mało wody w reaktorze",
@@ -1197,6 +1257,14 @@ impl Plant {
 
     /// Kasuje SCRAM, gdy prety sa juz na dole.
     pub fn reset(&mut self) -> bool {
+        if self.spec.magic {
+            if self.scram.is_none() || self.ruptured { return false }
+            self.scram = None;
+            // Bez turbiny cala moc naraz znow podbilaby cisnienie.
+            if !self.spec.open { self.target = self.target.min(0.1) }
+            self.log("Źródło włączone");
+            return true;
+        }
         if self.lost || self.scram.is_none() || self.rods < 0.98 || self.shattered || self.ruptured {
             return false;
         }
@@ -1337,10 +1405,10 @@ impl Plant {
         let before = self.vessel.s.t;
         self.control(dt);
         self.rotor(dt);
-        self.neutronics(dt);
+        if !self.spec.magic { self.neutronics(dt) }
         // Ksenon zmienia sie godzinami, wiec wystarczy liczyc go co pol sekundy.
         self.ticks += 1;
-        if self.ticks % 50 == 0 {
+        if self.ticks % 50 == 0 && !self.spec.magic {
             self.poison(self.neutrons.min(10.0), 50.0 * dt);
             let part = self.neutrons.min(3.0) * 50.0 * dt / 3600.0;
             let c = &mut self.core;
@@ -1353,7 +1421,11 @@ impl Plant {
             n.m = n.m.max(0.3 * n.v);
             n.u = n.u.clamp(n.m * 80.0, n.m * 3300.0);
         }
-        if self.spec.open { self.boiled += self.vessel.settle_open(); } else { self.vessel.settle(); }
+        if self.spec.open {
+            let steam = self.vessel.settle_open();
+            self.boiled += steam;
+            self.vapour += (steam / dt - self.vapour) * dt / 0.5;
+        } else { self.vessel.settle(); }
         if self.spec.turbine { self.condenser.settle(); }
         self.warming += ((self.vessel.s.t - before) / dt * 3600.0 - self.warming) * dt / 60.0;
         self.fate(dt);
@@ -1491,7 +1563,7 @@ impl Plant {
                 _ => Trip::Rule,
             });
         }
-        if self.scram.is_some() {
+        if self.scram.is_some() || k.magic {
             return;
         }
         let mut goal = self.target;
@@ -1768,6 +1840,36 @@ impl Plant {
         }
     }
 
+    /// Magiczne zrodlo ciepla. Zwraca, ile dostala woda [MW].
+    fn heater(&mut self, dt: f64) -> f64 {
+        let k = self.spec;
+        // Suche zrodlo oddaje cieplo tylko powietrzu i parze.
+        let q = (k.fuel_ua * (1.0 - 0.98 * self.bare()) * (self.fuel - self.water_t())).max(0.0);
+        if self.by_power || self.scram.is_some() {
+            let own = if self.scram.is_some() { 0.0 } else { self.target * k.rated };
+            self.fuel = (self.fuel + (own - q) * dt / k.fuel_c).min(3000.0);
+        } else {
+            self.fuel += (self.heat_set - self.fuel) * dt / 2.0;
+        }
+        self.neutrons = q / k.rated;
+        self.dry = self.fuel;
+        q
+    }
+
+    /// Przelacza zrodlo miedzy nastawianiem mocy i temperatury, bez skoku.
+    pub fn dial(&mut self, by_power: bool) {
+        if by_power == self.by_power { return }
+        self.by_power = by_power;
+        if by_power { self.target = (self.neutrons * 20.0).round().clamp(0.0, 30.0) / 20.0 } else { self.heat_set = self.fuel.round() }
+    }
+
+    /// Dolewa zimnej wody do zwyklego poziomu.
+    pub fn refill(&mut self) {
+        let miss = (self.spec.level * self.spec.area - self.vessel.water()).max(0.0) * 998.0;
+        self.vessel.add(miss, CP * 15.0, 1.0);
+        self.vessel.settle_open();
+    }
+
     /// Paliwo oddaje cieplo wodzie; odsloniete tylko troche, parze. Zwraca, ile dostala woda [MW].
     fn fuel_heat(&mut self, dt: f64) -> f64 {
         let k = self.spec;
@@ -1942,8 +2044,13 @@ impl Plant {
     fn flows(&mut self, dt: f64) {
         let k = self.spec;
         let (v, c) = (self.vessel.s, self.condenser.s);
-        let heat = self.fuel_heat(dt);
-        if k.primary.is_none() {
+        let heat = if k.magic { self.heater(dt) } else { self.fuel_heat(dt) };
+        if k.magic {
+            self.vessel.u += heat * 1000.0 * dt;
+            let boils = v.p > 1.02 || v.t > 99.0;
+            let goal = if k.open { 0.5 } else { k.void0 } * if boils { (heat / k.rated).clamp(0.0, 1.6) } else { 0.0 };
+            self.void += (goal - self.void) * dt / k.lag().max(0.5);
+        } else if k.primary.is_none() {
             self.vessel.u += heat * 1000.0 * dt;
             // --- udzial pecherzy w rdzeniu ---
             let squeeze = (v.sat.hf - self.hf) / dt;
@@ -2110,6 +2217,29 @@ mod tests {
     }
 
     /// TCS-23 s. 42-43: SCRAM po ok. 13 s, szczyt ok. 80,5 bar po ok. 18 s.
+    #[test]
+    fn czajnik_gotuje_i_wysycha() {
+        let mut p = Plant::new(KETTLE);
+        // Zrodlo 90 C dogrzeje wode do 90 C i nigdy jej nie zagotuje.
+        p.heat_set = 90.0;
+        p.run(400.0);
+        assert!((85.0..90.1).contains(&p.vessel.s.t) && p.boiled == 0.0 && p.power() < 0.1 * KETTLE.rated, "{} {}", p.vessel.s.t, p.power());
+        p.heat_set = 120.0;
+        p.run(200.0);
+        assert!((p.vessel.s.t - 100.0).abs() < 0.5 && p.boiled > 0.02, "{} {}", p.vessel.s.t, p.boiled);
+        // Przy stalej mocy: 2 kW to ok. 0,9 g pary na sekunde.
+        p.dial(true);
+        p.target = 1.0;
+        p.run(60.0);
+        near(p.vapour, 0.002 / 2257.0 * 1000.0, 0.03);
+        assert!(p.fuel < 120.0);
+        p.run(1800.0);
+        assert!(p.level() < 0.002 && p.fuel > 600.0, "{} {}", p.level(), p.fuel);
+        p.refill();
+        p.run(20.0);
+        assert!(p.level() > 0.08 && p.fuel < 200.0, "{} {}", p.level(), p.fuel);
+    }
+
     #[test]
     fn turbina_stop_bez_obejscia() {
         let mut p = warm();

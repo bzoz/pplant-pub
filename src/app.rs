@@ -4,7 +4,7 @@
 use crate::audio::{Snd, LOOPS};
 use crate::paint::{alpha, hex, Col, Frame, Paint, Weight, V2};
 use crate::paint::blend;
-use crate::lesson::{find, Goal, Lesson, COURSES};
+use crate::lesson::{find, Goal, Lesson, COURSES, ORDER};
 use crate::plan::{dist, route, Check, End, Fuel, Item, Kind, Level, Plan, Role, Socket, SNAP};
 use crate::plant::{Circle, Plant, Spec, Trip};
 use crate::run::Run;
@@ -238,6 +238,9 @@ pub fn num(v: f64, places: usize) -> String {
     let t = if t.trim_start_matches('-').chars().all(|c| c == '0' || c == '.') { t.trim_start_matches('-').to_string() } else { t };
     if english() { t } else { t.replace('.', ",") }
 }
+fn length(m: f32) -> String {
+    if m < 1.0 { format!("{} cm", num(m as f64 * 100.0, 0)) } else { format!("{} m", num(m as f64, 1)) }
+}
 /// Moc w dobranych jednostkach.
 pub fn watts(mw: f64) -> (String, &'static str) {
     match mw.abs() {
@@ -245,7 +248,8 @@ pub fn watts(mw: f64) -> (String, &'static str) {
         v if v >= 1.0e4 => (num(mw / 1.0e3, 1), "GW"),
         v if v >= 10.0 => (num(mw, 0), "MW"),
         v if v >= 1.0 => (num(mw, 2), "MW"),
-        _ => (num(mw * 1000.0, 0), "kW"),
+        v if v >= 0.01 => (num(mw * 1000.0, 0), "kW"),
+        _ => (num(mw * 1000.0, 2), "kW"),
     }
 }
 fn clock(t: f64) -> String {
@@ -435,6 +439,8 @@ impl App {
     /// Przechodzi do nastepnego kroku lekcji albo cofa sie, gdy ktos cos rozebral.
     fn teach(&mut self) {
         let Some(l) = &self.lesson else { return };
+        // Puszczenie suwaka trafiloby w to, co odslania zamkniety panel.
+        if matches!(self.drag, Drag::Slider(_)) { return }
         let (n, was, steps) = (l.n, l.at, l.course().steps);
         let mut at = was;
         if self.run.is_none() {
@@ -472,12 +478,24 @@ impl App {
             }
         }
     }
+    /// Czy na kartce jest magiczne zrodlo z samouczka zamiast rdzenia.
+    fn magic(&self) -> bool {
+        self.lesson.as_ref().map_or_else(|| self.plan.first(Kind::Core).is_some_and(|c| c.fuel == Fuel::Magic), |l| l.course().fuel == Fuel::Magic)
+    }
+    /// Nazwa i opis elementu; przy magicznym zrodle basen jest czajnikiem.
+    fn called(&self, k: Kind) -> (&'static str, &'static str) {
+        match k {
+            Kind::Core if self.magic() => ("Źródło ciepła", "Magiczne: daje tyle ciepła, ile nastawisz, i gaśnie od razu po wyłączeniu."),
+            Kind::Pool if self.magic() => ("Czajnik", "Otwarte naczynie z wodą. Para ucieka w powietrze."),
+            _ => (k.name(), k.about()),
+        }
+    }
     /// Ktora kontrolke podswietlic.
     fn point(&self) -> &'static str {
         let Some(l) = self.lesson.as_ref().filter(|_| !self.menu) else { return "" };
         let Some(step) = l.step() else { return "" };
         match step.goal {
-            Goal::Place(k) if self.tool != Tool::Place(k) && self.plan.first(k).is_none() => k.name(),
+            Goal::Place(k) if self.tool != Tool::Place(k) && self.plan.first(k).is_none() => self.called(k).0,
             Goal::Gear(k, ..) if self.tool != Tool::Place(k) && step.goal.slip(self).is_none() => k.name(),
             Goal::Join(..) if self.tool != Tool::Pipe => "Rura",
             Goal::Start => "Uruchom",
@@ -1077,7 +1095,8 @@ impl App {
         let next = [x + inner - 190.0 * s, y, 190.0 * s, 38.0 * s];
         let done = l.step().is_none();
         let more = read && k.button(next, tr("Dalej"), true) && !self.menu;
-        let other = done && n + 1 < COURSES.len() && k.button(next, tr("Następna lekcja"), true) && !self.menu;
+        let after = ORDER.iter().position(|&o| o == n).and_then(|p| ORDER.get(p + 1).copied());
+        let other = done && after.is_some() && k.button(next, tr("Następna lekcja"), true) && !self.menu;
         k.l = old;
         let tall = y + 58.0 * s - y0;
         for q in &mut k.p.shapes[back..back + 2] { q.ab[3] = y0 + tall }
@@ -1086,7 +1105,7 @@ impl App {
             self.lesson = None;
             if done { self.menu = true }
         } else if other {
-            self.learn(n + 1);
+            self.learn(after.unwrap());
         } else if more {
             self.advance(n, at, at + 1);
         }
@@ -1154,7 +1173,7 @@ impl App {
                     k.p.rect(c[0] - 6.0 * s, c[1] - 6.0 * s, 12.0 * s, 12.0 * s, 2.0, ACCENT);
                 }
                 let m = self.plan.unit;
-                let t = format!("{} × {} m", num((i.size[0] / m) as f64, 1), num((i.size[1] / m) as f64, 1));
+                let t = format!("{} × {}", length(i.size[0] / m), length(i.size[1] / m));
                 k.p.center((p[0] + q[0]) / 2.0, q[1] + 28.0 * s, &t, 17.0 * s, Medium, ACCENT);
             }
         } else if let Some(p) = self.plan.pipes.iter().find(|p| p.id == id) {
@@ -1280,15 +1299,15 @@ impl App {
             };
             let (a, e) = (to(a), to(e));
             k.p.line(a, e, 1.5 * s, alpha(ACCENT, 0.9));
-            let t = format!("{} m", num((d / self.plan.unit) as f64, 1));
+            let t = length(d / self.plan.unit);
             let (x, y) = ((a[0] + e[0]) / 2.0, (a[1] + e[1]) / 2.0);
             let w = k.p.width(&t, 15.5 * s, Medium) + 12.0 * s;
             k.p.rect(x - w / 2.0, y - 12.0 * s, w, 24.0 * s, 4.0, FIELD);
             k.p.center(x, y + 5.5 * s, &t, 15.5 * s, Medium, ACCENT);
         }
-        let dims = format!("{} × {} m", num((size[0] / self.plan.unit) as f64, 1), num((size[1] / self.plan.unit) as f64, 1));
+        let dims = format!("{} × {}", length(size[0] / self.plan.unit), length(size[1] / self.plan.unit));
         let body = if clash { format!("{dims}. {}", tr("Tu coś już stoi")) } else { format!("{dims}. {}", tr("Kliknij, aby postawić.")) };
-        self.tip(k, tr(kind.name()), &body, clash);
+        self.tip(k, tr(self.called(kind).0), &body, clash);
         if k.i.drop() && !clash {
             self.mark();
             let id = self.plan.add(kind, at);
@@ -1426,9 +1445,10 @@ impl App {
             match i.kind {
                 Kind::Vessel => tag([c[0], i.at[1] + i.size[1] * 0.17], format!("{} °C", num(p.water_t(), 0)), p.primary.boiling || p.spec.primary.is_none() && p.vessel.s.p > p.spec.pressure * 1.12),
                 Kind::Boiler => tag([c[0], i.at[1] + i.size[1] * 0.2], format!("{} °C", num(p.vessel.s.t, 0)), p.level() < 0.2 * p.spec.level),
-                Kind::Pool => tag([c[0], i.at[1] + i.size[1] * 0.2], format!("{} °C", num(p.vessel.s.t, 0)), p.vessel.s.t > 70.0),
+                Kind::Pool => tag([c[0], i.at[1] + i.size[1] * 0.2], format!("{} °C", num(p.vessel.s.t, 0)), !p.spec.magic && p.vessel.s.t > 70.0),
                 Kind::Condenser => tag([c[0], i.at[1] + i.size[1] * 0.42], format!("{} °C", num(p.condenser.s.t, 0)), p.back() > 0.3),
                 Kind::Tower => tag([c[0], i.at[1] + i.size[1] + 24.0], format!("{} °C", num(p.basin, 0)), p.basin > 45.0),
+                Kind::Core if p.spec.magic => tag([c[0], i.at[1] - 26.0], format!("{} °C", num(p.fuel, 0)), p.bare() > 0.02),
                 Kind::Core if p.bare() > 0.02 || p.shattered => tag([c[0], i.at[1] - 26.0], format!("{} °C", num(p.dry.max(if p.spec.primary.is_some() { 0.0 } else { p.fuel }), 0)), true),
                 _ => {}
             }
@@ -1606,11 +1626,11 @@ impl App {
                 if on { k.p.rect(r[0], r[1], r[2], r[3], 7.0 * s, ACCENT) } else if k.over(r) { k.p.rect(r[0], r[1], r[2], r[3], 7.0 * s, k.l.edge) }
                 let c = if on { INK } else { k.l.text };
                 icon(k.p, t, 44.0 * s, y + 22.0 * s, s, c);
-                let n = if let Tool::Place(q) = t { q.name() } else { "Rura" };
+                let n = if let Tool::Place(q) = t { self.called(q).0 } else { "Rura" };
                 k.text(76.0 * s, y + 29.0 * s, tr(n), 19.0, Medium, c);
                 k.mark(r, tr(n));
                 if k.over(r) {
-                    about = Some((if let Tool::Place(q) = t { q.about() } else { "Łączy przyłącza elementów. Sama układa się pod kątem prostym." }, y));
+                    about = Some((if let Tool::Place(q) = t { self.called(q).1 } else { "Łączy przyłącza elementów. Sama układa się pod kątem prostym." }, y));
                 }
                 if k.hit(r) && !self.menu {
                     self.tool = if on { Tool::Select } else { t };
@@ -1645,14 +1665,15 @@ impl App {
         }
         let chosen = self.chosen.and_then(|id| self.plan.item(id).cloned());
         if let Some(i) = chosen {
-            k.text(x, y, tr(i.kind.name()), 25.0, Bold, l.text);
-            y = k.p.wrap(x, y + 32.0 * s, wide, tr(i.kind.about()), 16.5 * s, l.sub) + 22.0 * s;
+            let (name, about) = self.called(i.kind);
+            k.text(x, y, tr(name), 25.0, Bold, l.text);
+            y = k.p.wrap(x, y + 32.0 * s, wide, tr(about), 16.5 * s, l.sub) + 22.0 * s;
             let mut new = i.clone();
             let role = self.check.gear(i.id).0;
-            if i.kind == Kind::Core {
+            if i.kind == Kind::Core && !(self.magic() && self.plan.first(Kind::Pool).is_some()) {
                 k.text(x, y, tr("Rodzaj paliwa"), 17.5, Medium, l.sub);
                 y += 14.0 * s;
-                for (n, f) in Fuel::ALL.into_iter().enumerate() {
+                for (n, f) in Fuel::ALL.into_iter().chain([Fuel::Magic]).filter(|&f| f != Fuel::Magic || self.plan.first(Kind::Pool).is_none()).enumerate() {
                     let r = [x + (n % 2) as f32 * 162.0 * s, y + (n / 2) as f32 * 52.0 * s, 156.0 * s, 44.0 * s];
                     if k.button(r, tr(f.name()), i.fuel == f) { new.fuel = f }
                 }
@@ -1698,7 +1719,7 @@ impl App {
                 for (n, name) in [(0, "Szerokość"), (1, "Wysokość")] {
                     let std = i.kind.size()[n];
                     let (lo, hi) = (if i.kind == Kind::Lid { 20.0 } else { 40.0f32.min(std * 0.5) }, std * 2.2);
-                    if let Some(v) = k.slider(10 + n as u32, &mut self.drag, x, y, wide, tr(name), &format!("{} m", num((i.size[n] / u) as f64, 1)), (i.size[n] - lo) / (hi - lo)) {
+                    if let Some(v) = k.slider(10 + n as u32, &mut self.drag, x, y, wide, tr(name), &length(i.size[n] / u), (i.size[n] - lo) / (hi - lo)) {
                         let v = ((lo + v * (hi - lo)) / SNAP).round() * SNAP;
                         // Rosnie od dolu i od srodka, zeby nie uciekal z miejsca.
                         new.at[n] -= if n == 1 { v - i.size[1] } else { ((v - i.size[0]) / 2.0 / SNAP).round() * SNAP };
@@ -1728,12 +1749,13 @@ impl App {
         y += 36.0 * s;
         if let Some(q) = self.check.spec {
             let (v, u) = watts(q.rated);
-            k.text(x, y, &format!("{} {v} {u}", tr("Moc cieplna rdzenia:")), 17.5, Regular, l.sub);
+            k.text(x, y, &format!("{} {v} {u}", tr(if self.magic() { "Moc źródła:" } else { "Moc cieplna rdzenia:" })), 17.5, Regular, l.sub);
             y += 34.0 * s;
         }
         for (lev, t) in self.check.notes.clone() {
             let c = match lev { Level::Good => GREEN, Level::Warn => ACCENT, Level::Bad => RED };
             k.p.disc(x + 7.0 * s, y - 6.0 * s, 6.0 * s, c);
+            let t = if self.magic() && t == "Brak rdzenia" { "Brak źródła ciepła".into() } else { t };
             y = k.p.wrap(x + 26.0 * s, y, wide - 26.0 * s, tr(&t), 17.5 * s, l.text) + 9.0 * s;
         }
         let ready = self.check.ready();
@@ -1813,7 +1835,7 @@ impl App {
             for (t, v) in [("1×", 1.0), ("10×", 10.0), ("60×", 60.0), ("600×", 600.0)] {
                 if next(k, 56.0, t, !r.paused && r.speed == v) { (r.speed, r.paused) = (v, false) }
             }
-            if next(k, 76.0, tr("Rdzeń"), self.map) { self.map = !self.map }
+            if !r.plant.spec.magic && next(k, 76.0, tr("Rdzeń"), self.map) { self.map = !self.map }
             // Bez WebGPU nie ma czego przelaczac.
             if !self.flat && next(k, 106.0, tr("Realistyczny"), self.real) { self.show(!self.real) }
         } else if k.button([w0 - 66.0 * s - side - 80.0 * s, y, 80.0 * s, tall], tr("Zapisz"), false) {
@@ -1943,7 +1965,8 @@ impl App {
         x -= 92.0 * s;
         if k.button([x, 17.0 * s, 86.0 * s, 38.0 * s], tr("Pauza"), r.paused) { r.paused = !r.paused }
         x -= 100.0 * s;
-        if k.button([x, 17.0 * s, 92.0 * s, 38.0 * s], tr("Rdzeń"), self.map) { self.map = !self.map }
+        let core = !r.plant.spec.magic;
+        if core && k.button([x, 17.0 * s, 92.0 * s, 38.0 * s], tr("Rdzeń"), self.map) { self.map = !self.map }
         x -= 130.0 * s;
         let auto = k.button([x, 17.0 * s, 122.0 * s, 38.0 * s], tr("Automatyka"), self.rules);
         // Dwa widoki tej samej elektrowni.
@@ -1973,7 +1996,8 @@ impl App {
             at.set(at.get() + 62.0 * s);
             hit
         };
-        if sw(k, "Automat", tr(if p.auto { "pilnuje mocy" } else { "wyłączony, sterujesz sam" }).into(), p.auto) { p.auto = !p.auto }
+        let magic = p.spec.magic;
+        if !magic && sw(k, "Automat", tr(if p.auto { "pilnuje mocy" } else { "wyłączony, sterujesz sam" }).into(), p.auto) { p.auto = !p.auto }
         // Tyle przelacznikow, ile pomp na rysunku, i te same numery.
         for n in 0..p.pumps.len() {
             let (x, on) = (p.pumps[n], p.running(n));
@@ -2023,7 +2047,31 @@ impl App {
         }
         y = at.get() + 26.0 * s;
         let (x, wide) = (28.0 * s, 244.0 * s);
-        if p.auto && p.scram.is_none() {
+        if magic {
+            // Zrodlo z samouczka: najpierw nastawia sie temperature, a potem moc.
+            k.text(x, y, tr("Co nastawiasz"), 17.5, Medium, k.l.sub);
+            for (n, (name, mode)) in [("Temperatura", false), ("Moc", true)].into_iter().enumerate() {
+                let r = [x + n as f32 * 125.0 * s, y + 12.0 * s, 119.0 * s, 42.0 * s];
+                if k.button(r, tr(name), p.by_power == mode) { p.dial(mode) }
+                k.mark(r, tr(name));
+            }
+            y += 88.0 * s;
+            if p.by_power {
+                let top = if open { 1.5 } else { 1.1 };
+                let (v, u) = watts(p.target * p.spec.rated);
+                if let Some(v) = k.slider(24, &mut self.drag, x, y, wide, tr("Moc źródła"), &format!("{v} {u}"), (p.target / top) as f32) { p.target = (v as f64 * top * 20.0).round() / 20.0 }
+            } else {
+                let (lo, hi) = if open { (20.0, 200.0) } else { (100.0, 400.0) };
+                if let Some(v) = k.slider(25, &mut self.drag, x, y, wide, tr("Temperatura źródła"), &format!("{} °C", num(p.heat_set, 0)), ((p.heat_set - lo) / (hi - lo)) as f32) { p.heat_set = (lo + v as f64 * (hi - lo)).round() }
+            }
+            if open {
+                y += 48.0 * s;
+                let r = [14.0 * s, y, 272.0 * s, 48.0 * s];
+                if k.button(r, tr("Dolej wody"), false) { p.refill() }
+                k.mark(r, tr("Dolej wody"));
+                y += 10.0 * s;
+            }
+        } else if p.auto && p.scram.is_none() {
             if let Some(v) = k.slider(20, &mut self.drag, x, y, wide, tr("Moc zadana"), &format!("{}%", num(p.target * 100.0, 0)), p.target as f32) {
                 p.target = (v as f64).max(0.05);
             }
@@ -2052,7 +2100,7 @@ impl App {
         y += 48.0 * s;
         scram(k, p, [14.0 * s, y, 272.0 * s, 58.0 * s]);
         y += 92.0 * s;
-        k.text(28.0 * s, y, tr(if rescue { "Ratunek" } else { "Wywołaj awarię" }), 17.0, Medium, k.l.sub);
+        if !(magic && open) { k.text(28.0 * s, y, tr(if rescue { "Ratunek" } else { "Wywołaj awarię" }), 17.0, Medium, k.l.sub); }
         y += 14.0 * s;
         let mut act = |k: &mut Ink, t: &str, on: bool| {
             let hit = k.button([14.0 * s, y, 272.0 * s, 42.0 * s], tr(t), on);
@@ -2065,11 +2113,11 @@ impl App {
             if act(k, "Wozy strażackie", p.trucks) { p.trucks = !p.trucks }
             if act(k, "Upust gazu z obudowy", p.hatch) { p.hatch = !p.hatch }
         }
-        if !rescue && act(k, "Pęknięcie rury", self.breaking) { self.breaking = !self.breaking }
-        if !rescue && act(k, "Wyrwany pręt", false) {
+        if !rescue && !(magic && open) && act(k, "Pęknięcie rury", self.breaking) { self.breaking = !self.breaking }
+        if !rescue && !magic && act(k, "Wyrwany pręt", false) {
             p.eject(match p.spec.name { "PWR" => 0.0070, "BWR" => 0.0085, "RBMK" => 0.010, "Reaktor basenowy" => 0.013, _ => 0.020 });
         }
-        if !rescue && act(k, "Brak prądu", false) {
+        if !rescue && !(magic && open) && act(k, "Brak prądu", false) {
             p.feed_on = false;
             p.cooling_set = 0.0;
             p.recirc_on = false;
@@ -2098,7 +2146,7 @@ impl App {
         }
         let end = y;
         let again = k.button([14.0 * s, h - 66.0 * s, 132.0 * s, 44.0 * s], tr("Od nowa"), false);
-        let cold = k.button([154.0 * s, h - 66.0 * s, 132.0 * s, 44.0 * s], tr("Rozruch"), false);
+        let cold = !magic && k.button([154.0 * s, h - 66.0 * s, 132.0 * s, 44.0 * s], tr("Rozruch"), false);
         if night || again || tmi || fuku {
             self.start();
             if let Some(r) = self.run.as_mut().filter(|_| fuku) {
@@ -2126,7 +2174,7 @@ impl App {
         let pwr = p.spec.primary.is_some();
         let mut y = 120.0 * s;
         let (big, unit) = watts(if open { p.power() } else { p.electric });
-        k.text(x, y, tr(if open { "Moc reaktora" } else { "Prąd do sieci" }), 17.5, Medium, l.sub);
+        k.text(x, y, tr(if p.spec.magic && open { "Moc źródła" } else if open { "Moc reaktora" } else { "Prąd do sieci" }), 17.5, Medium, l.sub);
         y += 62.0 * s;
         let e = k.text(x, y, &big, 66.0, Bold, l.text);
         k.text(e + 14.0 * s, y, unit, 25.0, Medium, l.sub);
@@ -2135,27 +2183,34 @@ impl App {
         let (pw, pu) = watts(p.power());
         let mut rows: Vec<(usize, &str, String, usize, Col, bool)> = vec![];
         if !open {
-            rows.push((1, "Moc reaktora", format!("{pw} {pu}"), 0, ACCENT, p.power() > 1.13 * p.spec.rated));
+            rows.push((1, if p.spec.magic { "Moc źródła" } else { "Moc reaktora" }, format!("{pw} {pu}"), 0, ACCENT, p.power() > 1.13 * p.spec.rated));
             let bad = p.spec.primary.map_or(p.vessel.s.p > 1.12 * p.spec.pressure, |l| p.primary.p > l.high || p.primary.p < l.low);
             rows.push((2, if pwr { "Ciśnienie w reaktorze" } else { "Ciśnienie" }, format!("{} bar", num(p.pressure(), 1)), 2, hex(0xFFE6BF), bad));
         }
         if pwr {
             rows.push((7, "Woda w stabilizatorze", format!("{}%", num(p.primary.level * 100.0, 0)), 7, hex(0x63D2E0), p.primary.level < 0.1));
         }
-        rows.push((3, if pwr { "Woda w wytwornicy" } else { "Poziom wody" }, format!("{} m", num(p.level(), 1)), 3, hex(0x4DA3FF), p.level() < 0.85 * p.spec.level));
+        if p.spec.magic { rows.push((9, "Temperatura źródła", format!("{} °C", num(p.fuel, 0)), 6, hex(0xFF7A3C), p.bare() > 0.02)) }
+        if p.spec.magic && open {
+            rows.push((10, "Temperatura wody", format!("{} °C", num(p.vessel.s.t, 0)), 7, hex(0x63D2E0), false));
+            rows.push((11, "Ilość wody", format!("{} l", num(p.vessel.water() * 1000.0, 2)), 3, hex(0x4DA3FF), p.bare() > 0.02));
+            rows.push((12, "Para", format!("{} g/s", num(p.vapour * 1000.0, 2)), 8, hex(0xE6EEF8), false));
+        }
+        if !(p.spec.magic && open) { rows.push((3, if pwr { "Woda w wytwornicy" } else { "Poziom wody" }, format!("{} m", num(p.level(), 1)), 3, hex(0x4DA3FF), p.level() < 0.85 * p.spec.level)) }
         if !open {
             rows.push((4, "Próżnia w skraplaczu", format!("{} kPa", num(p.back() * 100.0, 1)), 4, hex(0xB79BE8), p.back() > 0.25));
         }
-        if !pwr { rows.push((5, "Ciepło do chłodni", { let (a, b) = watts(p.rejected); format!("{a} {b}") }, 5, hex(0xFF7A3C), false)); }
+        if !pwr && !(p.spec.magic && open) { rows.push((5, "Ciepło do chłodni", { let (a, b) = watts(p.rejected); format!("{a} {b}") }, 5, hex(0xFF7A3C), false)); }
         if pwr { rows.push((8, "Bor w wodzie", format!("{} ppm", num(p.boron, 0)), 8, hex(0xF2A6C8), false)) }
-        rows.push((6, "Ksenon w paliwie", format!("{} pcm", num(p.poisoning() * 1.0e5, 0)), 6, hex(0x8FD694), p.starved));
+        if !p.spec.magic { rows.push((6, "Ksenon w paliwie", format!("{} pcm", num(p.poisoning() * 1.0e5, 0)), 6, hex(0x8FD694), p.starved)) }
         for (topic, name, value, col, c, bad) in rows {
             let b = [x - 12.0 * s, y - 24.0 * s, wide + 24.0 * s, 92.0 * s];
             if self.topic == topic { k.p.rect(b[0], b[1], b[2], b[3], 8.0 * s, l.deep) } else if k.over(b) { k.p.rect(b[0], b[1], b[2], b[3], 8.0 * s, alpha(l.edge, 0.5)) }
             k.text(x, y, tr(name), 18.5, Medium, l.text);
             k.p.right(x + wide, y, &value, 20.0 * s, Bold, if bad { RED } else { l.text });
             spark(k.p, &r.history, col, [x, y + 14.0 * s, wide, 42.0 * s], c, s);
-            k.mark(b, tr(name));
+            // Przy magicznym zrodle tak samo nazywaja sie suwaki i to je pokazuje lekcja.
+            if !matches!(name, "Moc źródła" | "Temperatura źródła") { k.mark(b, tr(name)) }
             if k.hit(b) { self.topic = topic }
             y += 96.0 * s;
         }
@@ -2172,7 +2227,7 @@ impl App {
     /// Przekroj rdzenia: kazda komorka siatki osobno.
     fn core_map(&mut self, k: &mut Ink, h: f32) {
         if !self.map { return }
-        let Some(r) = &self.run else { return };
+        let Some(r) = self.run.as_ref().filter(|r| !r.plant.spec.magic) else { return };
         let p = &r.plant;
         let s = self.scale;
         let (nx, nz) = (p.core.nx, p.core.nz);
@@ -2333,10 +2388,11 @@ impl App {
         // --- samouczek ---
         k.text(x0, 168.0 * s, tr("Samouczek"), 38.0, Bold, LINE);
         let learned = self.learned();
-        let next = (0..COURSES.len()).find(|n| !learned.contains(n));
+        let next = ORDER.into_iter().find(|n| !learned.contains(n));
         let mut lesson = None;
-        for (n, c) in COURSES.iter().enumerate() {
-            let at = spot(n, 116.0 * s);
+        for (place, n) in ORDER.into_iter().enumerate() {
+            let c = &COURSES[n];
+            let at = spot(place, 116.0 * s);
             let r = [at[0], 192.0 * s + at[1], cw, 116.0 * s];
             let over = k.over(r);
             let edge = if over { ACCENT } else if next == Some(n) { GREEN } else { hex(0x4A78C8) };
@@ -2349,7 +2405,7 @@ impl App {
                 k.p.line([cx - 7.0 * s, cy], [cx - 2.0 * s, cy + 6.0 * s], 3.0 * s, INK);
                 k.p.line([cx - 2.0 * s, cy + 6.0 * s], [cx + 8.0 * s, cy - 6.0 * s], 3.0 * s, INK);
             } else {
-                k.p.center(cx, cy + 7.0 * s, &(n + 1).to_string(), 19.0 * s, Bold, if next == Some(n) { INK } else { LINE });
+                k.p.center(cx, cy + 7.0 * s, &(place + 1).to_string(), 19.0 * s, Bold, if next == Some(n) { INK } else { LINE });
             }
             k.text(r[0] + 70.0 * s, cy + 7.0 * s, tr(c.name), 21.0, Bold, LINE);
             k.p.wrap(r[0] + 24.0 * s, r[1] + 78.0 * s, cw - 48.0 * s, tr(c.about), 16.5 * s, hex(0xC5D4F0));
@@ -2412,6 +2468,13 @@ impl Default for App {
 /// Przycisk awaryjny. Gdy prety sa na dole, ten sam przycisk pozwala wrocic do pracy.
 fn scram(k: &mut Ink, p: &mut Plant, b: R) {
     let s = k.s;
+    if p.spec.magic {
+        let off = p.scram.is_some();
+        let t = tr(if off { "Włącz źródło" } else { "Wyłącz źródło" });
+        if k.button(b, t, off) { if off { p.reset(); } else { p.trip(Trip::Manual) } }
+        k.mark(b, t);
+        return;
+    }
     let done = p.scram.is_some();
     let back = done && !p.lost && p.rods >= 0.98 && !p.shattered && !p.ruptured && p.dry < 1200.0;
     k.p.rect(b[0], b[1], b[2], b[3], 8.0 * s, if back { ACCENT } else if done { alpha(RED, 0.4) } else { RED });
@@ -2582,6 +2645,9 @@ fn role_about(r: Role) -> &'static str {
 fn story(p: &Plant) -> &'static str {
     let k = p.spec;
     let after = p.scram.is_some();
+    if k.magic {
+        if let Some(t) = story_magic(p) { return t }
+    }
     if p.fallen {
         return if p.slag_t > 1300.0 { "Stopiony rdzeń przepalił dno zbiornika i wgryza się w beton. Mieszanina paliwa, stali i betonu nazywa się corium. W Czarnobylu zastygła w kształt zwany stopą słonia." } else { "Stopiony rdzeń przepalił dno zbiornika. Woda pod nim ochłodziła go i zastygł, ale w środku długo jeszcze będzie gorący." };
     }
@@ -2655,6 +2721,30 @@ fn story(p: &Plant) -> &'static str {
     }
 }
 
+/// Magiczne zrodlo: skad bierze sie temperatura i po co jest chlodzenie.
+fn story_magic(p: &Plant) -> Option<&'static str> {
+    let k = p.spec;
+    let off = p.scram.is_some();
+    Some(if p.bare() > 0.02 && p.fuel > 200.0 {
+        "Źródło wystaje z wody. Powietrze i para prawie nie odbierają ciepła, więc źródło robi się coraz gorętsze."
+    } else if k.open {
+        if off { "Źródło jest wyłączone, więc nic nie grzeje." }
+        else if p.vapour > 1.0e-4 { "Woda wrze i stoi na 100 °C. Całe ciepło idzie na zamianę wody w parę, a para ucieka." }
+        else if p.power() < 0.03 * k.rated { "Woda i źródło mają prawie tę samą temperaturę, więc ciepło nie płynie." }
+        else { "Źródło jest cieplejsze od wody, więc oddaje jej ciepło. Woda się grzeje." }
+    } else if p.ruptured || p.leak > 10.0 {
+        return None;
+    } else if off {
+        "Źródło jest wyłączone i nie grzeje. Prawdziwy rdzeń po wyłączeniu grzałby dalej."
+    } else if !p.turbine_on {
+        "Turbina stoi i para nie ma dokąd iść. Źródło dalej grzeje, więc ciśnienie rośnie."
+    } else if p.back() > 0.2 || !p.grid {
+        return None;
+    } else {
+        "Źródło gotuje wodę. Para pcha turbinę, w skraplaczu oddaje resztę ciepła wodzie z chłodni i jako woda wraca do zbiornika."
+    })
+}
+
 /// Fukushima: co teraz grozi i co jeszcze mozna zrobic.
 fn story_dark(p: &Plant) -> &'static str {
     let high = p.vessel.s.p > crate::plant::HOSE[1];
@@ -2719,7 +2809,19 @@ fn story_pwr(p: &Plant) -> Option<&'static str> {
 /// Wzor i podstawione liczby.
 fn source(p: &Plant, topic: usize) -> (&'static str, String) {
     let k = p.spec;
+    if k.magic && matches!(topic, 1 | 9) {
+        let (v, u) = watts(p.power());
+        let ua = p.power() * 1000.0 / (p.fuel - p.water_t()).max(0.01);
+        return if topic == 1 || !p.by_power {
+            ("Moc = przewodzenie × (temperatura źródła − temperatura wody)", format!("{} kW/°C × ({} − {}) °C = {v} {u}", num(ua, if ua < 10.0 { 3 } else { 0 }), num(p.fuel, 1), num(p.water_t(), 1)))
+        } else {
+            ("Temperatura źródła = temperatura wody + moc / przewodzenie. Suche źródło przewodzi dużo gorzej", format!("{} °C + {v} {u} / {} kW/°C", num(p.water_t(), 0), num(ua, if ua < 10.0 { 3 } else { 0 })))
+        };
+    }
     match topic {
+        10 => ("Woda grzeje się, dopóki nie zawrze. Na 1 °C litr potrzebuje 4,2 kJ", format!("{} l × 4,2 kJ = {} kJ/°C", num(p.vessel.water() * 1000.0, 2), num(p.vessel.water() * 4180.0, 1))),
+        11 => ("Wody ubywa tylko wtedy, gdy paruje", format!("{}: {} g", tr("wyparowało"), num(p.boiled * 1000.0, 0))),
+        12 => ("Ilość pary = moc / 2257 kJ, bo tyle ciepła zabiera kilogram parującej wody", { let (v, u) = watts(p.power()); format!("{v} {u} / 2257 kJ/kg = {} g/s", num(p.vapour * 1000.0, 2)) }),
         0 => {
             let drop = if p.steam > 1.0e-6 { p.electric * 1000.0 / p.steam } else { 0.0 };
             ("Prąd = ilość pary × energia, którą turbina odbiera z kilograma", format!("{} kg/s × {} kJ/kg = {} MW", num(p.steam, if p.steam < 10.0 { 2 } else { 0 }), num(drop, 0), num(p.electric, if p.electric < 10.0 { 2 } else { 0 })))

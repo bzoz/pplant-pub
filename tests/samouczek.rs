@@ -100,6 +100,12 @@ fn act(a: &mut Bot) {
             let r = lit(a, name);
             click(a, [r[0] + 0.342 * r[2], r[1] + r[3] / 2.0]);
         }
+        Goal::Do(b @ ("Temperatura źródła" | "Moc źródła"), _) => {
+            let r = lit(a, name);
+            let k = match name { "Nastaw 90 °C" => 0.39, "Nastaw 120 °C" => 0.556, _ => 0.667 };
+            assert!(name.starts_with("Nastaw"), "{b}");
+            click(a, [r[0] + k * r[2], r[1] + r[3] / 2.0]);
+        }
         _ => if a.spot.is_some() { spot(a, name) },
     }
 }
@@ -116,7 +122,7 @@ fn kazda_lekcje_da_sie_przejsc() {
                     act(&mut a);
                     // Najwyzej piec minut czekania przed ekranem; przycisk bywa gotowy pozniej, a zdarzenia zwalniaja tempo.
                     for _ in 0..300 {
-                        if a.lesson.as_ref().unwrap().at != k { break }
+                        if a.lesson.as_ref().unwrap_or_else(|| panic!("{} {}: {}: lekcja zamknieta", on.0, COURSES[n].name, step.title)).at != k { break }
                         frames(&mut a, 60);
                         if matches!(step.goal, Goal::Do(..)) && a.spot.is_some() && a.lesson.as_ref().unwrap().at == k { act(&mut a) }
                     }

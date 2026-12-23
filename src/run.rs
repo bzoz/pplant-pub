@@ -8,6 +8,7 @@ use crate::plant::{Break, Plant};
 use crate::scene::Motion;
 
 /// Punkt historii: moc, prad, cisnienie, poziom, proznia [kPa], woda chlodzaca [C], ksenon [pcm], stabilizator [%], bor [ppm].
+/// Magiczne zrodlo ma na koncu wlasna temperature, temperature wody i pare [g/s].
 pub type Point = [f32; 9];
 
 pub struct Run {
@@ -204,7 +205,7 @@ impl Run {
             self.left -= 0.01;
             if self.plant.time >= self.next {
                 let p = &self.plant;
-                self.history.push([p.power() as f32, p.electric as f32, p.pressure() as f32, p.level() as f32, p.back() as f32 * 100.0, (2.0 * p.coil - p.basin) as f32, (p.poisoning() * 1.0e5) as f32, p.primary.level as f32 * 100.0, p.boron as f32]);
+                self.history.push([p.power() as f32, p.electric as f32, p.pressure() as f32, p.level() as f32, p.back() as f32 * 100.0, (2.0 * p.coil - p.basin) as f32, if p.spec.magic { p.fuel as f32 } else { (p.poisoning() * 1.0e5) as f32 }, if p.spec.magic { p.water_t() as f32 } else { p.primary.level as f32 * 100.0 }, if p.spec.magic { p.vapour as f32 * 1000.0 } else { p.boron as f32 }]);
                 self.next = p.time + self.every;
                 if self.history.len() > 1600 {
                     let mut k = 0;
@@ -322,12 +323,16 @@ impl Run {
             }
         }
         let Some(home) = home else { return };
+        if k.magic && k.open && p.vapour > 1.0e-5 {
+            let much = (p.vapour * 2257.0 / (1000.0 * k.rated)).min(3.0) as f32;
+            self.fx.spray(Puff::Steam, [home.center()[0], home.at[1] - 6.0], home.size[0] * 0.34, [10.0, -60.0], 14.0, 70.0 * much, dt);
+        }
         self.disasters(&home, core.as_ref(), plan, dt);
 
         // --- dzwiek ---
         let p = &self.plant;
         let power = (p.power() / k.rated).min(1.5) as f32;
-        self.loops[BOIL] = 0.10 * power.max(0.0).sqrt() + 0.25 * p.void as f32 * if k.open { 0.0 } else { 1.0 };
+        self.loops[BOIL] = 0.10 * power.max(0.0).sqrt() + 0.25 * p.void as f32 * if k.open && !k.magic { 0.0 } else { 1.0 };
         self.loops[HUM] = 0.22 * p.speed as f32;
         let leak = (p.leak / (0.3 * k.steam.max(20.0))).min(1.0) as f32;
         self.loops[STEAM] = (0.6 * leak + 0.5 * p.relief as f32).min(0.8);

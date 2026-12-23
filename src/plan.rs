@@ -2,7 +2,7 @@
 //! Jednostka rysunku to 5 cm przy duzych blokach; `Plan::unit` mowi, ile jednostek ma metr.
 
 use crate::auto::Rule;
-use crate::plant::{Circle, Plant, Pump as Motor, Spec, BWR, LIDDED, POOL, PWR, RBMK};
+use crate::plant::{Circle, Plant, Pump as Motor, Spec, BWR, KETTLE, LIDDED, MAGIC, POOL, PWR, RBMK};
 use serde::{Deserialize, Serialize};
 
 pub type V2 = [f32; 2];
@@ -40,6 +40,8 @@ pub enum Fuel {
     Test,
     Rbmk,
     Pwr,
+    /// Magiczne zrodlo ciepla z samouczka.
+    Magic,
 }
 
 impl Fuel {
@@ -51,6 +53,7 @@ impl Fuel {
             Fuel::Test => LIDDED,
             Fuel::Rbmk => RBMK,
             Fuel::Pwr => PWR,
+            Fuel::Magic => MAGIC,
         }
     }
     pub fn name(self) -> &'static str {
@@ -60,6 +63,7 @@ impl Fuel {
             Fuel::Test => "Płytowy",
             Fuel::Rbmk => "Grafitowy",
             Fuel::Pwr => "Wodny ciśnieniowy",
+            Fuel::Magic => "Magiczne źródło",
         }
     }
 }
@@ -629,14 +633,15 @@ impl Plan {
             say(Bad, "Rdzeń musi stać w zbiorniku albo w basenie");
             return c;
         };
-        let mut k = core.fuel.spec();
         let open = home.kind == Pool;
+        let magic = core.fuel == Fuel::Magic;
+        let mut k = if magic && open { KETTLE } else { core.fuel.spec() };
         if open != k.open {
             say(Bad, if open { "To paliwo potrzebuje zbiornika ciśnieniowego" } else { "Paliwo szkolne pracuje w otwartym basenie" });
             return c;
         }
         // --- wymiary: gotowiec razy stosunek do rozmiaru wzorcowego ---
-        let model = Plan::preset(core.fuel);
+        let model = if magic && open { Plan::kettle() } else { Plan::preset(core.fuel) };
         let was = |k: Kind| model.first(k).map(|i| i.size);
         let ratio = |i: &Item, axis: usize| (i.size[axis] / was(i.kind).unwrap_or(i.kind.size())[axis]) as f64;
         let rc = ratio(core, 0).powi(2) * ratio(core, 1);
@@ -670,10 +675,15 @@ impl Plan {
         let foot = |h: &Item, i: &Item| ((h.at[1] + h.size[1] - i.at[1] - i.size[1]) / h.size[1]).max(0.02) as f64;
         let metre = (k.core[1] - k.core[0]) / was_core.size[1] as f64;
         let shift = (foot(home, core) * home.size[1] as f64 - foot(was_home, was_core) * was_home.size[1] as f64) * metre;
-        let base = (k.core[0] + shift).max(0.1);
+        let base = (k.core[0] + shift).max(if magic && open { 0.002 } else { 0.1 });
         k.core = [base, base + (k.core[1] - k.core[0]) * ratio(core, 1)];
         if k.primary.is_none() && k.core[1] > 0.8 * k.level {
             say(Bad, "Rdzeń wystaje nad wodę");
+        }
+        if magic && open {
+            say(Good, "Źródło stoi pod wodą");
+            c.spec = Some(k);
+            return c;
         }
         let dir = |role: Role, c: &Check| -> f64 {
             c.chains.iter().filter(|x| x.role == role).flat_map(|x| &x.gear).filter_map(|&(id, f)| {
@@ -763,11 +773,12 @@ impl Plan {
             // Rura bez zaworu wpuszczalaby pare do skraplacza caly czas, wiec sie nie liczy.
             c.bypass = c.chains.iter().any(|x| x.role == Role::Bypass && x.gear.iter().any(|g| self.item(g.0).is_some_and(|i| i.kind == Valve)));
             c.valve = c.chains.iter().any(|x| x.role == Role::Main && x.gear.iter().any(|g| self.item(g.0).is_some_and(|i| i.kind == Valve)));
-            if !c.valve { notes.push((Warn, "Brak zaworu na rurze parowej: pęknięcia nie da się odciąć")) }
+            if !c.valve && !magic { notes.push((Warn, "Brak zaworu na rurze parowej: pęknięcia nie da się odciąć")) }
             c.injection = has(Role::Injection, &c);
-            if !c.relief { notes.push((Warn, "Brak zaworu bezpieczeństwa")) }
-            if !c.bypass { notes.push((Warn, if has(Role::Bypass, &c) { "Obejście turbiny nie działa bez zaworu" } else { "Brak obejścia turbiny" })) }
-            if !c.injection { notes.push((Warn, "Brak wtrysku awaryjnego")) }
+            // Zrodlo z samouczka da sie po prostu wylaczyc, wiec obywa sie bez zabezpieczen.
+            if !c.relief && !magic { notes.push((Warn, "Brak zaworu bezpieczeństwa")) }
+            if !c.bypass && !magic { notes.push((Warn, if has(Role::Bypass, &c) { "Obejście turbiny nie działa bez zaworu" } else { "Brak obejścia turbiny" })) }
+            if !c.injection && !magic { notes.push((Warn, "Brak wtrysku awaryjnego")) }
             c.generator = self.first(Generator).is_some_and(|g| self.first(Turbine).is_some_and(|t| {
                 let end = t.at[0] + if t.flip { 0.0 } else { t.size[0] };
                 let near = if t.flip { g.at[0] + g.size[0] } else { g.at[0] };
@@ -775,7 +786,7 @@ impl Plan {
             }));
             if !c.generator { notes.push((Warn, "Generator nie jest na wale turbiny: nie będzie prądu")) }
             k.contained = self.first(Containment).is_some_and(|b| home.within(b));
-            if !k.contained { notes.push((Warn, "Brak obudowy: wyciek trafi na zewnątrz")) }
+            if !k.contained && !magic { notes.push((Warn, "Brak obudowy: wyciek trafi na zewnątrz")) }
             match self.first(Lid) {
                 Some(l) => {
                     let mut lid = k.lid.unwrap_or(crate::plant::Lid { mass: 90.0, area: 36.0, bolts: 110.0, space: 100.0 });
@@ -819,7 +830,16 @@ impl Plan {
             Fuel::Bwr => bwr(),
             Fuel::Rbmk => rbmk(),
             Fuel::Pwr => pwr(),
+            Fuel::Magic => magic(),
         }
+    }
+    /// Magiczne zrodlo w czajniku.
+    pub fn kettle() -> Plan {
+        let mut p = Plan { name: "Czajnik".into(), unit: 1800.0, ..Default::default() };
+        p.put(Pool, 0.0, 0.0, 300.0, 250.0);
+        p.put(Core, 60.0, 190.0, 180.0, 30.0);
+        for i in &mut p.items { i.fuel = Fuel::Magic }
+        p
     }
     pub fn load(text: &str) -> Result<Plan, String> {
         let mut p: Plan = serde_json::from_str(text).map_err(|e| e.to_string())?;
@@ -897,6 +917,19 @@ fn bwr() -> Plan {
     p.gear(Pump, 540.0, 460.0, feed);
     let i = p.put(Injection, -140.0, 420.0, 90.0, 110.0);
     p.join((i, 0), (v, 3), &[]);
+    p
+}
+
+/// Najprostsza elektrownia: zbiornik ze zrodlem ciepla, turbina i chlodzenie.
+fn magic() -> Plan {
+    let mut p = Plan { name: "Magiczne źródło z turbiną".into(), unit: 20.0, ..Default::default() };
+    let v = p.put(Vessel, 0.0, 100.0, 160.0, 420.0);
+    p.put(Core, 35.0, 350.0, 90.0, 80.0);
+    let (t, c) = machines(&mut p, 330.0, 10.0);
+    p.join((v, 0), (t, 0), &[[80.0, 70.0]]);
+    let feed = p.join((c, 1), (v, 2), &[]);
+    p.gear(Pump, 350.0, 420.0, feed);
+    for i in &mut p.items { i.fuel = Fuel::Magic }
     p
 }
 
@@ -1000,6 +1033,21 @@ mod tests {
             let s = c.spec.unwrap();
             assert!((s.rated / f.spec().rated - 1.0).abs() < 1e-6 && (s.core[0] - f.spec().core[0]).abs() < 1e-3, "{s:?}");
         }
+    }
+
+    /// Bez wody chlodzacej para nie ma sie gdzie skroplic, wiec cisnienie rosnie i automat wylacza zrodlo.
+    #[test]
+    fn magiczne_zrodlo_napedza_turbine() {
+        assert!(Plan::kettle().check().ready());
+        let c = Plan::preset(Fuel::Magic).check();
+        assert!(c.ready() && c.notes.iter().all(|n| n.0 == Level::Good), "{:?}", c.notes);
+        let mut p = c.plant().unwrap();
+        p.run(600.0);
+        assert!((0.95..1.05).contains(&(p.power() / p.spec.rated)) && (1300.0..1450.0).contains(&p.electric) && p.events.is_empty(), "{} {} {} {:?}", p.power(), p.electric, p.vessel.s.p, p.events);
+        p.cooling_set = 0.0;
+        p.run(900.0);
+        assert!(p.scram.is_some() && !p.ruptured && p.power() < 1.0, "{} {:?}", p.vessel.s.p, p.events);
+        println!("{:?}", p.events);
     }
 
     #[test]

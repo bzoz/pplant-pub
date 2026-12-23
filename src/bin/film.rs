@@ -28,6 +28,8 @@ fn main() {
             "bwr" => Plan::preset(Fuel::Bwr),
             "rbmk" => Plan::preset(Fuel::Rbmk),
             "pwr" => Plan::preset(Fuel::Pwr),
+            "czajnik" => Plan::kettle(),
+            "magiczny" => Plan::preset(Fuel::Magic),
             f => Plan::load(&std::fs::read_to_string(f).unwrap()).unwrap(),
         };
         app.open(plan);
@@ -108,6 +110,12 @@ fn main() {
                     let r = app.run.as_mut().unwrap();
                     r.plant.auto = c.get(2).is_none();
                     r.plant.eject(num(1) as f64);
+                }
+                "heat" => app.run.as_mut().unwrap().plant.heat_set = num(1) as f64,
+                "watts" => {
+                    let p = &mut app.run.as_mut().unwrap().plant;
+                    p.dial(true);
+                    p.target = num(1) as f64;
                 }
                 "tmi" => app.run.as_mut().unwrap().three_mile(),
                 "fuku" => app.run.as_mut().unwrap().fukushima(),

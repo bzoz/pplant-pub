@@ -618,7 +618,82 @@ impl Scene<'_> {
         }
     }
 
+    /// Czajnik: cienkie scianki, uchwyt i dziobek.
+    fn kettle(&mut self, i: &Item) {
+        let b = i.bounds();
+        let (wide, tall) = (i.size[0], i.size[1]);
+        let (w, edit) = (8.0, self.look == Look::Edit);
+        let col = if edit { LINE } else { self.steel() };
+        let line = if edit { 1.8 * self.ui / self.zoom } else { 0.0 };
+        // Uchwyt po lewej i dziobek po prawej stoja za naczyniem.
+        self.block([b[0] - 0.2 * wide, b[1] + 0.14 * tall, b[0] + 0.12 * wide, b[1] + 0.7 * tall], 0.12 * wide, if edit { line } else { 0.055 * wide }, 0.0, if edit { LINE } else { hex(0x2B3340) }, [0.0; 4], [0.0; 2]);
+        let lip = b[1] + 0.05 * tall;
+        let (out, deep) = (0.15 * wide, 0.26 * tall);
+        for n in 0..24 {
+            let k = n as f32 / 24.0;
+            self.fill([b[2] + k * out, lip, b[2] + (k + 1.0 / 24.0) * out + 0.3, lip + deep * (1.0 - k)], 0.0, if edit { hex(0x2A5DB4) } else { col });
+        }
+        if edit {
+            self.thin([b[2], lip], [b[2] + out, lip], LINE);
+            self.thin([b[2] + out, lip], [b[2], lip + deep], LINE);
+        }
+        let inner = [b[0] + w, b[1], b[2] - w, b[3] - w];
+        self.cavity(inner, 0.0);
+        if let Some((p, _)) = self.run {
+            let y = self.surface(i, p);
+            let warm = ((p.vessel.s.t - 30.0) / 110.0).clamp(0.0, 1.0) as f32;
+            let boil = (p.void * 0.9).clamp(0.0, 0.7) as f32;
+            if p.level() > 0.001 {
+                let mat = if boil > 0.02 { [BOIL, boil, 0.0, 0.0] } else { [WATER, warm, 0.0, 0.0] };
+                self.block(inner, 0.0, 0.0, y, [1.0; 4], mat, if boil > 0.02 { [y, b[3]] } else { [0.0; 2] });
+                if !self.real() { self.fill([inner[0], y, inner[2], y + 3.0], 0.0, alpha(hex(0xA9D3FF), 0.7)) }
+            }
+        } else {
+            let y = b[1] + 0.2 * tall;
+            self.dashed([inner[0], y], [inner[2], y], LINE);
+        }
+        for s in [[b[0], b[1], b[0] + w, b[3]], [b[2] - w, b[1], b[2], b[3]], [b[0], b[3] - w, b[2], b[3]]] {
+            if edit {
+                self.fill(s, 0.0, hex(0x2A5DB4));
+                self.block(s, 0.0, line, 0.0, LINE, [0.0; 4], [0.0; 2]);
+            } else {
+                self.fill(s, 0.0, col);
+            }
+        }
+    }
+
+    /// Magiczne zrodlo ciepla: plyta z wezownica, ktora swieci, gdy robi sie goraca.
+    fn source(&mut self, i: &Item) {
+        let b = i.bounds();
+        let h = i.size[1];
+        let (r, n) = (0.18 * h.min(i.size[0]), 7);
+        if self.look == Look::Edit {
+            self.fill(b, r, FIELD);
+            self.block(b, r, 1.8 * self.ui / self.zoom, 0.0, ACCENT, [0.0; 4], [0.0; 2]);
+        } else {
+            let (hot, load) = self.run.map_or((20.0, 0.0), |(p, _)| (p.fuel, (p.power() / p.spec.rated).clamp(0.0, 1.5) as f32));
+            // W wodzie zrodlo jest chlodne, wiec o tym, ze grzeje, mowi zoltawa poswiata.
+            let c = i.center();
+            let wide = i.size[0].max(h);
+            self.glow(c, wide * 0.5, alpha(hex(0xFFB347), if self.real() { 0.12 } else { 0.35 } * load));
+            if hot > 550.0 { self.glow(c, wide * 0.7, alpha(hex(0xFF6A1A), (((hot - 550.0) / 900.0) as f32).clamp(0.0, 0.7))) }
+            self.fill(b, r, hex(0x39424F));
+        }
+        for k in 0..n {
+            let step = i.size[0] / n as f32;
+            let x = b[0] + (k as f32 + 0.5) * step;
+            let bar = [x - 0.22 * step, b[1] + 0.2 * h, x + 0.22 * step, b[3] - 0.2 * h];
+            let c = match self.run {
+                Some((p, _)) if p.fuel > 550.0 => ember(p.fuel),
+                Some((p, _)) => blend(hex(0x8A6A4A), hex(0xFFC56B), (p.power() / p.spec.rated).clamp(0.0, 1.0) as f32),
+                None => ACCENT,
+            };
+            self.fill(bar, 0.2 * step, c);
+        }
+    }
+
     fn pool(&mut self, i: &Item) {
+        if i.fuel == Fuel::Magic { return self.kettle(i) }
         let b = i.bounds();
         let w = 16.0;
         let inner = [b[0] + w, b[1], b[2] - w, b[3] - w];
@@ -682,6 +757,7 @@ impl Scene<'_> {
     }
 
     fn core(&mut self, i: &Item) {
+        if i.fuel == Fuel::Magic { return self.source(i) }
         let b = i.bounds();
         let home = self.plan.items.iter().find(|h| matches!(h.kind, Vessel | Pool) && h.holds(i.center()));
         let below = i.fuel == Fuel::Bwr;
@@ -1365,7 +1441,7 @@ impl Scene<'_> {
         }
         let q = self.at([i.at[0], i.at[1]]);
         let c = if self.look == Look::Edit { alpha(LINE, 0.8) } else { hex(0xA9B8D3) };
-        let (s, px) = (crate::tr::tr(i.kind.name()), 17.0 * self.ui);
+        let (s, px) = (crate::tr::tr(if i.kind == Pool && i.fuel == Fuel::Magic { "Czajnik" } else { i.kind.name() }), 17.0 * self.ui);
         // Nad skraplaczem wchodza dwie rury: podpis stoi miedzy nimi a krawedzia.
         let q = if i.kind == Condenser { self.at([i.at[0] + if i.flip { 0.0 } else { 0.5 * i.size[0] }, i.at[1]]) } else { q };
         if i.kind == Tower {

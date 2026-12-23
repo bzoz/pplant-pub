@@ -253,7 +253,8 @@ impl Rule {
 /// Fabryczne ustawienia.
 pub fn defaults(k: &Spec) -> Vec<Rule> {
     use Sensor::*;
-    let mut v = vec![Rule::new(Flux, true, k.flux_trip, Act::Scram)];
+    if k.magic && k.open { return vec![] }
+    let mut v = if k.magic { vec![] } else { vec![Rule::new(Flux, true, k.flux_trip, Act::Scram)] };
     if k.primary.is_none() {
         v.push(Rule::new(Level, false, 0.815, Act::Scram));
         v.push(Rule::new(Level, true, 1.074, Act::Scram));
