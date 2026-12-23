@@ -98,6 +98,10 @@ W zwykłej pracy woda reaktora niesie ślad z pojedynczych nieszczelnych prętó
 
 Cała obudowa prawie nic nie oddaje. Oddaje ją upust gazu, dziura po wybuchu wodoru, rura pęknięta poza obudową, pęknięta rurka wytwornicy PWR albo brak obudowy. Alarm włącza się powyżej 50 µSv/h w obudowie i 1 µSv/h na zewnątrz, a w PWR także wtedy, gdy skażona jest para w wytwornicy.
 
+Panel „Dawka na zewnątrz” przelicza te ułamki na jod-131, bo nim zwykle porównuje się awarie. Rdzeń ma go 1 PBq na megawat mocy cieplnej, tak jak w Czarnobylu: [3200 PBq, z czego uciekło ok. 1760 PBq](https://www.oecd-nea.org/rp/chernobyl/c02). Dla Fukushimy przyjęto [160 PBq z trzech bloków](https://world-nuclear.org/information-library/safety-and-security/safety-of-plants/appendices/fukushima-radiation-exposure), choć szacunki sięgają od 130 do 500 PBq. Dla Three Mile Island [ok. 15 kiurów](https://www.nrc.gov/docs/ML2009/ML20096A529.pdf), czyli 0,55 TBq.
+
+Woda rozlana poza obudową zatrzymuje 90% jodu, a reszta uchodzi z parą. To przyjęta wartość. Miernik dawki nie odróżnia kałuży od chmury.
+
 Te ułamki, progi i przeliczenie na dawkę są przyjęte, tylko co do rzędu wielkości. Nie ma pogody, zaniku jodu z czasem ani odległości innej niż ogrodzenie.
 
 ## Uproszczenia

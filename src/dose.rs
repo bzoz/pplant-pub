@@ -10,6 +10,10 @@ const HOUSE: f64 = 1.0e10;
 const FENCE: f64 = 1.0e10;
 /// Dawka od tego, co juz opadlo na ziemie.
 const GROUND: f64 = 1.5e4;
+/// Jodu-131 w rdzeniu na megawat mocy cieplnej [TBq]: w Czarnobylu bylo go 3200 PBq przy 3200 MW.
+const IODINE: f64 = 1000.0;
+/// Ile jodu-131 ucieklo naprawde [TBq].
+pub const REAL: [(&str, f64); 3] = [("Three Mile Island", 0.55), ("Fukushima, trzy bloki", 1.6e5), ("Czarnobyl", 1.76e6)];
 /// Zwykle tlo [uSv/h].
 pub const NATURAL: f64 = 0.1;
 /// Progi alarmu [uSv/h]: w obudowie i na zewnatrz.
@@ -25,6 +29,8 @@ pub struct Dose {
     pub side: f64,
     pub house: f64,
     pub out: f64,
+    /// Ta czesc `out`, ktora wylala sie z woda.
+    pub wet: f64,
     /// Ile ucieka na zewnatrz w ciagu sekundy, wygladzone.
     rate: f64,
     lost: f64,
@@ -39,11 +45,16 @@ pub struct Dose {
 
 impl Default for Dose {
     fn default() -> Self {
-        Dose { burst: 0.0, given: 0.0, water: TRACE, side: 0.0, house: 0.0, out: 0.0, rate: 0.0, lost: 0.0, inside: 10.0, outside: NATURAL, alarm: [false; 3], told: [false; 3], since: f64::MIN }
+        Dose { burst: 0.0, given: 0.0, water: TRACE, side: 0.0, house: 0.0, out: 0.0, wet: 0.0, rate: 0.0, lost: 0.0, inside: 10.0, outside: NATURAL, alarm: [false; 3], told: [false; 3], since: f64::MIN }
     }
 }
 
 impl Dose {
+    /// Jod-131 [TBq]: w wodzie reaktora, zatrzymany w obudowie, na zewnatrz, w tym wylany z woda.
+    pub fn iodine(&self, rated: f64) -> [f64; 4] {
+        let kept = (TRACE + self.given - self.water - self.side - self.out).max(0.0);
+        [self.water, kept, self.out, self.wet].map(|v| v * rated * IODINE)
+    }
     pub fn any(&self) -> bool {
         self.alarm.contains(&true)
     }
@@ -84,7 +95,11 @@ pub fn spread(p: &mut Plant, dt: f64) {
     d.lost = p.primary.lost;
 
     let mut air = 0.0;
-    if p.outside || !k.contained { air += hole } else { d.house += hole }
+    if p.outside || !k.contained {
+        air += hole;
+        // Z wrzacej wody mniej wiecej dziesiata czesc jodu uchodzi z para, reszta zostaje w kaluzy.
+        if !matches!(p.hole, Some(Break::Steam(_))) { d.wet += 0.9 * hole }
+    } else { d.house += hole }
     if k.contained { d.house += open } else { air += open }
     d.house += washed;
     // Pekniete rurki wytwornicy: gaz wychodzi razem z powietrzem ze skraplacza albo zaworami w pole.
@@ -172,6 +187,20 @@ mod tests {
         println!("przed wybuchem {before}, teraz {:?}", p.dose);
         assert!(p.exploded && p.dose.inside > 1.0e6 && p.dose.outside > 1.0e4 && p.dose.outside > 20.0 * before && p.dose.out <= 0.65);
         assert!(p.events.iter().any(|e| e.1.contains("na zewnątrz")));
+    }
+
+    /// Jod nie znika: to, czego nie ma juz w reaktorze, jest w obudowie albo na zewnatrz.
+    #[test]
+    fn wylana_woda_jest_skazona() {
+        let mut p = Plant::new(BWR);
+        p.run(20.0);
+        let all: f64 = p.dose.iodine(BWR.rated)[..3].iter().sum();
+        assert!((1.0..3.0).contains(&all), "{all} TBq");
+        p.hole = Some(Break::Water(0.1));
+        p.outside = true;
+        p.run(120.0);
+        let v = p.dose.iodine(BWR.rated);
+        assert!(v[2] > 0.1 * all && (v[3] / v[2] - 0.9).abs() < 1.0e-6 && (v[0] + v[1] + v[2] - all).abs() < 1.0e-6 * all, "{v:?}");
     }
 
     #[test]

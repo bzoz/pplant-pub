@@ -2378,6 +2378,7 @@ impl App {
             y += each * s;
         }
         y += 14.0 * s;
+        if self.topic == 13 && !p.spec.magic { return escaped(k, p, x, y, wide, s) }
         k.text(x, y, tr("Co się dzieje"), 21.0, Bold, l.text);
         y = k.p.wrap(x, y + 32.0 * s, wide, tr(story(p)), 18.0 * s, hex(0xC9D5EA)) + 20.0 * s;
         k.text(x, y, tr("Skąd ta liczba?"), 19.0, Bold, ACCENT);
@@ -2983,6 +2984,41 @@ fn story_pwr(p: &Plant) -> Option<&'static str> {
 }
 
 /// Wzor i podstawione liczby.
+/// Aktywnosc z jednostka. Wejscie w TBq.
+fn becquerel(v: f64) -> String {
+    let (v, u) = if v < 1.0e-3 { return "0 TBq".into() } else if v < 1.0 { (v * 1000.0, "GBq") } else if v < 1000.0 { (v, "TBq") } else { (v / 1000.0, "PBq") };
+    format!("{} {u}", num(v, if v < 10.0 { 1 } else { 0 }))
+}
+
+/// Gdzie jest jod-131 i jak to, co ucieklo, wypada obok prawdziwych awarii.
+fn escaped(k: &mut Ink, p: &Plant, x: f32, mut y: f32, wide: f32, s: f32) -> f32 {
+    let l = k.l;
+    let v = p.dose.iodine(p.spec.rated);
+    k.text(x, y, tr("Dokąd trafił jod-131"), 21.0, Bold, l.text);
+    y += 30.0 * s;
+    let names = ["W wodzie i parze reaktora", "W obudowie", "Uciekło na zewnątrz", "w tym z wylaną wodą"];
+    for n in 0..4 {
+        if n == 1 && !p.spec.contained { continue }
+        k.text(x + if n == 3 { 16.0 * s } else { 0.0 }, y, tr(names[n]), 17.0, if n == 2 { Bold } else { Regular }, if n == 3 { l.sub } else { l.text });
+        k.p.right(x + wide, y, &becquerel(v[n]), 17.0 * s, Bold, if n == 2 && p.dose.alarm[1] { RED } else { l.text });
+        y += 25.0 * s;
+    }
+    y += 8.0 * s;
+    k.text(x, y, tr("Obok prawdziwych awarii"), 17.0, Bold, ACCENT);
+    y += 25.0 * s;
+    // Skala logarytmiczna: od 1 GBq do 10 EBq, kazda dziesiatka tak samo szeroka.
+    let part = |v: f64| ((v.max(1.0e-3).log10() + 3.0) / 10.0).clamp(0.0, 1.0) as f32;
+    let own = ("Twoja elektrownia", v[2]);
+    for (n, (name, v)) in std::iter::once(own).chain(crate::dose::REAL).enumerate() {
+        k.text(x, y, tr(name), 16.0, Medium, if n == 0 { l.text } else { l.sub });
+        k.p.right(x + wide, y, &becquerel(v), 16.0 * s, Bold, if n == 0 { l.text } else { l.sub });
+        k.p.rect(x, y + 6.0 * s, wide, 5.0 * s, 2.5 * s, l.edge);
+        if part(v) > 0.0 { k.p.rect(x, y + 6.0 * s, wide * part(v), 5.0 * s, 2.5 * s, if n == 0 { hex(0xC8E45A) } else { l.sub }) }
+        y += 33.0 * s;
+    }
+    k.p.wrap(x, y + 2.0 * s, wide, tr("Skala rośnie dziesięciokrotnie co jedną dziesiątą paska. Zwykłe tło przy ogrodzeniu to 0,1 µSv/h."), 15.5 * s, l.sub)
+}
+
 /// Moc dawki z jednostka: od tla po wnetrze zniszczonego bloku. Wejscie w uSv/h.
 fn sievert(v: f64) -> String {
     let (v, u) = if v < 1000.0 { (v, "µSv/h") } else if v < 1.0e6 { (v / 1000.0, "mSv/h") } else { (v / 1.0e6, "Sv/h") };
@@ -3023,12 +3059,6 @@ fn source(p: &Plant, topic: usize) -> (&'static str, String) {
         }),
         4 => ("Skraplająca się para ma ciśnienie zależne tylko od temperatury. Im zimniejszy skraplacz, tym lepsza próżnia", format!("{} °C → {} kPa", num(p.condenser.s.t, 1), num(p.condenser.s.p * 100.0, 1)) + &if p.air > 0.001 { format!(" + {} {} kPa", tr("powietrze"), num(p.air * 100.0, 0)) } else { String::new() }),
         8 => ("Bor to pierwiastek, który łapie neutrony. Rozpuszcza się go w wodzie reaktora: im go więcej, tym słabsza reakcja. Pręty poprawiają moc szybko, a bor powoli i równo w całym rdzeniu. 1 ppm to gram boru na tonę wody", format!("{} ppm × {} pcm = {} pcm", num(p.boron, 0), num(p.absorbed() / p.boron.max(0.1) * 1.0e5, 1), num(p.absorbed() * 1.0e5, 0))),
-        13 => ("Miernik przy ogrodzeniu pokazuje tylko to, co wydostało się z elektrowni: to, co właśnie leci z wiatrem, i to, co opadło na ziemię. Zwykłe tło to 0,1 µSv/h", {
-            let out = 100.0 * p.dose.out;
-            let part = if out < 1.0e-4 { format!("< {}", num(1.0e-4, 4)) } else { num(out, if out < 0.01 { 4 } else { 2 }) };
-            let kept = if k.contained { format!("{}: {}. ", tr("W obudowie"), sievert(p.dose.inside)) } else { String::new() };
-            format!("{kept}{}: {part}%", tr("Uciekło lotnych produktów rozpadu z rdzenia"))
-        }),
         6 => ("Ksenon przybywa z rozpadu jodu, a ubywa go przez rozpad i pochłanianie neutronów. 100% to równowaga przy pełnej mocy", format!("{} {}%, {} {}%, {}: {} pcm", tr("jod"), num(p.iodine * 100.0, 0), tr("ksenon"), num(p.xenon * 100.0, 0), tr("zabiera reaktywność"), num(p.poisoning() * 1.0e5, 0))),
         _ => {
             let flow = k.coolant * p.cooling;
