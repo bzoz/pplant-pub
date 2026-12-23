@@ -103,6 +103,25 @@ Nie ma prób awarii ani tsunami. Hałasu gra nie liczy, tylko o nim opowiada.
 
 Źródła: [1] [Wikipedia: George Washington-class submarine](https://en.wikipedia.org/wiki/George_Washington-class_submarine), [2] [Wikipédia: Classe Le Triomphant](https://fr.wikipedia.org/wiki/Classe_Le_Triomphant), [3] [Wikipedia: Columbia-class submarine](https://en.wikipedia.org/wiki/Columbia-class_submarine), [4] [Wikipedia: Ohio-class submarine](https://en.wikipedia.org/wiki/Ohio-class_submarine), [5] [FAS: Triomphant](https://nuke.fas.org/guide/france/slbm/triomphant.htm), [6] [World Nuclear Association: Nuclear-Powered Ships](https://world-nuclear.org/information-library/non-power-nuclear-applications/transport/nuclear-powered-ships), [7] [Wikipedia: S8G reactor](https://en.wikipedia.org/wiki/S8G_reactor), [8] [FAS: Nuclear Propulsion](https://man.fas.org/dod-101/sys/ship/eng/reactor.html), [9] [Nuclear Companion: Ohio-Class](https://nuclearcompanion.com/data/ohio-class-ssbn-726-submarine-technical-specification/).
 
+## Reaktor na ciężką wodę
+
+Wzorem jest CANDU 6: [2064 MW ciepła, 728 MW prądu brutto, 380 rur z paliwem, 8,6 t/s chłodziwa, 310 °C i ok. 100 bar na wylocie, para ok. 48 bar](https://www.nuceng.ca/canteach-rev2/library/20054402.pdf). Obieg pierwotny, wytwornica i turbina działają jak w PWR, tylko bez boru.
+
+- **Moderator.** Woda w rurach prawie nie zmienia reakcji, bo neutrony spowalnia osobny zbiornik. Część rdzenia ponad jego lustrem traci 0,35 reaktywności (przyjęte).
+- **Para dodaje mocy.** Pusty rdzeń zyskuje 0,012 (przyjęte). Że wpływ jest dodatni, [potwierdza kanadyjski dozór](https://www.cnsc-ccsn.gc.ca/eng/resources/research/safety-analysis/positive-void-coefficient-of-reactivity-candus/). Moc rośnie wolniej niż w RBMK czy PWR po takim samym skoku reaktywności, bo neutron żyje tu [ok. 0,001 s](https://www-pub.iaea.org/MTCD/publications/PDF/TRS407_scr/D407_scr2.pdf).
+- **Mały zapas.** Reaktor ma tylko [ok. 0,015 zapasu](https://www-pub.iaea.org/MTCD/publications/PDF/TRS407_scr/D407_scr2.pdf), więc paliwo trzeba wymieniać ciągle, bez zatrzymywania.
+- **Chłodzenie moderatorem.** [Moderator odbiera ciepło także wtedy, gdy w rurach nie ma wody](https://www.nuceng.ca/canteach-rev2/library/20054402.pdf). W modelu działa to od 600 °C, gdy rury zaczynają się uginać. Jego chłodnica potrzebuje prądu.
+
+| Pęknięta rura, wtrysk nie działa | W modelu |
+|---|---|
+| Moderator chłodzony | paliwo ok. 700 °C, nic się nie topi |
+| Brak prądu, moderator tylko wrze | paliwo zaczyna się topić po ok. 9 h |
+| Moderator wylany | paliwo topi się po ok. 10 min |
+
+Zacięte pręty i wylewanie moderatora wzięto z awarii NRX z 12 grudnia 1952 roku. [Pręty nie wpadły do końca, moc doszła do ok. 100 MW i spadła dopiero wtedy, gdy opadł poziom ciężkiej wody](https://en.wikipedia.org/wiki/NRX). CANDU 6 nie wylewa moderatora: ma dwa niezależne systemy, pręty i wtrysk gadolinu. Wylewanie dodano do gry, żeby pokazać pierwsze reaktory. Najstarszym był [Chicago Pile-3 z 1944 roku](https://en.wikipedia.org/wiki/Chicago_Pile-3).
+
+Przyjęte są też: 260 t moderatora, tempo oddawania mu ciepła, czas wylewania (30 s) i napełniania (15 min). Gra nie liczy pary, która z wrzącego moderatora trafia do obudowy, ani zbiornika osłonowego wokół reaktora, który w prawdziwym CANDU daje dodatkowy czas. Rury na rysunku są widziane od czoła, a pręty wchodzą z góry.
+
 ## Reaktor z kulami
 
 Wzorem jest chiński HTR-PM: [250 MW ciepła, hel 250 → 750 °C, 70 bar, 96 kg/s](https://www.scipedia.com/public/Zhang_et_al_2016aa), złoże o średnicy 3 m i wysokości 11 m, para 132,5 bar. Paliwo ma 8,5% uranu-235 i jest dosypywane w czasie pracy.

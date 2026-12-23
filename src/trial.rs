@@ -169,6 +169,16 @@ println!("{:?} {:?} poziom {:.2} P {:.1} zostalo {:.2}", t.case, t.done.unwrap()
     fn pwr_zdaje() {
         for k in [Kind::Injection, Kind::Accumulator] { assert_eq!(judge(&better(Fuel::Pwr, k)).map(|o| o.good), [true; 5], "{k:?}") }
     }
+    #[test]
+    fn candu_zdaje() {
+        let bare = judge(&Plan::preset(Fuel::Heavy));
+        println!("{bare:?}");
+        for k in [Kind::Injection, Kind::Accumulator] {
+            let o = judge(&better(Fuel::Heavy, k));
+            println!("{k:?} {o:?}");
+            assert_eq!(o.map(|o| o.good), [true; 5], "{k:?}")
+        }
+    }
     /// Zadnych zabezpieczen: kule same oddaja cieplo przez sciane zbiornika.
     #[test]
     fn kule_zdaja_bez_zabezpieczen() {

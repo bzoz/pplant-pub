@@ -47,7 +47,7 @@ impl Spec {
             self.void_coef = (self.void_coef - 0.059 * (e - n)).max(0.003);
         }
         // Wiekszy zapas wymaga mocniejszych pretow.
-        if self.primary.is_none() { self.worth += self.spare().max(0.0) }
+        if self.primary.is_none() || self.heavy { self.worth += self.spare().max(0.0) }
         self
     }
     /// Ile wody ma zbiornik na dnie obudowy [kg].
@@ -57,7 +57,9 @@ impl Spec {
     /// Zapas reaktywnosci ponad paliwo wzorcowe. Reszte nadmiaru zjada wypalajacy sie pochlaniacz.
     pub fn spare(&self) -> f64 {
         let d = grade(self.enrich) - grade(self.feed.normal);
-        (if d > 0.0 { (0.15 * d).min(self.feed.most) } else { 0.1 * d }) - self.clad.loss()
+        // Zwykla woda i jej rury zabieraja za duzo neutronow, zeby naturalny uran podtrzymal reakcje. Ciezka tego nie robi.
+        let poor = if self.heavy { 0.0 } else { 0.055 * (1.8 - self.enrich).max(0.0) };
+        (if d > 0.0 { (0.15 * d).min(self.feed.most) } else { 0.1 * d }) - poor - self.clad.loss()
     }
     /// Wypalenie, przy ktorym paliwo trzeba wyjac [MWd/kg].
     pub fn span(&self) -> f64 {
@@ -218,7 +220,7 @@ impl Plant {
 
     /// RBMK wymienia paliwo w czasie pracy: kazdy kanal ma wlasny korek w pokrywie.
     pub fn online(&self) -> bool {
-        self.spec.tips > 0.0 || self.spec.gas.is_some()
+        self.spec.tips > 0.0 || self.spec.gas.is_some() || self.spec.heavy
     }
     fn whole(&self) -> bool {
         !self.shattered && !self.ruptured && self.hole.is_none() && self.slag == 0.0 && self.lid[0] == 0.0 && self.melted() == 0.0 && !self.lost

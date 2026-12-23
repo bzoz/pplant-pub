@@ -3,7 +3,7 @@
 
 use crate::clad::Clad;
 use crate::auto::Rule;
-use crate::plant::{Circle, Plant, Pump as Motor, Source, Spec, Unit, BWR, KETTLE, LIDDED, MAGIC, PEBBLE, POOL, PWR, RBMK, SUB};
+use crate::plant::{Circle, Plant, Pump as Motor, Source, Spec, Unit, BWR, HEAVY, KETTLE, LIDDED, MAGIC, PEBBLE, POOL, PWR, RBMK, SUB};
 use serde::{Deserialize, Serialize};
 
 pub type V2 = [f32; 2];
@@ -57,6 +57,8 @@ pub enum Fuel {
     Sub,
     /// Kule grafitowe chlodzone helem.
     Pebble,
+    /// Ciezka woda i naturalny uran.
+    Heavy,
     /// Magiczne zrodlo ciepla z samouczka.
     Magic,
 }
@@ -64,9 +66,9 @@ pub enum Fuel {
 impl Fuel {
     /// Czy mozna wybrac koszulki: szkolne i testowe paliwo to plyty z aluminium, a kule nie maja ich wcale.
     pub fn clads(self) -> bool {
-        matches!(self, Fuel::Bwr | Fuel::Pwr | Fuel::Rbmk | Fuel::Sub)
+        matches!(self, Fuel::Bwr | Fuel::Pwr | Fuel::Rbmk | Fuel::Sub | Fuel::Heavy)
     }
-    pub const ALL: [Fuel; 7] = [Fuel::Pool, Fuel::Test, Fuel::Bwr, Fuel::Pwr, Fuel::Rbmk, Fuel::Sub, Fuel::Pebble];
+    pub const ALL: [Fuel; 8] = [Fuel::Pool, Fuel::Test, Fuel::Bwr, Fuel::Pwr, Fuel::Rbmk, Fuel::Sub, Fuel::Pebble, Fuel::Heavy];
     pub fn spec(self) -> Spec {
         match self {
             Fuel::Bwr => BWR,
@@ -76,6 +78,7 @@ impl Fuel {
             Fuel::Pwr => PWR,
             Fuel::Sub => SUB,
             Fuel::Pebble => PEBBLE,
+            Fuel::Heavy => HEAVY,
             Fuel::Magic => MAGIC,
         }
     }
@@ -88,6 +91,7 @@ impl Fuel {
             Fuel::Pwr => "Wodny ciśnieniowy",
             Fuel::Sub => "Okrętowy",
             Fuel::Pebble => "Kule z grafitu",
+            Fuel::Heavy => "Ciężkowodny",
             Fuel::Magic => "Magiczne źródło",
         }
     }
@@ -615,7 +619,19 @@ impl Plan {
     }
     pub fn end(&self, e: End) -> Option<Socket> {
         let i = self.item(e.0)?;
-        (e.1 < i.kind.sockets().len()).then(|| i.socket(e.1))
+        (e.1 < i.kind.sockets().len()).then(|| self.plug(i, e.1))
+    }
+    /// Kroc na rysunku. Zbiornik ciezkiej wody jest okragly, wiec rura musi siegnac glebiej.
+    pub fn plug(&self, i: &Item, n: usize) -> Socket {
+        let mut s = i.socket(n);
+        if i.kind == Vessel && self.first(Core).is_some_and(|c| c.fuel == Fuel::Heavy) {
+            let (c, r) = (i.center(), 0.5 * i.size[0].min(i.size[1]));
+            let (d, side) = (s.at[1] - c[1], (s.at[0] - c[0]).signum());
+            // Tylko tam, gdzie sciana jest zaokraglona; proste boki wydluzonego zbiornika zostaja.
+            let round = (d.abs() - (0.5 * i.size[1] - r)).max(0.0).min(r);
+            if (s.at[0] - c[0]).abs() > 0.4 * i.size[0] { s.at[0] -= side * (r - (r * r - round * round).sqrt()) }
+        }
+        s
     }
     pub fn path(&self, p: &Pipe) -> Vec<V2> {
         match (self.end(p.from), self.end(p.to)) {
@@ -796,6 +812,7 @@ impl Plan {
             k.tips = 1.0e-9;
             say(Good, "Pręty bez grafitowych końcówek: SCRAM od razu hamuje reakcję");
         }
+        if k.heavy && core.enrich == 0.0 { say(Good, "Ciężka woda prawie nie łapie neutronów, więc wystarcza naturalny uran") }
         if core.enrich == 0.0 && !magic && k.reserve() <= 0.0 { say(Warn, "Koszulki zabierają za dużo neutronów: reaktor nie utrzyma pełnej mocy. Pomoże mocniejsze paliwo") }
         if core.enrich > 0.0 && !magic {
             let e = core.enrich as f64;
@@ -1065,6 +1082,7 @@ impl Plan {
             Fuel::Pwr => pwr(),
             Fuel::Sub => submarine(),
             Fuel::Pebble => pebble(),
+            Fuel::Heavy => heavy(),
             Fuel::Magic => magic(),
         }
     }
@@ -1228,6 +1246,17 @@ fn pwr() -> Plan {
     let i = p.put(Injection, -140.0, 430.0, 90.0, 110.0);
     p.join((i, 0), (v, 3), &[]);
     p.put(Diesel, 850.0, 570.0, 100.0, 70.0);
+    p
+}
+
+/// Reaktor na ciezka wode jak CANDU 6: okragly, lezacy zbiornik widziany od czola. Reszta jak w PWR.
+fn heavy() -> Plan {
+    let mut p = Plan { name: "CANDU, ciężka woda".into(), ..pwr() };
+    let (v, c) = (p.first(Vessel).unwrap().id, p.first(Core).unwrap().id);
+    let v = p.item_mut(v).unwrap();
+    (v.at, v.size) = ([145.0, 325.0], [200.0, 200.0]);
+    let c = p.item_mut(c).unwrap();
+    (c.at, c.size, c.fuel) = ([179.0, 359.0], [132.0, 132.0], Fuel::Heavy);
     p
 }
 

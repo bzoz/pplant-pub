@@ -10,6 +10,8 @@ pub use fuel::Feed;
 mod backup;
 #[path = "pebble.rs"]
 mod pebble;
+#[path = "heavy.rs"]
+mod heavy;
 pub use pebble::{Bed, Gas, LIMIT as TRISO};
 pub use backup::{Backup, Source, Unit, HOURS};
 
@@ -108,6 +110,8 @@ pub struct Spec {
     /// Kule grafitowe i hel zamiast wody. `primary` opisuje wtedy obieg helu.
     pub gas: Option<Gas>,
     pub clad: Clad,
+    /// Ciezka woda: moderator stoi w osobnym zbiorniku, a nie plynie z chlodziwem.
+    pub heavy: bool,
 }
 
 /// Obieg pierwotny: woda, ktora chlodzi rdzen i nie wrze.
@@ -192,6 +196,7 @@ pub const BWR: Spec = Spec {
     ship: false,
     gas: None,
     clad: Clad::Zircon,
+    heavy: false,
 };
 
 /// Reaktor basenowy do nauki: 1 MW, rdzen 5 m pod woda, paliwo samo hamuje reakcje (jak TRIGA).
@@ -243,6 +248,7 @@ pub const POOL: Spec = Spec {
     ship: false,
     gas: None,
     clad: Clad::Zircon,
+    heavy: false,
 };
 
 /// Maly reaktor pod pokrywa, wzorowany na SL-1 (1961): jeden pret o ogromnej wadze,
@@ -295,6 +301,7 @@ pub const LIDDED: Spec = Spec {
     ship: false,
     gas: None,
     clad: Clad::Zircon,
+    heavy: false,
 };
 
 /// RBMK-1000: grafit zamiast wody jako moderator, dlatego para dodaje mocy.
@@ -347,6 +354,7 @@ pub const RBMK: Spec = Spec {
     ship: false,
     gas: None,
     clad: Clad::Zircon,
+    heavy: false,
 };
 
 /// PWR wzorowany na TMI-2: woda pod cisnieniem 150 bar nie wrze, a pare robi wytwornica.
@@ -399,6 +407,7 @@ pub const PWR: Spec = Spec {
     ship: false,
     gas: None,
     clad: Clad::Zircon,
+    heavy: false,
 };
 
 /// Ile razy reaktor okretowy jest mniejszy od wielkiego PWR.
@@ -479,6 +488,44 @@ pub const PEBBLE: Spec = Spec {
     feed: Feed { normal: 8.5, tons: 2.94, span: 90.0, wear: 0.002, hold: 0.015, most: 0.02 },
     enrich: 8.5,
     gas: Some(Gas { wide: 1.0, tall: 1.0 }),
+    ..PWR
+};
+
+/// Ile razy CANDU 6 jest mniejszy od wielkiego PWR.
+const D: f64 = 2064.0 / 2772.0;
+/// Reaktor na ciezka wode i naturalny uran, wzorowany na CANDU 6: 380 rur cisnieniowych, 100 bar, 310 C, para 47 bar.
+pub const HEAVY: Spec = Spec {
+    name: "CANDU",
+    rated: 2064.0,
+    volume: 200.0 * D,
+    area: 5.0 * D,
+    pressure: 47.0,
+    burst: 180.0,
+    core_flow: 8600.0,
+    fuel_ua: 4.0,
+    fuel_c: 28.0,
+    zirc: 40_000.0,
+    worth: 0.09,
+    rods: 0.25,
+    // Uran-238 hamuje reakcje tak samo, ale pluton w zuzytym paliwie prawie to znosi.
+    doppler: 5.0e-6,
+    // Chlodziwo prawie nie spowalnia neutronow, bo robi to moderator. Pusty rdzen zyskuje ok. 0,012.
+    void_coef: 0.012,
+    water_coef: 0.0,
+    grid: [12, 12],
+    dry_loss: 0.0,
+    life: 9.0e-4,
+    scram: 1.5,
+    steam: 1085.0,
+    coolant: 25000.0 * D,
+    film: 149.0 * D,
+    basin: 8.6e6 * D,
+    flux_trip: 1.12,
+    xenon: [0.028, 8.0e-5],
+    primary: Some(Circuit { pressure: 100.0, volume: 290.0 * D, cushion: 42.0 * D, ua: 74.0, opens: 104.0, shuts: 101.5, hole: 6.5e-4 * D, high: 109.0, low: 86.0, inject: 75.0, bare: [145.0 * D, 80.0 * D], boron: 0.0, scale: D }),
+    feed: Feed { normal: 0.7, tons: 85.0, span: 7.0, wear: 0.016, hold: 0.015, most: 0.03 },
+    enrich: 0.7,
+    heavy: true,
     ..PWR
 };
 
@@ -802,6 +849,8 @@ pub struct Plant {
     pub bed: Bed,
     /// Ani siec, ani diesle nie daja pradu, wiec pompy nie rusza.
     pub dark: bool,
+    /// Moderator reaktora na ciezka wode.
+    pub bath: heavy::Bath,
     /// Nie ma sieci: diesle zasilaja tylko wtrysk awaryjny.
     pub lost: bool,
     /// Ratunek bez pradu: zawory otwarte z akumulatorow, wozy strazackie, upust gazu z obudowy.
@@ -1260,11 +1309,12 @@ impl Plant {
             outage: false,
             weak: false,
             dose: Default::default(),
+            bath: Default::default(),
         };
         if k.gas.is_some() {
             p.lay();
         } else if let Some(l) = k.primary {
-            p.primary = Primary::ready(&l, l.pressure, 305.0, 0.6);
+            p.primary = Primary::ready(&l, l.pressure, if k.heavy { 288.0 } else { 305.0 }, 0.6);
             p.dissolve(l.boron);
         }
         p.fuel = p.water_t() + k.rated / k.fuel_ua;
@@ -1753,13 +1803,14 @@ impl Plant {
         let goal = if self.feed_on && has { (self.steam + 0.424 * k.steam * e + self.fbias).clamp(0.0, 1.3 * k.steam * feed) } else { 0.0 };
         let goal = if level > 1.067 * k.level { 0.0 } else { goal };
         self.feed += (goal - self.feed) * dt / if self.feed_on { 2.5 } else { 18.0 };
-        if self.scram.is_some() {
+        if self.scram.is_some() && !self.bath.jammed {
             // Kazdy pret leci od miejsca, w ktorym stal.
             for d in &mut self.core.depth { toward(d, 1.0, 1.0 / k.scram) }
             self.rods = self.rods.max(self.core.depth.iter().sum::<f64>() / self.core.nx as f64);
             if self.rods > 0.9999 { self.rods = 1.0 }
         }
         self.chemistry(dt);
+        self.steep(dt);
         toward(&mut self.closed, if self.isolate && self.main_valve { 1.0 } else { 0.0 }, 0.25);
         if !self.auto {
             return;
@@ -1786,7 +1837,7 @@ impl Plant {
                 _ => Trip::Rule,
             });
         }
-        if self.scram.is_some() || k.magic {
+        if self.scram.is_some() || k.magic || self.bath.jammed {
             return;
         }
         let mut goal = self.target;
@@ -1799,8 +1850,8 @@ impl Plant {
                 0.12
             }) }
         }
-        // Bez helu nie ma co podnosic mocy.
-        if k.gas.is_some() && (!self.recirc_on || self.bed.fill < 0.5) {
+        // Bez helu albo bez moderatora nie ma co podnosic mocy.
+        if k.gas.is_some() && (!self.recirc_on || self.bed.fill < 0.5) || self.drained() {
             self.demand = 0.0;
             toward(&mut self.rods, 1.0, 1.0 / 200.0);
             return;
@@ -1883,6 +1934,9 @@ impl Plant {
         if bare > 0.0 {
             // Bez wody nie ma moderatora, a tam, gdzie paliwo splynelo, nie ma co sie rozszczepiac.
             for i in 0..self.core.flux.len() { g[i] -= k.dry_loss * dryness(i, nz, bare) }
+        }
+        if k.heavy && self.bath.level < 0.9 {
+            for i in 0..n { g[i] -= self.bath.missing(i, nz) }
         }
         if self.slag > 0.0 {
             for i in 0..n { if c.molten[i] { g[i] -= 0.3 } }
@@ -2116,6 +2170,8 @@ impl Plant {
         let fresh = self.neutrons * (1.0 - k.after().iter().map(|d| d[0]).sum::<f64>());
         let decay = self.decay.iter().sum::<f64>();
         let (ua, cap, steam) = (k.fuel_ua * n, k.fuel_c * n, 0.02 * n);
+        let size = self.bulk();
+        self.bath.heat = 0.0;
         let c = &mut self.core;
         if bare == 0.0 && !self.hot_spots && self.slag == 0.0 {
             // Zwykla praca: caly rdzen pod woda i nic nie jest przegrzane.
@@ -2143,8 +2199,13 @@ impl Plant {
             let dry = dryness(i, nz, bare);
             let over = c.fuel[i] - tw;
             c.given[i] = ua * (1.0 - dry) * if c.scorched[i] { 0.03 } else { 1.0 } * over;
-            let cool = steam * dry * over;
+            let mut cool = steam * dry * over;
             heat += c.given[i] + cool;
+            if k.heavy && dry > 0.0 {
+                let q = n * dry * self.bath.sink(size, c.fuel[i], i, nz);
+                self.bath.heat += q;
+                cool += q;
+            }
             let mut own = 0.0;
             if dry > 0.5 {
                 hot = hot.max(c.fuel[i]);
@@ -2207,7 +2268,7 @@ impl Plant {
         let wet = if !inside {
             if k.contained { 1.0 } else { (self.puddle / (2.0 * k.area * 1000.0)).min(1.0) }
         } else if let Some(l) = k.primary {
-            ((self.primary.water - 0.1 * l.bare[1]) / (0.3 * l.bare[1])).clamp(0.0, 1.0)
+            ((self.primary.water - 0.1 * l.bare[1]) / (0.3 * l.bare[1])).clamp(0.0, 1.0).max(if k.heavy { (self.bath.level / 0.1).min(1.0) } else { 0.0 })
         } else {
             (self.level() / (0.25 * k.core[0])).clamp(0.0, 1.0)
         };

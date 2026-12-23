@@ -757,6 +757,8 @@ impl Scene<'_> {
         let k = p.spec;
         let Some(core) = self.plan.first(Core) else { return i.at[1] };
         if k.gas.is_some() { return i.at[1] + i.size[1] }
+        // Tu widac moderator, a woda chlodzaca plynie w rurach.
+        if k.heavy { return i.at[1] + i.size[1] - 11.0 - p.bath.level as f32 * (i.size[1] - 30.0) }
         if let Some(l) = k.primary {
             if !p.primary.boiling { return i.at[1] + 8.0 }
             let down = ((l.bare[0] - p.primary.water) / (l.bare[0] - l.bare[1])) as f32;
@@ -785,7 +787,7 @@ impl Scene<'_> {
             let y = self.surface(i, p);
             let dry = p.pressure() < 2.0;
             self.block(inner, r - w, 0.0, 0.0, [1.0; 4], [STEAM, if dry { 0.2 } else { 1.0 }, 0.0, 0.0], [0.0; 2]);
-            let boil = (p.void * 1.1).clamp(0.0, 0.8) as f32;
+            let boil = if p.spec.heavy { if p.bath.t > 100.0 { 0.3 } else { 0.0 } } else { (p.void * 1.1).clamp(0.0, 0.8) as f32 };
             if !p.fallen { self.block(inner, r - w, 0.0, y, [1.0; 4], [BOIL, boil, 0.0, 0.0], [y, b[3]]) }
             // Jasna linia lustra.
             if y < b[3] - r && y > b[1] + r * 0.6 && !self.real() {
@@ -793,7 +795,7 @@ impl Scene<'_> {
             }
         } else {
             let y = b[1] + 0.36 * i.size[1];
-            if self.plan.first(Core).is_none_or(|c| !matches!(c.fuel, Fuel::Pwr | Fuel::Sub)) { self.dashed([inner[0], y], [inner[2], y], LINE) }
+            if self.plan.first(Core).is_none_or(|c| !matches!(c.fuel, Fuel::Pwr | Fuel::Sub | Fuel::Heavy)) { self.dashed([inner[0], y], [inner[2], y], LINE) }
         }
     }
 
@@ -802,7 +804,7 @@ impl Scene<'_> {
         let square = self.plan.first(Core).is_some_and(|c| c.fuel == Fuel::Rbmk);
         let r = if square { 30.0 } else { i.size[0].min(i.size[1]) * 0.48 };
         self.wall(b, r, 11.0, false);
-        if self.real() && !square {
+        if self.real() && !square && self.plan.first(Core).is_none_or(|c| c.fuel != Fuel::Heavy) {
             // Kolnierz glowicy.
             let y = b[1] + r;
             self.slab([b[0] - 5.0, y - 5.0, b[0] + 11.0, y + 5.0], 0.0, self.steel(), [STEEL, 0.0, 0.0, 0.0]);
@@ -1216,7 +1218,7 @@ impl Scene<'_> {
             }
         }
         let core = self.run.map(|r| &r.0.core);
-        if let (true, Some(c)) = (real, core) {
+        if let (true, false, Some(c)) = (real, i.fuel == Fuel::Heavy, core) {
             // Gdzie w komorce jest para, tam rodza sie babelki.
             let (nz, tall) = (c.nz, h / c.nz as f32);
             for x in 0..n {
@@ -1235,7 +1237,28 @@ impl Scene<'_> {
             let x = b[0] + (k as f32 + 0.5) * step;
             let w = step * 0.42;
             let col = k;
-            if let Some(c) = core {
+            if i.fuel == Fuel::Heavy {
+                // Rury cisnieniowe widziane od czola: w kazdej wiazka paliwa.
+                let nz = self.check.spec.map_or(12, |k| k.grid[1]);
+                let tall = h / nz as f32;
+                let r = step.min(tall) * 0.36;
+                for z in 0..nz {
+                    let (cx, cy, at) = (x, b[3] - (z as f32 + 0.5) * tall, col * nz + z);
+                    let ring = [cx - r, cy - r, cx + r, cy + r];
+                    let q = r * 0.62;
+                    let inner = [cx - q, cy - q, cx + q, cy + q];
+                    let Some(c) = core else {
+                        self.fill(ring, r, LINE);
+                        self.fill(inner, q, FIELD);
+                        continue;
+                    };
+                    if c.molten[at] { continue }
+                    let dry = c.scorched[at] || c.fuel[at] > 550.0 && bare * nz as f32 > (nz - z) as f32 - 0.5;
+                    let lit = (load * c.flux[at] as f32 / 1.7).clamp(0.0, 1.0);
+                    self.fill(ring, r, if real { hex(0x8D98A3) } else { hex(0x9FB4D6) });
+                    self.fill(inner, q, if dry { ember(c.fuel[at]) } else { blend(hex(0x2B3642), hex(0xF2FDFF), lit) });
+                }
+            } else if let Some(c) = core {
                 // Kazde pietro ma wlasna moc i temperature. Stopionych juz nie ma.
                 let (cold, lit) = if real { (hex(0x566470), hex(0xC9F0FF)) } else { (hex(0x7E95BA), hex(0xF2FDFF)) };
                 let nz = c.nz;
@@ -1293,6 +1316,14 @@ impl Scene<'_> {
             }
         }
         if let (Some((x, _, done)), Some(o)) = (self.run.and_then(|r| r.0.changing), home) {
+            if i.fuel == Fuel::Heavy {
+                // Maszyna podjezdza od czola i zjezdza wzdluz kolumny rur.
+                let (cx, cy) = (b[0] + (x as f32 + 0.5) * step, b[1] + done as f32 * h);
+                self.fill([cx - 2.0, o.at[1] - 20.0, cx + 2.0, o.at[1] + o.size[1] + 10.0], 1.0, hex(0x59636E));
+                self.fill([cx - 13.0, cy - 13.0, cx + 13.0, cy + 13.0], 4.0, hex(0x59636E));
+                self.fill([cx - 9.0, cy - 9.0, cx + 9.0, cy + 9.0], 9.0, ACCENT);
+                return;
+            }
             // Maszyna jezdzi na szynach nad reaktorem i siega rura do kanalu.
             let (cx, top) = (b[0] + (x as f32 + 0.5) * step, o.at[1] - 70.0);
             let (dark, light) = (hex(0x59636E), if real { hex(0xB9C2CC) } else { LINE });

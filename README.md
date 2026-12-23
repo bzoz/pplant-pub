@@ -35,6 +35,7 @@ Najlepiej od **samouczka** na ekranie startowym. Osiem krótkich lekcji podświe
 | BWR | Elektrownia o mocy 1385 MW: para, turbina, skraplacz i chłodnia. Można powtórzyć awarię z Fukushimy i spróbować uratować rdzeń po tsunami. |
 | PWR | Najczęstszy typ na świecie. Woda w reaktorze nie wrze, a parę robi wytwornica. Można powtórzyć awarię z Three Mile Island i spróbować ją zatrzymać. |
 | RBMK | Dlaczego przycisk awaryjny w Czarnobylu wywołał wybuch. |
+| CANDU, ciężka woda | Reaktor na uran bez wzbogacania. Wymienia paliwo w czasie pracy, a po awarii ratuje go zimna woda wokół rur. |
 | Okręt podwodny | Jak zmieścić reaktor w kadłubie, chłodzić go morzem i płynąć cicho. |
 | HTR, reaktor z kulami | Reaktor, który po wyłączeniu wszystkiego sam stygnie. |
 
@@ -68,6 +69,15 @@ Gotowy BWR zdaje dwie próby z pięciu, bo jego jedyny generator stoi w piwnicy,
 To okręt z rakietami balistycznymi, wzorowany na amerykańskim typie Ohio: 170 metrów i 24 wyrzutnie. Cały nie mieści się na ekranie. Kliknij miejsce na małym rysunku nad kadłubem, żeby je obejrzeć.
 
 Elektrownia stoi między dwiema grodziami i nic nie może wystawać poza kadłub. Zamiast chłodni jest **czerpnia morska** w dnie. Para dzieli się między dwie turbiny: duża przez przekładnię kręci śrubą, a mała robi prąd. Suwak mocy steruje więc prędkością. Przy małej mocy zatrzymaj pompę obiegową: woda krąży wtedy sama, a okręt cichnie.
+
+## Reaktor na ciężką wodę
+
+Zwykła woda łapie część neutronów, więc jej reaktory potrzebują wzbogaconego uranu. Ciężka woda prawie tego nie robi i wystarcza uran prosto z kopalni. Paliwo siedzi w setkach rur, a wokół nich stoi osobny zbiornik zimnej ciężkiej wody, czyli **moderator**.
+
+Są dwie rzeczy do wypróbowania:
+
+- **Zacięte pręty**, potem SCRAM i **Wylej moderator**. Pręty nie wpadną, ale bez ciężkiej wody reakcja zgaśnie. Tak w 1952 roku zatrzymano kanadyjski reaktor NRX.
+- Pęknięta rura bez wtrysku. Rdzeń się nie stopi, bo gorące rury oddadzą ciepło moderatorowi. Bez prądu moderator zacznie wrzeć i po wielu godzinach go zabraknie. Wylany nie pomoże wcale.
 
 ## Reaktor z kulami
 

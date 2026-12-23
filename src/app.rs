@@ -246,7 +246,7 @@ fn length(m: f32) -> String {
     if m < 1.0 { format!("{} cm", num(m as f64 * 100.0, 0)) } else { format!("{} m", num(m as f64, 1)) }
 }
 /// Wzbogacenia do wyboru [%]: od slabego paliwa RBMK po okretowe.
-const ENRICH: [f32; 13] = [1.8, 2.0, 2.4, 3.0, 3.6, 4.2, 5.0, 7.0, 8.5, 10.0, 20.0, 45.0, 93.0];
+const ENRICH: [f32; 14] = [0.7, 1.8, 2.0, 2.4, 3.0, 3.6, 4.2, 5.0, 7.0, 8.5, 10.0, 20.0, 45.0, 93.0];
 /// Dlugi czas w dobach, miesiacach albo latach.
 fn span(days: f64) -> String {
     match days {
@@ -1744,7 +1744,7 @@ impl App {
                 Kind::Generator if p.spec.ship => tag([c[0], i.at[1] + i.size[1] + 26.0], format!("{} MW", num(p.electric, 1)), false),
                 Kind::Vessel if p.spec.gas.is_some() => {}
                 Kind::Core if p.spec.gas.is_some() => tag([c[0], i.at[1] + i.size[1] + 40.0], format!("{} °C", num(p.dry, 0)), p.dry > crate::plant::TRISO),
-                Kind::Vessel => tag([c[0], i.at[1] + i.size[1] * 0.17], format!("{} °C", num(p.water_t(), 0)), p.primary.boiling || p.spec.primary.is_none() && p.vessel.s.p > p.spec.pressure * 1.12),
+                Kind::Vessel => tag([c[0], if p.spec.heavy { i.at[1] - 34.0 } else { i.at[1] + i.size[1] * 0.17 }], format!("{} °C", num(p.water_t(), 0)), p.primary.boiling || p.spec.primary.is_none() && p.vessel.s.p > p.spec.pressure * 1.12),
                 Kind::Boiler => tag([c[0], i.at[1] + i.size[1] * 0.2], format!("{} °C", num(p.vessel.s.t, 0)), p.level() < 0.2 * p.spec.level),
                 Kind::Pool => tag([c[0], i.at[1] + i.size[1] * 0.2], format!("{} °C", num(p.vessel.s.t, 0)), !p.spec.magic && p.vessel.s.t > 70.0),
                 Kind::Condenser => tag([c[0], i.at[1] + i.size[1] * 0.42], format!("{} °C", num(p.condenser.s.t, 0)), p.back() > 0.3),
@@ -2572,7 +2572,7 @@ impl App {
         }
         if !duty && !rescue && !(magic && open) && act(k, "Pęknięcie rury", self.breaking) { self.breaking = !self.breaking }
         if !duty && !rescue && !magic && act(k, "Wyrwany pręt", false) {
-            p.eject(match p.spec.name { "PWR" => 0.0070, "BWR" => 0.0085, "RBMK" => 0.010, "SUB" => 0.005, "HTR" => 0.004, "Reaktor basenowy" => 0.013, _ => 0.020 });
+            p.eject(match p.spec.name { "PWR" => 0.0070, "BWR" => 0.0085, "RBMK" => 0.010, "SUB" => 0.005, "HTR" => 0.004, "CANDU" => 0.005, "Reaktor basenowy" => 0.013, _ => 0.020 });
         }
         if !duty && !rescue && !(magic && open) && act(k, "Brak prądu", p.lost) {
             if p.lost { p.restore() } else { p.blackout() }
@@ -2587,7 +2587,11 @@ impl App {
                 p.tube = true;
                 p.events.push((p.time, "Pęka rurka w wytwornicy"));
             }
-            if !p.spec.ship && act(k, "Three Mile Island", false) { tmi = true }
+            if p.spec.heavy {
+                if act(k, "Zacięte pręty", p.bath.jammed) { p.jam() }
+                if act(k, "Wylej moderator", p.bath.open) { p.dump() }
+            }
+            if !p.spec.ship && !p.spec.heavy && act(k, "Three Mile Island", false) { tmi = true }
         }
         if p.spec.name == "BWR" && relief && injection && !rescue && !duty && act(k, "Fukushima", false) { fuku = true }
         if p.spec.tips > 0.0 && act(k, "Noc w Czarnobylu", false) {
@@ -2665,6 +2669,7 @@ impl App {
         }
         if !pwr && !(p.spec.magic && open) { rows.push((5, "Ciepło do chłodni", { let (a, b) = watts(p.rejected); format!("{a} {b}") }, 5, hex(0xFF7A3C), false)); }
         if p.spec.ship { rows.push((14, "Prędkość okrętu", format!("{} {} ({} km/h)", num(p.knots, 0), tr("w."), num(p.knots * 1.852, 0)), 8, hex(0xF2A6C8), false)) }
+        if p.spec.heavy { rows.push((17, "Moderator", format!("{}%, {} °C", num(p.bath.level * 100.0, 0), num(p.bath.t, 0)), 8, hex(0xF2A6C8), p.bath.level < 0.9 || p.bath.t > 95.0)) }
         if p.spec.primary.is_some_and(|l| l.boron > 0.0) { rows.push((8, "Bor w wodzie", format!("{} ppm", num(p.boron, 0)), 8, hex(0xF2A6C8), false)) }
         if !p.spec.magic { rows.push((6, "Ksenon w paliwie", format!("{} pcm", num(p.poisoning() * 1.0e5, 0)), 6, hex(0x8FD694), p.starved)) }
         if !p.spec.magic { rows.push((13, "Dawka na zewnątrz", sievert(p.dose.outside), 9, hex(0xC8E45A), p.dose.alarm[1])) }
@@ -2892,11 +2897,12 @@ impl App {
     fn projects(&mut self, k: &mut Ink, w: f32, h: f32) {
         let s = self.scale;
         if !self.small { k.p.rect(0.0, 72.0 * s, w, h, 0.0, alpha(INK, 0.94)) }
-        let cards: [(Fuel, &str, &str); 7] = [
+        let cards: [(Fuel, &str, &str); 8] = [
             (Fuel::Pool, "Reaktor szkolny w basenie", "Rdzeń stoi pod siedmioma metrami wody. Wyrwij pręt: moc skoczy i sama zgaśnie, bo gorące paliwo hamuje reakcję."),
             (Fuel::Test, "Reaktor testowy z pokrywą", "Mały, zamknięty i bez hamulca w paliwie. Jeden wyrwany pręt podrywa pokrywę, tak jak w SL-1 w 1961 roku."),
             (Fuel::Bwr, "BWR, wodny wrzący", "Prawdziwa elektrownia, 1385 MW. Woda wrze w reaktorze, a para idzie prosto na turbinę."),
             (Fuel::Pwr, "PWR, wodny ciśnieniowy", "Najczęstszy typ na świecie. Woda w reaktorze nie wrze, a parę robi wytwornica. Możesz powtórzyć awarię z Three Mile Island."),
+            (Fuel::Heavy, "CANDU, ciężka woda", "Pracuje na uranie prosto z kopalni i nie staje do wymiany paliwa. Zatnij pręty i zgaś go, wylewając ciężką wodę."),
             (Fuel::Rbmk, "RBMK, reaktor grafitowy", "Reaktor z Czarnobyla. Para dodaje mu mocy, a przycisk awaryjny w złej chwili robi to samo."),
             (Fuel::Sub, "Okręt podwodny", "Mały reaktor w ciasnym kadłubie. Paliwo wystarcza na lata, a chłodnię zastępuje morze. Zatrzymaj pompy, a okręt ucichnie."),
             (Fuel::Pebble, "HTR, reaktor z kulami", "Paliwo jest w grafitowych kulach, a chłodzi je hel. Wyłącz wszystko i patrz, jak reaktor sam stygnie."),
@@ -2973,7 +2979,9 @@ impl App {
             let mut view = Scene { p: k.p, plan: &plan, check: &check, run: None, look: Look::Edit, org, zoom: z, ui: 0.55 * s, time: 0.0 };
             view.hull();
             view.draw_items();
-            k.text(x + 24.0 * s, y0 + 206.0 * s, tr(name), 21.0, Bold, LINE);
+            // Na waskiej karcie dluga nazwa jest mniejsza.
+            let px = 21.0 * ((cw - 40.0 * s) / k.p.width(tr(name), 21.0 * s, Bold)).min(1.0);
+            k.text(x + 24.0 * s, y0 + 206.0 * s, tr(name), px, Bold, LINE);
             k.p.wrap(x + 24.0 * s, y0 + 234.0 * s, cw - 48.0 * s, tr(text), 16.5 * s, hex(0xC5D4F0));
             if k.hit(r) { open = Some(plan) }
         }
@@ -3022,7 +3030,7 @@ fn scram(k: &mut Ink, p: &mut Plant, b: R) {
     let done = p.scram.is_some();
     let back = done && !p.outage && !p.lost && p.rods >= 0.98 && !p.shattered && !p.ruptured && p.dry < 1200.0;
     k.p.rect(b[0], b[1], b[2], b[3], 8.0 * s, if back { ACCENT } else if done { alpha(RED, 0.4) } else { RED });
-    let t = if back { tr("Skasuj SCRAM") } else if done { tr("Pręty w rdzeniu") } else { "SCRAM" };
+    let t = if back { tr("Skasuj SCRAM") } else if done && p.bath.jammed && p.rods < 0.98 { tr("Pręty się zacięły") } else if done { tr("Pręty w rdzeniu") } else { "SCRAM" };
     let px = if k.p.width(t, 23.0 * s, Bold) > b[2] - 10.0 * s { 18.0 } else { 23.0 };
     k.p.center(b[0] + b[2] / 2.0, b[1] + b[3] / 2.0 + 0.39 * px * s, t, px * s, Bold, if back { INK } else { LINE });
     k.mark(b, if back { tr("Skasuj SCRAM") } else { "SCRAM" });
@@ -3227,11 +3235,15 @@ fn story(p: &Plant) -> &'static str {
     }
     if p.scram.is_none() && !p.starting && p.leak < 1.0 && p.power() < 1.5 * k.rated && p.core.pulled.is_none() {
         if p.changing.is_some() && k.gas.is_some() { return "Dołem wypadają zużyte kule, a górą dosypuje się świeże. Reaktor przez cały czas pracuje. W prawdziwym każda kula przechodzi przez złoże około piętnastu razy." }
+        if p.changing.is_some() && k.heavy { return "Maszyna podjeżdża do rur, wypycha z nich zużyte wiązki i wkłada świeże, a reaktor cały czas pracuje. Naturalny uran zużywa się szybko, więc w CANDU robi się to niemal codziennie." }
         if p.changing.is_some() { return "Maszyna nad reaktorem wyjmuje zużyte paliwo i wkłada świeże, a reaktor cały czas pracuje. W RBMK każdy kanał ma własny korek, więc nie trzeba zdejmować pokrywy. W tej kolumnie moc rośnie." }
         if p.weak { return "Paliwo jest za słabe na pełną moc: zużyło się albo ma za mało uranu-235. Pręty są już wysunięte, więc nie ma czym dodać reaktywności. Potrzebne jest świeże paliwo." }
     }
     if k.gas.is_some() {
         if let Some(t) = story_pebble(p) { return t }
+    }
+    if k.heavy {
+        if let Some(t) = story_heavy(p) { return t }
     }
     if p.fallen {
         return if p.slag_t > 1300.0 { "Stopiony rdzeń przepalił dno zbiornika i wgryza się w beton. Mieszanina paliwa, stali i betonu nazywa się corium. W Czarnobylu zastygła w kształt zwany stopą słonia." } else { "Stopiony rdzeń przepalił dno zbiornika. Woda pod nim ochłodziła go i zastygł, ale w środku długo jeszcze będzie gorący." };
@@ -3425,6 +3437,25 @@ fn story_pebble(p: &Plant) -> Option<&'static str> {
 }
 
 /// To, co dzieje sie tylko w PWR.
+fn story_heavy(p: &Plant) -> Option<&'static str> {
+    let b = &p.bath;
+    if p.fallen || p.slag > 0.0 || p.exploded { return None }
+    Some(if b.heat > 1.0 && b.level < 0.9 && b.t > 95.0 {
+        "Moderator wrze i powoli go ubywa. Rury ponad jego lustrem nie mają już czym się chłodzić. Potrzebny jest prąd do chłodnicy moderatora albo wtrysk."
+    } else if b.heat > 1.0 {
+        "W rurach z paliwem nie ma wody, a mimo to rdzeń się nie topi. Gorące rury uginają się, dotykają zimnych rur wokół siebie i oddają ciepło moderatorowi."
+    } else if b.jammed && !b.open && p.scram.is_some() && p.neutrons > 0.1 {
+        "Był SCRAM, a pręty stoją. Tak zaczęła się awaria kanadyjskiego reaktora NRX w 1952 roku. Zostaje jedno wyjście: wylać moderator."
+    } else if b.open || p.drained() {
+        if b.open { "Ciężka woda spływa ze zbiornika. Bez niej neutrony są za szybkie i uran prawie ich nie łapie, więc reakcja gaśnie, choćby pręty stały. Tak zatrzymano NRX w 1952 roku." }
+        else { "Pompy wlewają ciężką wodę z powrotem. Automat trzyma pręty w rdzeniu, dopóki zbiornik się nie napełni." }
+    } else if p.leak > 5.0 && p.primary.boiling && p.scram.is_none() {
+        "Woda w rurach zamienia się w parę, a moc rośnie. Zwykły reaktor by przygasł, ale tu neutrony spowalnia osobna ciężka woda, a para przestaje je łapać. Dlatego CANDU ma dwa niezależne systemy wyłączania."
+    } else if p.scram.is_none() && !p.starting && p.grid && p.leak < 1.0 && !p.tube && p.relief < 0.02 && p.core.pulled.is_none() && p.tilt() < 0.35 && !p.primary.boiling {
+        "Ciężka woda spowalnia neutrony i prawie ich nie łapie, więc wystarcza uran bez wzbogacania. Ta wokół rur ma 70 °C i stoi bez ciśnienia, a druga płynie w rurach i niesie ciepło do wytwornicy."
+    } else { return None })
+}
+
 fn story_pwr(p: &Plant) -> Option<&'static str> {
     let c = &p.primary;
     Some(if p.dry > p.spec.melt {
@@ -3531,6 +3562,7 @@ fn source(p: &Plant, topic: usize) -> (&'static str, String) {
         2 if k.gas.is_some() => ("Ciśnienie gazu zależy od jego ilości i temperatury. Hel nie wrze i się nie skrapla", format!("{}: {} kg ({}%), {} °C → {} °C", tr("hel"), num(p.helium(), 0), num(p.bed.fill * 100.0, 0), num(p.bed.cold, 0), num(p.bed.hot, 0))),
         15 => ("Otoczki ziaren paliwa trzymają promieniotwórczość do ok. 1620 °C. Kula grzeje się, dopóki ciepło z rozpadu jest większe od tego, które od niej odchodzi", format!("{}: {} °C, {}: {} °C, {}: {} °C", tr("średnio w kulach"), num(p.fuel, 0), tr("w grafitowym murze"), num(crate::lattice::most(&p.bed.brick), 0), tr("najwięcej dotąd"), num(p.bed.top, 0))),
         16 => ("Gorąca stal świeci w podczerwieni na chłodne ściany szybu. Taka moc rośnie z czwartą potęgą temperatury, więc im goręcej, tym lepiej się chłodzi", { let (v, u) = watts(p.residual()); format!("{}: {} °C → {} MW. {}: {v} {u}", tr("ściana zbiornika"), num(p.bed.shell, 0), num(p.bed.lost, 2), tr("Paliwo wciąż daje")) }),
+        17 => ("Osobny zbiornik ciężkiej wody. Zwykle grzeją go neutrony i promieniowanie, a po awarii także gorące rury z paliwem", format!("{}: {} MW", tr("ciepło z rur"), num(p.bath.heat, 1))),
         2 if k.primary.is_some() => ("Ciśnienie trzyma poduszka pary w stabilizatorze. Woda w reaktorze nie wrze, dopóki jest chłodniejsza od temperatury wrzenia przy tym ciśnieniu", format!("{} °C < {} °C", num(p.primary.t, 0), num(crate::steam::at_p(p.primary.p).t, 0))),
         7 => ("To tylko wysokość wody w stabilizatorze. Mówi, ile wody jest w reaktorze, pod warunkiem że nie ma w nim pary", format!("{}: {} m³, {}: {}%", tr("woda w całym obiegu"), num(p.primary.water, 0), tr("para w obiegu"), num(p.primary.void * 100.0, 0))),
         2 => ("Woda i para są w równowadze, więc ciśnienie zależy tylko od temperatury (tablice parowe)", format!("{} °C → {} bar", num(p.vessel.s.t, 1), num(p.vessel.s.p, 1))),

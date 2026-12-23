@@ -29,6 +29,7 @@ fn main() {
             "rbmk" => Plan::preset(Fuel::Rbmk),
             "pwr" => Plan::preset(Fuel::Pwr),
             "okret" => Plan::preset(Fuel::Sub),
+            "candu" => Plan::preset(Fuel::Heavy),
             "kule" => Plan::preset(Fuel::Pebble),
             "czajnik" => Plan::kettle(),
             "magiczny" => Plan::preset(Fuel::Magic),
@@ -151,6 +152,13 @@ fn main() {
                 "rules" => { app.automation(true); app.rule = c.get(1).map(|n| n.parse().unwrap()) }
                 "phone" => app.dpi = num(1),
                 "alone" => if let Some(r) = &mut app.run { r.leave_alone() },
+                "jam" => app.run.as_mut().unwrap().plant.jam(),
+                "dump" => app.run.as_mut().unwrap().plant.dump(),
+                "dry" => {
+                    let p = &mut app.run.as_mut().unwrap().plant;
+                    (p.injection_ok, p.feed_on, p.recirc_on) = (false, false, false);
+                    p.hole = Some(elektrownia::plant::Break::Loop(0.05));
+                }
                 "full" => app.full = Some(false),
                 "drawer" => input.touch = true,
                 "menu" => app.menu = true,

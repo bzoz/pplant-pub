@@ -137,8 +137,8 @@ fn rozruch_przerobionych_elektrowni() {
         }
     });
     let good = good.into_inner();
-    assert!(good >= 14, "tylko {good} projektow z 21");
-    println!("{good} projektow z 21");
+    assert!(good >= 16, "tylko {good} projektow z 24");
+    println!("{good} projektow z 24");
 }
 
 /// Wylaczony gotowiec sam oddaje cieplo powylaczeniowe: przez osiem godzin nic nie peka.
