@@ -1,0 +1,76 @@
+// Schemat z klockow i interfejs. Dolaczany za shape.wgsl.
+@group(0) @binding(1) var atlas: texture_2d<f32>;
+@group(0) @binding(2) var samp: sampler;
+
+// Materialy: 1 woda, 2 para, 3 stal, 4 wrzaca woda, 5 skraplacz, 7 beton, 8 woda w rurze (gradient), 9 uzwojenie, 10 krople
+fn material(i: V) -> vec4f {
+    let id = u32(i.mat.x);
+    let w = (i.p - fr.org) / fr.zoom;
+    let axis = i.box_.zw - i.box_.xy;
+    let dir = axis / max(length(axis), 1.0e-3);
+    let flow = select(vec2f(0.0), dir, u32(i.geo.x) == 1u) * i.mat.w;
+    // Klocki 10 x 10. Wzor przeskakuje o cale klocki, wiec widac kierunek.
+    let c = floor(w / 10.0);
+    let m = c - floor(flow + 0.5);
+    let h = hash(m + 17.0);
+    let local = fract(w / 10.0) * 10.0 * fr.zoom;
+    let gap = clamp(min(min(local.x, local.y), min(10.0 * fr.zoom - local.x, 10.0 * fr.zoom - local.y)), 0.0, 1.0);
+    var c3 = i.col.rgb;
+    var a = i.col.a;
+    let up = c - vec2f(0.0, -floor(i.mat.w));
+    if (id == 1u) { c3 = mix(vec3f(0.12, 0.44, 0.82), heat(i.mat.y), step(0.001, i.mat.y)); }
+    if (id == 2u) { c3 = mix(vec3f(0.66, 0.78, 0.86), vec3f(1.0, 0.90, 0.75), i.mat.y); }
+    if (id == 4u) {
+        c3 = vec3f(0.10, 0.40, 0.78);
+        let depth = clamp((w.y - i.alt.x) / max(i.alt.y - i.alt.x, 1.0), 0.0, 1.0);
+        let rise = c + vec2f(0.0, floor(fr.time * (3.0 + 5.0 * hash(vec2f(c.x, 3.0)))));
+        let b = step(hash(rise + 5.0), i.mat.y * (1.15 - depth));
+        c3 = mix(c3, vec3f(0.82, 0.92, 1.0), b);
+    }
+    if (id == 5u) {
+        let depth = clamp((w.y - i.alt.x) / max(i.alt.y - i.alt.x, 1.0), 0.0, 1.0);
+        c3 = vec3f(0.55, 0.68, 0.80);
+        a *= step(hash(up + 9.0), i.mat.y * (1.0 - 0.75 * depth));
+    }
+    if (id == 8u) {
+        let k = clamp(dot(i.p - i.box_.xy, dir) / max(length(axis), 1.0), 0.0, 1.0);
+        c3 = heat(mix(i.mat.y, i.mat.z, k));
+    }
+    if (id == 10u) {
+        a *= step(hash(c - vec2f(0.0, floor(i.mat.w)) + 31.0), i.mat.z);
+        c3 = heat(i.mat.y * clamp(1.0 - (w.y - i.alt.x) / max(i.alt.y - i.alt.x, 1.0), 0.0, 1.0));
+    }
+    if (id == 9u) { c3 = mix(vec3f(0.88, 0.54, 0.24), vec3f(0.72, 0.40, 0.16), step(0.5, fract((c.x + c.y) * 0.5))); return vec4f(lin(c3) * gap, a); }
+    if (id == 3u || id == 7u) { return vec4f(lin(c3), a); }
+    c3 = c3 * (0.90 + 0.20 * h);
+    return vec4f(lin(c3) * mix(0.35, 1.0, gap), a);
+}
+
+@fragment
+fn fs(i: V) -> @location(0) vec4f {
+    let k = u32(i.geo.x);
+    let a = i.box_.xy;
+    let b = i.box_.zw;
+    let stroke = i.geo.z;
+    var cover = 1.0;
+    var c = vec4f(lin(i.col.rgb), i.col.a);
+    if (k == 2u) {
+        cover = textureSampleLevel(atlas, samp, mix(i.alt.xy, i.alt.zw, (i.p - a) / (b - a)), 0.0).r;
+        if (any(i.p < a) || any(i.p > b)) { cover = 0.0; }
+        // Jasny tekst na ciemnym w liniowym mieszaniu chudnie: lekka korekta.
+        cover = pow(cover, 0.85);
+    } else if (k == 5u) {
+        let e = clamp(1.0 - length(i.p - a) / i.geo.y, 0.0, 1.0);
+        let g = e * e;
+        // Swiatlo sie dodaje: a = 0.
+        return vec4f(lin(i.col.rgb) * i.col.a * g * fr.white * (1.0 + fr.p0 * g), 0.0);
+    } else {
+        var d = dist_to(i, 0.0);
+        if (stroke > 0.0) { d = abs(d + stroke * 0.5) - stroke * 0.5; }
+        cover = clamp(0.5 - d, 0.0, 1.0);
+        if (i.mat.x > 0.5) { c = material(i); }
+    }
+    let al = c.a * cover;
+    if (al <= 0.001) { discard; }
+    return vec4f(c.rgb * al * fr.white, al);
+}

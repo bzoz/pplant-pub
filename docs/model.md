@@ -1,0 +1,105 @@
+# Model
+
+Kod: `src/plant.rs` (elektrownia), `src/steam.rs` (woda i para), `src/lattice.rs` (siatka rdzenia), `src/plan.rs` (z rysunku na liczby).
+Krok czasu wynosi 0,01 s.
+
+## Co jest liczone
+
+- **Zbiornik i skraplacz**: masa, energia i objętość wody z parą w równowadze. Z nich wychodzi ciśnienie, temperatura i poziom.
+- **Rdzeń**: siatka, której rozmiar zależy od wielkości rdzenia. Każda komórka ma własną moc, temperaturę paliwa, udział pary, ksenon i utlenienie koszulek. Szczegóły niżej.
+- **Wysokość mocy**: kinetyka z sześcioma grupami neutronów opóźnionych, wspólna dla całego rdzenia.
+- **Bor (PWR)**: ilość boru w obiegu liczona z bilansu. Rozcieńcza go czysta woda, dodaje stężony roztwór albo wtrysk awaryjny. Przy pełnej mocy jest go 800 ppm, a 1 ppm zabiera 10 pcm.
+- **Obieg pierwotny PWR**: woda w pętli, poduszka pary w stabilizatorze i wymiana ciepła w wytwornicy. Gdy ciśnienie spadnie do punktu wrzenia, cały obieg jest liczony jako mieszanina wody i pary.
+- **Jod i ksenon**: jod-135 rozpada się w ksenon-135, a ten pochłania neutrony, aż się wypali albo rozpadnie. Szczyt wypada 7–11 godzin po wyłączeniu.
+- **Rozruch**: reaktor od poziomu źródła neutronów, grzanie najwyżej 55 °C/h, upust puchnącej wody, rozpędzanie turbiny przez 10 minut i synchronizacja z siecią.
+- **Ciepło powyłączeniowe**: cztery składniki o różnym czasie zaniku.
+- **Turbina**: przepływ zależny od różnicy ciśnień, rozprężanie izentropowe i sprawność 0,862.
+- **Chłodzenie**: skraplacz, obieg wody i chłodnia, z bezwładnością cieplną.
+- **Wyciek**: przepływ zależy od pola dziury i ciśnienia. Zawór między reaktorem a dziurą go zatrzymuje.
+- **Odsłonięty rdzeń**: piętra nad wodą nagrzewają się, koszulki utleniają się w parze i powstaje wodór. Każda komórka topi się osobno. Przegrzane paliwo po zalaniu stygnie powoli, bo oddziela je warstwa pary. Gdy dość wodoru ucieknie z obudowy, wybucha.
+- **Pokrywa**: unosi się, gdy siła od ciśnienia pokona jej ciężar i śruby.
+
+## Siatka rdzenia
+
+Kształt mocy wynika z równania dyfuzji neutronów w jednej grupie. W każdej komórce neutrony mnożą się zależnie od jej reaktywności i przechodzą do sąsiednich komórek. Najwolniej gasnące rozwiązanie daje rozkład mocy, a jego wartość własna reaktywność całego rdzenia. Test porównuje ją ze wzorem dla jednorodnego rdzenia.
+
+Większy rdzeń ma więcej komórek: od 6 do 30 kolumn i od 8 do 24 pięter, razem najwyżej 480. Gotowe projekty: reaktor basenowy 6×8, PWR 9×16, BWR 12×16, RBMK 24×18.
+
+- **Pręty** działają tylko tam, gdzie sięgają. W dużych reaktorach co trzecia kolumna to pręty sterujące, reszta czeka wyciągnięta na SCRAM. W BWR wchodzą od dołu.
+- **Para** zbiera się po drodze w górę, więc w BWR góra rdzenia ma jej najwięcej.
+- **Grafitowe końcówki RBMK** wypychają wodę spod pręta i dodają reaktywności na dole. Wybuch po naciśnięciu przycisku wynika teraz z tego miejsca, a nie z umownej krzywej.
+- **Ksenon** wypala się tam, gdzie moc jest duża. W RBMK moc potrafi przez to sama uciec na jedną stronę. Automat wyrównuje ją pojedynczymi prętami, a bez automatu nikt tego nie robi.
+- **Wyrwany pręt** podnosi moc głównie wokół siebie. Jego waga jest zadana z góry.
+
+## Porównanie z podręcznikiem
+
+Dane BWR pochodzą z podręcznika IAEA *Boiling Water Reactor Simulator with Active Safety Systems*, Training Course Series No. 23, wyd. 2.
+
+| Wielkość | Podręcznik | Model |
+|---|---|---|
+| Moc cieplna | 3926 MW | 3927 MW |
+| Moc elektryczna brutto | 1385 MW | 1385 MW |
+| Para | 2122 kg/s | 2125 kg/s |
+| Ciśnienie w skraplaczu | 11,75 kPa | 11,7 kPa |
+| Turbina stop, obejście zablokowane: SCRAM | ok. 13 s | ok. 7 s |
+| Ta sama próba: najwyższe ciśnienie | ok. 80,5 bar | ok. 82 bar |
+| Obie pompy zasilające stop: SCRAM od poziomu | nieco ponad 2 min | ok. 55 s |
+
+Stan pracy zgadza się dlatego, że model jest na niego nastrojony. Przebiegi awarii to prawdziwy sprawdzian i wypadają szybciej niż w podręczniku.
+
+Ostatni wiersz odbiega najbardziej. Czas z podręcznika jest odczytany z wykresu, a tekst mówi tylko „po krótkiej chwili”. Za modelem przemawia bilans wody: między 13,5 a 11 m mieści się ok. 90 m³, a pełna moc odparowuje tyle w ok. 30 s. Do tego dochodzi wybieg pomp.
+
+## Porównanie z Three Mile Island
+
+PWR jest wzorowany na bloku TMI-2 (2772 MW ciepła). Dane pochodzą z [artykułu w Wikipedii](https://en.wikipedia.org/wiki/Three_Mile_Island_accident), a nie z raportu źródłowego, do którego nie udało się dotrzeć. Ilość wodoru i stopionego rdzenia pochodzi z wcześniejszych notatek projektu.
+
+| Zdarzenie | TMI-2 | Model |
+|---|---|---|
+| Moc elektryczna | ok. 900 MW | 963 MW |
+| SCRAM od wysokiego ciśnienia | 8 s | ok. 21 s |
+| Odsłania się góra rdzenia | niedługo po 2 h | ok. 1 h 45 min |
+| Ile wody uciekło | ok. 120 m³ | ok. 103 t w chwili odsłonięcia |
+| Wodór | ok. 460 kg | do ok. 770 kg, jeśli nikt nie zareaguje |
+| Stopiony rdzeń | co najmniej 45% | ok. 75%, jeśli nikt nie zareaguje |
+| Spalenie wodoru | 9 h 50 min, skok o ok. 2 bar | ok. 2 h 59 min, wyraźnie słabsze |
+
+Pole zaworu, objętość obiegu i chwila zatrzymania pomp są dobrane tak, żeby rdzeń odsłaniał się po około dwóch godzinach. Zgodność tego czasu nie jest więc niezależnym sprawdzianem. Potem model idzie dalej niż rzeczywistość: w TMI operatorzy zamknęli zawór i wrócili do chłodzenia, a w modelu robi to gracz.
+
+## Porównanie z Fukushimą
+
+Scenariusz działa na reaktorze BWR o mocy 3926 MW, a blok 1 w Fukushimie był ok. 2,5 raza mniejszy. Chronologia pochodzi z [opisu World Nuclear Association](https://world-nuclear.org/information-library/safety-and-security/safety-of-plants/fukushima-daiichi-accident). Czasy liczą się od trzęsienia ziemi. Model nie był do nich dopasowywany, poza chwilą utraty prądu.
+
+| Zdarzenie | Blok 1 | Model, nikt nie reaguje |
+|---|---|---|
+| Utrata prądu | 51 min | 51 min (zadane) |
+| Odsłania się góra rdzenia | ok. 3 h | ok. 1 h 50 min |
+| Rdzeń się topi | ok. 4 h | ok. 2 h 15 min |
+| Wybuch wodoru | ok. 25 h | ok. 3 h 10 min |
+| Wodór | 800–1000 kg na blok | ok. 2100 kg po 3 h, do 3500 kg |
+
+Wybuch przychodzi o wiele za wcześnie. W modelu wodór ucieka pod dach, gdy tylko ciśnienie w obudowie przekroczy 4,1 bar, i zapala się od razu po zebraniu ustalonej ilości.
+
+Uratować cały rdzeń można tylko wtedy, gdy zawory otworzy się przed falą. Zrzut ciśnienia odparowuje mniej więcej jedną trzecią wody, a dolać ją szybko umieją tylko pompy zasilane z diesli. Po fali zostają wozy strażackie: do 70 kg/s bez oporu i nic powyżej 9 bar. Obie liczby są przyjęte, a nie wzięte ze źródła. Prawdziwy blok nie miał chłodni kominowej: chłodziła go woda z oceanu.
+
+## Uproszczenia
+
+- Pompy obiegowe TMI-2 zatrzymywano parami. W scenariuszu stają wszystkie naraz po 100 minutach.
+- Póki zawór stabilizatora jest otwarty, a w obiegu jest para, wskaźnik poziomu idzie do 100%. To przyjęta reguła, a nie wynik obliczeń przepływu.
+- Wodór w obudowie PWR zapala się przy ustalonym stężeniu, a obudowa zawsze to wytrzymuje.
+
+- RBMK, reaktor szkolny i reaktor testowy mają parametry dobrane tak, żeby przebieg przypominał znane zdarzenia. Nie są sprawdzone z danymi krok po kroku.
+- Zbiornik na rysunku RBMK zastępuje kanały ciśnieniowe i walczaki.
+- Stan reaktora przed wybuchem w Czarnobylu jest zadany z góry: mała moc, wyciągnięte pręty, słabnące pompy. Ilość ksenonu wynika z historii tej doby (połowa mocy, potem spadek prawie do zera), ale resztę reaktywności dobiera się tak, żeby reaktor był krytyczny przy wyciągniętych prętach. Bez wciśnięcia SCRAM ten reaktor w modelu też wybucha, po kilkunastu sekundach.
+- Waga ksenonu i tempo jego wypalania są przyjęte dla typowego strumienia neutronów, nie obliczone z budowy rdzenia. Zapas prętów też jest przyjęty, a to on decyduje, czy reaktor wpadnie w jamę jodową. W modelu wpada w nią RBMK, a BWR nie.
+- Automat RBMK nie wysuwa prętów dalej niż do 20% wsunięcia. To umowny odpowiednik wymaganego zapasu prętów.
+- Zbyt szybkie grzanie tylko wywołuje ostrzeżenie. Naprężenia w ścianie nie są liczone.
+- Automat zawsze utrzymuje 55 °C/h, a źródło neutronów jest stałe.
+- Siatka jest płaska: nie widać, co dzieje się w głąb rysunku. Jedna komórka zastępuje wiele kaset.
+- Kształt mocy ustala się w ułamku sekundy i nie czeka na neutrony opóźnione. Przy bardzo szybkich skokach to przybliżenie.
+- Droga neutronu, waga prętów i siła grafitowych końcówek to wartości przyjęte, a nie policzone z budowy kaset. Rozłożenie paliwa jest dobrane tak, żeby przy wyjętych prętach moc była w miarę równa.
+- Woda płynie w każdej kolumnie tak samo i nie miesza się między kolumnami.
+- Woda z wtrysku ma zawsze 2500 ppm boru. Bor nie osadza się na paliwie.
+- Zawór bezpieczeństwa wypycha nadmiar wody, gdy obieg pierwotny wypełni się po brzegi.
+- Kierunek wody w skraplaczu nic nie zmienia, bo para skrapla się w stałej temperaturze. W wymienniku woda–woda przepływ od góry obniża wymianę o jedną czwartą. To przyjęta wartość.
+- Długość i średnica rur nie wpływają na opór.
+- Cząstki pary, wody i ognia są tylko obrazem.

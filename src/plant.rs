@@ -1,0 +1,2264 @@
+//! Model elektrowni na wzorach: bilanse masy i ciepla zamiast czasteczek.
+//! Jednostki: MW, kg/s, bar, stopnie C, kJ/kg, sekundy.
+//!
+//! Dane BWR z podrecznika IAEA TCS-23 (2. wyd.), s. 20-27 i 62, 88-90.
+
+use crate::lattice::{bank, mean, most, Grid, Lattice};
+use crate::steam::{at_p, at_t, expand, solve, Sat, State};
+
+/// Temperatura wody o danej entalpii.
+fn t_of(h: f64) -> f64 {
+    let (mut lo, mut hi) = (7.0, 370.0);
+    for _ in 0..30 {
+        let m = 0.5 * (lo + hi);
+        if at_t(m).hf > h { hi = m } else { lo = m }
+    }
+    lo
+}
+
+const CP: f64 = 4.18;
+const DT: f64 = 0.01;
+const G: f64 = 9.81;
+
+/// Wszystko, co wynika z projektu. Pola licza sie z rysunku albo pochodza z gotowca.
+#[derive(Clone, Copy, Debug)]
+pub struct Spec {
+    pub name: &'static str,
+    /// Moc znamionowa [MW].
+    pub rated: f64,
+    // zbiornik: objetosc, przekroj, objetosc kanalow na pecherze, rdzen od dna, normalny poziom
+    pub volume: f64,
+    pub area: f64,
+    pub riser: f64,
+    pub core: [f64; 2],
+    pub level: f64,
+    /// Otwarty basen: zawsze cisnienie atmosferyczne.
+    pub open: bool,
+    /// Cisnienie pracy i cisnienie rozerwania zbiornika [bar].
+    pub pressure: f64,
+    pub burst: f64,
+    // rdzen
+    pub core_flow: f64,
+    /// Jaka czesc przeplywu zostaje bez pomp (obieg naturalny).
+    pub natural: f64,
+    pub void0: f64,
+    pub fuel_ua: f64,
+    /// Pojemnosc cieplna paliwa [MJ/K] i temperatura topnienia.
+    pub fuel_c: f64,
+    pub melt: f64,
+    pub zirc: f64,
+    // reaktywnosc
+    pub worth: f64,
+    pub rods: f64,
+    pub doppler: f64,
+    pub void_coef: f64,
+    pub water_coef: f64,
+    /// Droga neutronu do kwadratu przez szerokosc i wysokosc rdzenia do kwadratu: im mniej, tym luzniej zwiazane sa jego czesci.
+    pub spread: [f64; 2],
+    /// Kolumny i pietra siatki rdzenia.
+    pub grid: [usize; 2],
+    /// Prety w dwoch grupach (sterujace i awaryjne) oraz czy wchodza od dolu.
+    pub banks: bool,
+    pub below: bool,
+    /// Grafitowe koncowki pretow: tyle reaktywnosci dostaje miejsce, z ktorego grafit wypchnie wode.
+    pub tips: f64,
+    /// Ile traci rdzen bez wody (moderator): RBMK ma grafit, wiec nic.
+    pub dry_loss: f64,
+    pub life: f64,
+    /// Czas SCRAM [s].
+    pub scram: f64,
+    // maszyny
+    pub turbine: bool,
+    pub steam: f64,
+    /// Woda chlodzaca [kg/s]; w basenie idzie przez wymiennik wprost do niego.
+    pub coolant: f64,
+    pub film: f64,
+    pub basin: f64,
+    // pokrywa: masa [t], pole [m2], ile barow trzymaja sruby
+    pub lid: Option<Lid>,
+    /// Szczelna obudowa wokol reaktora.
+    pub contained: bool,
+    /// Najwyzsza dozwolona moc wzgledna przed SCRAM.
+    pub flux_trip: f64,
+    /// Ksenon: ile reaktywnosci zabiera przy pelnej mocy i jak szybko wypalaja go wtedy neutrony [1/s].
+    pub xenon: [f64; 2],
+    /// Obieg pierwotny PWR. Wtedy `volume`, `area`, `level` i `pressure` opisuja wytwornice pary.
+    pub primary: Option<Circuit>,
+}
+
+/// Obieg pierwotny: woda, ktora chlodzi rdzen i nie wrze.
+#[derive(Clone, Copy, Debug)]
+pub struct Circuit {
+    pub pressure: f64,
+    /// Objetosc petli z reaktorem i stabilizatora [m3].
+    pub volume: f64,
+    pub cushion: f64,
+    /// Wymiana ciepla w wytwornicy [MW/K].
+    pub ua: f64,
+    /// Zawor na stabilizatorze otwiera sie i zamyka przy tych cisnieniach; pole [m2].
+    pub opens: f64,
+    pub shuts: f64,
+    pub hole: f64,
+    /// SCRAM od wysokiego i niskiego cisnienia, wtrysk od niskiego.
+    pub high: f64,
+    pub low: f64,
+    pub inject: f64,
+    /// Przy tylu m3 wody odslania sie czubek rdzenia, a przy tylu caly rdzen.
+    pub bare: [f64; 2],
+    /// Bor w wodzie przy pelnej mocy i ustalonym ksenonie [ppm].
+    pub boron: f64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Lid {
+    pub mass: f64,
+    pub area: f64,
+    pub bolts: f64,
+    /// Przestrzen pod pokrywa [m3].
+    pub space: f64,
+}
+
+pub const BWR: Spec = Spec {
+    name: "BWR",
+    rated: 3926.0,
+    volume: 700.0,
+    area: 36.0,
+    riser: 90.0,
+    core: [4.8, 8.5],
+    level: 13.5,
+    open: false,
+    pressure: 70.7,
+    burst: 180.0,
+    core_flow: 14502.0,
+    natural: 0.28,
+    void0: 0.42,
+    fuel_ua: 8.7,
+    fuel_c: 46.0,
+    melt: 2800.0,
+    zirc: 80_000.0,
+    worth: 0.15,
+    rods: 0.25,
+    doppler: 2.2e-5,
+    void_coef: -0.10,
+    water_coef: -5.0e-5,
+    spread: [4.0e-04, 7.0e-04],
+    grid: [12, 16],
+    banks: true,
+    below: true,
+    tips: 0.0,
+    dry_loss: 0.2,
+    life: 5.0e-5,
+    scram: 3.0,
+    turbine: true,
+    steam: 2122.0,
+    coolant: 34680.0,
+    film: 207.4,
+    basin: 1.2e7,
+    lid: None,
+    contained: true,
+    flux_trip: 1.13,
+    xenon: [0.025, 7.0e-5],
+    primary: None,
+};
+
+/// Reaktor basenowy do nauki: 1 MW, rdzen 5 m pod woda, paliwo samo hamuje reakcje (jak TRIGA).
+pub const POOL: Spec = Spec {
+    name: "Reaktor basenowy",
+    rated: 1.0,
+    volume: 24.0,
+    area: 3.1,
+    riser: 0.012,
+    core: [0.8, 1.2],
+    level: 6.8,
+    open: true,
+    pressure: 1.013,
+    burst: 1.0e9,
+    core_flow: 20.0,
+    natural: 1.0,
+    void0: 0.0,
+    fuel_ua: 0.0033,
+    fuel_c: 0.080,
+    melt: 1150.0,
+    zirc: 0.0,
+    worth: 0.080,
+    rods: 0.36,
+    doppler: 1.0e-4,
+    void_coef: -0.02,
+    water_coef: -3.0e-5,
+    spread: [2.0e-02, 2.0e-02],
+    grid: [6, 8],
+    banks: false,
+    below: false,
+    tips: 0.0,
+    dry_loss: 0.2,
+    life: 4.0e-5,
+    scram: 1.0,
+    turbine: false,
+    steam: 0.0,
+    coolant: 24.0,
+    film: 0.09,
+    basin: 4.0e4,
+    lid: None,
+    contained: false,
+    flux_trip: 1.2,
+    xenon: [0.010, 2.5e-5],
+    primary: None,
+};
+
+/// Maly reaktor pod pokrywa, wzorowany na SL-1 (1961): jeden pret o ogromnej wadze,
+/// paliwo plytowe bez hamulca Dopplera, zbiornik zamkniety. Szczyt mocy w wypadku: ok. 20 GW.
+pub const LIDDED: Spec = Spec {
+    name: "Reaktor testowy z pokrywą",
+    rated: 3.0,
+    volume: 8.5,
+    area: 1.6,
+    riser: 0.12,
+    core: [0.9, 1.6],
+    level: 2.7,
+    open: false,
+    pressure: 21.0,
+    burst: 400.0,
+    core_flow: 90.0,
+    natural: 1.0,
+    void0: 0.03,
+    fuel_ua: 0.06,
+    fuel_c: 0.13,
+    melt: 660.0,
+    zirc: 0.0,
+    worth: 0.09,
+    rods: 0.40,
+    doppler: 1.5e-6,
+    void_coef: -0.10,
+    water_coef: -1.0e-4,
+    spread: [7.0e-03, 7.0e-03],
+    grid: [6, 8],
+    banks: false,
+    below: false,
+    tips: 0.0,
+    dry_loss: 0.2,
+    life: 6.0e-5,
+    scram: 2.0,
+    turbine: true,
+    steam: 1.35,
+    coolant: 65.0,
+    film: 0.15,
+    basin: 3.0e4,
+    lid: Some(Lid { mass: 12.0, area: 1.6, bolts: 24.0, space: 4.0 }),
+    contained: false,
+    flux_trip: 1.2,
+    xenon: [0.015, 3.0e-5],
+    primary: None,
+};
+
+/// RBMK-1000: grafit zamiast wody jako moderator, dlatego para dodaje mocy.
+/// Pokrywa ("Elena") wazy ok. 2000 t i lezy na rdzeniu wlasnym ciezarem.
+pub const RBMK: Spec = Spec {
+    name: "RBMK",
+    rated: 3200.0,
+    volume: 900.0,
+    area: 60.0,
+    riser: 60.0,
+    core: [0.5, 7.5],
+    level: 11.0,
+    open: false,
+    pressure: 68.6,
+    burst: 200.0,
+    core_flow: 10400.0,
+    natural: 0.25,
+    void0: 0.45,
+    fuel_ua: 6.2,
+    fuel_c: 60.0,
+    melt: 2800.0,
+    zirc: 120_000.0,
+    worth: 0.07,
+    rods: 0.45,
+    doppler: 1.2e-5,
+    void_coef: 0.030,
+    water_coef: 0.0,
+    spread: [2.9e-04, 8.0e-04],
+    grid: [24, 18],
+    banks: true,
+    below: false,
+    tips: 0.030,
+    dry_loss: 0.0,
+    life: 7.0e-4,
+    scram: 18.0,
+    turbine: true,
+    steam: 1610.0,
+    coolant: 28500.0,
+    film: 170.0,
+    basin: 1.2e7,
+    lid: Some(Lid { mass: 2000.0, area: 230.0, bolts: 0.0, space: 900.0 }),
+    contained: false,
+    flux_trip: 1.1,
+    xenon: [0.030, 9.0e-5],
+    primary: None,
+};
+
+/// PWR wzorowany na TMI-2: woda pod cisnieniem 150 bar nie wrze, a pare robi wytwornica.
+pub const PWR: Spec = Spec {
+    name: "PWR",
+    rated: 2772.0,
+    volume: 200.0,
+    area: 5.0,
+    riser: 0.0,
+    core: [2.0, 5.6],
+    level: 9.0,
+    open: false,
+    pressure: 64.0,
+    burst: 220.0,
+    core_flow: 17400.0,
+    natural: 0.12,
+    void0: 0.0,
+    fuel_ua: 4.66,
+    fuel_c: 30.0,
+    melt: 2800.0,
+    zirc: 23_000.0,
+    worth: 0.10,
+    rods: 0.15,
+    doppler: 2.5e-5,
+    // Bez boru; razem z nim (800 ppm) wychodzi -0.15 i -1.2e-4.
+    void_coef: -0.23,
+    water_coef: -3.2e-4,
+    spread: [5.5e-04, 4.5e-04],
+    grid: [9, 16],
+    banks: true,
+    below: false,
+    tips: 0.0,
+    dry_loss: 0.2,
+    life: 2.0e-5,
+    scram: 2.5,
+    turbine: true,
+    steam: 1510.0,
+    coolant: 25000.0,
+    film: 149.0,
+    basin: 8.6e6,
+    lid: None,
+    contained: true,
+    flux_trip: 1.1,
+    xenon: [0.027, 8.0e-5],
+    primary: Some(Circuit { pressure: 150.0, volume: 290.0, cushion: 42.0, ua: 109.0, opens: 155.5, shuts: 152.0, hole: 6.5e-4, high: 162.4, low: 131.0, inject: 110.0, bare: [145.0, 80.0], boron: 800.0 }),
+};
+
+/// Tyle reaktywnosci zabiera 1 ppm boru w wodzie o gestosci z pelnej mocy.
+const BORON: f64 = 1.0e-4;
+/// Bor w wodzie z wtrysku awaryjnego i w dolewanym stezonym roztworze [ppm].
+const INJECTED: f64 = 2500.0;
+const ACID: f64 = 7000.0;
+/// Pod wyciagnietym pretem RBMK stoi 1,25 m wody: taka czesc rdzenia.
+const GAP: f64 = 0.18;
+/// Szesc grup neutronow opoznionych (U-235).
+const BETA: [f64; 6] = [0.000215, 0.001424, 0.001274, 0.002568, 0.000748, 0.000273];
+const LAMBDA: [f64; 6] = [0.0124, 0.0305, 0.111, 0.301, 1.14, 3.01];
+const B: f64 = 0.006502;
+/// Rozpad jodu-135 i ksenonu-135 [1/s] oraz jaka czesc ksenonu bierze sie z jodu.
+const IODINE: f64 = 2.93e-5;
+const XENON: f64 = 2.11e-5;
+const FROM_IODINE: f64 = 0.964;
+/// Najszybsze grzanie zbiornika przy rozruchu [C/h].
+pub const WARMING: f64 = 55.0;
+/// Cieplo powylaczeniowe: udzial i stala zaniku.
+const DECAY: [[f64; 2]; 4] = [[0.020, 0.08], [0.015, 0.0085], [0.013, 6.0e-4], [0.011, 3.0e-5]];
+
+/// Zbiornik reaktora i skraplacz: masa [kg], energia [kJ], objetosc [m3].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Node {
+    pub m: f64,
+    pub u: f64,
+    pub v: f64,
+    pub s: State,
+}
+
+impl Node {
+    fn wet(p: f64, water: f64, v: f64) -> Self {
+        let s = at_p(p);
+        let (a, b) = (water / s.vf, (v - water) / s.vg);
+        let mut n = Node { m: a + b, u: a * s.uf() + b * s.ug(), v, s: State::default() };
+        n.settle();
+        n
+    }
+    fn settle(&mut self) {
+        self.s = solve(self.m, self.u, self.v);
+    }
+    fn add(&mut self, w: f64, h: f64, dt: f64) {
+        self.m += w * dt;
+        self.u += w * h * dt;
+    }
+    /// Otwarty basen: cisnienie atmosferyczne, nadmiar ciepla odparowuje.
+    fn pool(t: f64, water: f64) -> Self {
+        let s = at_t(t);
+        let m = water / s.vf;
+        let mut n = Node { m, u: m * s.hf, v: 0.0, s: State::default() };
+        n.settle_open();
+        n
+    }
+    fn settle_open(&mut self) -> f64 {
+        let b = at_p(1.013);
+        let h = self.u / self.m.max(1.0);
+        let steam = (self.m * (h - b.hf) / (b.hg - b.hf)).max(0.0);
+        self.m -= steam;
+        self.u -= steam * b.hg;
+        let t = if steam > 0.0 { b.t } else { t_of(h) };
+        self.s = State { p: 1.013, t, x: 0.0, sat: Sat { vf: at_t(t).vf, ..b } };
+        steam
+    }
+    /// Objetosc samej wody [m3].
+    pub fn water(&self) -> f64 {
+        self.m * (1.0 - self.s.x) * self.s.sat.vf
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Trip {
+    Pressure,
+    PressureLow,
+    LevelLow,
+    LevelHigh,
+    Flux,
+    Containment,
+    Isolation,
+    Quake,
+    Manual,
+}
+
+/// Gdzie jest dziura.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Break {
+    /// Rura parowa albo zasilajaca; pole w m2.
+    Steam(f64),
+    Water(f64),
+    /// Dziura w basenie: pole i wysokosc nad dnem [m]. Nizej woda nie zejdzie.
+    Drain(f64, f64),
+    /// Rura obiegu pierwotnego PWR.
+    Loop(f64),
+}
+
+/// Stan obiegu pierwotnego PWR.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Primary {
+    /// Woda w petli: masa i energia. Gdy w petli jest para, `all` obejmuje caly obieg.
+    loop_: Node,
+    /// Stabilizator: woda i poduszka pary.
+    cushion: Node,
+    all: Node,
+    pub boiling: bool,
+    pub p: f64,
+    pub t: f64,
+    /// Udzial pary w petli i wskazanie poziomu w stabilizatorze (0..1).
+    pub void: f64,
+    pub level: f64,
+    /// Woda w calym obiegu [m3].
+    pub water: f64,
+    /// Ogrzewanie wody w wytwornicy [MW].
+    pub given: f64,
+    /// Woda i para uciekajace zaworem stabilizatora i pekniecia [kg/s], razem uciekla [kg].
+    pub lost: f64,
+    /// Czy wrzenie jest juz na osi czasu i od ilu sekund w petli nie ma pary.
+    told: bool,
+    calm: f64,
+}
+
+#[derive(Clone, Debug)]
+pub struct Plant {
+    pub spec: Spec,
+    pub time: f64,
+    pub vessel: Node,
+    pub condenser: Node,
+    // rdzen
+    pub neutrons: f64,
+    groups: [f64; 6],
+    decay: [f64; 4],
+    /// Srednia temperatura paliwa i sredni udzial pecherzy. Dokladnie: `core`.
+    pub fuel: f64,
+    pub void: f64,
+    pub core: Lattice,
+    /// 0 wyciagniete, 1 wsuniete.
+    pub rods: f64,
+    critical: f64,
+    /// Najgoretsze odsloniete miejsce rdzenia i utleniony udzial koszulek.
+    pub dry: f64,
+    pub oxidized: f64,
+    pub hydrogen: f64,
+    pub recirc: f64,
+    // nastawy i urzadzenia
+    pub auto: bool,
+    pub target: f64,
+    pub recirc_on: bool,
+    pub feed_on: bool,
+    pub feed: f64,
+    pub feed_temp: f64,
+    /// Pompa chlodzaca: 0..1.
+    pub cooling: f64,
+    pub cooling_set: f64,
+    pub valve: f64,
+    pub bypass: f64,
+    pub bypass_stuck: bool,
+    pub turbine_on: bool,
+    pub relief: f64,
+    pub relief_ok: bool,
+    pub injection_ok: bool,
+    pub generator: bool,
+    /// Rura chlodzaca cala; powietrze w skraplaczu [bar].
+    pub cooling_ok: bool,
+    pub air_leak: bool,
+    pub air: f64,
+    /// Dziura jest poza obudowa.
+    pub outside: bool,
+    /// Zawor na rurze parowej: jest, ma sie zamknac, na ile jest zamkniety, czy lezy przed dziura.
+    pub main_valve: bool,
+    pub isolate: bool,
+    pub closed: f64,
+    pub guards: bool,
+    /// Wodor, ktory uciekl z obudowy [kg], i czy juz wybuchl.
+    pub loose: f64,
+    pub exploded: bool,
+    // obieg chlodzenia i obudowa
+    pub coil: f64,
+    pub basin: f64,
+    pub pool: f64,
+    pub pool_mass: f64,
+    pub containment: f64,
+    pub hole: Option<Break>,
+    // wyniki
+    pub steam: f64,
+    pub leak: f64,
+    pub injection: f64,
+    pub electric: f64,
+    pub rejected: f64,
+    pub scram: Option<(Trip, f64)>,
+    pub events: Vec<(f64, &'static str)>,
+    hf: f64,
+    bias: f64,
+    fbias: f64,
+    /// Bor w obiegu pierwotnym: ile go jest [kg], stezenie i stezenie zadane [ppm].
+    boric: f64,
+    pub boron: f64,
+    pub boron_set: f64,
+    /// Sredni ksenon w siatce przy pelnej mocy.
+    settled: f64,
+    /// Czy ktoras komorka jest jeszcze przegrzana po odslonieciu.
+    hot_spots: bool,
+    ticks: u32,
+    fuel0: f64,
+    water0: f64,
+    /// Reaktywnosc razem [bez jednostki] i ta dodana z zewnatrz (np. wyrwany pret).
+    pub rho: f64,
+    pub extra: f64,
+    /// Woda, ktora wyparowala z otwartego basenu [kg].
+    pub boiled: f64,
+    /// Paliwo rozpadlo sie na pyl w wodzie.
+    pub shattered: bool,
+    /// Najwieksza moc [MW].
+    pub peak: f64,
+    /// Pokrywa: wysokosc [m], predkosc [m/s] i cisnienie pod nia [bar].
+    pub lid: [f64; 3],
+    under: f64,
+    pub ruptured: bool,
+    /// Jod i ksenon; 1 to rownowaga przy pelnej mocy.
+    pub iodine: f64,
+    pub xenon: f64,
+    /// Obroty turbiny (1 to znamionowe) i czy generator jest polaczony z siecia.
+    pub speed: f64,
+    pub grid: bool,
+    /// Trwa rozruch: od wylaczonego reaktora do polaczenia z siecia.
+    pub starting: bool,
+    /// Moc, do ktorej automat akurat dazy, i czy zabraklo mu pretow.
+    demand: f64,
+    pub starved: bool,
+    /// Jak szybko grzeje sie zbiornik [C/h].
+    pub warming: f64,
+    /// PWR: obieg pierwotny, zawor zaciety w otwarciu, pekniete rurki wytwornicy, para z jej zaworow bezpieczenstwa.
+    pub primary: Primary,
+    pub stuck: bool,
+    pub tube: bool,
+    pub vent: f64,
+    /// Wodor splonal wewnatrz obudowy.
+    pub burned: bool,
+    /// Fukushima: nie ma zadnego pradu, wiec pompy nie rusza.
+    pub dark: bool,
+    /// Nie ma sieci: diesle zasilaja tylko wtrysk awaryjny.
+    pub lost: bool,
+    /// Ratunek bez pradu: zawory otwarte z akumulatorow, wozy strazackie, upust gazu z obudowy.
+    pub blow: bool,
+    pub trucks: bool,
+    pub hatch: bool,
+    /// Woda z wozow [kg/s].
+    pub hosed: f64,
+}
+
+/// Wozy strazackie: ile tlocza bez oporu [kg/s] i przy jakim cisnieniu [bar] juz nic nie wtlocza.
+pub const HOSE: [f64; 2] = [70.0, 9.0];
+
+/// Zawory bezpieczenstwa wytwornicy: otwarte stopniowo powyzej 114% cisnienia pracy.
+fn r_free(p: f64, normal: f64) -> f64 {
+    ((p - 1.139 * normal) / (0.0424 * normal)).clamp(0.0, 1.0)
+}
+
+/// Jaka czesc komorki wystaje z wody, gdy odsloniete jest `bare` rdzenia od gory.
+fn dryness(i: usize, nz: usize, bare: f64) -> f64 {
+    (bare * nz as f64 - (nz - 1 - i % nz) as f64).clamp(0.0, 1.0)
+}
+
+impl Primary {
+    fn ready(l: &Circuit, p: f64, t: f64, level: f64) -> Self {
+        let s = at_t(t);
+        let m = l.volume / s.vf;
+        let mut c = Primary { loop_: Node { m, u: m * s.hf, v: l.volume, s: State::default() }, cushion: Node::wet(p, level * l.cushion, l.cushion), p, t, level, ..Default::default() };
+        c.water = l.volume + c.cushion.water();
+        c
+    }
+}
+
+impl Spec {
+    /// Po jakim czasie pecherze ida za moca [s]: w malym rdzeniu od razu.
+    fn lag(&self) -> f64 {
+        if self.rated > 100.0 { 0.8 } else { 0.012 }
+    }
+}
+
+impl Plant {
+    /// Temperatura wody w rdzeniu i cisnienie w reaktorze.
+    pub fn water_t(&self) -> f64 {
+        if self.spec.primary.is_some() { self.primary.t } else { self.vessel.s.t }
+    }
+    pub fn pressure(&self) -> f64 {
+        if self.spec.primary.is_some() { self.primary.p } else { self.vessel.s.p }
+    }
+
+    /// Obieg pierwotny. `heat` to cieplo z paliwa [MW]. Zwraca, co wpadlo do obudowy: pare i wode [kg/s] oraz ich energie [kW].
+    fn circuit(&mut self, heat: f64, inject: f64, dt: f64) -> [f64; 3] {
+        let k = self.spec;
+        let l = k.primary.unwrap();
+        let sg = self.vessel.s;
+        let mut c = self.primary;
+        // Bez pomp woda krazy sama, bo goraca jest lzejsza. Para w petli to przerywa.
+        let drive = self.recirc + (1.0 - self.recirc) * k.natural * if c.void > 0.25 { 0.3 } else { 1.0 };
+        let wet = (self.level() / (0.5 * k.level)).clamp(0.0, 1.0);
+        let q = l.ua * drive.powf(0.8) * wet * (c.t - sg.t);
+        c.given = q;
+        self.vessel.u += q * 1000.0 * dt;
+        let sat = at_p(c.p);
+        let liquid = at_t(c.t).hf;
+
+        // --- zawory i dziury ---
+        let out = (c.p - self.containment).max(0.0) / c.p.max(1.0);
+        let full = c.level > 0.96;
+        let dense = if full { 1.0 + 2.2 * (1.0 - c.void) } else { 1.0 };
+        let gas = if full { c.void } else { 1.0 };
+        // Drugi, wiekszy zawor bezpieczenstwa jest zawsze i nie ma go na rysunku.
+        let safety = 0.004 * ((c.p - 172.0) / 3.0).clamp(0.0, 1.0);
+        let relief = (l.hole * self.relief + safety) * 145.0 * c.p * dense * out;
+        let hr = sat.hf + gas * (sat.hg - sat.hf);
+        let hole = match self.hole {
+            Some(Break::Loop(a)) => a * 145.0 * c.p * out * if c.void < 0.6 { 1.0 + 2.2 * (1.0 - c.void) } else { 1.0 },
+            _ => 0.0,
+        };
+        let hh = if c.void < 0.6 { liquid } else { sat.hg };
+        let tube = if self.tube { 3.0 * (c.p - sg.p).max(0.0).sqrt() } else { 0.0 };
+        self.vessel.add(tube, liquid, dt);
+        // Uklad uzupelniania trzyma poziom w stabilizatorze; po uruchomieniu wtrysku stoi.
+        let trim = if self.injection > 0.0 || c.boiling || c.p < 20.0 { 0.0 } else { ((0.6 - c.level) * 100.0).clamp(-12.0, 5.0) };
+        // Woda wynosi bor, para go zostawia, a wtrysk przynosi swoj.
+        let wet = tube + trim.min(0.0).abs() + relief * (1.0 - gas) + if c.void < 0.6 { hole } else { 0.0 };
+        self.boric = (self.boric + (inject * INJECTED + (trim.max(0.0) - wet) * self.boron) * 1.0e-6 * dt).max(0.0);
+        self.leak += hole;
+        c.lost += (relief + hole + tube) * dt;
+        let cold = CP * self.pool;
+        let feed = (inject * cold + trim.max(0.0) * 1000.0 + trim.min(0.0) * liquid - hole * hh - tube * liquid) * dt;
+        let mass = (inject + trim - hole - tube) * dt;
+        let net = (heat - q) * 1000.0 * dt;
+
+        // Obieg wypelniony po brzegi: woda jest niescisliwa, wiec jej nadmiar wypycha zawor bezpieczenstwa.
+        let n = if c.boiling { &mut c.all } else { &mut c.cushion };
+        let tight = (n.water() + 0.004 * l.cushion - n.v).max(0.0) / sat.vf;
+        let spill = tight / 0.1;
+        n.add(-spill, sat.hf, dt);
+        c.lost += spill * dt;
+        self.boric -= spill * self.boron * 1.0e-6 * dt;
+        if !c.boiling {
+            c.loop_.m += mass;
+            c.loop_.u += net + feed;
+            c.t = t_of(c.loop_.u / c.loop_.m);
+            // Nadmiar puchnacej wody wciska sie do stabilizatora, brak z niego wyplywa.
+            let surge = (c.loop_.m - l.volume / at_t(c.t).vf) * (dt / 0.3);
+            c.loop_.m -= surge;
+            c.loop_.u -= surge * sat.hf;
+            c.cushion.m += surge - relief * dt;
+            c.cushion.u += surge * sat.hf - relief * hr * dt;
+            // Grzalki podnosza cisnienie, prysznic z zimnej nitki je obniza.
+            let heater = 1.8 * ((l.pressure - c.p) / 1.0).clamp(0.0, 1.0) * if c.level > 0.1 { 1.0 } else { 0.0 };
+            let spray = 12.0 * ((c.p - l.pressure - 1.0) / 3.0).clamp(0.0, 1.0) * self.recirc;
+            c.cushion.u += (heater * 1000.0 - spray * (sat.hf - liquid)) * dt;
+            c.loop_.u += spray * (sat.hf - liquid) * dt;
+            c.cushion.settle();
+            c.p = c.cushion.s.p;
+            let water = c.cushion.water();
+            c.level = (water / l.cushion).clamp(0.0, 1.0);
+            c.water = l.volume + water;
+            c.void = 0.0;
+            if c.t > at_p(c.p).t - 0.05 || water < 0.02 * l.cushion {
+                c.boiling = true;
+                let flat = |n: &Node, p: f64, t: f64| n.u - n.m * 100.0 * p * at_t(t).vf;
+                c.all = Node { m: c.loop_.m + c.cushion.m, u: flat(&c.loop_, c.p, c.t) + c.cushion.u, v: l.volume + l.cushion, s: c.cushion.s };
+                c.all.settle();
+            }
+        } else {
+            c.all.m += mass - relief * dt;
+            c.all.u += net + feed - relief * hr * dt;
+            // Resztka pary nie nagrzeje sie bardziej niz rury wokol niej.
+            c.all.m = c.all.m.max(100.0);
+            c.all.u = c.all.u.clamp(c.all.m * 100.0, c.all.m * 3300.0);
+            c.all.settle();
+            (c.p, c.t) = (c.all.s.p, c.all.s.t);
+            c.water = c.all.water();
+            let steam = (c.all.v - c.water).max(0.0);
+            // Otwarty zawor ciagnie wode do stabilizatora, chocby w petli byla juz para.
+            let show = if self.relief > 0.02 { 1.0 } else { ((c.water - 0.6 * l.volume) / (0.4 * l.volume)).clamp(0.0, 1.0) };
+            c.level += (show - c.level) * dt / 90.0;
+            c.void = ((steam - (1.0 - c.level) * l.cushion) / l.volume).clamp(0.0, 1.0);
+            if steam < 0.8 * l.cushion && net + feed < mass * at_p(c.p).hf {
+                c.boiling = false;
+                let s = at_p(c.p);
+                c.cushion = Node::wet(c.p, l.cushion - steam, l.cushion);
+                let m = (c.all.m - c.cushion.m).max(1.0);
+                c.loop_ = Node { m, u: m * (s.hf - 1.0), v: l.volume, s: c.cushion.s };
+                c.level = 1.0 - steam / l.cushion;
+            }
+        }
+        // Chwilowe znikniecie pary to jeszcze nie koniec wrzenia: licza sie dopiero dwie minuty.
+        c.calm = if c.boiling { 0.0 } else { c.calm + dt };
+        if c.boiling && !c.told {
+            c.told = true;
+            self.events.push((self.time, "Woda w obiegu pierwotnym zaczyna wrzeć"));
+        } else if c.told && c.calm > 120.0 {
+            c.told = false;
+            self.events.push((self.time, "Obieg pierwotny znów jest pełen wody"));
+        }
+        self.primary = c;
+        let steam = relief * gas;
+        [steam, relief - steam + hole + spill, relief * hr + hole * hh + spill * sat.hf]
+    }
+
+    fn splash(&mut self, mj: f64) {
+        match (self.spec.primary.is_some(), self.primary.boiling) {
+            (false, _) => self.vessel.u += mj * 1000.0,
+            (_, false) => self.primary.loop_.u += mj * 1000.0,
+            _ => self.primary.all.u += mj * 1000.0,
+        }
+    }
+
+    /// Rozpad paliwa, rozerwanie zbiornika i lot pokrywy.
+    fn fate(&mut self, dt: f64) {
+        let k = self.spec;
+        self.peak = self.peak.max(self.power());
+        // Paliwo roztopione w ulamku sekundy rozpryskuje sie w wodzie i oddaje cieplo naraz.
+        if !self.shattered && self.power() > 3.0 * k.rated && most(&self.core.fuel) > k.melt {
+            self.shattered = true;
+            self.log("Paliwo rozpryskuje się w wodzie");
+        }
+        if self.shattered {
+            // Rozrzucony rdzen przestaje byc krytyczny.
+            self.extra -= 0.4 * dt;
+            let (tw, wet) = (self.water_t(), 1.0 - self.bare());
+            let mut give = 0.0;
+            for i in 0..self.core.flux.len() {
+                let t = &mut self.core.fuel[i];
+                if *t > k.melt { self.core.molten[i] = true }
+                if self.core.molten[i] {
+                    let d = (*t - tw).max(0.0) * (dt / 0.06).min(1.0) * wet;
+                    *t -= d;
+                    give += d * k.fuel_c / self.core.fuel.len() as f64;
+                }
+            }
+            self.fuel = mean(&self.core.fuel);
+            self.splash(give);
+        }
+        // Wodor ucieka z peknietej obudowy do budynku i tam znajduje iskre.
+        let out = if k.contained { self.hydrogen * 2.0e-3 * (self.containment - 4.1).clamp(0.0, 1.0) } else { (self.hydrogen - self.loose) * 0.02 };
+        self.loose += out * dt;
+        if k.primary.is_some() {
+            // Wielka obudowa PWR: wodor splonie w srodku, zanim zdola uciec, i sciany to wytrzymaja.
+            self.loose = 0.0;
+            if !self.burned && self.hydrogen > 0.0145 * k.zirc {
+                self.burned = true;
+                self.containment += 1.9;
+                self.log("Wodór spala się w obudowie, ściany wytrzymują");
+            }
+        }
+        if !self.exploded && self.loose > 0.0035 * k.zirc && k.zirc > 0.0 {
+            self.exploded = true;
+            self.log("Wybucha wodór");
+        }
+        if !k.open && !self.ruptured && self.pressure() > k.burst {
+            self.ruptured = true;
+            self.hole = Some(if k.primary.is_some() { Break::Loop(0.3) } else { Break::Water(0.02 * k.area) });
+            self.log("Zbiornik pęka");
+            self.turbine_on = false;
+        }
+        let Some(lid) = k.lid else { return };
+        // RBMK: pokrywa lezy nad kanalami i czuje cisnienie dopiero, gdy pekna.
+        let free = lid.bolts == 0.0;
+        let p = if free {
+            if self.shattered || self.ruptured {
+                if self.hole.is_none() {
+                    self.log("Pękają kanały paliwowe");
+                    self.hole = Some(Break::Water(0.6));
+                }
+                self.under += self.leak * dt * 1.2;
+            }
+            // Para uchodzi szczelina wokol uniesionej pokrywy.
+            let gap = (self.lid[0] * 54.0).min(230.0);
+            self.under -= (self.under * (gap * 180.0 / lid.space) * dt).min(self.under);
+            1.013 + self.under * 1.75 / lid.space
+        } else {
+            self.vessel.s.p
+        };
+        self.lid[2] = p;
+        let weight = lid.mass * G / 100.0 / lid.area; // bar
+        let flying = self.lid[0] > 0.0;
+        if !flying && p - 1.013 < weight + lid.bolts {
+            return;
+        }
+        if !flying {
+            self.log("Pokrywa reaktora odrywa się");
+            self.turbine_on = false;
+        }
+        // Para pcha, poki szczelina jest waska w stosunku do srednicy.
+        let stroke = 0.12 * lid.area.sqrt();
+        let push = if self.lid[0] < stroke { (p - 1.013).max(0.0) * 100.0 * lid.area / lid.mass * (1.0 - self.lid[0] / stroke) } else { 0.0 };
+        self.lid[1] += (push - G) * dt;
+        self.lid[0] = (self.lid[0] + self.lid[1] * dt).max(0.001);
+        if self.lid[0] <= 0.001 { self.lid[1] = 0.0 }
+        if !free && self.hole.is_none() {
+            self.hole = Some(Break::Steam(0.5 * lid.area));
+        }
+    }
+
+    /// BWR przy pelnej mocy, w rownowadze.
+    pub fn bwr() -> Self {
+        Self::new(BWR)
+    }
+
+    pub fn new(k: Spec) -> Self {
+        let mut p = Plant {
+            time: 0.0,
+            vessel: if k.open { Node::pool(32.0, k.level * k.area) } else { Node::wet(k.pressure, k.level * k.area - k.void0 * k.riser, k.volume) },
+            condenser: Node::wet(0.1175, 0.19 * k.steam.max(1.0), 4.24 * k.steam.max(1.0)),
+            neutrons: 1.0,
+            groups: std::array::from_fn(|i| BETA[i] / (LAMBDA[i] * k.life)),
+            decay: DECAY.map(|d| d[0]),
+            fuel: 0.0,
+            void: k.void0,
+            core: Lattice::new(k.spread, k.grid),
+            spec: k,
+            rods: k.rods,
+            critical: 0.0,
+            dry: 0.0,
+            oxidized: 0.0,
+            hydrogen: 0.0,
+            recirc: 1.0,
+            dark: false,
+            lost: false,
+            blow: false,
+            trucks: false,
+            hatch: false,
+            hosed: 0.0,
+            auto: true,
+            target: 1.0,
+            recirc_on: true,
+            feed_on: true,
+            feed: k.steam,
+            feed_temp: 215.6,
+            cooling: 1.0,
+            cooling_set: 1.0,
+            valve: 1.0,
+            bypass: 0.0,
+            bypass_stuck: false,
+            turbine_on: true,
+            relief: 0.0,
+            relief_ok: true,
+            injection_ok: true,
+            generator: true,
+            cooling_ok: true,
+            air_leak: false,
+            air: 0.0,
+            outside: false,
+            main_valve: true,
+            isolate: false,
+            closed: 0.0,
+            guards: false,
+            loose: 0.0,
+            exploded: false,
+            coil: 36.75,
+            basin: 28.0,
+            pool: 32.0,
+            pool_mass: 5.0e6,
+            containment: 1.013,
+            hole: None,
+            steam: k.steam,
+            leak: 0.0,
+            injection: 0.0,
+            electric: 0.0,
+            rejected: 0.0,
+            scram: None,
+            events: vec![],
+            hf: 0.0,
+            bias: 0.0,
+            fbias: 0.0,
+            boric: 0.0,
+            boron: 0.0,
+            boron_set: 0.0,
+            settled: 1.0,
+            hot_spots: false,
+            ticks: 0,
+            fuel0: 0.0,
+            water0: 0.0,
+            rho: 0.0,
+            extra: 0.0,
+            boiled: 0.0,
+            shattered: false,
+            peak: 0.0,
+            lid: [0.0, 0.0, 1.013],
+            under: 0.0,
+            ruptured: false,
+            iodine: 1.0,
+            xenon: 1.0,
+            speed: if k.turbine { 1.0 } else { 0.0 },
+            grid: k.turbine,
+            starting: false,
+            demand: 1.0,
+            starved: false,
+            warming: 0.0,
+            primary: Primary::default(),
+            stuck: false,
+            tube: false,
+            vent: 0.0,
+            burned: false,
+        };
+        if let Some(l) = k.primary {
+            p.primary = Primary::ready(&l, l.pressure, 305.0, 0.6);
+            p.dissolve(l.boron);
+        }
+        p.fuel = p.water_t() + k.rated / k.fuel_ua;
+        p.fuel0 = p.fuel;
+        p.water0 = p.water_t();
+        p.dry = p.water_t();
+        p.hf = p.vessel.s.sat.hf;
+        p.assemble();
+        if !k.turbine {
+            p.turbine_on = false;
+            p.valve = 0.0;
+            p.steam = 0.0;
+            p.feed = 0.0;
+            p.coil = 30.0;
+        }
+        p
+    }
+
+    /// Moc cieplna [MW] razem z cieplem powylaczeniowym.
+    pub fn power(&self) -> f64 {
+        let k = self.spec;
+        let all: f64 = DECAY.iter().map(|d| d[0]).sum();
+        k.rated * (self.neutrons * (1.0 - all) + self.decay.iter().sum::<f64>())
+    }
+
+    /// Cieplo z produktow rozpadu [MW].
+    pub fn residual(&self) -> f64 {
+        self.spec.rated * self.decay.iter().sum::<f64>()
+    }
+
+    /// Ile pary leci z chlodni, 1 przy pelnej mocy.
+    pub fn plume(&self) -> f64 {
+        (self.rejected / (self.spec.rated * 0.65)).clamp(0.0, 1.5) * ((self.basin - 12.0) / 16.0).clamp(0.2, 1.6)
+    }
+    pub fn level(&self) -> f64 {
+        let k = self.spec;
+        (self.vessel.water() + self.void * k.riser * (self.vessel.water() / (0.7 * k.level * k.area)).min(1.0)) / k.area
+    }
+
+    /// Jaka czesc rdzenia wystaje nad wode.
+    pub fn bare(&self) -> f64 {
+        let k = self.spec;
+        if let Some(l) = k.primary {
+            // Pracujace pompy pedza mieszanine wody i pary przez rdzen, wiec jeszcze go chlodza.
+            let dry = ((l.bare[0] - self.primary.water) / (l.bare[0] - l.bare[1])).clamp(0.0, 1.0);
+            let carried = self.recirc * ((0.95 - self.primary.void) / 0.15).clamp(0.0, 1.0);
+            return dry * (1.0 - carried);
+        }
+        ((k.core[1] - self.level()) / (k.core[1] - k.core[0])).clamp(0.0, 1.0)
+    }
+
+    pub fn trip(&mut self, why: Trip) {
+        if self.scram.is_none() {
+            self.scram = Some((why, self.time));
+            self.log(match why {
+                Trip::Pressure => "SCRAM: za wysokie ciśnienie",
+                Trip::PressureLow => "SCRAM: za niskie ciśnienie",
+                Trip::LevelLow => "SCRAM: za mało wody w reaktorze",
+                Trip::LevelHigh => "SCRAM: za dużo wody w reaktorze",
+                Trip::Flux => "SCRAM: za duża moc",
+                Trip::Containment => "SCRAM: wyciek do obudowy",
+                Trip::Isolation => "SCRAM: rura parowa odcięta",
+                Trip::Quake => "SCRAM: trzęsienie ziemi",
+                Trip::Manual => "SCRAM ręczny",
+            });
+        }
+    }
+
+    /// Ustala elektrownie na podanej czesci mocy z pretami w zadanym miejscu. Reszte reaktywnosci
+    /// bierze na siebie ksenon i wypalenie, tak jak po godzinach pracy na tej mocy.
+    pub fn hold(&mut self, part: f64, rods: f64, secs: f64) {
+        let auto = std::mem::replace(&mut self.auto, false);
+        self.rods = rods;
+        self.align();
+        for _ in 0..(secs / DT) as usize {
+            let n = self.neutrons + (part - self.neutrons) * DT / 5.0;
+            self.step();
+            self.critical -= self.rho;
+            self.neutrons = n;
+            for i in 0..6 {
+                self.groups[i] = BETA[i] / (LAMBDA[i] * self.spec.life) * n;
+            }
+        }
+        self.auto = auto;
+        self.target = part;
+        self.events.clear();
+        self.peak = 0.0;
+    }
+
+    /// Wylaczony, zimny reaktor po dlugim postoju: bez ksenonu i bez ciepla powylaczeniowego.
+    /// Rdzen zostaje ten sam, wiec zimny ma wiecej reaktywnosci niz goracy.
+    pub fn cool_down(&mut self) {
+        let k = self.spec;
+        let t = if k.open { 25.0 } else { 60.0 };
+        let s = at_t(t);
+        self.vessel = if k.open { Node::pool(t, k.level * k.area) } else { Node::wet(s.p, k.level * k.area, k.volume) };
+        self.hf = self.vessel.s.sat.hf;
+        if let Some(l) = k.primary { self.primary = Primary::ready(&l, 25.0, t, 0.6) }
+        self.neutrons = 1.0e-9;
+        self.groups = std::array::from_fn(|i| BETA[i] / (LAMBDA[i] * k.life) * self.neutrons);
+        self.decay = [0.0; 4];
+        (self.iodine, self.xenon) = (0.0, 0.0);
+        (self.fuel, self.dry, self.void) = (t, t, 0.0);
+        let c = &mut self.core;
+        let n = c.flux.len();
+        (c.iodine, c.xenon, c.void, c.given, c.fuel) = (vec![0.0; n], vec![0.0; n], vec![0.0; n], vec![0.0; n], vec![t; n]);
+        if k.primary.is_some() {
+            // Boru jest tyle, zeby reaktor ruszyl dopiero przy pretach wyciagnietych do jednej trzeciej.
+            self.rods = 0.35;
+            self.align();
+            self.dissolve(0.0);
+            let over = self.solve() + self.critical + self.extra + self.common();
+            self.dissolve((over / (BORON * self.dense())).max(0.0));
+            self.boron_set = self.boron;
+        }
+        self.rods = 1.0;
+        self.core.trim.fill(0.0);
+        self.align();
+        self.rho = self.solve() + self.critical + self.extra + self.common();
+        self.feed = 0.0;
+        self.feed_temp = 30.0;
+        (self.coil, self.basin) = (22.0, 20.0);
+        (self.steam, self.electric, self.rejected) = (0.0, 0.0, 0.0);
+        (self.valve, self.bypass, self.fbias) = (0.0, 0.0, 0.0);
+        if k.turbine {
+            self.condenser = Node::wet(at_t(30.0).p, 0.19 * k.steam, 4.24 * k.steam);
+            self.air = 0.9;
+        }
+        (self.turbine_on, self.grid, self.speed) = (false, false, 0.0);
+        self.starting = true;
+        self.demand = 0.0;
+        self.warming = 0.0;
+        self.scram = None;
+        self.events.clear();
+        self.time = 0.0;
+        self.peak = 0.0;
+    }
+
+    /// Jod i ksenon po podanej historii: czesc mocy i godziny.
+    pub fn history(&mut self, parts: &[(f64, f64)]) {
+        for &(n, hours) in parts {
+            for _ in 0..(hours * 360.0) as usize {
+                self.poison(n, 10.0);
+            }
+        }
+    }
+    fn poison(&mut self, n: f64, dt: f64) {
+        let burn = self.spec.xenon[1];
+        let c = &mut self.core;
+        for i in 0..c.flux.len() {
+            let n = n * c.flux[i];
+            c.xenon[i] += ((XENON + burn) * (FROM_IODINE * c.iodine[i] + (1.0 - FROM_IODINE) * n) - (XENON + burn * n) * c.xenon[i]) * dt;
+            c.iodine[i] += IODINE * (n - c.iodine[i]) * dt;
+        }
+        self.iodine = mean(&c.iodine);
+        self.xenon = mean(&c.xenon) / self.settled;
+    }
+    /// Reaktywnosc zabrana przez ksenon.
+    pub fn poisoning(&self) -> f64 {
+        self.spec.xenon[0] * self.xenon
+    }
+
+    /// Kasuje SCRAM, gdy prety sa juz na dole.
+    pub fn reset(&mut self) -> bool {
+        if self.lost || self.scram.is_none() || self.rods < 0.98 || self.shattered || self.ruptured {
+            return false;
+        }
+        self.scram = None;
+        self.starting = true;
+        self.starved = false;
+        self.demand = 0.0;
+        self.log("SCRAM skasowany");
+        true
+    }
+
+    /// Wpuszcza pare na stojaca turbine.
+    pub fn roll(&mut self) {
+        if self.turbine_on || !self.spec.turbine {
+            return;
+        }
+        if self.back() > 0.3 {
+            self.log("Turbina nie ruszy bez próżni");
+        } else if self.vessel.s.p < 0.8 * self.spec.pressure {
+            self.log("Za małe ciśnienie pary na turbinę");
+        } else {
+            self.turbine_on = true;
+            self.log("Turbina nabiera obrotów");
+        }
+    }
+
+    /// Czy obroty pasuja do sieci.
+    pub fn in_step(&self) -> bool {
+        self.turbine_on && !self.grid && self.speed > 0.995
+    }
+
+    /// Laczy generator z siecia. Przy zlych obrotach szarpnelaby nim siec, wiec zabezpieczenie odcina turbine.
+    pub fn sync(&mut self) {
+        if self.grid || !self.turbine_on || !self.generator {
+            return;
+        }
+        if self.in_step() {
+            self.grid = true;
+            self.starting = false;
+            self.log("Generator połączony z siecią");
+        } else {
+            self.stop_turbine("Złe obroty przy łączeniu z siecią: turbina odcięta");
+        }
+    }
+
+    /// Cisnienie za turbina: para i powietrze [bar].
+    pub fn back(&self) -> f64 {
+        self.condenser.s.p + self.air
+    }
+
+    fn log(&mut self, s: &'static str) {
+        // To samo zdarzenie powtarzane w kolko zasypaloby os czasu.
+        if !self.events.iter().rev().take(8).any(|e| e.1 == s && self.time - e.0 < 900.0) {
+            self.events.push((self.time, s));
+        }
+    }
+
+    /// Trzesienie ziemi: SCRAM, siec znika, zawor na rurze parowej sie zamyka. Diesle zasilaja tylko wtrysk.
+    pub fn quake(&mut self) {
+        self.trip(Trip::Quake);
+        self.stop_turbine("Znika sieć, ruszają generatory diesla");
+        (self.lost, self.isolate, self.bypass_stuck) = (true, true, true);
+    }
+    /// Fala zalewa generatory: od tej chwili nie ma pradu.
+    pub fn drown(&mut self) {
+        self.dark = true;
+        self.injection = 0.0;
+        self.log("Tsunami zalewa generatory, gaśnie wszystko");
+    }
+
+    pub fn stop_turbine(&mut self, why: &'static str) {
+        if self.turbine_on {
+            self.turbine_on = false;
+            self.log(why);
+        }
+    }
+
+    pub fn run(&mut self, secs: f64) {
+        for _ in 0..(secs / DT).round() as usize {
+            self.step();
+        }
+    }
+
+    pub fn step(&mut self) {
+        let dt = DT;
+        self.time += dt;
+        let before = self.vessel.s.t;
+        self.control(dt);
+        self.rotor(dt);
+        self.neutronics(dt);
+        // Ksenon zmienia sie godzinami, wiec wystarczy liczyc go co pol sekundy.
+        self.ticks += 1;
+        if self.ticks % 50 == 0 {
+            self.poison(self.neutrons.min(10.0), 50.0 * dt);
+            let part = self.neutrons.min(3.0) * 50.0 * dt / 3600.0;
+            let c = &mut self.core;
+            for (p, f) in c.past.iter_mut().zip(&c.flux) { *p += (f - *p) * part }
+        }
+        self.flows(dt);
+        if self.spec.open { self.boiled += self.vessel.settle_open(); } else { self.vessel.settle(); }
+        if self.spec.turbine { self.condenser.settle(); }
+        self.warming += ((self.vessel.s.t - before) / dt * 3600.0 - self.warming) * dt / 60.0;
+        self.fate(dt);
+    }
+
+    fn rotor(&mut self, dt: f64) {
+        if !self.turbine_on { self.grid = false }
+        if self.grid {
+            self.speed = 1.0;
+        } else if self.turbine_on && self.steam > 0.01 * self.spec.steam {
+            // Dziesiec minut do pelnych obrotow, zeby wal grzal sie rowno.
+            self.speed = (self.speed + dt / 600.0).min(1.0);
+        } else {
+            self.speed = (self.speed - dt * (self.speed / 400.0 + 1.0e-4)).max(0.0);
+        }
+    }
+
+    /// Moc, przy ktorej zbiornik grzeje sie w dozwolonym tempie.
+    fn gentle(&self) -> f64 {
+        let t = self.vessel.s.t;
+        let cp = (at_t(t + 5.0).uf() - at_t(t).uf()) / 5.0;
+        let mass = self.vessel.m + if self.spec.primary.is_some() { self.primary.loop_.m } else { 0.0 };
+        ((mass * cp * WARMING / 3.6e6 - self.residual()) / self.spec.rated).max(1.0e-4)
+    }
+
+    /// Najdalej wysuniete prety, na jakie pozwala automat. W RBMK glebiej zaczynaja szkodzic koncowki.
+    fn reserve(&self) -> f64 {
+        if self.spec.tips > 0.0 { 0.2 } else { 0.0 }
+    }
+
+    fn control(&mut self, dt: f64) {
+        let k = self.spec;
+        let p = self.vessel.s.p;
+        if self.lost { (self.feed_on, self.recirc_on, self.cooling_set) = (false, false, 0.0) }
+        if self.dark { self.injection_ok = false }
+        let toward = |x: &mut f64, goal: f64, rate: f64| *x += (goal - *x).clamp(-rate * dt, rate * dt);
+        toward(&mut self.cooling, if self.cooling_ok { self.cooling_set } else { 0.0 }, 0.12);
+        toward(&mut self.air, if self.air_leak { 0.9 } else { 0.0 }, 0.02);
+        toward(&mut self.recirc, if self.recirc_on { 1.0 } else { 0.0 }, 0.12);
+        // Zawory turbiny trzymaja cisnienie: pelny skok na 2 bary.
+        let want = if self.grid {
+            1.0 + (p - k.pressure) / (0.0283 * k.pressure)
+        } else if self.turbine_on {
+            // Bez obciazenia wystarczy tyle pary, ile zjada tarcie.
+            0.02 * k.pressure / p.max(0.1 * k.pressure)
+        } else {
+            0.0
+        };
+        toward(&mut self.valve, want.clamp(0.0, 1.05), if self.turbine_on { 0.5 } else { 0.25 });
+        // Obejscie: do tego samego skraplacza, wiec bez prozni jest zablokowane.
+        let vacuum = self.back() < 0.6;
+        let set = k.pressure * if self.grid { 1.0325 } else if k.primary.is_some() && self.scram.is_some() { 1.09 } else { 1.014 };
+        let open = if self.bypass_stuck || !vacuum { 0.0 } else { ((p - set) / (0.0212 * k.pressure)).clamp(0.0, 1.0) };
+        toward(&mut self.bypass, open, 1.0);
+        // Zawory bezpieczenstwa: otwieraja sie stopniowo od 81 bar, domykaja z histereza.
+        let r = ((p - 1.139 * k.pressure) / (0.0424 * k.pressure)).clamp(0.0, 1.0);
+        let r = if self.relief_ok { if p > 1.089 * k.pressure { r.max(self.relief - 0.05 * dt) } else { 0.0 } } else { 0.0 };
+        // Zawory przytrzymane recznie wypuszczaja pare, az w zbiorniku zostanie niewiele wiecej niz w obudowie.
+        let r = if self.blow && self.relief_ok { r.max(0.3 * ((p - self.containment - 0.5) / 2.0).clamp(0.0, 1.0)) } else { r };
+        if k.primary.is_none() && !self.blow && r > 0.02 && self.relief <= 0.02 {
+            self.log("Otwiera się zawór bezpieczeństwa");
+        }
+        if let Some(l) = k.primary {
+            // PWR: na rysunku jest zawor stabilizatora, a wytwornica ma wlasne zawory do atmosfery.
+            self.vent = 1.1 * k.steam * r_free(p, k.pressure) * p / (1.146 * k.pressure);
+            let now = self.primary.p;
+            let open = self.relief_ok && (now > l.opens || (self.relief > 0.02 && (self.stuck || now > l.shuts)));
+            if open && self.relief <= 0.02 { self.log("Otwiera się zawór stabilizatora") }
+            toward(&mut self.relief, open as u8 as f64, 3.0);
+        } else {
+            toward(&mut self.relief, r, 3.0);
+        }
+        if self.turbine_on && !self.generator && self.time > 3.0 && self.speed > 0.95 {
+            self.stop_turbine("Turbina bez generatora rozpędza się: odcięta");
+        }
+        if self.turbine_on && self.scram.is_some() && k.primary.is_some() {
+            self.stop_turbine("SCRAM odcina turbinę");
+        }
+        if self.grid && self.scram.is_some() && self.electric < 0.01 * k.rated {
+            self.stop_turbine("Brakuje pary: turbina odcięta");
+        }
+        if self.turbine_on && self.back() > 0.339 {
+            self.stop_turbine("Utrata próżni: turbina odcięta");
+        }
+        // Zasilanie w wode z trzech wielkosci: para, woda, poziom.
+        let level = self.level();
+        let e = (k.level - level) * 13.5 / k.level;
+        self.fbias = (self.fbias + e * 0.0028 * k.steam * dt).clamp(-0.19 * k.steam, 0.19 * k.steam);
+        let has = k.turbine && self.condenser.water() > 0.019 * k.steam;
+        let goal = if self.feed_on && has { (self.steam + 0.424 * k.steam * e + self.fbias).clamp(0.0, 1.3 * k.steam) } else { 0.0 };
+        let goal = if level > 1.067 * k.level { 0.0 } else { goal };
+        self.feed += (goal - self.feed) * dt / if self.feed_on { 2.5 } else { 18.0 };
+        if self.scram.is_some() {
+            // Kazdy pret leci od miejsca, w ktorym stal.
+            for d in &mut self.core.depth { toward(d, 1.0, 1.0 / k.scram) }
+            self.rods = self.rods.max(self.core.depth.iter().sum::<f64>() / self.core.nx as f64);
+            if self.rods > 0.9999 { self.rods = 1.0 }
+        }
+        self.chemistry(dt);
+        toward(&mut self.closed, if self.isolate && self.main_valve { 1.0 } else { 0.0 }, 0.25);
+        if !self.auto {
+            return;
+        }
+        // Za duzy przeplyw pary: automat zamyka zawor na rurze parowej.
+        if self.main_valve && !self.isolate && matches!(self.hole, Some(Break::Steam(_))) && self.leak > 0.1 * k.steam {
+            self.isolate = true;
+            self.log("Automat zamyka zawór na rurze parowej");
+        }
+        if self.closed > 0.1 && !k.open { self.trip(Trip::Isolation) }
+        let flux = self.neutrons;
+        if let Some(l) = k.primary {
+            if self.primary.p > l.high { self.trip(Trip::Pressure) }
+            if self.primary.p < l.low && !self.starting { self.trip(Trip::PressureLow) }
+        } else if !k.open && p > 1.113 * k.pressure {
+            self.trip(Trip::Pressure)
+        }
+        // W PWR z lat siedemdziesiatych brak wody w wytwornicy nie wylaczal reaktora: robilo to dopiero cisnienie.
+        if k.primary.is_none() && level < 0.815 * k.level { self.trip(Trip::LevelLow) }
+        if k.primary.is_none() && level > 1.074 * k.level { self.trip(Trip::LevelHigh) }
+        if flux > k.flux_trip { self.trip(Trip::Flux) }
+        if self.containment > 2.03 { self.trip(Trip::Containment) }
+        if self.scram.is_some() {
+            return;
+        }
+        let mut goal = self.target;
+        if k.turbine && !self.grid {
+            goal = goal.min(0.6);
+            if self.starting { goal = goal.min(if p < 0.97 * k.pressure && !self.turbine_on { self.gentle() } else if self.bypass_stuck {
+                // Bez obejscia nadmiar pary nie ma dokad isc, wiec moc pilnuje cisnienia.
+                (0.05 * (1.0 + (0.985 * k.pressure - p) / (0.05 * k.pressure))).clamp(1.0e-4, 0.05)
+            } else {
+                0.12
+            }) }
+        }
+        if k.banks { self.even(dt) }
+        // Woda w PWR kurczy sie przy stygnieciu, wiec moc schodzi najwyzej o 6% na minute.
+        let floor = if k.primary.is_some() && self.grid { self.demand - dt / 1000.0 } else { 0.0 };
+        self.demand = goal.max(floor).min(self.demand + dt / if k.primary.is_some() { 900.0 } else { 200.0 });
+        let goal = self.demand;
+        let part = self.power() / k.rated;
+        let least = self.reserve();
+        let out = if self.rods > least { least } else { self.rods };
+        // Tyle reaktywnosci oznacza podwajanie mocy mniej wiecej co minute; wiecej automat nie dopuszcza.
+        let cap = 0.0010;
+        if part.max(goal) < 0.15 {
+            // Mala moc: liczy sie wzgledna roznica, bo do celu moze brakowac kilku rzedow wielkosci.
+            let wish = ((goal / part.max(1.0e-12)).ln() * 0.0010).clamp(-0.002, cap);
+            let slope = self.core.slope(self.rods, k.worth, k.banks, k.below).max(0.05 * k.worth);
+            let d = self.rho - wish;
+            if d.abs() > 2.0e-5 {
+                toward(&mut self.rods, if d > 0.0 { 1.0 } else { out }, (d.abs() / slope * 0.5).min(if d > 0.0 { 1.0 / 60.0 } else { 1.0 / 300.0 }));
+            }
+        } else {
+            // Prety jada za moca, najwyzej 1/60 skoku na sekunde.
+            let e = part - goal;
+            if e > 0.004 || (e < -0.004 && self.rho < cap) {
+                toward(&mut self.rods, if e > 0.0 { 1.0 } else { out }, (e.abs() * 0.12).min(if k.primary.is_some() { 1.0 / 400.0 } else { 1.0 / 60.0 }));
+            }
+        }
+        if !self.starved && self.rods <= least + 1.0e-3 && self.boron < 20.0 && self.xenon > 1.05 && self.rho < 0.0 && part < 0.9 * goal {
+            self.starved = true;
+            self.log("Zabrakło prętów do wyciągnięcia: ksenon dusi reaktor");
+        } else if self.starved && self.rods > least + 0.03 {
+            self.starved = false;
+        }
+    }
+
+    /// Lokalne regulatory: prety sterujace pilnuja, zeby moc nie uciekla na jedna strone rdzenia.
+    fn even(&mut self, dt: f64) {
+        if self.neutrons < 0.05 { return }
+        let c = &mut self.core;
+        let nx = c.nx;
+        let now = c.shares();
+        let mut sum = 0.0;
+        for x in (1..nx).step_by(3) {
+            let e = (now[x - 1] + now[x] + now[x + 1]) / (c.share[x - 1] + c.share[x] + c.share[x + 1]) - 1.0;
+            c.trim[x] = (c.trim[x] + (e * 0.004).clamp(-0.001, 0.001) * dt).clamp(-0.3, 0.3);
+            sum += c.trim[x];
+        }
+        // Razem maja tylko przesuwac moc na boki.
+        for x in (1..nx).step_by(3) { c.trim[x] -= sum * 3.0 / nx as f64 }
+    }
+
+    /// Prety na glebokosci wynikajacej z ich wspolnego polozenia. W czasie SCRAM kazdy leci sam.
+    fn align(&mut self) {
+        for x in 0..self.core.nx { self.core.depth[x] = (bank(x, self.rods, self.spec.banks) + self.core.trim[x]).clamp(0.0, 1.0) }
+        self.hold_rods();
+    }
+    /// Przelicza wklad pretow, jezeli cos sie ruszylo.
+    fn hold_rods(&mut self) {
+        let k = self.spec;
+        if self.core.seen.0 != self.core.depth || self.core.seen.1 != self.core.local {
+            self.core.held = self.core.rods(k.worth, k.tips, GAP, k.below);
+            self.core.seen = (self.core.depth.clone(), self.core.local.clone());
+        }
+    }
+
+    /// Reaktywnosc kazdej komorki: prety, temperatura paliwa, pecherze, ksenon i brak wody.
+    fn local(&self) -> Grid {
+        let k = self.spec;
+        let c = &self.core;
+        let (nx, nz) = (c.nx, c.nz);
+        let mut g = c.held.clone();
+        let bare = self.bare();
+        let n = g.len();
+        let (design, fuel, void, xenon) = (&c.design[..n], &c.fuel[..n], &c.void[..n], &c.xenon[..n]);
+        for i in 0..n {
+            g[i] += design[i] - k.doppler * (fuel[i] - self.fuel0) + k.void_coef * (void[i] - k.void0) - k.xenon[0] * (xenon[i] - 1.0);
+        }
+        if bare > 0.0 {
+            // Bez wody nie ma moderatora.
+            for i in 0..self.core.flux.len() { g[i] -= k.dry_loss * dryness(i, nz, bare) }
+        }
+        if k.primary.is_some() {
+            // Woda grzeje sie po drodze w gore, wiec u gory hamuje reakcje bardziej.
+            let flow = self.flow();
+            let per = 1000.0 * nx as f64 / (flow * 5.5);
+            for x in 0..nx {
+                let all: f64 = c.given[x * nz..(x + 1) * nz].iter().sum();
+                let mut sum = -0.5 * all;
+                for z in 0..nz {
+                    let q = c.given[x * nz + z];
+                    g[x * nz + z] += k.water_coef * ((sum + 0.5 * q) * per).clamp(-30.0, 30.0);
+                    sum += q;
+                }
+            }
+        }
+        g
+    }
+
+    /// To, co dziala na caly rdzen tak samo: temperatura wody i bor.
+    fn common(&self) -> f64 {
+        let k = self.spec;
+        let mut r = k.water_coef * (self.water_t() - self.water0);
+        if let Some(l) = k.primary { r -= BORON * (self.boron * self.dense() - l.boron) }
+        r
+    }
+    /// Gestosc wody w rdzeniu wzgledem pelnej mocy: rzadsza woda niesie mniej boru.
+    fn dense(&self) -> f64 {
+        at_t(self.water0).vf / at_t(self.water_t()).vf * (1.0 - self.void)
+    }
+    fn flow(&self) -> f64 {
+        self.spec.core_flow * (self.spec.natural + (1.0 - self.spec.natural) * self.recirc)
+    }
+    /// Ustalony ksztalt mocy dla obecnego stanu rdzenia.
+    fn solve(&mut self) -> f64 {
+        let g = self.local();
+        self.core.settle(&g)
+    }
+
+    /// Sklada rdzen na pelna moc: rozklada paliwo, a potem szuka rownowagi mocy, temperatur, pary i ksenonu.
+    fn assemble(&mut self) {
+        let k = self.spec;
+        let burn = k.xenon[1];
+        let tw = self.water_t();
+        // Para i ksenon odpychaja moc, wiec do rownowagi idzie sie malymi krokami, inaczej ksztalt skacze tam i z powrotem.
+        for n in 0..600 {
+            let f = self.core.flux.clone();
+            let each = |go: &dyn Fn(f64) -> f64| f.iter().map(|f| go(*f)).collect::<Grid>();
+            let part = if n == 0 { 1.0 } else { 0.08 };
+            let near = |old: &mut Grid, new: Grid| old.iter_mut().zip(new).for_each(|(o, n)| *o += (n - *o) * part);
+            near(&mut self.core.past, f.clone());
+            near(&mut self.core.iodine, f.clone());
+            near(&mut self.core.xenon, each(&|f| (XENON + burn) * f / (XENON + burn * f)));
+            near(&mut self.core.fuel, each(&|f| tw + f * k.rated / k.fuel_ua));
+            near(&mut self.core.given, each(&|f| f * k.rated / f64::from(k.grid[0] as u32 * k.grid[1] as u32)));
+            if k.primary.is_none() {
+                let v = self.bubbles(0.0);
+                let m = mean(&v);
+                self.bias = if m > 1.0e-4 && k.void0 > 0.0 { k.void0 / m } else { 1.0 };
+                near(&mut self.core.void, v.iter().map(|v| (v * self.bias).min(0.95)).collect());
+            }
+            if n == 0 {
+                // Przy wyjetych pretach moc ma byc rozlozona rowno.
+                self.core.depth.fill(0.0);
+                self.hold_rods();
+                let g = self.local();
+                self.core.plan(&g);
+                self.align();
+            }
+            let g = self.local();
+            for _ in 0..8 { self.core.sweep(&g); }
+        }
+        self.core.share = self.core.shares();
+        self.settled = mean(&self.core.xenon);
+        self.critical = -self.solve();
+    }
+
+    /// Udzial pary na kazdym pietrze. Woda plynie z dolu i po drodze zbiera cieplo.
+    fn bubbles(&self, squeeze: f64) -> Grid {
+        let k = self.spec;
+        let v = self.vessel.s;
+        let core = self.flow();
+        let hin = ((core - self.feed).max(0.0) * v.sat.hf + self.feed * at_t(self.feed_temp).hf) / core.max(self.feed);
+        let hin = if k.open { at_t(v.t).hf } else { hin };
+        // Slup wody nad rdzeniem podnosi temperature wrzenia; liczy sie to tylko przy niskim cisnieniu.
+        let deep = at_p(v.p + 0.098 * (k.level - 0.5 * (k.core[0] + k.core[1]))).hf - v.sat.hf;
+        let less = v.sat.hf - hin + deep;
+        let (nx, nz) = (self.core.nx, self.core.nz);
+        let (per, turn) = (1000.0 * nx as f64 / core, v.sat.vf / v.sat.vg * 2.2);
+        let latent = v.sat.hg - v.sat.hf;
+        let mut out = vec![0.0; nx * nz];
+        for x in 0..nx {
+            let mut h = -less;
+            for z in 0..nz {
+                let q = self.core.given[x * nz + z] * per;
+                let part = (z as f64 + 0.5) / nz as f64;
+                let s = ((h + 0.5 * q - 4.0 * squeeze * part) / latent).clamp(0.0, 0.9);
+                h += q;
+                // Para plynie 2,2 raza szybciej od wody.
+                out[x * nz + z] = s / (s + (1.0 - s) * turn);
+            }
+        }
+        out
+    }
+
+    /// Wyrywa pret z jednej kolumny. Ta kolumna dostaje tyle reaktywnosci, zeby caly rdzen zyskal `more`.
+    pub fn eject(&mut self, more: f64) {
+        // Najblizej srodka, a gdy tam preta juz nie ma, to dalej.
+        let (nx, nz) = (self.core.nx, self.core.nz);
+        let away = |x: usize| (x as f64 - 0.5 * nx as f64).abs();
+        let x = (1..nx).step_by(3).min_by(|&a, &b| (self.core.local[a] > 0.0, away(a)).partial_cmp(&(self.core.local[b] > 0.0, away(b))).unwrap()).unwrap();
+        let g = self.local();
+        let try_ = |up: f64| {
+            let mut c = self.core.clone();
+            let mut g = g.clone();
+            for z in 0..nz { g[x * nz + z] += up }
+            c.settle(&g)
+        };
+        let from = try_(0.0);
+        let (mut a, mut b) = (0.0, 20.0 * more);
+        for _ in 0..16 {
+            let m = 0.5 * (a + b);
+            if try_(m) - from < more { a = m } else { b = m }
+        }
+        self.core.local[x] += b;
+        self.core.pulled = Some(x);
+        self.hold_rods();
+        self.log("Pręt wyrwany z rdzenia");
+    }
+
+    fn water_mass(&self) -> f64 {
+        let c = &self.primary;
+        if c.boiling { c.all.m * (1.0 - c.all.s.x) } else { c.loop_.m + c.cushion.m }.max(1000.0)
+    }
+    fn dissolve(&mut self, ppm: f64) {
+        self.boron = ppm;
+        self.boron_set = ppm;
+        self.boric = ppm * 1.0e-6 * self.water_mass();
+    }
+
+    /// Bor w obiegu pierwotnym: automat poprawia nim to, czego nie powinny robic prety.
+    fn chemistry(&mut self, dt: f64) {
+        let Some(l) = self.spec.primary else { return };
+        self.boron = self.boric / self.water_mass() * 1.0e6;
+        // Wiecej sie nie rozpusci.
+        self.boron = self.boron.min(40_000.0);
+        if self.auto {
+            let c = self.boron;
+            self.boron_set = if self.scram.is_some() {
+                // Po wylaczeniu ksenon kiedys zniknie, wiec potrzebny jest zapas.
+                if self.rho > -0.02 { c + 50.0 } else { c }
+            } else if self.rods < 0.10 && self.rho < 0.0005 && self.demand > 0.0 {
+                (c - 30.0).max(0.0)
+            } else if self.rods > 0.22 && self.rho > -0.002 {
+                c + 30.0
+            } else {
+                c
+            };
+        }
+        if self.primary.boiling { return }
+        // Wymiana wody jest powolna: 12 kg/s na caly obieg.
+        let w = 12.0 * l.volume / 290.0;
+        let e = self.boron_set - self.boron;
+        let rate = w * (e / 3.0).clamp(-1.0, 1.0);
+        self.boric += if e > 0.0 { rate * (ACID - self.boron) } else { rate * self.boron } * 1.0e-6 * dt;
+    }
+
+    fn neutronics(&mut self, dt: f64) {
+        let k = self.spec;
+        if self.scram.is_none() { self.align() } else { self.hold_rods() }
+        let g = self.local();
+        self.rho = self.core.sweep(&g) + self.critical + self.extra + self.common();
+        let w = (self.rho - B) / k.life;
+        let src: f64 = (0..6).map(|i| LAMBDA[i] * self.groups[i]).sum::<f64>() + 1.0e-6;
+        let g = (w * dt).min(60.0).exp();
+        self.neutrons = (self.neutrons * g + if w.abs() > 1e-9 { src * (g - 1.0) / w } else { src * dt }).min(1.0e6);
+        for i in 0..6 {
+            self.groups[i] += (BETA[i] / k.life * self.neutrons - LAMBDA[i] * self.groups[i]) * dt;
+        }
+        for (d, c) in self.decay.iter_mut().zip(DECAY) {
+            *d += (c[0] * self.neutrons.min(3.0) - *d) * c[1] * dt;
+        }
+    }
+
+    /// Paliwo oddaje cieplo wodzie; odsloniete tylko troche, parze. Zwraca, ile dostala woda [MW].
+    fn fuel_heat(&mut self, dt: f64) -> f64 {
+        let k = self.spec;
+        let tw = self.water_t();
+        let bare = self.bare();
+        let nz = self.core.nz;
+        let n = 1.0 / self.core.flux.len() as f64;
+        let fresh = self.neutrons * (1.0 - DECAY.iter().map(|d| d[0]).sum::<f64>());
+        let decay = self.decay.iter().sum::<f64>();
+        let (ua, cap, steam) = (k.fuel_ua * n, k.fuel_c * n, 0.02 * n);
+        let c = &mut self.core;
+        if bare == 0.0 && !self.hot_spots {
+            // Zwykla praca: caly rdzen pod woda i nic nie jest przegrzane.
+            let m = c.flux.len();
+            let (flux, past, fuel, given) = (&c.flux[..m], &c.past[..m], &mut c.fuel[..m], &mut c.given[..m]);
+            let (a, b, per) = (k.rated * n * fresh, k.rated * n * decay, dt / cap);
+            for i in 0..m {
+                given[i] = ua * (fuel[i] - tw);
+                fuel[i] += (a * flux[i] + b * past[i] - given[i]) * per;
+            }
+            self.fuel = mean(&c.fuel);
+            self.dry += (tw - self.dry) * dt * 0.05;
+            return mean(&c.given) * m as f64;
+        }
+        let (mut heat, mut hot, mut burnt) = (0.0, f64::MIN, 0.0);
+        for i in 0..c.flux.len() {
+            let q = k.rated * n * (fresh * c.flux[i] + decay * c.past[i]);
+            let dry = dryness(i, nz, bare);
+            let over = c.fuel[i] - tw;
+            c.given[i] = ua * (1.0 - dry) * if c.scorched[i] { 0.03 } else { 1.0 } * over;
+            let cool = steam * dry * over;
+            heat += c.given[i] + cool;
+            let mut own = 0.0;
+            if dry > 0.5 {
+                hot = hot.max(c.fuel[i]);
+                if c.fuel[i] > 900.0 {
+                    c.scorched[i] = true;
+                    if c.oxidized[i] < 1.0 && k.zirc > 0.0 {
+                        let rate = (6600.0 * (-27000.0 / (c.fuel[i] + 273.15)).exp()).min(0.004) * dt;
+                        c.oxidized[i] += rate;
+                        burnt += rate * n;
+                        own = rate * n * k.zirc * 6.5;
+                    }
+                }
+            }
+            if c.scorched[i] {
+                hot = hot.max(c.fuel[i]);
+                if c.fuel[i] > k.melt { c.molten[i] = true }
+                if c.fuel[i] < 600.0 { c.scorched[i] = false }
+            }
+            c.fuel[i] += ((q - c.given[i] - cool) * dt + own) / cap;
+            if dry > 0.0 { c.fuel[i] = c.fuel[i].min(3000.0) }
+        }
+        self.hot_spots = c.scorched.contains(&true);
+        self.hydrogen += burnt * k.zirc * 0.0439;
+        self.oxidized += burnt;
+        self.fuel = mean(&c.fuel);
+        if hot > 0.0 { self.dry = hot } else { self.dry += (tw - self.dry) * dt * 0.05 }
+        heat
+    }
+
+    /// Jak bardzo moc odeszla od zwyklego rozkladu miedzy kolumnami.
+    pub fn tilt(&self) -> f64 {
+        let now = self.core.shares();
+        (0..now.len()).map(|x| (now[x] / self.core.share[x] - 1.0).abs()).fold(0.0, f64::max)
+    }
+    /// Reaktywnosc zabrana przez bor.
+    pub fn absorbed(&self) -> f64 {
+        BORON * self.boron * self.dense()
+    }
+
+    /// Stopiona czesc rdzenia.
+    pub fn melted(&self) -> f64 {
+        self.core.molten.iter().filter(|m| **m).count() as f64 / self.core.molten.len() as f64
+    }
+
+    fn flows(&mut self, dt: f64) {
+        let k = self.spec;
+        let (v, c) = (self.vessel.s, self.condenser.s);
+        let heat = self.fuel_heat(dt);
+        if k.primary.is_none() {
+            self.vessel.u += heat * 1000.0 * dt;
+            // --- udzial pecherzy w rdzeniu ---
+            let squeeze = (v.sat.hf - self.hf) / dt;
+            self.hf = v.sat.hf;
+            let a = self.bubbles(squeeze);
+            let (bias, part) = (self.bias, dt / k.lag());
+            for (v, a) in self.core.void.iter_mut().zip(&a) { *v += ((a * bias).min(0.95) - *v) * part }
+            self.void = mean(&self.core.void);
+        } else {
+            self.void = self.primary.void;
+            self.core.void.fill(self.void);
+        }
+
+        // --- para: turbina, obejscie, zawory bezpieczenstwa, dziura ---
+        let drive = (v.p - c.p).max(0.0) / (k.pressure - 0.117);
+        let pass = 1.0 - self.closed;
+        let turbine = k.steam * self.valve * drive * pass;
+        let bypass = 0.75 * k.steam * self.bypass * drive;
+        let relief = if k.primary.is_some() { 0.0 } else { 1.1 * k.steam * self.relief * v.p / (1.146 * k.pressure) };
+        self.steam = turbine + bypass;
+        let held = if self.guards { pass } else { 1.0 };
+        // Rura parowa urywa sie za izolacja dopiero, gdy ktos ja zamknie: dziura bierze pare z gory zbiornika.
+        let (steam_hole, water_hole) = match self.hole {
+            Some(Break::Steam(a)) => (a * 145.0 * v.p * held, 0.0),
+            Some(Break::Water(a)) if self.level() > 0.45 * k.level => (0.0, a * 470.0 * v.p),
+            Some(Break::Water(a)) => (a * 145.0 * v.p, 0.0),
+            Some(Break::Drain(a, h)) => (0.0, a * 1000.0 * (2.0 * G * (self.level() - h).max(0.0)).sqrt()),
+            Some(Break::Loop(_)) | None => (0.0, 0.0),
+        };
+        let out = if k.open { 1.0 } else { (v.p - self.containment).max(0.0) / v.p.max(1.0) };
+        let (steam_hole, water_hole) = (steam_hole * out, water_hole * out);
+        self.leak = steam_hole + water_hole;
+        self.vessel.add(-(turbine + bypass + relief + self.vent + steam_hole), v.sat.hg, dt);
+        self.vessel.add(-water_hole, if k.open { at_t(v.t).hf } else { v.sat.hf }, dt);
+
+        // --- turbina i podgrzewanie wody ---
+        let load = turbine / k.steam;
+        let hc = c.sat.hf;
+        // Podgrzewacze biora pare z upustow: bez pary stygna.
+        let rise = 166.6 * load.max(0.0).sqrt() * (k.steam / self.feed.max(0.5 * k.steam)).min(1.0);
+        self.feed_temp += ((c.t + rise).min(225.0) - self.feed_temp) * dt / 25.0;
+        let duty = self.feed * (at_t(self.feed_temp).hf - hc).max(0.0) / 1000.0;
+        let duty = duty.min(turbine * 1.1);
+        let drop = v.sat.hg - expand(v.p * 0.96, self.back());
+        let bled = duty / (turbine * 1.9).max(1e-3);
+        let work = turbine * drop / 1000.0 * 0.862 * (1.0 - 0.45 * bled.min(1.0));
+        self.electric = if self.grid && self.generator { work } else { 0.0 };
+        let hout = if turbine > 1.0 { v.sat.hg - (work + duty) * 1000.0 / turbine } else { hc };
+        self.condenser.add(turbine, hout, dt);
+        self.condenser.add(bypass, v.sat.hg, dt);
+        self.condenser.add(-self.feed, hc, dt);
+        self.vessel.add(self.feed, hc + duty * 1000.0 / self.feed.max(1.0), dt);
+
+        // --- grzejaca sie woda puchnie: nadmiar idzie upustem do skraplacza ---
+        let high = self.level() / k.level - 1.005;
+        if k.turbine && self.starting && high > 0.0 {
+            let w = 0.05 * k.steam * (high / 0.02).min(1.0);
+            self.vessel.add(-w, v.sat.hf, dt);
+            self.condenser.add(w, v.sat.hf, dt);
+        }
+
+        // --- skraplacz, rurki, chlodnia ---
+        let flow = k.coolant * self.cooling.max(0.01);
+        let film = k.film * (0.35 + 0.65 * self.cooling.powf(0.6));
+        let hot = if k.turbine { c.t } else { v.t };
+        let q = film * (hot - self.coil);
+        if k.turbine { self.condenser.u -= q * 1000.0 * dt } else { self.vessel.u -= q * 1000.0 * dt }
+        let inlet = self.basin;
+        let outlet = (2.0 * self.coil - inlet).max(inlet);
+        let carried = flow * CP * (outlet - inlet) / 1000.0;
+        self.coil += (q - carried) * 1000.0 / (10.1 * k.coolant * CP) * dt;
+        self.rejected = flow * CP * 0.636 * (outlet - 18.0).max(0.0) / 1000.0;
+        self.basin += (carried - self.rejected) * 1000.0 / (k.basin * CP) * dt;
+
+        // --- obudowa i basen ---
+        let (steam_hole, water_hole) = if self.outside { (0.0, 0.0) } else { (steam_hole, water_hole) };
+        let mut caught = relief + steam_hole + water_hole;
+        let mut into = relief * v.sat.hg + steam_hole * v.sat.hg + water_hole * v.sat.hf;
+        let mut vapour = steam_hole + water_hole * ((v.sat.hf - 440.0) / 2250.0).max(0.0);
+        if k.primary.is_some() {
+            let [steam, water, energy] = self.circuit(heat, self.injection, dt);
+            caught += steam + water;
+            into += energy;
+            vapour += ((energy - (steam + water) * 440.0) / 2250.0).max(0.0);
+        }
+        self.pool += (into - caught * CP * self.pool) / (self.pool_mass * CP) * dt;
+        self.pool_mass += caught * dt;
+        let goal = 1.013 + at_t(self.pool).p - 0.048 + if vapour > 1.0 { 0.25 + ((vapour / (1.18 * k.steam.max(1.0))).powi(2) * 0.8).min(1.5) } else { 0.0 } + self.hydrogen * 1.4e-3 * 80_000.0 / k.zirc.max(1.0) * if k.primary.is_some() { 0.05 } else { 1.0 };
+        // Upust: gaz idzie kominem w powietrze, razem z wodorem.
+        let goal = if self.hatch { goal.min(1.6) } else { goal };
+        if self.hatch { self.hydrogen -= (self.hydrogen - self.loose).max(0.0) * 1.0e-3 * dt }
+        let goal = if k.contained && !self.exploded { goal } else { 1.013 };
+        self.containment += (goal - self.containment) * dt / if k.primary.is_some() { 60.0 } else { 2.0 };
+
+        // --- wtrysk awaryjny z basenu ---
+        let level = self.level();
+        let mut inject = 0.0;
+        if let Some(l) = k.primary {
+            // Rusza od niskiego cisnienia w obiegu albo wysokiego w obudowie. Pompy wysokiego cisnienia, a ponizej 40 bar takze zbiorniki pod azotem i pompy niskiego cisnienia.
+            let now = self.primary.p;
+            let cool = !self.primary.boiling && self.primary.level > 0.6 && self.primary.t < at_p(now).t - 25.0;
+            let need = (now < l.inject || self.containment > 1.25) && !cool || (self.injection > 0.0 && !cool);
+            if self.injection_ok && need && !self.starting {
+                inject = k.rated / 2772.0 * (70.0 * (1.0 - (now / 200.0).powi(2)).max(0.0) + 400.0 * (1.0 - now / 40.0).clamp(0.0, 1.0));
+                if self.injection == 0.0 { self.log("Rusza wtrysk awaryjny") }
+            }
+        } else if self.injection_ok && (level < 0.815 * k.level || (self.injection > 0.0 && level < 0.963 * k.level)) {
+            inject = k.rated / 3926.0 * if v.p > 12.0 { 36.3 } else { 36.3 + 253.8 * 3.0 };
+            if self.injection == 0.0 {
+                self.log("Rusza wtrysk awaryjny");
+            }
+        }
+        if k.primary.is_none() { self.vessel.add(inject, CP * self.pool, dt) }
+        self.pool_mass -= inject * dt;
+        // --- wozy strazackie: slabe pompy, woda z zewnatrz ---
+        let dry = level < 0.963 * k.level;
+        self.hosed = if self.trucks && k.primary.is_none() && !k.open && dry { k.rated / 3926.0 * HOSE[0] * (1.0 - v.p / HOSE[1]).max(0.0) } else { 0.0 };
+        self.vessel.add(self.hosed, CP * 15.0, dt);
+        self.injection = inject + self.hosed;
+        if k.zirc > 0.0 && self.dry > 1200.0 && !self.events.iter().any(|e| e.1.starts_with("Koszulki")) {
+            self.log("Koszulki paliwa płoną w parze: powstaje wodór");
+        }
+        if self.dry > k.melt && !self.events.iter().any(|e| e.1.starts_with("Paliwo się topi")) {
+            self.log("Paliwo się topi");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn warm() -> Plant {
+        let mut p = Plant::bwr();
+        p.run(60.0);
+        p
+    }
+    fn near(a: f64, b: f64, rel: f64) {
+        assert!((a / b - 1.0).abs() < rel, "{a} zamiast {b}");
+    }
+
+    /// Stan pelnej mocy z TCS-23, s. 88-90.
+    #[test]
+    fn pelna_moc_zgadza_sie_z_podrecznikiem() {
+        let mut p = warm();
+        p.run(300.0);
+        near(p.power(), 3926.0, 0.01);
+        near(p.electric, 1385.0, 0.02);
+        near(p.steam, 2122.0, 0.01);
+        near(p.vessel.s.p, 70.7, 0.01);
+        near(p.condenser.s.p, 0.1175, 0.03);
+        near(p.level(), 13.5, 0.01);
+        near(p.rejected, 3926.0 - 1385.0, 0.03);
+        assert!(p.events.is_empty(), "{:?}", p.events);
+    }
+
+    /// TCS-23 s. 42-43: SCRAM po ok. 13 s, szczyt ok. 80,5 bar po ok. 18 s.
+    #[test]
+    fn turbina_stop_bez_obejscia() {
+        let mut p = warm();
+        p.bypass_stuck = true;
+        p.stop_turbine("proba");
+        let (t0, mut peak) = (p.time, 0.0f64);
+        for _ in 0..400 {
+            p.run(0.1);
+            peak = peak.max(p.vessel.s.p);
+        }
+        let (why, at) = p.scram.expect("SCRAM");
+        assert_eq!(why, Trip::Pressure);
+        assert!((4.0..18.0).contains(&(at - t0)), "SCRAM po {}", at - t0);
+        near(peak, 80.5, 0.03);
+    }
+
+    /// TCS-23 s. 11 i 20: z obejsciem wylaczenie turbiny nie wymaga SCRAM, moc schodzi do 60%.
+    #[test]
+    fn turbina_stop_z_obejsciem() {
+        let mut p = warm();
+        p.stop_turbine("proba");
+        p.run(200.0);
+        assert!(p.scram.is_none());
+        near(p.power(), 0.6 * BWR.rated, 0.03);
+    }
+
+    #[test]
+    fn pompa_chlodzaca_decyduje_o_prozni() {
+        let mut p = warm();
+        p.cooling_set = 0.0;
+        p.run(120.0);
+        assert!(!p.turbine_on && p.scram.is_some());
+    }
+
+    #[test]
+    fn suchy_rdzen_topi_sie_i_daje_wodor() {
+        let mut p = warm();
+        p.hole = Some(Break::Water(0.03));
+        p.feed_on = false;
+        p.injection_ok = false;
+        p.run(7200.0);
+        assert!(p.exploded, "obudowa {} bar", p.containment);
+        assert!(p.dry > 1500.0 && p.hydrogen > 300.0, "{} C, {} kg", p.dry, p.hydrogen);
+        assert!(p.power() < 60.0);
+    }
+
+    /// Pekniecie rury to wyciek, a nie wybuch.
+    #[test]
+    fn peknieta_rura_nie_wybucha() {
+        for hole in [Break::Steam(0.1), Break::Water(0.1)] {
+            let mut p = warm();
+            p.hole = Some(hole);
+            p.run(600.0);
+            assert!(!p.exploded && !p.ruptured && !p.shattered && p.scram.is_some());
+            assert!(p.dry < 1200.0, "{hole:?} {}", p.dry);
+        }
+    }
+
+    /// Zawor przed dziura zatrzymuje wyciek, a para idzie zaworem bezpieczenstwa do basenu.
+    #[test]
+    fn zawor_odcina_pekniety_parociag() {
+        let mut p = warm();
+        p.hole = Some(Break::Steam(0.1));
+        p.outside = true;
+        p.guards = true;
+        p.run(60.0);
+        assert!(p.leak < 1.0 && p.scram.is_some() && p.containment < 1.2, "{} kg/s", p.leak);
+    }
+
+    #[test]
+    fn powietrze_psuje_proznie() {
+        let mut p = warm();
+        p.air_leak = true;
+        p.run(60.0);
+        assert!(!p.turbine_on);
+    }
+
+    /// Z dziala wtryskiem ta sama dziura niczego nie topi.
+    #[test]
+    fn wtrysk_ratuje_rdzen() {
+        let mut p = warm();
+        p.hole = Some(Break::Water(0.03));
+        p.feed_on = false;
+        p.run(7200.0);
+        assert!(p.dry < 1200.0, "{}", p.dry);
+    }
+
+    /// Energia nie bierze sie znikad: w stanie ustalonym moc = prad + chlodnia.
+    #[test]
+    fn bilans_energii_przy_polowie_mocy() {
+        let mut p = warm();
+        p.target = 0.5;
+        p.run(2400.0);
+        near(p.power(), p.electric + p.rejected, 0.03);
+    }
+
+    #[test]
+    fn reaktor_basenowy_sam_gasi_wyskok_mocy() {
+        let mut p = Plant::new(POOL);
+        p.run(60.0);
+        p.auto = false;
+        p.extra = 0.013; // dwa dolary
+        p.run(20.0);
+        assert!(p.peak > 100.0 && p.peak < 2000.0, "szczyt {}", p.peak);
+        assert!(p.power() < 3.0 && !p.shattered, "{} MW", p.power());
+    }
+
+    /// SL-1: wyrwany pret, ok. 20 GW, pokrywa w powietrzu.
+    #[test]
+    fn wyrwany_pret_podrywa_pokrywe() {
+        let mut p = Plant::new(LIDDED);
+        p.run(60.0);
+        assert!(p.lid[0] == 0.0 && p.events.is_empty(), "{:?}", p.events);
+        p.auto = false;
+        p.extra = 0.020;
+        let mut high = 0.0f64;
+        for _ in 0..500 {
+            p.step();
+            high = high.max(p.lid[0]);
+        }
+        assert!((5.0e3..8.0e4).contains(&p.peak), "szczyt {}", p.peak);
+        assert!((0.5..60.0).contains(&high), "pokrywa {high} m");
+    }
+
+    fn chernobyl() -> Plant {
+        let mut p = Plant::new(RBMK);
+        p.auto = false;
+        p.hold(0.0625, 0.0, 900.0);
+        p.recirc_on = false;
+        p.run(8.0);
+        p
+    }
+
+    /// Ten sam przycisk: na malej mocy z wyciagnietymi pretami wybuch, na pelnej spokojne wylaczenie.
+    #[test]
+    fn rbmk_wybucha_od_scram_na_malej_mocy() {
+        let mut p = chernobyl();
+        p.trip(Trip::Manual);
+        let mut high = 0.0f64;
+        for _ in 0..3000 {
+            p.step();
+            high = high.max(p.lid[0]);
+        }
+        assert!(p.peak > 30_000.0 && p.shattered, "{} MW", p.peak);
+        assert!(high > 1.0, "pokrywa {high} m");
+
+        let mut p = Plant::new(RBMK);
+        p.run(60.0);
+        p.trip(Trip::Manual);
+        p.run(60.0);
+        assert!(p.peak < 3300.0 && !p.shattered && p.power() < 200.0);
+    }
+
+    /// Po katastrofie zmieniono trzy rzeczy naraz: koncowki, efekt parowy (wyzsze wzbogacenie) i szybkosc pretow.
+    /// Same koncowki nie wystarcza: slabnace pompy i para tez daja wyskok mocy.
+    #[test]
+    fn rbmk_po_poprawkach_wytrzymuje() {
+        let mut p = Plant::new(Spec { tips: 0.0, void_coef: 0.005, scram: 12.0, ..RBMK });
+        p.auto = false;
+        p.hold(0.0625, 0.0, 900.0);
+        p.recirc_on = false;
+        p.run(8.0);
+        p.trip(Trip::Manual);
+        p.run(30.0);
+        assert!(!p.shattered && p.peak < 3200.0, "{} MW", p.peak);
+    }
+
+    /// Po wylaczeniu ksenon rosnie przez 7-11 godzin, a po dwoch dobach jest go mniej niz na poczatku.
+    #[test]
+    fn ksenon_ma_szczyt_po_wylaczeniu() {
+        for k in [BWR, RBMK] {
+            let mut p = Plant::new(k);
+            p.history(&[(1.0, 50.0)]);
+            assert!((p.xenon - 1.0).abs() < 0.01, "rownowaga {}", p.xenon);
+            let (mut top, mut at) = (0.0, 0.0);
+            for n in 1..=96 {
+                p.history(&[(0.0, 0.5)]);
+                if p.xenon > top { (top, at) = (p.xenon, n as f64 * 0.5) }
+            }
+            assert!((7.0..11.0).contains(&at) && (1.5..2.3).contains(&top), "{}: {top} po {at} h", k.name);
+            assert!(p.xenon < 0.5);
+        }
+    }
+
+    /// Jama jodowa: RBMK po osmiu godzinach nie rusza, po dwoch dobach tak. BWR ma zapas i rusza od razu.
+    #[test]
+    fn ksenon_blokuje_rbmk() {
+        let go = |k: Spec, hours: f64| {
+            let mut p = Plant::new(k);
+            p.run(60.0);
+            p.trip(Trip::Manual);
+            p.run(1800.0);
+            p.history(&[(0.0, hours)]);
+            assert!(p.reset(), "{:?}", p.events);
+            p.run(3600.0);
+            assert!(p.scram.is_none(), "{:?}", p.events);
+            (p.power() / k.rated, p.starved)
+        };
+        let (part, starved) = go(RBMK, 8.0);
+        assert!(part < 0.05 && starved, "{part} {starved}");
+        assert!(go(RBMK, 48.0).0 > 0.1);
+        assert!(go(BWR, 8.0).0 > 0.1);
+    }
+
+    /// SCRAM wylacza kazdy reaktor na dobre, takze gdy paliwo ostygnie.
+    #[test]
+    fn scram_trzyma() {
+        for k in [BWR, POOL, LIDDED, RBMK, PWR] {
+            let mut p = Plant::new(k);
+            p.run(60.0);
+            p.trip(Trip::Manual);
+            p.run(3600.0);
+            assert!(p.neutrons < 1.0e-4, "{}: {}", k.name, p.neutrons);
+            // Najgorszy przypadek: zimno i bez ksenonu.
+            let mut p = Plant::new(k);
+            p.cool_down();
+            p.auto = false;
+            p.run(600.0);
+            assert!(p.rho < -0.005, "{}: {}", k.name, p.rho);
+        }
+    }
+
+    #[test]
+    fn zla_synchronizacja_odcina_turbine() {
+        let mut p = warm();
+        p.stop_turbine("proba");
+        p.run(120.0);
+        p.roll();
+        p.run(5.0);
+        assert!(p.turbine_on && !p.in_step(), "{}", p.speed);
+        p.sync();
+        assert!(!p.turbine_on && !p.grid);
+        p.roll();
+        p.run(400.0);
+        p.sync();
+        assert!(p.grid, "{} {:?}", p.speed, p.events);
+        p.run(300.0);
+        near(p.electric, 1385.0, 0.03);
+    }
+
+    fn hot_pwr() -> Plant {
+        let mut p = Plant::new(PWR);
+        p.run(300.0);
+        p
+    }
+
+    #[test]
+    fn pwr_pracuje_i_wylacza_sie_spokojnie() {
+        let mut p = hot_pwr();
+        near(p.power(), 2772.0, 0.01);
+        near(p.primary.p, 150.0, 0.01);
+        near(p.primary.t, 305.0, 0.01);
+        assert!((850.0..1000.0).contains(&p.electric) && p.events.is_empty(), "{} {:?}", p.electric, p.events);
+        p.trip(Trip::Manual);
+        for _ in 0..120 {
+            p.run(60.0);
+            assert!(!p.primary.boiling && p.primary.level > 0.05 && p.injection == 0.0 && p.relief < 0.02, "{:?}", p.events);
+        }
+        near(p.primary.p, 150.0, 0.02);
+    }
+
+    /// Fukushima: 51 minut po trzesieniu ziemi fala zalewa diesle. `act` to reka operatora.
+    fn fukushima(hours: f64, act: fn(&mut Plant)) -> Plant {
+        let mut p = warm();
+        p.time = 0.0;
+        p.quake();
+        while p.time < hours * 3600.0 {
+            if p.time > 3060.0 && !p.dark { p.drown() }
+            act(&mut p);
+            p.run(10.0);
+        }
+        p
+    }
+    #[test]
+    fn fukushima_bez_ratunku_wybucha() {
+        let p = fukushima(4.0, |_| {});
+        assert!(p.exploded && p.melted() > 0.5 && p.injection == 0.0, "{} {:?}", p.melted(), p.events);
+    }
+    #[test]
+    fn fukushima_same_wozy_nic_nie_daja() {
+        let p = fukushima(3.0, |p| p.trucks = p.dark);
+        assert!(p.hosed == 0.0 && p.melted() > 0.3, "{} {}", p.hosed, p.melted());
+    }
+    #[test]
+    fn fukushima_zawory_przed_fala_ratuja_rdzen() {
+        let p = fukushima(8.0, |p| { p.blow = p.time > 1800.0; p.trucks = p.dark });
+        assert!(p.melted() == 0.0 && p.bare() == 0.0 && p.hydrogen < 1.0 && !p.exploded, "{} {:?}", p.level(), p.events);
+    }
+    #[test]
+    fn fukushima_upust_zapobiega_wybuchowi() {
+        let p = fukushima(6.0, |p| (p.blow, p.trucks, p.hatch) = (p.time > 9000.0, p.time > 9000.0, p.time > 9000.0));
+        assert!(!p.exploded && p.bare() == 0.0 && p.melted() < 0.9, "{:?}", p.events);
+    }
+
+    /// Three Mile Island. Zapis zdarzen: SCRAM po 8 s, rdzen odslania sie po ok. 2 h, ucieklo do tej pory ok. 120 m3 wody.
+    fn three_mile() -> Plant {
+        let mut p = hot_pwr();
+        p.time = 0.0;
+        (p.stuck, p.feed_on, p.feed, p.injection_ok) = (true, false, 0.0, false);
+        p.stop_turbine("proba");
+        p.run(60.0);
+        let (why, at) = p.scram.expect("SCRAM");
+        assert!(why == Trip::Pressure && at < 40.0, "{why:?} po {at}");
+        p.run(420.0);
+        p.feed_on = true;
+        p.run(5520.0);
+        // Pompy jeszcze chlodza rdzen, choc w petli jest glownie para, a wskaznik klamie.
+        assert!(p.primary.void > 0.4 && p.primary.level > 0.95 && p.dry < 400.0);
+        p.recirc_on = false;
+        p
+    }
+    #[test]
+    fn tmi_konczy_sie_stopionym_rdzeniem() {
+        let mut p = three_mile();
+        let mut bare = 0.0;
+        while p.time < 11000.0 {
+            p.run(10.0);
+            if bare == 0.0 && p.bare() > 0.02 { bare = p.time }
+        }
+        assert!((6000.0..8400.0).contains(&bare), "odsloniecie po {bare} s");
+        assert!((90.0e3..160.0e3).contains(&p.primary.lost), "{}", p.primary.lost);
+        assert!(p.dry > 2000.0 && p.hydrogen > 300.0 && p.burned && !p.exploded && p.containment < 4.0, "{:?}", p.events);
+    }
+    /// Zamkniety zawor i wlaczony wtrysk ratuja rdzen jeszcze po stu minutach.
+    #[test]
+    fn tmi_da_sie_uratowac() {
+        let mut p = three_mile();
+        p.relief_ok = false;
+        p.injection_ok = true;
+        p.run(7200.0);
+        assert!(p.dry < 700.0 && p.bare() < 0.01 && p.hydrogen < 1.0 && !p.primary.boiling, "{} {:?}", p.dry, p.events);
+    }
+
+    /// Automat trzyma prety na miejscu, a zmiany ksenonu wyrownuje borem.
+    #[test]
+    fn bor_zastepuje_prety() {
+        let mut p = hot_pwr();
+        let c0 = p.boron;
+        near(c0, 800.0, 0.02);
+        // Dlugi postoj na polowie mocy: ksenon najpierw narasta, potem opada, a bor idzie za nim.
+        p.target = 0.5;
+        let mut seen = vec![];
+        p.run(1200.0);
+        for _ in 0..19 {
+            p.run(3600.0);
+            seen.push(p.boron);
+            assert!((0.02..0.35).contains(&p.rods) && (p.power() / PWR.rated - 0.5).abs() < 0.03, "{} {}", p.rods, p.power());
+        }
+        let low = seen.iter().copied().fold(f64::MAX, f64::min);
+        assert!(low < seen[0] - 15.0 && seen[18] > low + 15.0, "{seen:?}");
+        // Bez automatu gracz moze borem zgasic reaktor bez ruszania pretow.
+        let mut p = hot_pwr();
+        p.auto = false;
+        p.boron_set = 2000.0;
+        let rods = p.rods;
+        p.run(3600.0 * 2.0);
+        assert!(p.boron > 1500.0 && p.rods == rods && p.power() < 0.3 * PWR.rated, "{} ppm {} MW", p.boron, p.power());
+    }
+
+    /// Wtrysk niesie bor, wiec po peknieciu rdzen nie wroci do pracy.
+    #[test]
+    fn wtrysk_przynosi_bor() {
+        let mut p = hot_pwr();
+        p.hole = Some(Break::Loop(0.01));
+        p.run(7200.0);
+        assert!(p.boron > 1200.0 && p.rho < -0.05, "{} ppm {}", p.boron, p.rho);
+    }
+
+    /// Wyrwany pret grzeje glownie sasiedztwo, a caly rdzen zyskuje tyle, ile zamowiono.
+    #[test]
+    fn wyrwany_pret_przechyla_moc() {
+        let mut p = Plant::new(PWR);
+        p.run(60.0);
+        p.auto = false;
+        let before = p.solve();
+        p.eject(0.004);
+        assert!((p.solve() - before - 0.004).abs() < 1.0e-4);
+        p.run(120.0);
+        let s = p.core.shares();
+        assert!(s[4] / p.core.share[4] > 1.2 && s[0] / p.core.share[0] < 1.0, "{s:?}");
+        assert!(p.power() < 1.6 * PWR.rated && !p.shattered, "{}", p.power());
+    }
+
+    /// Duzy rdzen RBMK bez regulatorow przechyla sie sam, z nimi stoi prosto.
+    #[test]
+    fn regulatory_trzymaja_rbmk_prosto() {
+        let go = |free: bool| {
+            let mut p = Plant::new(RBMK);
+            p.run(60.0);
+            // Z lewej troche mniej ksenonu, z prawej troche wiecej.
+            let n = p.core.flux.len();
+            for i in 0..n { p.core.xenon[i] *= if i < n / 2 { 0.98 } else { 1.02 } }
+            for _ in 0..36_000 {
+                p.run(1.0);
+                if free { p.core.trim.fill(0.0) }
+            }
+            assert!(p.scram.is_none(), "{:?}", p.events);
+            p.tilt()
+        };
+        let (free, held) = (go(true), go(false));
+        assert!(free > 0.3 && held < 0.1, "bez {free}, z {held}");
+    }
+
+    /// Rdzen topi sie od gory i nie caly naraz.
+    #[test]
+    fn rdzen_topi_sie_od_gory() {
+        let mut p = three_mile();
+        while p.melted() < 0.1 && p.time < 12000.0 { p.run(10.0) }
+        let nz = p.core.nz;
+        let half = |r: std::ops::Range<usize>| (0..p.core.flux.len()).filter(|i| r.contains(&(i % nz)) && p.core.molten[*i]).count();
+        assert!(p.melted() >= 0.1 && half(0..nz / 2) == 0 && half(nz / 2..nz) > 10, "{}", p.melted());
+    }
+
+    #[test]
+    fn pwr_pekniecia() {
+        for hole in [Break::Loop(0.01), Break::Steam(0.05), Break::Water(0.04)] {
+            let mut p = hot_pwr();
+            p.hole = Some(hole);
+            p.run(7200.0);
+            assert!(p.scram.is_some() && p.dry < 1200.0 && !p.shattered && !p.ruptured, "{hole:?} {} {:?}", p.dry, p.events);
+        }
+        // Rurka wytwornicy: woda z reaktora przechodzi do pary, a obudowa zostaje sucha.
+        let mut p = hot_pwr();
+        p.tube = true;
+        p.run(3600.0);
+        assert!(p.scram.is_some() && p.primary.lost > 5.0e3 && p.containment < 1.05 && p.dry < 400.0);
+    }
+}

@@ -1,0 +1,231 @@
+//! Nagrywa film albo zrzut bez okna.
+//! film plik.mp4|plik.png sekundy [--plan szkolny|testowy|bwr|rbmk|plik.json] [--size 2560x1440] [polecenia...]
+//! Polecenie to "czas:nazwa argumenty", np. "3:start" "5:break feed" "8:scram" "2:real" "1:click 200 300" (punkt rysunku).
+
+use elektrownia::app::{App, Input, Key, Tool};
+use elektrownia::audio::{Mixer, SR};
+use elektrownia::paint::Press;
+use elektrownia::plan::{Fuel, Kind, Plan, Role};
+use elektrownia::plant::Trip;
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+fn main() {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let value = |n: &str| a.iter().position(|x| x == n).map(|i| a[i + 1].clone());
+    let (out, secs) = (a[0].clone(), a[1].parse::<f32>().expect("sekundy"));
+    let size = value("--size").unwrap_or("2560x1440".into());
+    let (w, h) = size.split_once('x').map(|(w, h)| (w.parse::<u32>().unwrap(), h.parse::<u32>().unwrap())).unwrap();
+    let still = out.ends_with(".png");
+    let fps = 60;
+
+    let mut app = App::new();
+    app.folder = std::env::temp_dir().join("elektrownia-film");
+    if let Some(p) = value("--plan") {
+        let plan = match p.as_str() {
+            "szkolny" => Plan::preset(Fuel::Pool),
+            "testowy" => Plan::preset(Fuel::Test),
+            "bwr" => Plan::preset(Fuel::Bwr),
+            "rbmk" => Plan::preset(Fuel::Rbmk),
+            "pwr" => Plan::preset(Fuel::Pwr),
+            f => Plan::load(&std::fs::read_to_string(f).unwrap()).unwrap(),
+        };
+        app.open(plan);
+    }
+    let mut script: Vec<(f32, Vec<String>)> = a[2..]
+        .iter()
+        .filter_map(|c| {
+            let (t, c) = c.split_once(':')?;
+            Some((t.parse().ok()?, c.split(' ').map(str::to_string).collect()))
+        })
+        .collect();
+    script.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let inst = wgpu::Instance::new(&wgpu::InstanceDescriptor { backends: wgpu::Backends::DX12, ..Default::default() });
+    let ad = pollster::block_on(inst.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() })).expect("karta");
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let mut press = Press::new(&ad, format);
+    let tex = press.device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let row = (w * 4).div_ceil(256) * 256;
+    let buf = press.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (row * h) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+
+    let raw = ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba"];
+    let tmp = format!("{out}.obraz.mp4");
+    let mut enc = (!still).then(|| {
+        Command::new("ffmpeg")
+            .args(raw)
+            .args(["-s", &size, "-r", &fps.to_string(), "-i", "-"])
+            .args(["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "21", "-pix_fmt", "yuv420p", &tmp])
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("ffmpeg")
+    });
+    let mut mix = Mixer::new();
+    let mut sound: Vec<u8> = vec![];
+    let mut input = Input { mouse: [w as f32 / 2.0, h as f32 - 3.0], ..Default::default() };
+    let (mut most, mut slow, mut n) = (0, 0.0f32, 0);
+    let frames = (secs * fps as f32).max(1.0) as u32;
+    let start = std::time::Instant::now();
+    for f in 0..frames {
+        let t = f as f32 / fps as f32;
+        input.pressed = false;
+        input.keys.clear();
+        input.wheel = 0.0;
+        while script.first().is_some_and(|c| c.0 <= t) {
+            let c = script.remove(0).1;
+            let num = |n: usize| c[n].parse::<f32>().unwrap();
+            let kind = |s: &str| serde_json::from_str::<Kind>(&format!("\"{s}\"")).expect("element");
+            match c[0].as_str() {
+                "start" => app.start(),
+                "cold" => app.start_cold(),
+                "roll" => app.run.as_mut().unwrap().plant.roll(),
+                "sync" => app.run.as_mut().unwrap().plant.sync(),
+                "reset" => assert!(app.run.as_mut().unwrap().plant.reset()),
+                "topic" => app.topic = num(1) as usize,
+                "map" => { app.layer = num(1) as usize; app.map = app.layer < 4 }
+                "real" => app.real = true,
+                "blocks" => app.real = false,
+                "lesson" => app.learn(num(1) as usize),
+                "menu" => app.menu = true,
+                "close" => app.menu = false,
+                "en" => elektrownia::tr::set_english(true),
+                "speed" => app.run.as_mut().unwrap().speed = num(1),
+                "scram" => app.run.as_mut().unwrap().plant.trip(Trip::Manual),
+                "rod" => {
+                    let r = app.run.as_mut().unwrap();
+                    r.plant.auto = c.get(2).is_none();
+                    r.plant.eject(num(1) as f64);
+                }
+                "tmi" => app.run.as_mut().unwrap().three_mile(),
+                "fuku" => app.run.as_mut().unwrap().fukushima(),
+                "blow" => app.run.as_mut().unwrap().plant.blow = true,
+                "trucks" => app.run.as_mut().unwrap().plant.trucks = true,
+                "hatch" => app.run.as_mut().unwrap().plant.hatch = true,
+                "night" => app.run.as_mut().unwrap().night(),
+                "off" => {
+                    let p = &mut app.run.as_mut().unwrap().plant;
+                    match c[1].as_str() {
+                        "feed" => p.feed_on = false,
+                        "cooling" => p.cooling_set = 0.0,
+                        "injection" => p.injection_ok = false,
+                        "relief" => p.relief_ok = false,
+                        "auto" => p.auto = false,
+                        "turbine" => p.stop_turbine("Turbina odcięta ręcznie"),
+                        x => panic!("{x}"),
+                    }
+                }
+                "break" => {
+                    let role = match c[1].as_str() {
+                        "main" => Role::Main,
+                        "feed" => Role::Feed,
+                        "cold" => Role::Cold,
+                        "exhaust" => Role::Exhaust,
+                        "pool" => Role::PoolOut,
+                        "hot" => Role::HotLeg,
+                        x => panic!("{x}"),
+                    };
+                    let p = app.plan.pipes.iter().find(|p| app.check.role(p.id).0 == role).expect("rura");
+                    let pts = app.plan.path(p);
+                    let s = pts.windows(2).max_by(|a, b| (a[0][0] - a[1][0]).abs().total_cmp(&(b[0][0] - b[1][0]).abs())).unwrap();
+                    let at = [(s[0][0] + s[1][0]) / 2.0, (s[0][1] + s[1][1]) / 2.0];
+                    let id = p.id;
+                    app.run.as_mut().unwrap().burst(at, [0.0, -1.0], id, &app.check, &app.plan, 4.8);
+                }
+                "tool" => app.tool = match c[1].as_str() {
+                    "pipe" => Tool::Pipe,
+                    "select" => Tool::Select,
+                    k => Tool::Place(kind(k)),
+                },
+                "rupture" => app.breaking = true,
+                "move" => input.mouse = app.screen([num(1), num(2)], w as f32, h as f32),
+                "mouse" => input.mouse = [num(1), num(2)],
+                "click" | "down" => {
+                    if c.len() > 2 { input.mouse = app.screen([num(1), num(2)], w as f32, h as f32) }
+                    input.pressed = true;
+                    input.left = c[0] == "down";
+                }
+                "up" => input.left = false,
+                "press" => input.pressed = true,
+                "wheel" => input.wheel = num(1),
+                "key" => input.keys.push(match c[1].as_str() {
+                    "flip" => Key::F,
+                    "delete" => Key::Delete,
+                    "esc" => Key::Escape,
+                    x => panic!("{x}"),
+                }),
+                "plan" => println!("{}", app.plan.save()),
+                "log" => {
+                    let p = &app.run.as_ref().unwrap().plant;
+                    println!("{:.0} s: {:.0} MWt {:.0} MWe {:.1} bar, poziom {:.2}, sucho {:.0} C, H2 {:.0} kg, pokrywa {:.1} m, {:?}", p.time, p.power(), p.electric, p.vessel.s.p, p.level(), p.dry, p.hydrogen, p.lid[0], p.events);
+                }
+                x => panic!("nieznane polecenie {x}"),
+            }
+        }
+        let t0 = std::time::Instant::now();
+        let frame = app.frame(&input, w as f32, h as f32, 1.0 / fps as f32);
+        slow = slow.max(t0.elapsed().as_secs_f32() * 1000.0);
+        most = most.max(app.paint().shapes.len());
+        for (s, v, r) in app.sounds.drain(..) {
+            mix.play(s, v, r);
+        }
+        mix.target = app.loops;
+        let last = f + 1 == frames;
+        if still && !last {
+            // Gaz narasta z klatki na klatke, wiec trzeba go liczyc takze przed zrzutem.
+            if app.paint().world.is_some() {
+                press.draw(app.paint(), &frame, &tex.create_view(&Default::default()));
+                press.device.poll(wgpu::Maintain::Wait);
+            }
+            continue;
+        }
+        if !still {
+            for _ in 0..SR / fps {
+                sound.extend(((mix.sample() * 32000.0) as i16).to_le_bytes());
+            }
+        }
+        press.draw(app.paint(), &frame, &tex.create_view(&Default::default()));
+        let mut e = press.device.create_command_encoder(&Default::default());
+        e.copy_texture_to_buffer(
+            tex.as_image_copy(),
+            wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None } },
+            tex.size(),
+        );
+        press.queue.submit([e.finish()]);
+        buf.slice(..).map_async(wgpu::MapMode::Read, |r| r.expect("mapowanie"));
+        press.device.poll(wgpu::Maintain::Wait);
+        let data: Vec<u8> = buf.slice(..).get_mapped_range().chunks(row as usize).flat_map(|r| r[..w as usize * 4].to_vec()).collect();
+        buf.unmap();
+        n += 1;
+        if let Some(e) = &mut enc {
+            e.stdin.as_mut().unwrap().write_all(&data).unwrap();
+        } else {
+            let mut p = Command::new("ffmpeg").args(raw).args(["-s", &size, "-i", "-", "-frames:v", "1", &out]).stdin(Stdio::piped()).spawn().unwrap();
+            p.stdin.take().unwrap().write_all(&data).unwrap();
+            assert!(p.wait().unwrap().success());
+        }
+    }
+    println!("{n} klatek w {:.1} s, najwiecej {most} ksztaltow, najwolniejsza klatka {slow:.1} ms", start.elapsed().as_secs_f32());
+    if let Some(mut e) = enc {
+        drop(e.stdin.take());
+        assert!(e.wait().unwrap().success());
+        let pcm = format!("{out}.pcm");
+        std::fs::write(&pcm, sound).unwrap();
+        let ok = Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-i", &tmp, "-f", "s16le", "-ar", &SR.to_string(), "-ac", "1", "-i", &pcm])
+            .args(["-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest", &out])
+            .status()
+            .unwrap();
+        assert!(ok.success());
+        std::fs::remove_file(tmp).unwrap();
+        std::fs::remove_file(pcm).unwrap();
+    }
+}

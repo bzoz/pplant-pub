@@ -1,0 +1,59 @@
+# Elektrownia
+
+Symulator elektrowni atomowej w przekroju. Rysujesz ją jak w prostym CAD, uruchamiasz i patrzysz, jak pracuje. Albo co się dzieje, gdy coś pęknie.
+
+*A nuclear power plant you draw like a blueprint, start, and watch in cross-section. English is built in: press L.*
+
+## Uruchomienie
+
+Potrzebny jest [Rust](https://rustup.rs) i karta graficzna z DirectX 12, Vulkanem albo Metalem. Program był sprawdzany tylko w Windows 11.
+
+```
+cargo run --release
+```
+
+## Od czego zacząć
+
+Najlepiej od **samouczka** na ekranie startowym. Pięć krótkich lekcji podświetla, co kliknąć: budowa reaktora w basenie, sterowanie prętami, budowa całej elektrowni, rozruch od zera i ratowanie rdzenia bez wody. Potem weź pustą kartkę albo gotowy projekt:
+
+| Projekt | Co pokazuje |
+|---|---|
+| Reaktor szkolny w basenie | Skok mocy gaśnie sam, bo gorące paliwo hamuje reakcję. |
+| Reaktor testowy z pokrywą | Wyrwany pręt podrywa pokrywę, jak w SL-1 w 1961 roku. |
+| BWR | Elektrownia o mocy 1385 MW: para, turbina, skraplacz i chłodnia. Można powtórzyć awarię z Fukushimy i spróbować uratować rdzeń po tsunami. |
+| PWR | Najczęstszy typ na świecie. Woda w reaktorze nie wrze, a parę robi wytwornica. Można powtórzyć awarię z Three Mile Island i spróbować ją zatrzymać. |
+| RBMK | Dlaczego przycisk awaryjny w Czarnobylu wywołał wybuch. |
+
+Przycisk **Rozruch** zaczyna od zimnego, wyłączonego reaktora i prowadzi krok po kroku do pełnej mocy. Można to zostawić automatowi albo samemu wyciągać pręty.
+
+Po SCRAM można skasować blokadę i spróbować wrócić do pracy. RBMK po kilku godzinach postoju nie ruszy: ksenon pochłania za dużo neutronów.
+
+Każdy można przerobić: przesuwać, powiększać, wstawiać pompy i zawory, przepinać rury. Rozmiar ma znaczenie: większy rdzeń daje więcej mocy, a mniejszy skraplacz gorzej trzyma próżnię.
+
+Karta **Rdzeń** w czasie pracy pokazuje przekrój paliwa: gdzie jest moc, temperatura, para i ksenon oraz jak głęboko siedzi każdy pręt. W PWR bez automatu sterujesz też borem w wodzie.
+
+## Klawisze
+
+| Klawisz | Działanie |
+|---|---|
+| Spacja | uruchom albo zatrzymaj czas |
+| 1, 2, 3, 4 | tempo 1×, 10×, 60×, 600× |
+| V | schemat albo widok realistyczny |
+| S | SCRAM, czyli natychmiastowe wsunięcie prętów |
+| F, R, Del | odwróć, obróć, usuń zaznaczony element |
+| Ctrl+Z, Ctrl+Y, Ctrl+S | cofnij, ponów, zapisz do `projekty/` |
+| L, H, F11 | język, HDR, pełny ekran |
+
+## Skąd biorą się liczby
+
+Elektrownię liczą wzory: bilans masy i ciepła, tablice parowe i kinetyka reaktora. Obraz tylko je pokazuje. Kliknij wskaźnik po prawej, aby zobaczyć jego wzór z podstawionymi wartościami. Opis modelu, źródła i uproszczenia są w [docs/model.md](docs/model.md).
+
+W widoku realistycznym para, dym, ogień i światło są liczone na karcie graficznej piksel po pikselu. Służą tylko do patrzenia: nie zmieniają żadnej liczby na wskaźnikach.
+
+To program do nauki i zabawy. Nie nadaje się do projektowania ani oceny prawdziwych instalacji.
+
+## Dźwięki i licencja
+
+Wszystkie dźwięki w `assets/dzwieki` są policzone z wzorów przez [tools/synteza.py](tools/synteza.py), bez nagrań i bez modeli AI. Skrypt potrzebuje Pythona z numpy i programu ffmpeg.
+
+Kod i dźwięki są na licencji [MIT](LICENSE). Czcionka Barlow ma własną licencję, [OFL](assets/font/OFL.txt).

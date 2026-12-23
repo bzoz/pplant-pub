@@ -1,0 +1,44 @@
+//! Tlumaczenia: kluczem jest polski tekst.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
+
+static ENGLISH: AtomicBool = AtomicBool::new(false);
+
+pub fn english() -> bool {
+    ENGLISH.load(Ordering::Relaxed)
+}
+pub fn set_english(on: bool) {
+    ENGLISH.store(on, Ordering::Relaxed);
+}
+
+pub fn table() -> &'static HashMap<String, String> {
+    static T: OnceLock<HashMap<String, String>> = OnceLock::new();
+    T.get_or_init(|| serde_json::from_str(include_str!("../assets/en.json")).expect("en.json"))
+}
+
+/// Tekst w wybranym jezyku. Brak tlumaczenia zostawia polski.
+pub fn tr(s: &str) -> &str {
+    if english() { table().get(s).map_or(s, |v| v.as_str()) } else { s }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Kazdy polski tekst widoczny na ekranie ma angielski odpowiednik.
+    #[test]
+    fn nic_nie_zostalo_po_polsku() {
+        let mut missing = vec![];
+        for src in [include_str!("app.rs"), include_str!("lesson.rs"), include_str!("plan.rs"), include_str!("plant.rs"), include_str!("run.rs")] {
+            let code = src.split("#[cfg(test)]").next().unwrap();
+            for line in code.lines().filter(|l| !l.trim_start().starts_with("//") && !l.contains("Err(") && !l.contains("starts_with")) {
+                for s in line.split('"').skip(1).step_by(2) {
+                    if s.chars().any(|c| "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ".contains(c)) && !super::table().contains_key(s) {
+                        missing.push(s.to_string());
+                    }
+                }
+            }
+        }
+        assert!(missing.is_empty(), "{missing:#?}");
+    }
+}

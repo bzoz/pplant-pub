@@ -1,0 +1,286 @@
+// Widok realistyczny: te same ksztalty co na schemacie, ale zapisane do map w pikselach sceny.
+// Kolor, zar, material (predkosc, rodzaj) i nachylenie powierzchni. Dolaczany za shape.wgsl.
+// Materialy: 1 woda, 2 para, 3 stal, 4 wrzaca woda, 5 skraplacz, 7 beton, 8 woda w rurze (gradient), 9 uzwojenie,
+// 10 krople, 11 puste wnetrze, 12 sciana hali, 13 lampa, 14 paliwo, 15 blekit Czerenkowa, 16 wirnik pompy,
+// 17 lopatki turbiny, 18 zrodlo babelkow, 19 cien, 20 pret, 21 grafit, 22 tsunami.
+
+struct Out {
+    @location(0) col: vec4f,
+    @location(1) glow: vec4f,
+    @location(2) stuff: vec4f,
+    @location(3) norm: vec4f,
+};
+
+// Zar materialu: od ciemnej czerwieni przez pomarancz do bieli.
+fn ember(t: f32) -> vec3f {
+    let k = clamp((t - 480.0) / 2200.0, 0.0, 1.0);
+    let col = mix(mix(vec3f(1.0, 0.07, 0.01), vec3f(1.0, 0.36, 0.05), smoothstep(0.0, 0.3, k)), vec3f(1.0, 0.86, 0.62), smoothstep(0.25, 0.9, k));
+    return col * (k * 2.4 + k * k * 9.0);
+}
+fn wash(k: f32) -> vec3f { return mix(vec3f(0.10, 0.40, 0.58), mix(vec3f(0.36, 0.36, 0.62), vec3f(0.74, 0.34, 0.30), smoothstep(0.58, 0.84, k)), smoothstep(0.04, 0.55, k)); }
+// Woda: kilka tonow, ktore plyna i zawijaja sie.
+fn liquid(q: vec2f, k: f32, px: vec2f) -> vec3f {
+    let bend = vec2f(noise(q * 0.03 + fr.time * 0.11), noise(q * 0.03 + 9.0 - fr.time * 0.09)) * 26.0;
+    let wave = noise((q + bend) * vec2f(0.045, 0.11) + vec2f(fr.time * 0.22, -fr.time * 0.16)) * 0.65 + noise((q - bend) * vec2f(0.15, 0.25) - vec2f(fr.time * 0.4, 0.0)) * 0.35;
+    let tone = bands(clamp(wave * 1.25 - 0.1, 0.0, 1.0), 4.0, px);
+    let c = wash(k);
+    return mix(c * 0.38, c * 1.05, tone);
+}
+
+fn shade(i: V) -> Out {
+    var o: Out;
+    o.col = vec4f(0.0); o.glow = vec4f(0.0); o.stuff = vec4f(0.0); o.norm = vec4f(0.0);
+    let k = u32(i.geo.x);
+    let id = u32(i.mat.x);
+    let a = i.box_.xy;
+    let b = i.box_.zw;
+    let px = floor(i.p);
+    let w = (px + 0.5 - fr.org) / fr.zoom;      // jednostki rysunku
+    let q = w;
+    let t = fr.time;
+    // Pochodne musza byc policzone, zanim cokolwiek sie rozgalezi.
+    let boil = select(0.0, i.mat.y, id == 4u);
+    let ripple = (0.7 + 3.0 * boil) * (sin(q.x * 0.11 + t * 2.1) + sin(q.x * 0.053 - t * 1.4) + (noise(vec2f(q.x * 0.21, t * 2.5)) - 0.5) * 3.0 * boil);
+    let wave = select(0.0, ripple, id == 1u || id == 4u);
+    let d0 = dist_to(i, wave);
+    let slope = vec2f(dpdx(d0), dpdy(d0));
+    if (k == 5u) {
+        let e = clamp(1.0 - length(i.p - a) / i.geo.y, 0.0, 1.0);
+        o.glow = vec4f(lin(i.col.rgb) * i.col.a * bands(e * e, 14.0, px), 0.0);
+        return o;
+    }
+    let r = i.geo.y;
+    let stroke = i.geo.z;
+    var d = d0;
+    if (stroke > 0.0) { d = abs(d0 + stroke * 0.5) - stroke * 0.5; }
+    if (d >= 0.0 || i.col.a <= 0.001) { discard; }
+    let axis = b - a;
+    let dir = axis / max(length(axis), 1.0e-3);
+    let flow = select(vec2f(0.0), dir, k == 1u) * i.mat.w;
+    let run = q - flow * 10.0;
+    let depth = clamp((w.y - i.alt.x) / max(i.alt.y - i.alt.x, 1.0), 0.0, 1.0);
+    o.col = vec4f(lin(i.col.rgb) * i.col.a, i.col.a);
+
+    if (id == 1u || id == 4u || id == 8u) {
+        var h = i.mat.y;
+        var b0 = 0.0;
+        if (id == 8u) { h = mix(i.mat.y, i.mat.z, clamp(dot(i.p - a, dir) / max(length(axis), 1.0), 0.0, 1.0)); }
+        if (id == 4u) { b0 = i.mat.y * 0.35 * (1.0 - depth); h = i.mat.z; }
+        var c = liquid(run, h, px);
+        if (i.geo.w > 0.0 && i.p.y < i.geo.w + wave + 2.0) { c = vec3f(0.62, 0.92, 0.95); }
+        if (k == 1u) {
+            // Rura w przekroju: ciemniej przy sciankach.
+            let y = abs(cross2(dir, i.p - a)) / (r * 0.5);
+            c *= 1.12 - 0.42 * bands(y * y, 4.0, px);
+        }
+        o.col = vec4f(lin(c), 1.0);
+        o.stuff = vec4f(vec2f(0.0), 3.0 + b0, 1.0);
+        return o;
+    }
+    if (id == 2u || id == 5u || id == 11u) {
+        // Puste wnetrze: ciemna blacha z nitami, a pare doklada gaz.
+        let c = abs(q % vec2f(34.0, 24.0));
+        var tone = 0.35 + 0.25 * noise(q * vec2f(0.03, 0.3));
+        if (c.x < 1.0 || c.y < 1.0) { tone = 0.1; }
+        if (floor(c.y) == 3.0 && floor(c.x) % 8.0 == 4.0) { tone = 1.0; }
+        var c1 = mix(vec3f(0.050, 0.064, 0.084), vec3f(0.135, 0.165, 0.185), bands(tone, 4.0, px));
+        // Obudowa bezpieczenstwa: jasniejszy beton zamiast blachy.
+        if (id == 11u && i.mat.y > 0.5) { c1 = mix(vec3f(0.16, 0.18, 0.18), vec3f(0.27, 0.29, 0.28), bands(tone * 0.6 + 0.4 * noise(q * 0.03), 4.0, px)); }
+        o.col = vec4f(lin(c1), 1.0);
+        var gas = 0.0;
+        var v = vec2f(0.0);
+        if (id == 2u) {
+            gas = mix(0.16, 0.50, i.mat.y) * smoothstep(0.22, 0.78, fbm(run * vec2f(0.045, 0.06) + vec2f(-t * 0.10, t * 0.16))) * 1.9 + 0.06;
+            v = select(vec2f(0.0), dir, k == 1u) * i.mat.z;
+        }
+        if (id == 5u) {
+            gas = i.mat.y * (1.0 - 0.8 * depth) * smoothstep(0.25, 0.8, fbm(vec2f(q.x * 0.05, q.y * 0.04 - t * 0.6 * sign(i.mat.z + 0.001)))) * 1.3;
+            v = vec2f(0.0, i.mat.z);
+            // Para w obudowie: sama mgla, sciana za nia zostaje.
+            if (i.mat.w == 1.0 && i.mat.z == 0.0) {
+                gas = i.mat.y * (0.45 + 0.6 * fbm(q * 0.02 + vec2f(t * 0.05, -t * 0.08)));
+                o.col = vec4f(0.0);
+            }
+        }
+        o.stuff = vec4f(v, min(gas, 1.5), 1.0);
+        return o;
+    }
+    if (id == 3u) {
+        let brush = noise(q * vec2f(0.06, 0.5)) * 0.10 + noise(q * vec2f(0.5, 0.06)) * 0.08;
+        var c = i.col.rgb * (0.66 + brush + 0.13 * hash(px));
+        // Plaskie blachy maja laczenia i nity, grube sciany takze zacieki rdzy.
+        let thick = select(min(b.x - a.x, b.y - a.y), stroke, stroke > 0.0);
+        if (k != 1u && thick > 5.0) {
+            let s = q % vec2f(26.0, 26.0);
+            if (s.x < 1.0 || s.y < 1.0) { c *= 0.62; }
+            let rust = fbm(q * vec2f(0.045, 0.03) + 3.0);
+            c = mix(c, vec3f(0.46, 0.25, 0.14) * (0.7 + 0.5 * hash(px + 5.0)), step(0.62, rust + 0.08 * hash(px)) * 0.8);
+        }
+        var n = vec2f(0.0);
+        if (k == 1u) {
+            let y = cross2(dir, i.p - a) / (r * 0.5);
+            n = vec2f(-dir.y, dir.x) * y;
+        } else if (stroke > 0.0) {
+            n = slope * clamp((d0 + stroke * 0.5) / (stroke * 0.5), -1.0, 1.0);
+        } else {
+            n = slope * smoothstep(-4.0, 0.0, d);
+        }
+        c *= 1.0 - 0.30 * step(-1.0, d);
+        o.col = vec4f(lin(c), 1.0);
+        o.norm = vec4f(n, 0.0, 1.0);
+        o.stuff = vec4f(0.0, 0.0, 2.0, 1.0) * step(i.mat.y, 0.5);
+        return o;
+    }
+    if (id == 7u) {
+        let n = fbm(q * 0.06) * 0.30 + hash(px) * 0.14;
+        let s = vec2f(q.x + floor(q.y / 40.0) * 31.0, q.y) % vec2f(64.0, 40.0);
+        var c = i.col.rgb * (0.62 + n);
+        if (s.x < 1.0 || s.y < 1.0) { c *= 0.70; }
+        // Zacieki.
+        c *= 1.0 - 0.22 * step(0.66, noise(q * vec2f(0.22, 0.022)));
+        c *= 1.0 - 0.25 * step(-1.0, d);
+        o.col = vec4f(lin(c), 1.0);
+        var edge = slope * smoothstep(-3.0, 0.0, d);
+        if (stroke > 0.0) { edge = slope * smoothstep(stroke * 0.5 - 4.0, stroke * 0.5, abs(d0 + stroke * 0.5)) * sign(d0 + stroke * 0.5); }
+        if (k == 6u) { edge = vec2f((i.p.x - (a.x + b.x) * 0.5) / ((b.x - a.x) * 0.5), 0.0); }
+        o.norm = vec4f(edge, 0.0, 1.0);
+        o.stuff = vec4f(0.0, 0.0, 2.0, 1.0) * step(i.mat.y, 0.5);
+        return o;
+    }
+    if (id == 9u) {
+        let s = fract((q.x + q.y) / 8.0);
+        o.col = vec4f(lin(mix(vec3f(0.40, 0.20, 0.09), vec3f(0.88, 0.54, 0.24), bands(smoothstep(0.0, 0.5, s) * smoothstep(1.0, 0.6, s), 4.0, px))), 1.0);
+        o.stuff = vec4f(0.0, 0.0, 2.0, 1.0);
+        return o;
+    }
+    if (id == 10u) {
+        // Krople w chlodni: kazda kolumna spada we wlasnym tempie.
+        let col = floor(px.x / 2.0);
+        let v = 0.8 + 0.5 * hash(vec2f(col, 4.0));
+        let y = q.y - i.mat.w * 10.0 * v;
+        let drop = hash(vec2f(col, floor(y / 9.0)));
+        let on = step(1.0 - i.mat.z * 0.75, drop) * step(fract(y / 9.0), 0.25 + 0.55 * drop);
+        if (on < 0.5) { discard; }
+        o.col = vec4f(lin(mix(wash(i.mat.y * (1.0 - depth)), vec3f(0.66, 0.90, 0.97), 0.45)) * 0.85, 0.85);
+        return o;
+    }
+    if (id == 12u) {
+        // Tylna sciana hali: lamperia, slupy, rury i szafy.
+        let size = b - a;
+        let at = i.p - a;
+        let up = b.y - i.p.y;
+        let bay = at.x % 92.0;
+        var c = mix(vec3f(0.33, 0.35, 0.33), vec3f(0.38, 0.39, 0.36), step(0.5, noise(q * 0.09)));
+        let tall = up % 168.0;
+        if (tall < 74.0) { c = vec3f(0.13, 0.26, 0.24); }
+        if (abs(tall - 74.0) < 1.0) { c = vec3f(0.07, 0.13, 0.13); }
+        let cell = vec2f(floor(at.x / 92.0), floor(up / 168.0));
+        let h = hash(cell + 3.0);
+        let u = bay - 24.0;
+        if (h < 0.45 && u >= 0.0 && u < 34.0 && tall < 44.0) {
+            // Szafa sterownicza z lampkami.
+            c = select(vec3f(0.23, 0.27, 0.28), vec3f(0.10, 0.12, 0.13), u < 1.0 || u >= 33.0 || tall >= 43.0 || abs(u - 17.0) < 1.0);
+            if (tall > 20.0 && tall < 38.0 && floor(u) % 4.0 == 1.0 && floor(tall) % 4.0 < 1.0) {
+                let l = floor(vec2f(u, tall) / 4.0);
+                let on = hash(l + cell * 7.0 + floor(t * 1.5 + hash(l) * 9.0));
+                c = vec3f(0.10, 0.11, 0.10);
+                if (on > 0.35 && i.mat.y < 0.5) { o.glow = vec4f(select(vec3f(0.9, 0.16, 0.05), vec3f(0.12, 0.9, 0.28), on > 0.55) * 0.7, 0.0); }
+            }
+        } else if (h > 0.7 && abs(tall - 112.0) < 4.0) {
+            c = mix(vec3f(0.48, 0.26, 0.14), vec3f(0.18, 0.10, 0.08), abs(tall - 113.0) / 5.0);
+        }
+        if (bay < 9.0) { c = vec3f(0.27, 0.28, 0.27) * select(1.0, 0.6, bay < 1.0 || bay >= 8.0); }
+        if (tall > 162.0) { c = vec3f(0.30, 0.31, 0.30) * select(1.0, 0.55, tall > 166.0 || tall < 163.0); }
+        let rim = min(min(at.x, size.x - at.x), min(at.y, up));
+        c *= (0.74 + 0.26 * smoothstep(0.0, 10.0, rim)) * (0.92 + 0.12 * hash(px)) - 0.12 * step(0.72, noise(q * vec2f(0.25, 0.03)));
+        o.col = vec4f(lin(c * 0.92), 1.0);
+        return o;
+    }
+    if (id == 22u) {
+        // Tsunami: brudna woda z piana i porwanymi smieciami.
+        let deep = clamp((i.p.y - i.alt.x) / max(i.alt.y - i.alt.x, 1.0), 0.0, 1.0);
+        let run2 = q + vec2f(t * 150.0, 0.0) * (0.25 + 0.75 * i.mat.y);
+        let n = noise(run2 * vec2f(0.03, 0.09)) * 0.6 + noise(run2 * vec2f(0.10, 0.22)) * 0.4;
+        var c = mix(vec3f(0.12, 0.20, 0.22), vec3f(0.30, 0.38, 0.36), bands(n, 5.0, px)) * (1.15 - 0.45 * deep);
+        let froth = fbm(run2 * vec2f(0.03, 0.12) + 7.0);
+        if (froth > 0.74 - 0.36 * i.mat.y * (1.0 - 0.7 * deep) + 0.25 * deep) { c = vec3f(0.72, 0.80, 0.80) * (0.75 + 0.35 * hash(px)); }
+        if (hash(floor(run2 / vec2f(9.0, 5.0)) + 3.0) > 0.993) { c = vec3f(0.16, 0.11, 0.07); }
+        if (i.p.y < i.alt.x + 3.0) { c = vec3f(0.80, 0.88, 0.88); }
+        o.col = vec4f(lin(c) * 0.9, 0.9);
+        o.stuff = vec4f(0.0, 0.0, 3.0, 1.0);
+        return o;
+    }
+    if (id == 13u) { o.glow = vec4f(lin(i.col.rgb) * i.mat.y, 0.0); o.col = vec4f(lin(i.col.rgb) * 0.7, 1.0); return o; }
+    if (id == 14u) {
+        // Kaseta paliwowa: y temperatura odslonietego paliwa, z ulamek mocy.
+        let y = abs(i.p.x - (a.x + b.x) * 0.5) / max((b.x - a.x) * 0.5, 0.5);
+        var c = vec3f(0.30, 0.35, 0.40) * (1.1 - 0.5 * y) * (0.85 + 0.25 * hash(px));
+        if (abs(q.y % 22.0) < 1.5) { c *= 0.55; }
+        let hot = i.mat.y * (0.94 + 0.12 * noise(q * 0.2 + t * 0.5));
+        o.glow = vec4f(select(vec3f(0.0), ember(hot), i.mat.y > 500.0) + vec3f(0.05, 0.42, 1.0) * i.mat.z * 0.5, 0.0);
+        o.col = vec4f(lin(c) * (1.0 - clamp((i.mat.y - 700.0) / 900.0, 0.0, 0.8)), 1.0);
+        return o;
+    }
+    if (id == 15u) {
+        // Blekit trzyma sie paliwa i slabnie z odlegloscia. `alt` to prostokat rdzenia.
+        let near = max(sd_box(i.p, i.alt.xy, i.alt.zw, 2.0), 0.0);
+        let g = 0.65 * exp(-near / (13.0 * i.mat.z)) + 0.20 * exp(-near / (48.0 * i.mat.z));
+        let c = noise(q * vec2f(0.06, 0.10) + vec2f(t * 0.3, -t * 0.5));
+        o.col = vec4f(0.0);
+        o.glow = vec4f(vec3f(0.02, 0.34, 1.25) * i.mat.y * bands(g * (0.8 + 0.4 * c), 18.0, px), 0.0);
+        return o;
+    }
+    if (id == 16u) {
+        // Pompa: kolo z szescioma lopatkami w spiralnej obudowie.
+        let z = i.p - a;
+        let l = length(z) / r;
+        var c = mix(vec3f(0.04, 0.12, 0.17), vec3f(0.10, 0.36, 0.50), noise(z * 0.2 + t));
+        let turn = fract((atan2(z.y, z.x) / 6.2831853 - i.mat.y) * 6.0 + l * 0.55);
+        if (l < 0.90 && turn < 0.34) { c = vec3f(0.56, 0.62, 0.66) * (0.75 + 0.9 * turn); }
+        if (l < 0.26) { c = vec3f(0.80, 0.52, 0.20) * (1.15 - l * 1.6); }
+        o.col = vec4f(lin(c), 1.0);
+        o.stuff = vec4f(0.0, 0.0, 3.0, 1.0);
+        return o;
+    }
+    if (id == 17u) {
+        // Wience lopatek: z boku obrot widac jako ruch lopatek w pionie.
+        var u = clamp((i.p.x - a.x) / (b.x - a.x), 0.0, 1.0);
+        if (i.alt.z > 0.5) { u = 1.0 - u; }
+        let y = i.p.y - (a.y + b.y) * 0.5;
+        let reach = (b.y - a.y) * 0.5 * mix(r, 1.0, u) - 1.0;
+        let stage = u * (b.x - a.x) % 16.0;
+        if (stage < 4.0 || stage >= 12.0 || abs(y) > reach) { discard; }
+        let g = asin(clamp(y / reach, -1.0, 1.0)) / 6.2832 * 14.0;
+        let f = fract(g + i.mat.y * 14.0 + (stage - 8.0) * 0.05);
+        let edge = select(1.0, 0.65, stage < 5.0 || stage >= 11.0);
+        var c = mix(vec3f(0.16, 0.19, 0.23), vec3f(0.62, 0.70, 0.75), step(0.45, f)) * edge * (1.0 - 0.35 * abs(y) / reach);
+        if (abs(y) > reach - 2.0) { c = vec3f(0.55, 0.62, 0.66) * edge; }
+        o.col = vec4f(lin(c), 1.0);
+        return o;
+    }
+    if (id == 18u) { o.col = vec4f(0.0); o.stuff = vec4f(0.0, i.mat.z, 3.0 + i.mat.y, 1.0); return o; }
+    if (id == 19u) { let s = i.col.a * smoothstep(0.0, -4.0, d); o.col = vec4f(0.0, 0.0, 0.0, s); return o; }
+    if (id == 20u) {
+        // Pret pochlaniajacy: ukosne pasy, zeby bylo widac ruch.
+        let s = step(0.5, fract((i.p.x - a.x + i.p.y - i.mat.y) / 9.0));
+        let y = abs(i.p.x - (a.x + b.x) * 0.5) / max((b.x - a.x) * 0.5, 0.5);
+        o.col = vec4f(lin(mix(vec3f(0.17, 0.15, 0.13), i.col.rgb, s) * (1.1 - 0.4 * y)), 1.0);
+        return o;
+    }
+    if (id == 21u) {
+        let s = vec2f(q.x + floor(q.y / 17.0) * 12.0, q.y) % vec2f(25.0, 17.0);
+        var c = vec3f(0.17, 0.18, 0.20) * (0.75 + 0.5 * noise(q * 0.2) + 0.15 * hash(px));
+        if (s.x < 1.0 || s.y < 1.0) { c *= 0.45; }
+        o.col = vec4f(lin(c), 1.0);
+        return o;
+    }
+    return o;
+}
+
+@fragment
+fn fs(i: V) -> Out {
+    var o = shade(i);
+    // Co zaslania, zaslania tez zar i nachylenie tego, co pod spodem.
+    if (o.col.a >= 0.999) { o.glow.a = 1.0; o.norm.a = 1.0; }
+    return o;
+}

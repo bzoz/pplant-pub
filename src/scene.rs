@@ -1,0 +1,1332 @@
+//! Rysuje projekt na trzy sposoby: niebieska kreska (edycja), klocki i widok realistyczny.
+
+use crate::paint::{alpha, blend, hex, Col, Paint, Shape, Weight, V2};
+use crate::plan::{Check, Fuel, Item, Kind, Plan, Role, DIRS};
+use crate::plant::Plant;
+use Kind::*;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Look {
+    Edit,
+    Blocks,
+    Real,
+}
+
+pub const FIELD: Col = hex(0x1D4C9E);
+pub const LINE: Col = hex(0xEAF1FF);
+pub const ACCENT: Col = hex(0xFFD23F);
+const NIGHT: Col = hex(0x0B1730);
+const DARK: Col = hex(0x0C1118);
+
+/// Co rusza sie na ekranie.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Motion {
+    pub main: f32,
+    pub exhaust: f32,
+    pub feed: f32,
+    pub cooling: f32,
+    pub relief: f32,
+    pub bypass: f32,
+    pub injection: f32,
+    pub shaft: f32,
+    pub primary: f32,
+    /// Predkosc przeplywu [jednostki rysunku na sekunde]: para, wylot, obejscie, zawor bezpieczenstwa, obieg pierwotny.
+    pub speed: [f32; 5],
+    /// Dziura w rurze: miejsce, kierunek i rodzaj rury.
+    pub hole: Option<(V2, V2, Role)>,
+    /// Stopiona czesc rdzenia.
+    pub melted: f32,
+    /// Przechyl zerwanej pokrywy: zostaje po ladowaniu.
+    pub tilt: f32,
+    /// Trzesienie ziemi: ile sekund jeszcze potrwa. Tsunami: ile sekund temu przyszlo, 0 to wcale.
+    pub quake: f32,
+    pub wave: f32,
+    /// Woz strazacki: 0 za kadrem, 1 na miejscu.
+    pub truck: f32,
+}
+
+/// Czolo fali idzie z prawej strony na lewa.
+pub fn front(w: &crate::real::Window, t: f32) -> f32 {
+    w.from[0] + w.size()[0] - 520.0 * t
+}
+
+pub struct Scene<'a> {
+    pub p: &'a mut Paint,
+    pub plan: &'a Plan,
+    pub check: &'a Check,
+    pub run: Option<(&'a Plant, Motion)>,
+    pub look: Look,
+    pub org: V2,
+    pub zoom: f32,
+    /// Grubosc kreski i wielkosc pisma interfejsu.
+    pub ui: f32,
+    pub time: f32,
+}
+
+const WATER: f32 = 1.0;
+const STEAM: f32 = 2.0;
+const STEEL: f32 = 3.0;
+const BOIL: f32 = 4.0;
+const MIST: f32 = 5.0;
+const STONE: f32 = 7.0;
+const GRADIENT: f32 = 8.0;
+const COPPER: f32 = 9.0;
+const DROPS: f32 = 10.0;
+// Tylko w widoku realistycznym (real.wgsl).
+const HOLLOW: f32 = 11.0;
+const HALL: f32 = 12.0;
+const LAMP: f32 = 13.0;
+const FUEL: f32 = 14.0;
+const BLUE: f32 = 15.0;
+const WHEEL: f32 = 16.0;
+const BLADES: f32 = 17.0;
+const BUBBLES: f32 = 18.0;
+const SHADE: f32 = 19.0;
+const ROD: f32 = 20.0;
+const GRAPHITE: f32 = 21.0;
+const FLOOD: f32 = 22.0;
+/// Stal i beton, ktore stoja w tle: gaz przechodzi przed nimi.
+const BEHIND: [f32; 4] = [STEEL, 1.0, 0.0, 0.0];
+const PILLAR: [f32; 4] = [STONE, 1.0, 0.0, 0.0];
+
+pub fn pipe_width(r: Role) -> f32 {
+    match r {
+        Role::Exhaust => 40.0,
+        Role::Main | Role::HotLeg | Role::ColdLeg => 24.0,
+        Role::Hot | Role::Cold | Role::PoolOut | Role::PoolIn => 20.0,
+        Role::Feed | Role::Bypass => 16.0,
+        _ => 14.0,
+    }
+}
+
+/// 1, gdy punkt lezy na lewo od srodka.
+fn s_side(x: f32, c: f32) -> f32 {
+    if x < c { 1.0 } else { -1.0 }
+}
+
+/// Kolor rozgrzanego metalu.
+fn ember(t: f64) -> Col {
+    let k = ((t - 550.0) / 2000.0).clamp(0.0, 1.0) as f32;
+    if k < 0.4 { blend(hex(0x7A1E16), hex(0xF0561D), k / 0.4) } else { blend(hex(0xF0561D), hex(0xFFF0B8), (k - 0.4) / 0.6) }
+}
+
+impl Scene<'_> {
+    fn at(&self, p: V2) -> V2 {
+        [self.org[0] + p[0] * self.zoom, self.org[1] + p[1] * self.zoom]
+    }
+    fn steel(&self) -> Col {
+        match self.look {
+            Look::Edit => LINE,
+            Look::Blocks => hex(0x8FA3C4),
+            Look::Real => hex(0x8C98A5),
+        }
+    }
+    fn hollow(&self) -> Col {
+        match self.look {
+            Look::Edit => FIELD,
+            Look::Blocks => NIGHT,
+            Look::Real => hex(0x10161D),
+        }
+    }
+    fn block(&mut self, b: [f32; 4], r: f32, stroke: f32, clip: f32, col: Col, mat: [f32; 4], alt: [f32; 2]) {
+        let (a, c) = (self.at([b[0], b[1]]), self.at([b[2], b[3]]));
+        let clip = if clip != 0.0 && clip > b[1] { self.at([0.0, clip])[1].max(0.01) } else { 0.0 };
+        self.p.push(Shape { ab: [a[0], a[1], c[0], c[1]], geo: [0.0, r * self.zoom, stroke * self.zoom, clip], col, alt: [alt[0], alt[1], 0.0, 0.0], mat });
+    }
+    fn fill(&mut self, b: [f32; 4], r: f32, col: Col) {
+        self.block(b, r, 0.0, 0.0, col, [0.0; 4], [0.0; 2]);
+    }
+    fn real(&self) -> bool {
+        self.look == Look::Real
+    }
+    /// Wnetrze urzadzenia.
+    fn cavity(&mut self, b: [f32; 4], r: f32) {
+        let mat = if self.real() { [HOLLOW, 0.0, 0.0, 0.0] } else { [0.0; 4] };
+        self.block(b, r, 0.0, 0.0, self.hollow(), mat, [0.0; 2]);
+    }
+    /// Prostokat z materialem.
+    fn slab(&mut self, b: [f32; 4], r: f32, col: Col, mat: [f32; 4]) {
+        self.block(b, r, 0.0, 0.0, col, mat, [0.0; 2]);
+    }
+    /// Lampy gasna, gdy fala zaleje generatory, a w czasie trzesienia ziemi mrugaja.
+    fn lit(&self) -> f32 {
+        match self.run {
+            Some((p, m)) if p.dark && !(0.001..2.6).contains(&m.wave) => 0.0,
+            Some((_, m)) if m.quake > 0.0 => if (m.quake * 19.0).sin() + (m.quake * 7.3).sin() > 0.4 { 0.25 } else { 1.0 },
+            _ => 1.0,
+        }
+    }
+    fn lamp(&mut self, b: [f32; 4], col: Col, k: f32) {
+        let on = self.lit();
+        let (k, col) = (k * on, blend(hex(0x2A2E32), col, 0.15 + 0.85 * on));
+        self.slab(b, 0.0, col, [LAMP, k, 0.0, 0.0]);
+    }
+    /// Kolnierz w poprzek rury.
+    fn flange(&mut self, at: V2, d: V2, w: f32) {
+        self.bar([at[0] - d[0] * 2.5, at[1] - d[1] * 2.5], [at[0] + d[0] * 2.5, at[1] + d[1] * 2.5], w + 14.0, hex(0x9AA5B0), [STEEL, 0.0, 0.0, 0.0]);
+    }
+    /// Sciana: w edycji podwojna kreska, w pracy blacha albo beton.
+    fn wall(&mut self, b: [f32; 4], r: f32, w: f32, stone: bool) {
+        if self.look == Look::Edit {
+            self.block(b, r, w, 0.0, hex(0x2A5DB4), [0.0; 4], [0.0; 2]);
+            let s = 1.8 * self.ui / self.zoom;
+            self.block(b, r, s, 0.0, LINE, [0.0; 4], [0.0; 2]);
+            self.block([b[0] + w, b[1] + w, b[2] - w, b[3] - w], (r - w).max(0.0), s * 0.6, 0.0, LINE, [0.0; 4], [0.0; 2]);
+        } else {
+            let c = match (stone, self.look) {
+                (true, Look::Real) => hex(0x9A9A94),
+                (true, _) => hex(0x7587A8),
+                _ => self.steel(),
+            };
+            self.block(b, r, w, 0.0, c, [if stone { STONE } else { STEEL }, 0.0, 0.0, 0.0], [0.0; 2]);
+        }
+    }
+    fn bar(&mut self, a: V2, b: V2, w: f32, col: Col, mat: [f32; 4]) {
+        let (p, q) = (self.at(a), self.at(b));
+        self.p.push(Shape { ab: [p[0], p[1], q[0], q[1]], geo: [1.0, w * self.zoom, 0.0, 0.0], col, alt: [0.0; 4], mat });
+    }
+    fn thin(&mut self, a: V2, b: V2, col: Col) {
+        let w = 1.6 * self.ui / self.zoom;
+        self.bar(a, b, w, col, [0.0; 4]);
+    }
+    fn dashed(&mut self, a: V2, b: V2, col: Col) {
+        let (p, q) = (self.at(a), self.at(b));
+        self.p.dash(p, q, 1.4 * self.ui, 10.0 * self.ui, col);
+    }
+    fn glow(&mut self, c: V2, r: f32, col: Col) {
+        let q = self.at(c);
+        self.p.glow(q[0], q[1], r * self.zoom, col);
+    }
+
+    pub fn draw(&mut self) {
+        self.ground();
+        if self.real() { self.pillars() }
+        self.flood();
+        self.draw_items();
+        self.rescue();
+    }
+
+    /// Tsunami: walec wody przechodzi przez teren, stoi chwile i splywa, zostawiajac kaluze.
+    fn flood(&mut self) {
+        let Some((_, m)) = self.run.filter(|r| r.1.wave > 0.0) else { return };
+        let t = m.wave;
+        let e = self.plan.extent();
+        let win = crate::real::Window::around(e);
+        let (foot, head) = (e[3] + 20.0, front(&win, t));
+        let stay = if t < 9.0 { 1.0 } else { 0.07 + 0.93 * (-(t - 9.0) / 4.0).exp() };
+        let more = if self.real() { 0.0 } else { 700.0 };
+        let step = 6.0 * win.unit;
+        let mut x = win.from[0] - more;
+        while x < win.from[0] + win.size()[0] + more {
+            let d = x - head;
+            if d > 0.0 {
+                let s = (d / 170.0).min(1.0);
+                let roll = 34.0 * (-((d - 130.0) / 80.0).powi(2)).exp();
+                let chop = (x * 0.021 + t * 2.3).sin() * 4.0 + (x * 0.057 - t * 3.1).sin() * 2.5;
+                let tall = (112.0 * s * s * (3.0 - 2.0 * s) + roll + chop * s) * stay;
+                if tall > 1.0 {
+                    let y = foot - tall;
+                    if self.real() {
+                        // Piana bieleje na czole fali.
+                        let foam = (-(d - 60.0).max(0.0) / 160.0).exp();
+                        self.block([x, y, x + step, foot], 0.0, 0.0, 0.0, [1.0; 4], [FLOOD, foam, 0.0, 0.0], [self.at([0.0, y])[1], self.at([0.0, foot])[1]]);
+                    } else {
+                        self.fill([x, y, x + step, foot], 0.0, alpha(hex(0x2F6FC0), 0.75));
+                        self.fill([x, y, x + step, y + 4.0], 0.0, hex(0x9CCBFF));
+                    }
+                }
+            }
+            x += step;
+        }
+    }
+
+    /// Woz strazacki z wezem do zbiornika wtrysku i komin upustu na obudowie.
+    fn rescue(&mut self) {
+        let Some((p, m)) = self.run else { return };
+        let foot = self.plan.extent()[3] + 20.0;
+        let (iron, dull) = ([STEEL, 1.0, 0.0, 0.0], if self.real() { BEHIND } else { [0.0; 4] });
+        let iron = if self.real() { iron } else { [0.0; 4] };
+        if let Some(b) = self.plan.first(Containment).filter(|_| p.lost).map(|i| i.bounds()) {
+            let x = b[0] + 0.8 * (b[2] - b[0]);
+            self.slab([x - 7.0, b[1] - 52.0, x + 7.0, b[1] + 2.0], 0.0, hex(0x8C98A5), iron);
+            self.slab([x - 10.0, b[1] - 56.0, x + 10.0, b[1] - 50.0], 0.0, hex(0xB04A3A), dull);
+        }
+        if m.truck < 0.02 { return }
+        let Some(b) = self.plan.first(Injection).map(|i| i.bounds()) else { return };
+        // Staje pod zbiornikiem wtrysku.
+        let x = (b[0] + b[2]) / 2.0 - 620.0 * (1.0 - m.truck);
+        let y = foot - 9.0;
+        let red = hex(0xC8322B);
+        if m.truck > 0.97 {
+            let (hose, side) = (hex(0xD9C48A), b[0] - 12.0);
+            self.bar([x - 40.0, y - 22.0], [side, y - 22.0], 4.0, hose, [0.0; 4]);
+            self.bar([side, y - 20.0], [side, b[3] - 18.0], 4.0, hose, [0.0; 4]);
+            self.bar([side - 2.0, b[3] - 18.0], [b[0] + 4.0, b[3] - 18.0], 4.0, hose, [0.0; 4]);
+        }
+        self.slab([x - 44.0, y - 42.0, x + 14.0, y - 4.0], 3.0, red, [0.0; 4]);
+        self.slab([x + 16.0, y - 36.0, x + 40.0, y - 4.0], 4.0, red, [0.0; 4]);
+        self.slab([x + 25.0, y - 32.0, x + 38.0, y - 20.0], 2.0, hex(0xA9D4E8), [0.0; 4]);
+        self.slab([x - 44.0, y - 16.0, x + 40.0, y - 12.0], 0.0, hex(0xF2EEDD), [0.0; 4]);
+        // Drabina na dachu.
+        self.bar([x - 46.0, y - 48.0], [x + 26.0, y - 48.0], 2.0, hex(0xB9C4CE), [0.0; 4]);
+        for k in 0..9 { let r = x - 42.0 + 8.0 * k as f32; self.bar([r, y - 48.0], [r, y - 43.0], 1.6, hex(0xB9C4CE), [0.0; 4]) }
+        for w in [x - 28.0, x + 26.0] {
+            self.slab([w - 9.0, y - 9.0, w + 9.0, y + 9.0], 9.0, hex(0x17191C), [0.0; 4]);
+            self.slab([w - 4.0, y - 4.0, w + 4.0, y + 4.0], 4.0, hex(0x8C98A5), [0.0; 4]);
+        }
+        let on = (self.time * 2.2).fract() < 0.5;
+        let blue = [x + 22.0, y - 41.0, x + 30.0, y - 36.0];
+        if self.real() { self.slab(blue, 0.0, hex(0x3A7BFF), [LAMP, if on { 7.0 } else { 0.3 }, 0.0, 0.0]) } else { self.slab(blue, 0.0, if on { hex(0x8FC0FF) } else { hex(0x2A4FA0) }, [0.0; 4]) }
+    }
+
+    /// Same elementy i rury, bez tla (takze podglad i miniatury).
+    pub fn draw_items(&mut self) {
+        let items: Vec<Item> = self.plan.items.clone();
+        for i in items.iter().filter(|i| i.kind == Containment) {
+            self.containment(i);
+        }
+        for i in items.iter().filter(|i| !i.kind.inline() && !matches!(i.kind, Containment | Core | Lid)) {
+            match i.kind {
+                Vessel => self.vessel(i),
+                Boiler => self.boiler(i),
+                Pressurizer => self.pressurizer(i),
+                Pool => self.pool(i),
+                Turbine => self.turbine(i),
+                Generator => self.generator(i),
+                Condenser | Exchanger => self.condenser(i),
+                Tower => self.tower(i),
+                _ => self.tank(i),
+            }
+        }
+        for i in items.iter().filter(|i| i.kind == Core) {
+            self.core(i);
+        }
+        // Sciana zbiornika na wierzchu: prety przechodza przez nia, a nie nad nia.
+        for i in items.iter().filter(|i| i.kind == Vessel) {
+            self.vessel_wall(i);
+        }
+        for i in items.iter().filter(|i| i.kind == Lid) {
+            self.lid(i);
+        }
+        let mut pipes: Vec<_> = self.plan.pipes.iter().map(|p| (self.plan.path(p), self.check.role(p.id), self.check.span(p.id))).collect();
+        pipes.sort_by(|a, b| pipe_width(b.1 .0).total_cmp(&pipe_width(a.1 .0)));
+        for (pts, (role, fwd), span) in pipes {
+            self.pipe(&pts, role, fwd, span);
+        }
+        for i in items.iter().filter(|i| i.kind.inline()) {
+            self.gear(i, None);
+        }
+        if self.real() { self.gash() }
+        if !self.real() {
+            self.labels();
+        }
+    }
+
+    /// Rozdarta scianka rury: poszarpane brzegi odgiete na zewnatrz.
+    fn gash(&mut self) {
+        let Some((at, d, role)) = self.run.and_then(|r| r.1.hole) else { return };
+        let (w, n) = (pipe_width(role) / 2.0, [-d[1], d[0]]);
+        let pt = |a: f32, b: f32| [at[0] + n[0] * a + d[0] * b, at[1] + n[1] * a + d[1] * b];
+        self.bar(pt(0.0, w - 3.0), pt(0.0, w + 6.0), 15.0, self.hollow(), [HOLLOW, 0.0, 0.0, 0.0]);
+        for s in [-1.0, 1.0] {
+            self.bar(pt(s * 7.0, w - 1.0), pt(s * 13.0, w + 9.0), 3.0, hex(0xB9C4CE), BEHIND);
+            self.bar(pt(s * 10.0, w), pt(s * 18.0, w + 5.0), 2.5, hex(0x9AA5B0), BEHIND);
+        }
+    }
+
+    /// Podpisy: w widoku realistycznym osobno, bo leza na gotowym obrazie.
+    pub fn labels(&mut self) {
+        if self.ui * 17.0 < 11.0 {
+            return;
+        }
+        for i in self.plan.items.clone() {
+            self.label(&i);
+        }
+    }
+
+    /// Slupy pod tym, co inaczej wisialoby w powietrzu.
+    fn pillars(&mut self) {
+        let ground = self.plan.extent()[3] + 20.0;
+        let items = self.plan.items.clone();
+        let house = items.iter().find(|i| i.kind == Containment);
+        for i in &items {
+            let b = i.bounds();
+            let inside = house.filter(|h| h.id != i.id && h.holds(i.center()));
+            let foot = inside.map_or(ground, |h| h.bounds()[3] - 14.0);
+            let (wide, deck) = match i.kind {
+                Core | Lid | Pump | Valve | Relief => continue,
+                Containment | Tower | Pool => (34.0, false),
+                Turbine | Generator => (18.0, true),
+                _ => (20.0, false),
+            };
+            if foot - b[3] < 2.0 { continue }
+            let w = i.size[0];
+            let (l, r) = if deck { (b[0] + 4.0, b[2] - 4.0 - wide) } else { (b[0] + w * 0.12, b[2] - w * 0.12 - wide) };
+            // Zaokraglone dno: slup siega w gore az pod sciane.
+            let up = if matches!(i.kind, Vessel | Boiler | Pressurizer) { w * 0.34 } else { 6.0 };
+            for x in [l, r] {
+                self.slab([x, b[3] - up, x + wide, foot], 0.0, hex(0x77756E), PILLAR);
+            }
+            if deck {
+                self.slab([b[0] - 6.0, b[3], b[2] + 6.0, b[3] + 12.0], 0.0, hex(0x8A887F), PILLAR);
+            }
+        }
+    }
+
+    fn ground(&mut self) {
+        let e = self.plan.extent();
+        let y = e[3] + 20.0;
+        match self.look {
+            Look::Edit => self.thin([e[0] - 60.0, y], [e[2] + 60.0, y], alpha(LINE, 0.5)),
+            Look::Blocks => self.thin([e[0] - 60.0, y], [e[2] + 60.0, y], hex(0x3A4C70)),
+            Look::Real => {
+                // Hala maszyn za turbina. Niebo i ziemie rysuje karta.
+                let hall: Vec<&Item> = self.plan.items.iter().filter(|i| matches!(i.kind, Turbine | Generator | Condenser | Exchanger)).collect();
+                if !hall.is_empty() {
+                    let b = hall.iter().fold([f32::MAX, f32::MAX, f32::MIN], |b, i| [b[0].min(i.at[0]), b[1].min(i.at[1]), b[2].max(i.at[0] + i.size[0])]);
+                    let (x0, x1, y0) = (b[0] - 40.0, b[2] + 30.0, b[1] - 60.0);
+                    self.slab([x0, y0, x1, y], 0.0, [1.0; 4], [HALL, 1.0 - self.lit(), 0.0, 0.0]);
+                    let n = ((x1 - x0) / 90.0).max(2.0) as usize;
+                    for k in 0..n {
+                        let x = x0 + (k as f32 + 0.5) * (x1 - x0) / n as f32;
+                        self.slab([x - 1.0, y0, x + 1.0, y0 + 10.0], 0.0, hex(0x4A5663), BEHIND);
+                        self.lamp([x - 15.0, y0 + 10.0, x + 15.0, y0 + 14.0], hex(0xFFE6B4), 4.5);
+                    }
+                    self.block([x0 - 8.0, y0 - 10.0, x1 + 8.0, y0], 0.0, 0.0, 0.0, hex(0x5C6670), [STEEL, 0.0, 0.0, 0.0], [0.0; 2]);
+                }
+            }
+        }
+    }
+
+    fn containment(&mut self, i: &Item) {
+        let b = i.bounds();
+        let w = 16.0;
+        let inner = [b[0] + w, b[1] + w, b[2] - w, b[3] - w];
+        let top = b[3] - 0.13 * i.size[1];
+        let hole = self.run.is_some_and(|r| r.0.exploded);
+        if self.look != Look::Edit {
+            if self.real() { self.slab(inner, 24.0, [1.0; 4], [HOLLOW, 1.0, 0.0, 0.0]) } else { self.fill(inner, 24.0, hex(0x0E1C39)) }
+        }
+        if let Some((p, _)) = self.run {
+            let level = top + (1.0 - p.pool_mass / 5.0e6).clamp(-0.5, 1.0) as f32 * 0.1 * i.size[1];
+            // Para w obudowie gestnieje razem z cisnieniem.
+            let fog = ((p.containment - 1.1) * 0.35).clamp(0.0, 0.6) as f32;
+            if fog > 0.0 && self.real() {
+                self.block(inner, 24.0, 0.0, 0.0, [1.0; 4], [MIST, fog * 1.3, 0.0, 1.0], [b[1], b[3] * 3.0]);
+            } else if fog > 0.0 {
+                self.block(inner, 24.0, 0.0, 0.0, [1.0, 1.0, 1.0, fog], [MIST, 0.9, 0.0, self.time * 3.0], [b[1], b[3] * 3.0]);
+            }
+            let warm = ((p.pool - 25.0) / 90.0).clamp(0.0, 1.0) as f32;
+            self.block(inner, 24.0, 0.0, level, [1.0; 4], [WATER, warm, 0.0, 0.0], [0.0; 2]);
+        } else {
+            self.dashed([inner[0], top], [inner[2], top], LINE);
+        }
+        self.wall(b, 40.0, w, true);
+        if self.real() && !hole {
+            for k in 0..3 {
+                let x = b[0] + i.size[0] * (0.2 + 0.3 * k as f32);
+                self.lamp([x - 11.0, b[1] + w, x + 11.0, b[1] + w + 4.0], hex(0xE4F2E0), 2.6);
+            }
+        }
+        if hole {
+            // Wybuch wodoru zrywa dach.
+            let gap = [b[0] + 30.0, b[1] - 2.0, b[2] - 60.0, b[1] + 20.0];
+            if self.real() { self.cavity(gap, 0.0) } else { self.fill(gap, 0.0, NIGHT) }
+            for k in 0..9 {
+                let x = b[0] + 34.0 + k as f32 * (i.size[0] - 90.0) / 9.0;
+                let h = 6.0 + 9.0 * ((k * 37 % 11) as f32 / 11.0);
+                self.bar([x, b[1] + 20.0], [x + 9.0, b[1] + 20.0 - h], 2.5, hex(0x5A4A40), [0.0; 4]);
+            }
+        }
+    }
+
+    /// Poziom wody na rysunku.
+    fn surface(&self, i: &Item, p: &Plant) -> f32 {
+        // Wysokosc zbiornika w metrach: rdzen na rysunku ustala skale.
+        let k = p.spec;
+        let Some(core) = self.plan.first(Core) else { return i.at[1] };
+        if let Some(l) = k.primary {
+            if !p.primary.boiling { return i.at[1] + 8.0 }
+            let down = ((l.bare[0] - p.primary.water) / (l.bare[0] - l.bare[1])) as f32;
+            return (core.at[1] + down * core.size[1]).clamp(i.at[1] + 8.0, i.at[1] + i.size[1] - 14.0);
+        }
+        let unit = core.size[1] as f64 / (k.core[1] - k.core[0]);
+        let foot = (core.at[1] + core.size[1]) as f64 + k.core[0] * unit;
+        ((foot - p.level() * unit) as f32).clamp(i.at[1] + 8.0, i.at[1] + i.size[1])
+    }
+
+    fn vessel(&mut self, i: &Item) {
+        let b = i.bounds();
+        let square = self.plan.first(Core).is_some_and(|c| c.fuel == Fuel::Rbmk);
+        let r = if square { 30.0 } else { i.size[0].min(i.size[1]) * 0.48 };
+        let w = 11.0;
+        let inner = [b[0] + w, b[1] + w, b[2] - w, b[3] - w];
+        self.cavity(b, r);
+        if let Some((p, _)) = self.run {
+            let y = self.surface(i, p);
+            let dry = p.pressure() < 2.0;
+            self.block(inner, r - w, 0.0, 0.0, [1.0; 4], [STEAM, if dry { 0.2 } else { 1.0 }, 0.0, 0.0], [0.0; 2]);
+            let boil = (p.void * 1.1).clamp(0.0, 0.8) as f32;
+            self.block(inner, r - w, 0.0, y, [1.0; 4], [BOIL, boil, 0.0, 0.0], [y, b[3]]);
+            // Jasna linia lustra.
+            if y < b[3] - r && y > b[1] + r * 0.6 && !self.real() {
+                self.fill([inner[0], y, inner[2], y + 4.0], 0.0, alpha(hex(0x8EC3FF), 0.8));
+            }
+        } else {
+            let y = b[1] + 0.36 * i.size[1];
+            if self.plan.first(Core).is_none_or(|c| c.fuel != Fuel::Pwr) { self.dashed([inner[0], y], [inner[2], y], LINE) }
+        }
+    }
+
+    fn vessel_wall(&mut self, i: &Item) {
+        let b = i.bounds();
+        let square = self.plan.first(Core).is_some_and(|c| c.fuel == Fuel::Rbmk);
+        let r = if square { 30.0 } else { i.size[0].min(i.size[1]) * 0.48 };
+        self.wall(b, r, 11.0, false);
+        if self.real() && !square {
+            // Kolnierz glowicy.
+            let y = b[1] + r;
+            self.slab([b[0] - 5.0, y - 5.0, b[0] + 11.0, y + 5.0], 0.0, self.steel(), [STEEL, 0.0, 0.0, 0.0]);
+            self.slab([b[2] - 11.0, y - 5.0, b[2] + 5.0, y + 5.0], 0.0, self.steel(), [STEEL, 0.0, 0.0, 0.0]);
+        }
+        if self.run.is_some_and(|r| r.0.ruptured) {
+            // Rozdarta sciana.
+            let y = b[1] + 0.55 * i.size[1];
+            for k in 0..5 {
+                let d = (k * 53 % 17) as f32;
+                self.bar([b[2] - 14.0 + d * 0.8, y + k as f32 * 9.0], [b[2] + 6.0 + d, y - 6.0 + k as f32 * 9.0], 7.0, self.hollow(), if self.real() { [HOLLOW, 0.0, 0.0, 0.0] } else { [0.0; 4] });
+            }
+        }
+    }
+
+    /// Zbiornik z para u gory i woda do wysokosci `part`.
+    fn drum(&mut self, i: &Item, part: f32, steam: f32, boil: f32) {
+        let b = i.bounds();
+        let w = 9.0;
+        let r = i.size[0] * 0.48;
+        let inner = [b[0] + w, b[1] + w, b[2] - w, b[3] - w];
+        self.cavity(b, r);
+        let y = inner[3] - part.clamp(0.0, 1.0) * (inner[3] - inner[1]);
+        if self.run.is_some() {
+            self.block(inner, r - w, 0.0, 0.0, [1.0; 4], [STEAM, steam, 0.0, 0.0], [0.0; 2]);
+            if part > 0.01 { self.block(inner, r - w, 0.0, y, [1.0; 4], [BOIL, boil, 0.0, 0.0], [y, b[3]]) }
+        } else {
+            self.dashed([inner[0], y], [inner[2], y], LINE);
+        }
+    }
+
+    /// Goraca i zimna nitka obiegu pierwotnego na skali barw oraz material: woda albo para.
+    fn legs(&self) -> (f32, f32, f32, bool) {
+        let Some((p, m)) = self.run else { return (0.0, 0.0, 0.0, false) };
+        let flow = p.spec.core_flow * (p.recirc + (1.0 - p.recirc) * p.spec.natural);
+        let half = (p.primary.given.max(0.0) * 1000.0 / (flow * 5.7) / 2.0).min(40.0);
+        // Skala rozciagnieta wokol temperatury pracy, bo nitki roznia sie tylko o trzydziesci stopni.
+        let warm = |t: f64| if t < 250.0 { t / 250.0 * 0.45 } else { 0.45 + (t - 250.0) / 80.0 * 0.5 }.clamp(0.0, 1.0) as f32;
+        (warm(p.primary.t + half), warm(p.primary.t - half), m.primary, p.primary.void > 0.6)
+    }
+
+    fn boiler(&mut self, i: &Item) {
+        let b = i.bounds();
+        let (mut part, mut steam, mut boil) = (0.64, 1.0, 0.0);
+        if let Some((p, _)) = self.run {
+            part = (p.level() / p.spec.level * 0.64) as f32;
+            steam = if p.vessel.s.p < 2.0 { 0.2 } else { 1.0 };
+            boil = (p.primary.given / p.spec.rated * 0.55).clamp(0.0, 0.6) as f32;
+        }
+        self.drum(i, part, steam, boil);
+        if self.real() { return self.bundle(i) }
+        // Rurki w ksztalcie odwroconego U.
+        let (hot, cold) = (i.socket(3).at, i.socket(4).at);
+        let far = if i.flip { b[0] + b[2] - cold[0] } else { b[0] + i.size[0] * 0.25 };
+        let top = b[1] + i.size[1] * 0.42;
+        let (t0, t1, m, gas) = self.legs();
+        let mat = if gas { [STEAM, 0.8, 0.0, m] } else { [GRADIENT, t0, t1, m] };
+        self.tube(&[hot, [far, hot[1]], [far, top], [cold[0], top], cold], 13.0, mat, 1.0);
+        self.wall(b, i.size[0] * 0.48, 9.0, false);
+        let (dx, m0) = (if i.flip { -12.0 } else { 12.0 }, if gas { mat } else { [GRADIENT, t0, t0, m] });
+        self.tube(&[hot, [hot[0] + dx, hot[1]]], 13.0, m0, 1.0);
+        self.tube(&[[cold[0], cold[1] - 14.0], cold], 13.0, if gas { mat } else { [GRADIENT, t1, t1, m] }, 1.0);
+    }
+
+    /// Wytwornica w przekroju: komora wlotowa i wylotowa na dole, plyta, a nad nia peczek rurek U.
+    fn bundle(&mut self, i: &Item) {
+        let b = i.bounds();
+        let (t0, t1, m, gas) = self.legs();
+        let r = i.size[0] * 0.48;
+        let (hot, cold) = (i.socket(3).at, i.socket(4).at);
+        let sheet = hot[1] - 24.0;
+        let mid = (b[0] + b[2]) / 2.0;
+        let inner = [b[0] + 9.0, b[1] + 9.0, b[2] - 9.0, b[3] - 9.0];
+        let side = |t: f32| if gas { [STEAM, 0.8, 0.0, 0.0] } else { [WATER, t, 0.0, 0.0] };
+        // Komora ma ksztalt dna, wiec rysujemy cale wnetrze przyciete od gory.
+        self.block(inner, r - 9.0, 0.0, sheet, [1.0; 4], side(if i.flip { t1 } else { t0 }), [0.0; 2]);
+        let half = if i.flip { [inner[0], sheet, mid, b[3] - 12.0] } else { [mid, sheet, inner[2], b[3] - 12.0] };
+        self.block(half, 26.0, 0.0, sheet, [1.0; 4], side(if i.flip { t0 } else { t1 }), [0.0; 2]);
+        let n = 4;
+        let top = b[1] + i.size[1] * 0.42;
+        for k in 0..n {
+            let d = 8.0 + 10.0 * k as f32;
+            let y = top + (n - 1 - k) as f32 * 9.0;
+            let mut pts = vec![[mid - d, sheet], [mid - d, y], [mid + d, y], [mid + d, sheet]];
+            if i.flip { pts.reverse() }
+            self.straw(&pts, 6.0, if gas { [STEAM, 0.8, 0.0, m] } else { [GRADIENT, t0, t1, m] });
+        }
+        self.slab([inner[0], sheet - 5.0, inner[2], sheet + 5.0], 0.0, hex(0x9AA5B0), [STEEL, 0.0, 0.0, 0.0]);
+        self.slab([mid - 2.5, sheet, mid + 2.5, b[3] - 5.0], 0.0, hex(0x9AA5B0), [STEEL, 0.0, 0.0, 0.0]);
+        self.wall(b, r, 9.0, false);
+        // Krocce, w ktore wchodza rury obiegu.
+        let d = if i.flip { -1.0 } else { 1.0 };
+        let mat = |t: f32| if gas { [STEAM, 0.8, 0.0, 0.0] } else { [GRADIENT, t, t, m] };
+        self.stub([hot[0] - d * 2.0, hot[1]], [hot[0] + d * 14.0, hot[1]], 24.0, mat(t0));
+        self.stub([cold[0], cold[1] - 24.0], [cold[0], cold[1] + 2.0], 24.0, mat(t1));
+    }
+
+    /// Cienka rurka bez kolnierzy.
+    fn straw(&mut self, pts: &[V2], w: f32, mat: [f32; 4]) {
+        let steel = if self.real() { hex(0xB08A5C) } else { self.steel() };
+        for s in pts.windows(2) {
+            self.bar(s[0], s[1], w, steel, BEHIND);
+        }
+        for q in &pts[1..pts.len() - 1] {
+            self.slab([q[0] - w / 2.0, q[1] - w / 2.0, q[0] + w / 2.0, q[1] + w / 2.0], w * 0.45, steel, BEHIND);
+        }
+        self.contents(pts, w - 3.0, mat, 1.0);
+    }
+
+    /// Przejscie rury przez sciane.
+    fn stub(&mut self, a: V2, b: V2, w: f32, mat: [f32; 4]) {
+        self.bar(a, b, w, self.hollow(), [HOLLOW, 0.0, 0.0, 0.0]);
+        self.contents(&[a, b], w, mat, 1.0);
+    }
+
+    fn pressurizer(&mut self, i: &Item) {
+        let part = self.run.map_or(0.6, |r| r.0.primary.level as f32);
+        self.drum(i, part, 1.0, 0.0);
+        self.wall(i.bounds(), i.size[0] * 0.48, 9.0, false);
+        // Grzalki przy dnie.
+        let b = i.bounds();
+        let c = if self.look == Look::Edit { LINE } else { hex(0xFF9A4A) };
+        for k in 0..3 {
+            let x = b[0] + i.size[0] * (0.34 + 0.16 * k as f32);
+            if self.real() { self.lamp([x - 2.0, b[3] - 44.0, x + 2.0, b[3] - 14.0], c, 1.6) } else { self.fill([x - 2.0, b[3] - 44.0, x + 2.0, b[3] - 16.0], 1.0, c) }
+        }
+    }
+
+    fn pool(&mut self, i: &Item) {
+        let b = i.bounds();
+        let w = 16.0;
+        let inner = [b[0] + w, b[1], b[2] - w, b[3] - w];
+        self.cavity(inner, 0.0);
+        if let Some((p, _)) = self.run {
+            let y = self.surface(i, p).max(b[1] + 14.0);
+            let warm = ((p.vessel.s.t - 30.0) / 110.0).clamp(0.0, 1.0) as f32;
+            self.block(inner, 0.0, 0.0, y, [1.0; 4], [WATER, warm, 0.0, 0.0], [0.0; 2]);
+            if !self.real() { self.fill([inner[0], y, inner[2], y + 3.0], 0.0, alpha(hex(0xA9D3FF), 0.7)) }
+        } else {
+            let y = b[1] + 40.0;
+            self.dashed([inner[0], y], [inner[2], y], LINE);
+        }
+        for s in [[b[0], b[1], b[0] + w, b[3]], [b[2] - w, b[1], b[2], b[3]], [b[0], b[3] - w, b[2], b[3]]] {
+            if self.look == Look::Edit {
+                self.fill(s, 0.0, hex(0x2A5DB4));
+                self.block(s, 0.0, 1.8 * self.ui / self.zoom, 0.0, LINE, [0.0; 4], [0.0; 2]);
+            } else {
+                self.block(s, 0.0, 0.0, 0.0, if self.look == Look::Real { hex(0xA2A29A) } else { hex(0x7587A8) }, [STONE, 0.0, 0.0, 0.0], [0.0; 2]);
+            }
+        }
+    }
+
+    fn core(&mut self, i: &Item) {
+        let b = i.bounds();
+        let home = self.plan.items.iter().find(|h| matches!(h.kind, Vessel | Pool) && h.holds(i.center()));
+        let below = i.fuel == Fuel::Bwr;
+        // Tyle kaset, ile kolumn ma siatka rdzenia.
+        let n = self.check.spec.map_or((i.size[0] / 10.0).round().clamp(6.0, 24.0) as usize, |k| k.grid[0]);
+        let step = i.size[0] / n as f32;
+        let h = i.size[1];
+        let rods = 0.45;
+        let real = self.look == Look::Real;
+        if i.fuel == Fuel::Rbmk {
+            // Grafit: cegly miedzy kanalami.
+            let c = if self.look == Look::Edit { hex(0x2A5DB4) } else { hex(0x363C46) };
+            self.slab([b[0] - 8.0, b[1] - 8.0, b[2] + 8.0, b[3] + 8.0], 0.0, c, if real { [GRAPHITE, 0.0, 0.0, 0.0] } else { [0.0; 4] });
+            if !real { for k in 1..(h / 34.0) as usize + 1 {
+                let y = b[1] + k as f32 * 34.0 - 8.0;
+                if y < b[3] { self.thin([b[0] - 8.0, y], [b[2] + 8.0, y], alpha(hex(0x8894A8), 0.35)) }
+            } }
+        }
+        let (mut melted, mut bare, mut hot, mut load, mut wet) = (0.0, 0.0, 300.0, 0.0, 1.0);
+        if let Some((p, m)) = self.run {
+            melted = m.melted;
+            bare = p.bare() as f32;
+            hot = p.dry;
+            load = (p.power() / p.spec.rated) as f32;
+            wet = 1.0 - bare;
+        }
+        // Blekit Czerenkowa: tylko w wodzie i tylko razem z moca.
+        if self.run.is_some() && self.look != Look::Edit {
+            let k = (load.max(0.0).powf(0.6)).min(3.0) * wet * (1.0 - melted);
+            if let (true, Some(o)) = (real, home) {
+                // Swieci cala woda wokol paliwa, coraz slabiej z odlegloscia.
+                let oo = o.bounds();
+                let (w, r) = if o.kind == Pool { (16.0, 0.0) } else if i.fuel == Fuel::Rbmk { (11.0, 19.0) } else { (11.0, o.size[0].min(o.size[1]) * 0.48 - 11.0) };
+                let y = self.run.map_or(oo[1], |r| self.surface(o, r.0)).max(oo[1] + w);
+                let (p, q) = (self.at([oo[0] + w, oo[1] + w]), self.at([oo[2] - w, oo[3] - w]));
+                let (e, f) = (self.at([b[0], b[1] + h * bare]), self.at([b[2], b[3]]));
+                let clip = self.at([0.0, y])[1].max(0.01);
+                self.p.push(Shape { ab: [p[0], p[1], q[0], q[1]], geo: [0.0, r * self.zoom, 0.0, clip], col: [1.0; 4], alt: [e[0], e[1], f[0], f[1]], mat: [BLUE, k * if i.fuel == Fuel::Rbmk { 0.16 } else { 0.36 }, self.zoom, 0.0] });
+            }
+            let c = [i.center()[0], b[1] + h * (0.5 + bare * 0.5)];
+            if !real {
+            let wide = home.map_or(h, |o| o.size[0] * 0.5);
+            let r = i.size[0].max(h).min(wide * 0.85);
+            self.glow(c, r * 1.35, alpha(hex(0x2AA0FF), 0.55 * k));
+            self.glow(c, r * 0.75, alpha(hex(0x8FE4FF), 0.5 * k));
+            }
+        }
+        let core = self.run.map(|r| &r.0.core);
+        if let (true, Some(c)) = (real, core) {
+            // Gdzie w komorce jest para, tam rodza sie babelki.
+            let (nz, tall) = (c.nz, h / c.nz as f32);
+            for x in 0..n {
+                for z in 0..nz {
+                    let k = c.void[x * nz + z] as f32;
+                    if k > 0.03 && c.nx == n && bare * (nz as f32) < (nz - z) as f32 - 0.5 {
+                        let y = b[3] - z as f32 * tall;
+                        // W RBMK woda plynie tylko w kanalach, miedzy nimi jest grafit.
+                        let side = if i.fuel == Fuel::Rbmk { step * 0.25 } else { 0.0 };
+                        self.slab([b[0] + x as f32 * step + side, y - tall - 0.3, b[0] + (x + 1) as f32 * step - side, y], 0.0, [1.0; 4], [BUBBLES, (k * 0.6).min(0.45), -1.6 * k, 0.0]);
+                    }
+                }
+            }
+        }
+        for k in 0..n {
+            let x = b[0] + (k as f32 + 0.5) * step;
+            let w = step * 0.42;
+            let col = k;
+            if let Some(c) = core {
+                // Kazde pietro ma wlasna moc i temperature. Stopionych juz nie ma.
+                let (cold, lit) = if real { (hex(0x566470), hex(0xC9F0FF)) } else { (hex(0x7E95BA), hex(0xF2FDFF)) };
+                let nz = c.nz;
+                let tall = h / nz as f32;
+                for z in 0..nz {
+                    let i = col * nz + z;
+                    if c.molten[i] { continue }
+                    let y = b[3] - z as f32 * tall;
+                    let dry = c.scorched[i] || bare * nz as f32 > (nz - z) as f32 - 0.5;
+                    let own = if dry && c.fuel[i] > 550.0 { ember(c.fuel[i]) } else { blend(cold, lit, (load * c.flux[i] as f32 / 1.7).clamp(0.0, 1.0)) };
+                    let cell = [x - w / 2.0, y - tall - 0.3, x + w / 2.0, y];
+                    if real {
+                        let lit = (load * c.flux[i] as f32 / 1.7).clamp(0.0, 1.0) * if dry { 0.0 } else { 1.0 };
+                        self.slab(cell, 0.0, [1.0; 4], [FUEL, if dry { c.fuel[i] as f32 } else { 0.0 }, lit, 0.0]);
+                    } else {
+                        self.fill(cell, 0.0, own);
+                    }
+                }
+            } else {
+                self.fill([x - w / 2.0, b[1], x + w / 2.0, b[3]], 0.0, FIELD);
+                self.block([x - w / 2.0, b[1], x + w / 2.0, b[3]], 0.0, 1.6 * self.ui / self.zoom, 0.0, LINE, [0.0; 4], [0.0; 2]);
+            }
+            // Pret miedzy kasetami, z napedem.
+            if k + 1 < n {
+                let x = x + step / 2.0;
+                let out = core.is_some_and(|c| c.pulled == Some(col));
+                let len = h * core.map_or(rods, |c| if out { 0.0 } else { c.depth[col] as f32 });
+                let w = step * 0.3;
+                let c = if out { hex(0xFF5A4F) } else if real { hex(0xD8B24A) } else { ACCENT };
+                let away = home.map_or(h, |o| if below { o.at[1] + o.size[1] + 34.0 - b[3] } else { (b[1] - o.at[1] + 24.0).max(20.0) });
+                let shaft = if real { hex(0x59636E) } else { alpha(c, 0.45) };
+                let (sm, rm) = if real { (BEHIND, [ROD, self.at([0.0, b[1] + if below { -len } else { len }])[1], 0.0, 0.0]) } else { ([0.0; 4], [0.0; 4]) };
+                if below {
+                    self.slab([x - w * 0.3, b[3] - len, x + w * 0.3, b[3] + away - len * 0.3], 0.0, shaft, sm);
+                    self.slab([x - w / 2.0, b[3] - len, x + w / 2.0, b[3] + (h - len).min(away * 0.6)], 0.0, c, rm);
+                } else {
+                    self.slab([x - w * 0.3, b[1] - away + len * 0.3, x + w * 0.3, b[1] + len], 0.0, shaft, sm);
+                    self.slab([x - w / 2.0, b[1] - (h - len).min(away * 0.6), x + w / 2.0, b[1] + len], 0.0, c, rm);
+                }
+            }
+        }
+        if melted > 0.02 {
+            if let Some(o) = home {
+                // Stopione paliwo zbiera sie na dnie.
+                let y = o.at[1] + o.size[1] - 14.0;
+                let half = o.size[0] * 0.30 * (0.4 + 0.6 * melted);
+                let c = ember(hot.max(1500.0));
+                let cx = i.center()[0];
+                let pool = [cx - half, y - 26.0 * melted, cx + half, y];
+                if real { self.slab(pool, 12.0, [1.0; 4], [FUEL, hot.max(1500.0) as f32, 0.0, 0.0]) } else {
+                    self.fill(pool, 12.0, c);
+                    self.glow([cx, y - 10.0], half * 2.2, alpha(hex(0xFF6A1A), 0.7 * melted));
+                }
+            }
+        }
+        if self.look == Look::Edit {
+            self.block([b[0] - 4.0, b[1] - 4.0, b[2] + 4.0, b[3] + 4.0], 2.0, 1.2 * self.ui / self.zoom, 0.0, alpha(LINE, 0.5), [0.0; 4], [0.0; 2]);
+        }
+    }
+
+    fn lid(&mut self, i: &Item) {
+        let c = i.center();
+        let (mut up, mut tilt) = (0.0, 0.0);
+        if let Some((p, m)) = self.run {
+            // Lot w metrach na jednostki rysunku, przyciety, zeby zostala w kadrze.
+            up = (p.lid[0] as f32 * self.plan.unit).min(i.size[1] * 12.0);
+            tilt = m.tilt;
+            // Oparta krawedzia o brzeg reaktora.
+            up = up.max(tilt.sin() * i.size[0] * 0.42);
+        }
+        let half = i.size[0] / 2.0;
+        let (a, b) = ([c[0] - half * tilt.cos(), c[1] - up + half * tilt.sin()], [c[0] + half * tilt.cos(), c[1] - up - half * tilt.sin()]);
+        if self.look == Look::Edit {
+            self.wall(i.bounds(), 4.0, 6.0, false);
+        } else {
+            self.bar(a, b, i.size[1], blend(self.steel(), hex(0xC9A36B), 0.35), [STEEL, 0.0, 0.0, 0.0]);
+        }
+        // Sruby.
+        if tilt == 0.0 {
+            for k in 0..5 {
+                let x = i.at[0] + i.size[0] * (0.1 + 0.2 * k as f32);
+                self.fill([x - 4.0, i.at[1] - 5.0, x + 4.0, i.at[1] + 2.0], 1.0, self.steel());
+            }
+        }
+    }
+
+    fn turbine(&mut self, i: &Item) {
+        let b = i.bounds();
+        let mirror = i.flip as u32 as f32;
+        let shape = |s: &Self, b: [f32; 4], col: Col, mat: [f32; 4], stroke: f32| {
+            let (p, q) = (s.at([b[0], b[1]]), s.at([b[2], b[3]]));
+            Shape { ab: [p[0], p[1], q[0], q[1]], geo: [4.0, 0.42, stroke * s.zoom, 0.0], col, alt: [0.0, 0.0, mirror, 0.0], mat }
+        };
+        let inner = [b[0] + 8.0, b[1] + 9.0, b[2] - 8.0, b[3] - 9.0];
+        let spin = self.run.map_or(0.0, |r| r.1.shaft);
+        let live = self.run.is_some_and(|r| r.0.steam > 0.02 * r.0.spec.steam && r.0.valve > 0.01);
+        if self.look == Look::Edit {
+            self.p.push(shape(self, b, hex(0x2A5DB4), [0.0; 4], 0.0));
+            self.p.push(shape(self, b, LINE, [0.0; 4], 1.8 * self.ui / self.zoom));
+        } else {
+            self.p.push(shape(self, b, self.steel(), [STEEL, 0.0, 0.0, 0.0], 0.0));
+            self.p.push(shape(self, inner, self.hollow(), [if self.real() { HOLLOW } else { 0.0 }, 0.0, 0.0, 0.0], 0.0));
+            if live {
+                self.p.push(shape(self, inner, [1.0; 4], [STEAM, if self.real() { 0.35 } else { 0.75 }, 0.0, 0.0], 0.0));
+            }
+            if self.real() {
+                self.p.push(shape(self, inner, [1.0; 4], [BLADES, spin * 0.35, 0.0, 0.0], 0.0));
+            }
+        }
+        let cy = i.center()[1];
+        let n = (i.size[0] / 20.0).round().max(3.0) as usize;
+        for k in 0..if self.real() { 0 } else { n } {
+            let u = (k as f32 + 0.7) / (n as f32 + 0.4);
+            let x = b[0] + 8.0 + (i.size[0] - 16.0) * if i.flip { 1.0 - u } else { u };
+            let half = (i.size[1] / 2.0 - 11.0) * (0.42 + 0.58 * u);
+            if self.look == Look::Edit {
+                self.thin([x, cy - half], [x, cy + half], LINE);
+                continue;
+            }
+            // Lopatki wirnika: pasy jasnosci przesuwaja sie z obrotem.
+            let m = 7;
+            for j in 0..m {
+                let (y0, y1) = (cy - half + 2.0 * half * j as f32 / m as f32, cy - half + 2.0 * half * (j + 1) as f32 / m as f32);
+                let phase = spin * 5.0 + j as f32 * 0.9 + k as f32 * 0.7;
+                let c = blend(hex(0x3B4A66), hex(0xC9D6EA), 0.5 + 0.5 * phase.sin());
+                self.fill([x - 3.5, y0, x + 3.5, y1], 0.0, c);
+            }
+        }
+        // Wal az do generatora.
+        let g = self.plan.first(Generator).map_or(b[2], |g| if i.flip { g.at[0] + g.size[0] } else { g.at[0] });
+        let (x0, x1) = if i.flip { (g.min(b[0]), b[2] - 10.0) } else { (b[0] + 10.0, g.max(b[2])) };
+        if x1 - x0 < i.size[0] + 160.0 {
+            self.bar([x0, cy], [x1, cy], 8.0, if self.look == Look::Edit { LINE } else { hex(0xDCE6F5) }, if self.real() { BEHIND } else { [0.0; 4] });
+        }
+    }
+
+    fn generator(&mut self, i: &Item) {
+        let b = i.bounds();
+        self.fill(b, 6.0, self.hollow());
+        if self.look == Look::Edit {
+            self.wall(b, 6.0, 7.0, false);
+            let c = self.at(i.center());
+            self.p.center(c[0], c[1] + 9.0 * self.ui, "G", 26.0 * self.ui, Weight::Bold, LINE);
+            return;
+        }
+        let (h, w) = (i.size[1], 7.0);
+        let a = [b[0] + w, b[1] + w, b[2] - w, b[3] - w];
+        let coil = (h - 2.0 * w) * 0.28;
+        self.block([a[0], a[1], a[2], a[1] + coil], 0.0, 0.0, 0.0, [1.0; 4], [COPPER, 0.0, 0.0, 0.0], [0.0; 2]);
+        self.block([a[0], a[3] - coil, a[2], a[3]], 0.0, 0.0, 0.0, [1.0; 4], [COPPER, 0.0, 0.0, 0.0], [0.0; 2]);
+        let spin = self.run.map_or(0.0, |r| r.1.shaft);
+        let (y0, y1) = (a[1] + coil + 3.0, a[3] - coil - 3.0);
+        for j in 0..8 {
+            let (u, v) = (y0 + (y1 - y0) * j as f32 / 8.0, y0 + (y1 - y0) * (j + 1) as f32 / 8.0);
+            let c = blend(hex(0x46546E), hex(0xE4EDFB), 0.5 + 0.5 * (spin * 5.0 + j as f32 * 0.8).sin());
+            self.fill([a[0] + 6.0, u, a[2] - 6.0, v], 0.0, c);
+        }
+        if let Some((p, _)) = self.run {
+            let k = (p.electric / (p.spec.rated * 0.35)).clamp(0.0, 1.2) as f32;
+            if k > 0.0 && !self.real() {
+                self.glow(i.center(), i.size[0] * 0.8, alpha(ACCENT, 0.16 * k));
+            }
+        }
+        self.wall(b, 6.0, w, false);
+    }
+
+    fn condenser(&mut self, i: &Item) {
+        let b = i.bounds();
+        let w = 9.0;
+        let inner = [b[0] + w, b[1] + w, b[2] - w, b[3] - w];
+        let steam = i.kind == Condenser;
+        self.cavity(b, 6.0);
+        let pts: Vec<V2> = i.sockets().map(|s| s.at).collect();
+        let (hot, cold) = if steam { (pts[2], pts[3]) } else { (pts[2], pts[3]) };
+        if let Some((p, _)) = self.run {
+            if steam {
+                let load = (p.steam / p.spec.steam).clamp(0.0, 1.2) as f32;
+                let dense = (load.sqrt() * 0.75 + (p.condenser.s.p as f32 - 0.1).max(0.0) * 0.6).min(1.0);
+                let part = (p.condenser.water() / (0.19 * p.spec.steam) * 0.24).clamp(0.02, 0.6) as f32;
+                let y = inner[3] - part * (inner[3] - inner[1]);
+                self.block(inner, 0.0, 0.0, 0.0, [1.0; 4], [MIST, if self.real() { dense * 0.62 } else { dense }, if self.real() { 0.7 * load } else { 0.0 }, self.time * 6.0 * load.max(0.1)], [inner[1], y]);
+                self.block(inner, 0.0, 0.0, y, [1.0; 4], [WATER, 0.0, 0.0, 0.0], [0.0; 2]);
+            } else {
+                let warm = ((p.vessel.s.t - 25.0) / 60.0).clamp(0.0, 1.0) as f32;
+                self.block(inner, 0.0, 0.0, 0.0, [1.0; 4], [WATER, warm * 0.6, 0.0, 0.0], [0.0; 2]);
+            }
+        }
+        // Wezownica od zimnego do goracego przylacza.
+        let far = if i.flip { inner[2] - 24.0 } else { inner[0] + 24.0 };
+        let snake = if (hot[1] - cold[1]).abs() > 1.0 { vec![cold, [far, cold[1]], [far, hot[1]], hot] } else { vec![cold, hot] };
+        let (t0, t1, move_) = self.coolant();
+        let (t0, t1, move_) = if self.check.top { (t1, t0, -move_) } else { (t0, t1, move_) };
+        if self.real() { return self.shell(i, hot, cold, (t0, t1, move_)) }
+        self.tube(&snake, 18.0, [GRADIENT, t0, t1, move_], 1.0);
+        self.wall(b, 6.0, w, false);
+        // Rurka przechodzi przez sciane.
+        for q in [cold, hot] {
+            let d = if i.flip { -1.0 } else { 1.0 };
+            let t = if q == cold { t0 } else { t1 };
+            self.tube(&[[q[0] - 14.0 * d, q[1]], q], 18.0, [GRADIENT, t, t, move_], 1.0);
+        }
+    }
+
+    /// Skraplacz w przekroju: komora wodna przy przylaczach, a od niej rzedy poziomych rurek.
+    fn shell(&mut self, i: &Item, hot: V2, cold: V2, (t0, t1, m): (f32, f32, f32)) {
+        let b = i.bounds();
+        let d = if i.flip { -1.0 } else { 1.0 };
+        let (near, far) = if i.flip { (b[0] + 9.0, b[2] - 9.0) } else { (b[2] - 9.0, b[0] + 9.0) };
+        let box_ = |x: f32, w: f32| [x.min(x + w), x.max(x + w)];
+        let y0 = b[1] + 9.0 + 0.10 * i.size[1];
+        let y1 = b[3] - 9.0 - 0.30 * i.size[1] * if i.kind == Condenser { 1.0 } else { 0.35 };
+        let mid = (hot[1] + cold[1]) / 2.0;
+        // Rurki: dolna polowa plynie w glab, gorna wraca.
+        let rows = ((y1 - y0) / 11.0).max(4.0) as usize / 2 * 2;
+        let gap = (y1 - y0) / rows as f32;
+        let turn = far + d * 17.0;
+        let start = near - d * 24.0;
+        for k in 0..rows {
+            let y = y0 + (k as f32 + 0.5) * gap;
+            let low = k * 2 >= rows;
+            let half = (t0 + t1) / 2.0;
+            let pts = if low == (cold[1] > hot[1]) { [[start, y], [turn, y]] } else { [[turn, y], [start, y]] };
+            let (a, z) = if low == (cold[1] > hot[1]) { (t0, half) } else { (half, t1) };
+            self.straw(&pts, 6.0, [GRADIENT, a, z, m]);
+        }
+        let (up, down) = if cold[1] > hot[1] { (t1, t0) } else { (t0, t1) };
+        let c = box_(near, -d * 21.0);
+        self.slab([c[0], y0 - 6.0, c[1], mid], 0.0, [1.0; 4], [WATER, up, 0.0, 0.0]);
+        self.slab([c[0], mid, c[1], y1 + 6.0], 0.0, [1.0; 4], [WATER, down, 0.0, 0.0]);
+        let t = box_(far, d * 14.0);
+        self.slab([t[0], y0 - 6.0, t[1], y1 + 6.0], 0.0, [1.0; 4], [WATER, (t0 + t1) / 2.0, 0.0, 0.0]);
+        let steel = [STEEL, 0.0, 0.0, 0.0];
+        for x in [box_(near - d * 21.0, -d * 4.0), box_(far + d * 14.0, d * 4.0)] {
+            self.slab([x[0], y0 - 10.0, x[1], y1 + 10.0], 0.0, hex(0x9AA5B0), steel);
+        }
+        for x in [c, t] {
+            self.slab([x[0], y0 - 10.0, x[1], y0 - 6.0], 0.0, hex(0x9AA5B0), steel);
+            self.slab([x[0], y1 + 6.0, x[1], y1 + 10.0], 0.0, hex(0x9AA5B0), steel);
+        }
+        self.slab([c[0], mid - 2.0, c[1], mid + 2.0], 0.0, hex(0x9AA5B0), steel);
+        self.wall(b, 6.0, 9.0, false);
+        for (q, t) in [(cold, t0), (hot, t1)] {
+            self.stub([q[0] - 14.0 * d, q[1]], [q[0] + 2.0 * d, q[1]], 20.0, [GRADIENT, t, t, m]);
+        }
+    }
+
+    /// Temperatury wody chlodzacej na skali barw i przesuniecie wzoru.
+    fn coolant(&self) -> (f32, f32, f32) {
+        let Some((p, m)) = self.run else { return (0.0, 0.0, 0.0) };
+        let k = |t: f64| ((t - 22.0) / 34.0).clamp(0.02, 1.0) as f32;
+        let out = 2.0 * p.coil - p.basin;
+        (k(p.basin), k(out.max(p.basin)), m.cooling)
+    }
+
+    /// Rura: scianka, zawartosc i ruch.
+    fn tube(&mut self, pts: &[V2], w: f32, mat: [f32; 4], fade: f32) {
+        let wall = if self.look == Look::Edit { 1.8 * self.ui / self.zoom } else { 3.0 };
+        let steel = alpha(self.steel(), fade);
+        let stuff = if self.look == Look::Real { STEEL } else { 0.0 };
+        let void = if self.real() { [HOLLOW, 0.0, 0.0, 0.0] } else { [0.0; 4] };
+        let joints = |s: &mut Self, w: f32, c: Col, mat: [f32; 4]| {
+            for q in &pts[1..pts.len() - 1] {
+                s.block([q[0] - w / 2.0, q[1] - w / 2.0, q[0] + w / 2.0, q[1] + w / 2.0], w * 0.3, 0.0, 0.0, c, mat, [0.0; 2]);
+            }
+        };
+        if self.real() {
+            // Cien pod rura: widac, ktora biegnie z przodu.
+            for s in pts.windows(2) {
+                self.bar(s[0], s[1], w + 2.0 * wall + 12.0, [0.0, 0.0, 0.0, 0.55], [SHADE, 0.0, 0.0, 0.0]);
+            }
+        }
+        for s in pts.windows(2) {
+            self.bar(s[0], s[1], w + 2.0 * wall, steel, [stuff, 0.0, 0.0, 0.0]);
+        }
+        joints(self, w + 2.0 * wall, steel, [stuff, 0.0, 0.0, 0.0]);
+        for s in pts.windows(2) {
+            self.bar(s[0], s[1], w, self.hollow(), void);
+        }
+        joints(self, w, self.hollow(), void);
+        if self.look == Look::Edit {
+            for s in pts.windows(2) {
+                self.dashed(s[0], s[1], alpha(LINE, 0.45));
+            }
+            return;
+        }
+        self.contents(pts, w, mat, fade);
+    }
+
+    /// To, co plynie w rurze.
+    fn contents(&mut self, pts: &[V2], w: f32, mat: [f32; 4], fade: f32) {
+        if mat[0] == 0.0 {
+            return;
+        }
+        let total: f32 = pts.windows(2).map(|s| (s[0][0] - s[1][0]).abs() + (s[0][1] - s[1][1]).abs()).sum();
+        let mut done = 0.0;
+        let last = pts.len() - 2;
+        for (n, s) in pts.windows(2).enumerate() {
+            let len = (s[0][0] - s[1][0]).abs() + (s[0][1] - s[1][1]).abs();
+            let mut m = mat;
+            if mat[0] == GRADIENT {
+                m[1] = mat[1] + (mat[2] - mat[1]) * done / total.max(1.0);
+                m[2] = mat[1] + (mat[2] - mat[1]) * (done + len) / total.max(1.0);
+            }
+            done += len;
+            // Zakladka na zalamaniach, zeby nie bylo dziur w rogach.
+            let d = [(s[1][0] - s[0][0]) / len.max(0.1), (s[1][1] - s[0][1]) / len.max(0.1)];
+            let (a, b) = (if n > 0 { -w / 2.0 } else { 0.0 }, if n < last { w / 2.0 } else { 0.0 });
+            self.bar([s[0][0] + d[0] * a, s[0][1] + d[1] * a], [s[1][0] + d[0] * b, s[1][1] + d[1] * b], w, [1.0, 1.0, 1.0, fade], m);
+        }
+    }
+
+    fn pipe(&mut self, pts: &[V2], role: Role, fwd: bool, span: [f32; 2]) {
+        if pts.len() < 2 {
+            return;
+        }
+        let mut pts = pts.to_vec();
+        if !fwd {
+            pts.reverse();
+        }
+        let mat = match self.run {
+            None => [0.0; 4],
+            Some((p, m)) => {
+                // Predkosc dla gazu: komorki siatki na klatke.
+                let fast = |n: usize| (m.speed[n] * self.zoom / 120.0).min(4.0);
+                let warm = |t: f64| ((t - 20.0) / 330.0).clamp(0.0, 1.0) as f32;
+                let (t0, t1, move_) = self.coolant();
+                match role {
+                    Role::Main => [STEAM, 1.0, fast(0), m.main],
+                    Role::Exhaust => [STEAM, 0.1, fast(1), m.exhaust],
+                    Role::Bypass if p.bypass > 0.01 => [STEAM, 1.0, fast(2), m.bypass],
+                    Role::Relief if p.relief > 0.02 => [STEAM, 1.0, fast(3), m.relief],
+                    Role::Feed => {
+                        // Podgrzewacze sa za pompa: przed nia woda jest jeszcze zimna.
+                        let (a, b) = (warm(p.condenser.s.t), warm(p.feed_temp));
+                        let at = |u: f32| a + (b - a) * (2.0 * u - 1.0).max(0.0);
+                        [GRADIENT, at(span[0]), at(span[1]), m.feed]
+                    },
+                    Role::Cold => [GRADIENT, t0, t0, move_],
+                    Role::Hot => [GRADIENT, t1, t1, move_],
+                    Role::PoolOut => [GRADIENT, warm(p.vessel.s.t) * 3.0, warm(p.vessel.s.t) * 3.0, m.feed],
+                    Role::PoolIn => [GRADIENT, warm(p.coil) * 3.0, warm(p.coil) * 3.0, m.feed],
+                    Role::Injection => [GRADIENT, 0.0, 0.0, m.injection],
+                    Role::HotLeg | Role::ColdLeg | Role::Surge => {
+                        let (hot, cold, move_, gas) = self.legs();
+                        if gas && role != Role::Surge { [STEAM, 0.8, fast(4), move_] } else {
+                            let t = if role == Role::ColdLeg { cold } else { hot };
+                            [GRADIENT, t, t, if role == Role::Surge { 0.0 } else { move_ }]
+                        }
+                    }
+                    _ => [0.0; 4],
+                }
+            }
+        };
+        let w = pipe_width(role);
+        self.tube(&pts, w, mat, 1.0);
+        if !self.real() {
+            return;
+        }
+        // Kolnierze na koncach i co kilka metrow.
+        for s in pts.windows(2) {
+            let len = (s[0][0] - s[1][0]).abs() + (s[0][1] - s[1][1]).abs();
+            let d = [(s[1][0] - s[0][0]) / len.max(0.1), (s[1][1] - s[0][1]) / len.max(0.1)];
+            for k in 1..(len / 110.0) as usize + 1 {
+                let u = len * k as f32 / ((len / 110.0).floor() + 1.0);
+                self.flange([s[0][0] + d[0] * u, s[0][1] + d[1] * u], d, w - 3.0);
+            }
+        }
+        for (a, b) in [(pts[0], pts[1]), (pts[pts.len() - 1], pts[pts.len() - 2])] {
+            let len = (a[0] - b[0]).abs() + (a[1] - b[1]).abs();
+            let d = [(b[0] - a[0]) / len.max(0.1), (b[1] - a[1]) / len.max(0.1)];
+            self.flange([a[0] + d[0] * 2.5, a[1] + d[1] * 2.5], d, w);
+        }
+        if role == Role::Relief {
+            // Bełkotka w basenie: para wychodzi szeroko, wiec skrapla sie w wodzie.
+            let q = pts[pts.len() - 1];
+            self.slab([q[0] - 26.0, q[1] - 4.0, q[0] + 26.0, q[1] + 5.0], 4.0, hex(0x9AA5B0), BEHIND);
+        }
+    }
+
+    /// Pompa z wirnikiem albo zawor z zasuwa: tak, jak wygladaja, a nie jak na schemacie.
+    fn machine(&mut self, i: &Item) {
+        let Some((p, m)) = self.run else { return };
+        let c = i.center();
+        let u = DIRS[i.rot as usize % 4];
+        // Naped zawsze stoi u gory, a przy pionowej rurze z prawej.
+        let n = if u[0] != 0.0 { [0.0, -1.0] } else { [1.0, 0.0] };
+        let role = self.check.gear(i.id).0;
+        let pt = |a: f32, b: f32| [c[0] + u[0] * a + n[0] * b, c[1] + u[1] * a + n[1] * b];
+        let steel = [STEEL, 0.0, 0.0, 0.0];
+        let status = |s: &mut Self, at: V2, on: bool| {
+            let (col, k) = if on { (hex(0x5CFF8A), 3.0) } else { (hex(0xFF4A3A), 1.6) };
+            s.lamp([at[0] - 2.5, at[1] - 2.5, at[0] + 2.5, at[1] + 2.5], col, k);
+        };
+        let disc = |s: &mut Self, r: f32, col: Col, mat: [f32; 4]| {
+            let q = s.at(c);
+            s.p.push(Shape { ab: [q[0], q[1], q[0], q[1]], geo: [7.0, r * s.zoom, 0.0, 0.0], col, alt: [0.0; 4], mat });
+        };
+        if i.kind == Pump {
+            let r = i.size[0] * 0.5 * (0.75 + 0.25 * i.power.min(1.6));
+            let (turn, live) = match role {
+                Role::Feed | Role::PoolOut | Role::PoolIn => (m.feed, if p.spec.open { p.cooling } else { p.feed / p.spec.steam }),
+                Role::Hot | Role::Cold => (m.cooling, p.cooling),
+                Role::HotLeg | Role::ColdLeg => (m.primary, p.recirc),
+                _ => (0.0, 0.0),
+            };
+            // Silnik z zebrami i sprzegielko.
+            self.bar(pt(0.0, r - 2.0), pt(0.0, r + 7.0), 12.0, self.steel(), steel);
+            self.bar(pt(0.0, r + 6.0), pt(0.0, r + 30.0), 28.0, hex(0x3F6E86), steel);
+            for k in 0..4 {
+                let y = r + 10.0 + 5.0 * k as f32;
+                self.bar(pt(0.0, y), pt(0.0, y + 1.2), 28.0, hex(0x24424F), [0.0; 4]);
+            }
+            disc(self, r + 2.0, self.steel(), steel);
+            disc(self, r - 5.0, [1.0; 4], [WHEEL, turn * 0.25, 0.0, 0.0]);
+            for a in [-r - 1.0, r + 1.0] {
+                self.flange(pt(a, 0.0), u, pipe_width(role));
+            }
+            status(self, pt(9.0, r + 26.0), live > 0.05);
+            return;
+        }
+        let open = match role {
+            Role::Main => 1.0 - p.closed,
+            Role::Bypass => p.bypass,
+            Role::Relief => p.relief,
+            _ => 1.0,
+        }.clamp(0.0, 1.0) as f32;
+        let w = pipe_width(role);
+        let l = i.size[0] * 0.5;
+        // Korpus: krotka rura z ta sama zawartoscia, przegrodzona zasuwa.
+        self.bar(pt(-l, 0.0), pt(l, 0.0), w + 6.0, self.steel(), steel);
+        self.bar(pt(-l * 0.6, 0.0), pt(l * 0.6, 0.0), w + 14.0, self.steel(), steel);
+        self.bar(pt(-l, 0.0), pt(l, 0.0), w, self.hollow(), [HOLLOW, 0.0, 0.0, 0.0]);
+        let live = match role {
+            Role::Main => Some((0, m.main, p.steam > 1.0)),
+            Role::Bypass => Some((2, m.bypass, true)),
+            Role::Relief => Some((3, m.relief, true)),
+            _ => None,
+        };
+        if let Some((k, phase, true)) = live {
+            if open > 0.02 {
+                let s = if self.check.gear(i.id).1 { 1.0 } else { -1.0 };
+                self.contents(&[pt(-l * s, 0.0), pt(l * s, 0.0)], w, [STEAM, 1.0, (m.speed[k] * self.zoom / 120.0).min(4.0), phase], 1.0);
+            }
+        }
+        let h = w / 2.0 + 7.0;
+        self.bar(pt(0.0, h - 2.0), pt(0.0, h + 14.0), 20.0, self.steel(), steel);
+        if open < 0.98 {
+            self.bar(pt(0.0, w / 2.0 + 2.0), pt(0.0, w / 2.0 - w * (1.0 - open)), 8.0, hex(0xB9C4CE), steel);
+        }
+        if i.kind == Relief {
+            // Sprezyna trzyma zawor zamkniety.
+            self.bar(pt(0.0, h + 14.0), pt(0.0, h + 34.0 - 7.0 * open), 13.0, [1.0; 4], [COPPER, 0.0, 0.0, 0.0]);
+            self.bar(pt(0.0, h + 34.0 - 7.0 * open), pt(0.0, h + 39.0 - 7.0 * open), 20.0, self.steel(), steel);
+        } else {
+            // Wrzeciono wysuwa sie, gdy zasuwa idzie w gore; na nim kolo.
+            let y = h + 16.0 + 12.0 * open;
+            self.bar(pt(0.0, h + 14.0), pt(0.0, y + 3.0), 4.0, hex(0xC9D2DA), steel);
+            self.bar(pt(0.0, y), pt(0.0, y + 5.0), 30.0, hex(0xB8402E), steel);
+        }
+        status(self, pt(0.0, h + 7.0), open > 0.05);
+    }
+
+    /// Pompa albo zawor. `ghost`: kolor podgladu.
+    pub fn gear(&mut self, i: &Item, ghost: Option<Col>) {
+        if self.real() && ghost.is_none() { return self.machine(i) }
+        let c = i.center();
+        let u = DIRS[i.rot as usize % 4];
+        let u = if i.flip { [-u[0], -u[1]] } else { u };
+        let n = [-u[1], u[0]];
+        let role = self.check.gear(i.id).0;
+        let line = ghost.unwrap_or(LINE);
+        let s = 1.8 * self.ui;
+        let q = self.at(c);
+        let z = self.zoom;
+        let pt = |a: f32, b: f32| [q[0] + (u[0] * a + n[0] * b) * z, q[1] + (u[1] * a + n[1] * b) * z];
+        let body = match self.look {
+            Look::Edit => FIELD,
+            Look::Blocks => hex(0x13244A),
+            Look::Real => hex(0x4A5663),
+        };
+        match i.kind {
+            Pump => {
+                let r = i.size[0] * 0.5 * (0.75 + 0.25 * i.power.min(1.6));
+                self.p.disc(q[0], q[1], r * z, body);
+                self.p.ring(q[0], q[1], r * z, s, line);
+                let live = self.run.map_or(1.0, |(p, _)| match role {
+                    Role::Feed | Role::PoolOut | Role::PoolIn => if p.spec.open { p.cooling as f32 } else { (p.feed / p.spec.steam) as f32 },
+                    Role::Hot | Role::Cold => p.cooling as f32,
+                    Role::HotLeg | Role::ColdLeg => p.recirc as f32,
+                    _ => 0.0,
+                });
+                let c = ghost.unwrap_or(blend(hex(0x4A5A7A), ACCENT, live.clamp(0.0, 1.0)));
+                let k = r * 0.62;
+                self.p.tri(pt(k, 0.0), pt(-k * 0.6, k * 0.85), pt(-k * 0.6, -k * 0.85), 0.0, c);
+            }
+            _ => {
+                let open = self.run.map_or(1.0, |(p, _)| match role {
+                    Role::Main => (1.0 - p.closed) as f32,
+                    Role::Bypass => p.bypass as f32,
+                    Role::Relief => p.relief as f32,
+                    _ => 1.0,
+                }).clamp(0.0, 1.0);
+                let (l, h) = (i.size[0] * 0.44, i.size[1] * 0.55);
+                self.p.tri(pt(-l, h), pt(-l, -h), pt(0.0, 0.0), 0.0, body);
+                self.p.tri(pt(l, h), pt(l, -h), pt(0.0, 0.0), 0.0, body);
+                let shade = if self.run.is_some() { blend(hex(0x4A5A7A), ACCENT, open) } else { line };
+                if self.run.is_some() {
+                    self.p.tri(pt(-l, h), pt(-l, -h), pt(0.0, 0.0), 0.0, alpha(shade, 0.85));
+                    self.p.tri(pt(l, h), pt(l, -h), pt(0.0, 0.0), 0.0, alpha(shade, 0.85));
+                }
+                self.p.tri(pt(-l, h), pt(-l, -h), pt(0.0, 0.0), s, line);
+                self.p.tri(pt(l, h), pt(l, -h), pt(0.0, 0.0), s, line);
+                if i.kind == Relief {
+                    // Sprezyna zaworu bezpieczenstwa.
+                    self.p.line(pt(0.0, 0.0), pt(0.0, -h * 1.5), s, line);
+                    for k in 0..3 {
+                        let y = -h * (0.7 + 0.3 * k as f32);
+                        self.p.line(pt(-6.0, y), pt(6.0, y - 3.0), s, line);
+                    }
+                }
+            }
+        }
+    }
+
+    fn tower(&mut self, i: &Item) {
+        let b = i.bounds();
+        let edge = b[1] + i.size[1] * 0.84;
+        let shell = [b[0] + 8.0, b[1], b[2] - 8.0, edge];
+        let hyper = |s: &Self, b: [f32; 4], col: Col, mat: [f32; 4], stroke: f32| {
+            let (p, q) = (s.at([b[0], b[1]]), s.at([b[2], b[3]]));
+            Shape { ab: [p[0], p[1], q[0], q[1]], geo: [6.0, 0.0, stroke * s.zoom, 0.0], col, alt: [0.0; 4], mat }
+        };
+        let spray = i.socket(0).at[1];
+        if self.look == Look::Edit {
+            self.p.push(hyper(self, shell, hex(0x2A5DB4), [0.0; 4], 6.0));
+            self.p.push(hyper(self, shell, LINE, [0.0; 4], 1.8 * self.ui / self.zoom));
+        } else {
+            let c = if self.look == Look::Real { hex(0xB9B7AE) } else { hex(0x7587A8) };
+            self.p.push(hyper(self, shell, c, [STONE, 0.0, 0.0, 0.0], 0.0));
+            self.p.push(hyper(self, [shell[0] + 9.0, shell[1] - 1.0, shell[2] - 9.0, shell[3]], self.hollow(), [if self.real() { HOLLOW } else { 0.0 }, 0.0, 0.0, 0.0], 0.0));
+            if let (true, Some((p, _))) = (self.real(), self.run) {
+                // Para wznosi sie z kropel przez cala szerokosc plaszcza.
+                let load = p.plume() as f32;
+                let mut s = hyper(self, [shell[0] + 9.0, shell[1] - 1.0, shell[2] - 9.0, shell[3]], [1.0; 4], [MIST, 0.75 * load, -0.55 * load.sqrt(), 0.0], 0.0);
+                s.alt = [shell[1] - 60.0, spray + 40.0, 0.0, 0.0];
+                self.p.push(s);
+            }
+        }
+        let cx = i.center()[0];
+        let half = i.size[0] * 0.27;
+        if self.real() {
+            // Rura z goraca woda dochodzi az do rozdzielacza.
+            let s = i.socket(0).at;
+            let (_, hot, m) = self.coolant();
+            self.tube(&[s, [cx - s_side(s[0], cx) * half * 0.9, spray]], 16.0, [GRADIENT, hot, hot, m], 1.0);
+        }
+        self.bar([cx - half, spray], [cx + half, spray], if self.real() { 9.0 } else { 5.0 }, self.steel(), if self.real() { BEHIND } else { [0.0; 4] });
+        let pool = [b[0], edge, b[2], b[3]];
+        let w = 9.0;
+        let inner = [b[0] + w, edge, b[2] - w, b[3] - w];
+        self.cavity(pool, 0.0);
+        if let Some((p, m)) = self.run {
+            let (_, hot, _) = self.coolant();
+            let flow = p.cooling as f32;
+            let y = inner[1] + 14.0;
+            if flow > 0.03 {
+                self.block([cx - half, spray + 3.0, cx + half, y], 0.0, 0.0, 0.0, [1.0; 4], [DROPS, hot, 0.35 * flow, m.cooling * 1.6], [spray, y]);
+            }
+            self.block(inner, 0.0, 0.0, y, [1.0; 4], [WATER, ((p.basin - 22.0) / 60.0).clamp(0.0, 1.0) as f32, 0.0, 0.0], [0.0; 2]);
+        } else {
+            self.dashed([inner[0], edge + 14.0], [inner[2], edge + 14.0], LINE);
+        }
+        for s in [[b[0], edge, b[0] + w, b[3]], [b[2] - w, edge, b[2], b[3]], [b[0], b[3] - w, b[2], b[3]]] {
+            if self.look == Look::Edit { self.fill(s, 0.0, hex(0x2A5DB4)) } else {
+                self.block(s, 0.0, 0.0, 0.0, if self.look == Look::Real { hex(0xA2A29A) } else { hex(0x7587A8) }, [STONE, 0.0, 0.0, 0.0], [0.0; 2]);
+            }
+            if self.look == Look::Edit { self.block(s, 0.0, 1.4 * self.ui / self.zoom, 0.0, LINE, [0.0; 4], [0.0; 2]) }
+        }
+    }
+
+    fn tank(&mut self, i: &Item) {
+        let b = i.bounds();
+        self.cavity(b, 14.0);
+        if self.run.is_some() {
+            self.block([b[0] + 7.0, b[1] + 7.0, b[2] - 7.0, b[3] - 7.0], 8.0, 0.0, b[1] + 0.2 * i.size[1], [1.0; 4], [WATER, 0.0, 0.0, 0.0], [0.0; 2]);
+        } else {
+            self.dashed([b[0] + 7.0, b[1] + 24.0], [b[2] - 7.0, b[1] + 24.0], LINE);
+        }
+        self.wall(b, 14.0, 7.0, false);
+    }
+
+    fn label(&mut self, i: &Item) {
+        if i.kind.inline() || matches!(i.kind, Core | Lid | Vessel) {
+            return;
+        }
+        let q = self.at([i.at[0], i.at[1]]);
+        let c = if self.look == Look::Edit { alpha(LINE, 0.8) } else { hex(0xA9B8D3) };
+        let (s, px) = (crate::tr::tr(i.kind.name()), 17.0 * self.ui);
+        // Nad skraplaczem wchodza dwie rury: podpis stoi miedzy nimi a krawedzia.
+        let q = if i.kind == Condenser { self.at([i.at[0] + if i.flip { 0.0 } else { 0.5 * i.size[0] }, i.at[1]]) } else { q };
+        if i.kind == Tower {
+            // Obok wylotu, zeby para go nie zaslaniala.
+            let x = self.at([i.at[0] + 0.19 * i.size[0] - 8.0, 0.0])[0] - self.p.width(s, px, Weight::Medium);
+            self.p.text(x, q[1] + 16.0 * self.ui, s, px, Weight::Medium, c);
+            return;
+        }
+        if i.kind == Containment && self.look != Look::Edit {
+            // Po lewej stronie wisi mapa rdzenia, wiec podpis stoi przy prawej krawedzi.
+            let x = self.at([i.at[0] + i.size[0], 0.0])[0] - self.p.width(s, px, Weight::Medium);
+            self.p.text(x, q[1] - 9.0 * self.ui, s, px, Weight::Medium, c);
+            return;
+        }
+        // Nad wytwornica srodkiem idzie rura z para, wiec podpis konczy sie przed nia.
+        let x = if i.kind == Boiler { self.at([i.at[0] + 0.5 * i.size[0] - 20.0, 0.0])[0] - self.p.width(s, px, Weight::Medium) } else { q[0] };
+        self.p.text(x, q[1] - 9.0 * self.ui, s, px, Weight::Medium, c);
+    }
+
+    pub fn background(&self) -> Col {
+        match self.look {
+            Look::Edit => FIELD,
+            Look::Blocks => NIGHT,
+            Look::Real => DARK,
+        }
+    }
+}

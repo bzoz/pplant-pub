@@ -1,0 +1,1022 @@
+//! Projekt elektrowni: elementy, rury miedzy ich przylaczami i sprawdzenie, co z tego wyjdzie.
+//! Jednostka rysunku to 5 cm przy duzych blokach; `Plan::unit` mowi, ile jednostek ma metr.
+
+use crate::plant::{Plant, Spec, BWR, LIDDED, POOL, PWR, RBMK};
+use serde::{Deserialize, Serialize};
+
+pub type V2 = [f32; 2];
+pub const SNAP: f32 = 10.0;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Vessel,
+    Pool,
+    Containment,
+    Lid,
+    Core,
+    Pump,
+    Valve,
+    Relief,
+    Injection,
+    Turbine,
+    Generator,
+    Condenser,
+    Exchanger,
+    Tower,
+    Boiler,
+    Pressurizer,
+}
+use Kind::*;
+
+/// Rodzaj paliwa i sterowania: decyduje o fizyce rdzenia.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Fuel {
+    #[default]
+    Bwr,
+    Pool,
+    Test,
+    Rbmk,
+    Pwr,
+}
+
+impl Fuel {
+    pub const ALL: [Fuel; 5] = [Fuel::Pool, Fuel::Test, Fuel::Bwr, Fuel::Pwr, Fuel::Rbmk];
+    pub fn spec(self) -> Spec {
+        match self {
+            Fuel::Bwr => BWR,
+            Fuel::Pool => POOL,
+            Fuel::Test => LIDDED,
+            Fuel::Rbmk => RBMK,
+            Fuel::Pwr => PWR,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Fuel::Bwr => "Wodny wrzący",
+            Fuel::Pool => "Szkolny",
+            Fuel::Test => "Płytowy",
+            Fuel::Rbmk => "Grafitowy",
+            Fuel::Pwr => "Wodny ciśnieniowy",
+        }
+    }
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Item {
+    pub id: u32,
+    pub kind: Kind,
+    /// Lewy gorny rog i rozmiar.
+    pub at: V2,
+    pub size: V2,
+    /// Pompy i zawory: 0 w prawo, 1 w dol, 2 w lewo, 3 w gore.
+    #[serde(default)]
+    pub rot: u8,
+    /// Odbicie w poziomie; pompa i zawor wtedy tlocza w druga strone.
+    #[serde(default)]
+    pub flip: bool,
+    /// Wydajnosc pompy albo zaworu wzgledem gotowca.
+    #[serde(default = "one")]
+    pub power: f32,
+    #[serde(default)]
+    pub fuel: Fuel,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Port {
+    Steam,
+    Relief,
+    Feed,
+    In,
+    Out,
+    Drain,
+    Cold,
+    Hot,
+    Water,
+}
+
+pub struct Socket {
+    pub port: Port,
+    pub at: V2,
+    pub dir: V2,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 16] =
+        [Vessel, Pool, Containment, Lid, Core, Pump, Valve, Relief, Injection, Turbine, Generator, Condenser, Exchanger, Tower, Boiler, Pressurizer];
+    pub fn name(self) -> &'static str {
+        match self {
+            Vessel => "Zbiornik ciśnieniowy",
+            Pool => "Basen",
+            Containment => "Obudowa bezpieczeństwa",
+            Lid => "Pokrywa",
+            Core => "Rdzeń z prętami",
+            Pump => "Pompa",
+            Valve => "Zawór",
+            Relief => "Zawór bezpieczeństwa",
+            Injection => "Wtrysk awaryjny",
+            Turbine => "Turbina",
+            Generator => "Generator",
+            Condenser => "Skraplacz",
+            Exchanger => "Wymiennik ciepła",
+            Tower => "Chłodnia",
+            Boiler => "Wytwornica pary",
+            Pressurizer => "Stabilizator ciśnienia",
+        }
+    }
+    pub fn about(self) -> &'static str {
+        match self {
+            Vessel => "Stalowy zbiornik na rdzeń, wodę i parę. Im większy, tym wolniej wszystko się dzieje.",
+            Pool => "Otwarty basen. Ciśnienie jest zawsze atmosferyczne, więc nie ma co wybuchnąć.",
+            Containment => "Szczelny budynek z basenem na dnie. Zatrzymuje parę z wycieku.",
+            Lid => "Ciężka pokrywa na reaktorze. Trzyma ciśnienie, dopóki ciśnienie jej nie podniesie.",
+            Core => "Paliwo i pręty sterujące. Pręty pochłaniają neutrony i hamują reakcję.",
+            Pump => "Tłoczy wodę w stronę strzałki.",
+            Valve => "Zamyka rurę.",
+            Relief => "Otwiera się sam, gdy ciśnienie w reaktorze jest za duże.",
+            Injection => "Zapas zimnej wody i pompa. Rusza, gdy w reaktorze brakuje wody.",
+            Turbine => "Para rozpręża się na łopatkach i kręci wałem.",
+            Generator => "Zamienia obroty wału na prąd. Postaw go na końcu wału turbiny.",
+            Condenser => "Skrapla parę po turbinie. Zimna woda płynie w rurkach w środku.",
+            Exchanger => "Oddaje ciepło z jednej wody drugiej, bez mieszania.",
+            Tower => "Gorąca woda spada kroplami, a powietrze ją chłodzi.",
+            Boiler => "Woda z reaktora płynie w rurkach i gotuje drugą wodę wokół nich. Obie się nie mieszają.",
+            Pressurizer => "Poduszka pary, która trzyma ciśnienie. Dzięki niej woda w reaktorze nie wrze mimo 300 °C.",
+        }
+    }
+    pub fn size(self) -> V2 {
+        match self {
+            Vessel => [160.0, 440.0],
+            Pool => [260.0, 460.0],
+            Containment => [400.0, 640.0],
+            Lid => [170.0, 30.0],
+            Core => [90.0, 80.0],
+            Pump => [50.0, 50.0],
+            Valve => [50.0, 30.0],
+            Relief => [50.0, 30.0],
+            Injection => [90.0, 110.0],
+            Turbine => [200.0, 120.0],
+            Generator => [120.0, 80.0],
+            Condenser => [240.0, 160.0],
+            Exchanger => [160.0, 100.0],
+            Tower => [220.0, 420.0],
+            Boiler => [120.0, 360.0],
+            Pressurizer => [70.0, 170.0],
+        }
+    }
+    /// Wstawia sie w rure.
+    pub fn inline(self) -> bool {
+        matches!(self, Pump | Valve | Relief)
+    }
+    fn sockets(self) -> &'static [(Port, V2, V2)] {
+        match self {
+            Vessel => &[
+                (Port::Steam, [0.5, 0.0], [0.0, -1.0]),
+                (Port::Relief, [1.0, 0.24], [1.0, 0.0]),
+                (Port::Feed, [1.0, 0.62], [1.0, 0.0]),
+                (Port::Feed, [0.0, 0.62], [-1.0, 0.0]),
+                (Port::Relief, [0.0, 0.24], [-1.0, 0.0]),
+            ],
+            Boiler => &[
+                (Port::Steam, [0.5, 0.0], [0.0, -1.0]),
+                (Port::Relief, [1.0, 0.2], [1.0, 0.0]),
+                (Port::Feed, [1.0, 0.5], [1.0, 0.0]),
+                (Port::Hot, [0.0, 0.9], [-1.0, 0.0]),
+                (Port::Cold, [0.75, 1.0], [0.0, 1.0]),
+            ],
+            Pressurizer => &[(Port::Drain, [0.5, 1.0], [0.0, 1.0]), (Port::Relief, [0.0, 0.12], [-1.0, 0.0])],
+            Pool => &[
+                (Port::Drain, [1.0, 0.30], [1.0, 0.0]),
+                (Port::Feed, [1.0, 0.85], [1.0, 0.0]),
+            ],
+            Containment => &[(Port::Water, [0.86, 0.94], [0.0, -1.0]), (Port::Water, [0.14, 0.94], [0.0, -1.0])],
+            Injection => &[(Port::Out, [1.0, 0.8], [1.0, 0.0])],
+            Turbine => &[(Port::In, [0.0, 0.5], [-1.0, 0.0]), (Port::Out, [0.8, 0.95], [0.0, 1.0])],
+            Condenser => &[
+                (Port::In, [0.35, 0.0], [0.0, -1.0]),
+                (Port::Drain, [0.25, 1.0], [0.0, 1.0]),
+                (Port::Hot, [1.0, 0.25], [1.0, 0.0]),
+                (Port::Cold, [1.0, 0.5625], [1.0, 0.0]),
+                (Port::In, [0.125, 0.0], [0.0, -1.0]),
+            ],
+            Exchanger => &[
+                (Port::In, [0.0, 0.2], [-1.0, 0.0]),
+                (Port::Out, [0.0, 0.8], [-1.0, 0.0]),
+                (Port::Hot, [1.0, 0.2], [1.0, 0.0]),
+                (Port::Cold, [1.0, 0.8], [1.0, 0.0]),
+            ],
+            Tower => &[(Port::Hot, [0.18, 0.42], [-1.0, 0.0]), (Port::Cold, [0.0, 0.93], [-1.0, 0.0])],
+            Pump | Valve | Relief => &[(Port::In, [0.0, 0.5], [-1.0, 0.0]), (Port::Out, [1.0, 0.5], [1.0, 0.0])],
+            Lid | Core | Generator => &[],
+        }
+    }
+}
+
+impl Item {
+    pub fn socket(&self, n: usize) -> Socket {
+        let (port, mut r, mut d) = self.kind.sockets()[n];
+        if self.flip && !self.kind.inline() {
+            r[0] = 1.0 - r[0];
+            d[0] = -d[0];
+        }
+        if self.kind.inline() {
+            // Obrot wokol srodka.
+            let c = self.center();
+            let half = self.size[0] / 2.0;
+            let s = if r[0] < 0.5 { -1.0 } else { 1.0 };
+            let u = DIRS[self.rot as usize % 4];
+            return Socket { port, at: [c[0] + u[0] * half * s, c[1] + u[1] * half * s], dir: [u[0] * s, u[1] * s] };
+        }
+        // Przylacza trzymaja sie siatki, zeby rury szly prosto.
+        let on = |v: f32| (v / SNAP).round() * SNAP;
+        let at = [self.at[0] + r[0] * self.size[0], self.at[1] + r[1] * self.size[1]];
+        Socket { port, at: if d[0] != 0.0 { [at[0], on(at[1])] } else { [on(at[0]), at[1]] }, dir: d }
+    }
+    pub fn sockets(&self) -> impl Iterator<Item = Socket> + '_ {
+        (0..self.kind.sockets().len()).map(|n| self.socket(n))
+    }
+    pub fn center(&self) -> V2 {
+        [self.at[0] + self.size[0] / 2.0, self.at[1] + self.size[1] / 2.0]
+    }
+    /// Zajmowany prostokat (obrocona armatura stoi).
+    pub fn bounds(&self) -> [f32; 4] {
+        let c = self.center();
+        let s = if self.kind.inline() && self.rot % 2 == 1 { [self.size[1], self.size[0]] } else { self.size };
+        [c[0] - s[0] / 2.0, c[1] - s[1] / 2.0, c[0] + s[0] / 2.0, c[1] + s[1] / 2.0]
+    }
+    pub fn holds(&self, p: V2) -> bool {
+        let b = self.bounds();
+        p[0] >= b[0] && p[1] >= b[1] && p[0] <= b[2] && p[1] <= b[3]
+    }
+    fn within(&self, o: &Item) -> bool {
+        o.holds(self.center())
+    }
+}
+
+pub const DIRS: [V2; 4] = [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]];
+
+/// Koniec rury: element i numer przylacza.
+pub type End = (u32, usize);
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Pipe {
+    pub id: u32,
+    pub from: End,
+    pub to: End,
+    /// Punkty, przez ktore rura ma przejsc.
+    #[serde(default)]
+    pub via: Vec<V2>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct Plan {
+    pub name: String,
+    pub unit: f32,
+    pub items: Vec<Item>,
+    pub pipes: Vec<Pipe>,
+}
+
+/// Do czego sluzy ciag rur.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Role {
+    Main,
+    Exhaust,
+    Feed,
+    Hot,
+    Cold,
+    Relief,
+    Bypass,
+    Injection,
+    PoolOut,
+    PoolIn,
+    /// Obieg pierwotny PWR: goraca i zimna nitka oraz rura do stabilizatora.
+    HotLeg,
+    ColdLeg,
+    Surge,
+    None,
+}
+
+/// Rury polaczone armatura w jeden ciag, ulozone tak, jak zwykle plynie woda.
+#[derive(Clone, Debug)]
+pub struct Chain {
+    pub role: Role,
+    /// Rura i czy narysowano ja zgodnie z kierunkiem ciagu.
+    pub pipes: Vec<(u32, bool)>,
+    /// Armatura i czy jej strzalka zgadza sie z kierunkiem ciagu.
+    pub gear: Vec<(u32, bool)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Level {
+    Good,
+    Warn,
+    Bad,
+}
+
+/// Wynik sprawdzenia projektu.
+#[derive(Clone, Debug)]
+pub struct Check {
+    pub chains: Vec<Chain>,
+    pub notes: Vec<(Level, String)>,
+    pub spec: Option<Spec>,
+    pub cooling: f64,
+    /// Zimna woda wchodzi od gory.
+    pub top: bool,
+    pub feed: bool,
+    pub relief: bool,
+    pub bypass: bool,
+    pub injection: bool,
+    pub generator: bool,
+    /// Zwykly zawor na rurze parowej.
+    pub valve: bool,
+}
+
+impl Check {
+    pub fn ready(&self) -> bool {
+        self.spec.is_some() && self.notes.iter().all(|n| n.0 != Level::Bad)
+    }
+    pub fn plant(&self) -> Option<Plant> {
+        let mut p = Plant::new(self.spec.filter(|_| self.ready())?);
+        p.cooling = self.cooling;
+        p.cooling_set = self.cooling;
+        p.feed_on = self.feed;
+        p.relief_ok = self.relief;
+        p.bypass_stuck = !self.bypass;
+        p.injection_ok = self.injection;
+        p.generator = self.generator;
+        p.main_valve = self.valve;
+        Some(p)
+    }
+    pub fn role(&self, pipe: u32) -> (Role, bool) {
+        self.chains.iter().find_map(|c| c.pipes.iter().find(|p| p.0 == pipe).map(|p| (c.role, p.1))).unwrap_or((Role::None, true))
+    }
+    /// Czy przed ta rura jest w ciagu armatura danego rodzaju.
+    pub fn behind(&self, plan: &Plan, pipe: u32, kind: Kind) -> bool {
+        self.chains.iter().any(|c| c.pipes.iter().position(|p| p.0 == pipe).is_some_and(|n| c.gear[..n.min(c.gear.len())].iter().any(|g| plan.item(g.0).is_some_and(|i| i.kind == kind))))
+    }
+    /// Ktora czesc ciagu zajmuje ta rura, 0..1.
+    pub fn span(&self, pipe: u32) -> [f32; 2] {
+        let at = self.chains.iter().find_map(|c| Some((c.pipes.iter().position(|p| p.0 == pipe)?, c.pipes.len())));
+        at.map_or([0.0, 1.0], |(k, n)| [k as f32 / n as f32, (k + 1) as f32 / n as f32])
+    }
+    pub fn gear(&self, id: u32) -> (Role, bool) {
+        self.chains.iter().find_map(|c| c.gear.iter().find(|p| p.0 == id).map(|p| (c.role, p.1))).unwrap_or((Role::None, true))
+    }
+}
+
+/// Lamana z katow prostych: wychodzi z przylacza prosto i tak samo wchodzi w drugie.
+pub fn route(a: &Socket, b: &Socket, via: &[V2]) -> Vec<V2> {
+    let stub = 20.0;
+    let out = |s: &Socket| [s.at[0] + s.dir[0] * stub, s.at[1] + s.dir[1] * stub];
+    let mut pts = vec![a.at];
+    let mut p = out(a);
+    let mut dir = a.dir;
+    pts.push(p);
+    let goals: Vec<V2> = via.iter().copied().chain([out(b)]).collect();
+    for (i, &q) in goals.iter().enumerate() {
+        let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+        if dx.abs() > 0.5 && dy.abs() > 0.5 {
+            let along_x = if dir[0] != 0.0 { dx * dir[0] > 0.0 } else { dy * dir[1] < 0.0 };
+            // Na koncu lepiej wejsc od strony przylacza niz zawracac na nim.
+            let last = i + 1 == goals.len();
+            let along_x = if last && b.dir[0] != 0.0 && !(along_x && dx * b.dir[0] < 0.0) { false } else { along_x };
+            let c = if along_x { [q[0], p[1]] } else { [p[0], q[1]] };
+            pts.push(c);
+            p = c;
+        }
+        dir = if (q[0] - p[0]).abs() > 0.5 { [(q[0] - p[0]).signum(), 0.0] } else if (q[1] - p[1]).abs() > 0.5 { [0.0, (q[1] - p[1]).signum()] } else { dir };
+        pts.push(q);
+        p = q;
+    }
+    pts.push(b.at);
+    // Bez powtorzen i punktow w srodku prostej.
+    let mut i = 1;
+    while i + 1 < pts.len() {
+        let (u, v, w) = (pts[i - 1], pts[i], pts[i + 1]);
+        let straight = (u[0] - v[0]).abs() < 0.5 && (v[0] - w[0]).abs() < 0.5 || (u[1] - v[1]).abs() < 0.5 && (v[1] - w[1]).abs() < 0.5;
+        if straight { pts.remove(i); i = i.max(2) - 1 } else { i += 1 }
+    }
+    pts
+}
+
+/// Odleglosc punktu od odcinka.
+pub fn dist(p: V2, a: V2, b: V2) -> f32 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy).max(1e-3)).clamp(0.0, 1.0);
+    (a[0] + dx * t - p[0]).hypot(a[1] + dy * t - p[1])
+}
+
+impl Plan {
+    pub fn item(&self, id: u32) -> Option<&Item> {
+        self.items.iter().find(|i| i.id == id)
+    }
+    pub fn item_mut(&mut self, id: u32) -> Option<&mut Item> {
+        self.items.iter_mut().find(|i| i.id == id)
+    }
+    pub fn first(&self, k: Kind) -> Option<&Item> {
+        self.items.iter().find(|i| i.kind == k)
+    }
+    pub fn fresh(&self) -> u32 {
+        self.items.iter().map(|i| i.id).chain(self.pipes.iter().map(|p| p.id)).max().unwrap_or(0) + 1
+    }
+    pub fn add(&mut self, kind: Kind, at: V2) -> u32 {
+        let id = self.fresh();
+        self.items.push(Item { id, kind, at, size: kind.size(), rot: 0, flip: false, power: 1.0, fuel: Fuel::default() });
+        // Wieksze pojemniki leza pod spodem.
+        self.items.sort_by_key(|i| match i.kind {
+            Containment => 0,
+            Vessel | Pool | Boiler => 1,
+            Lid | Core => 2,
+            Pump | Valve | Relief => 4,
+            _ => 3,
+        });
+        id
+    }
+    pub fn join(&mut self, from: End, to: End, via: &[V2]) -> u32 {
+        let id = self.fresh();
+        self.pipes.push(Pipe { id, from, to, via: via.to_vec() });
+        id
+    }
+    pub fn remove(&mut self, id: u32) {
+        // Wyjecie pompy z rury zostawia cala rure.
+        if self.item(id).is_some_and(|i| i.kind.inline()) {
+            let near: Vec<Pipe> = self.pipes.iter().filter(|p| p.from.0 == id || p.to.0 == id).cloned().collect();
+            if let [a, b] = &near[..] {
+                let (enda, mut va) = if a.to.0 == id { (a.from, a.via.clone()) } else { (a.to, a.via.iter().rev().copied().collect()) };
+                let (endb, vb) = if b.from.0 == id { (b.to, b.via.clone()) } else { (b.from, b.via.iter().rev().copied().collect()) };
+                va.extend(vb);
+                self.join(enda, endb, &va);
+            }
+        }
+        self.items.retain(|i| i.id != id);
+        self.pipes.retain(|p| p.id != id && p.from.0 != id && p.to.0 != id);
+    }
+    /// Czy zimna rura dochodzi do gornego przylacza skraplacza albo wymiennika.
+    pub fn enters_top(&self) -> bool {
+        self.chains().iter().filter(|c| c.role == Role::Cold).filter_map(|c| c.pipes.last()).any(|&(id, f)| {
+            let p = self.pipes.iter().find(|p| p.id == id).unwrap();
+            let e = if f { p.to } else { p.from };
+            self.end(e).is_some_and(|s| s.port == Port::Hot)
+        })
+    }
+    /// Zamienia dolne i gorne przylacze wody chlodzacej.
+    pub fn swap_entry(&mut self, id: u32) {
+        let Some(i) = self.item(id) else { return };
+        let find = |q: Port| i.sockets().position(|s| s.port == q);
+        let (Some(h), Some(c)) = (find(Port::Hot), find(Port::Cold)) else { return };
+        for p in &mut self.pipes {
+            for e in [&mut p.from, &mut p.to] {
+                if e.0 == id && (e.1 == h || e.1 == c) {
+                    e.1 = h + c - e.1;
+                }
+            }
+        }
+    }
+    pub fn end(&self, e: End) -> Option<Socket> {
+        let i = self.item(e.0)?;
+        (e.1 < i.kind.sockets().len()).then(|| i.socket(e.1))
+    }
+    pub fn path(&self, p: &Pipe) -> Vec<V2> {
+        match (self.end(p.from), self.end(p.to)) {
+            (Some(a), Some(b)) => route(&a, &b, &p.via),
+            _ => vec![],
+        }
+    }
+    /// Rura pod punktem i kierunek odcinka.
+    pub fn pipe_at(&self, p: V2, reach: f32) -> Option<(u32, usize)> {
+        let mut best = (reach, None);
+        for q in &self.pipes {
+            for (n, s) in self.path(q).windows(2).enumerate() {
+                let d = dist(p, s[0], s[1]);
+                if d < best.0 {
+                    best = (d, Some((q.id, n)));
+                }
+            }
+        }
+        best.1
+    }
+    /// Wstawia pompe albo zawor w rure: rura dzieli sie na dwie.
+    pub fn insert(&mut self, kind: Kind, p: V2, pipe: u32, seg: usize) -> u32 {
+        let q = self.pipes.iter().find(|q| q.id == pipe).cloned().expect("rura");
+        let pts = self.path(&q);
+        let (a, b) = (pts[seg], pts[seg + 1]);
+        let flat = (a[1] - b[1]).abs() < 0.5;
+        let c = if flat { [p[0], a[1]] } else { [a[0], p[1]] };
+        let s = kind.size();
+        let id = self.add(kind, [c[0] - s[0] / 2.0, c[1] - s[1] / 2.0]);
+        self.item_mut(id).unwrap().rot = match (flat, if flat { b[0] > a[0] } else { b[1] > a[1] }) {
+            (true, true) => 0,
+            (true, false) => 2,
+            (false, true) => 1,
+            (false, false) => 3,
+        };
+        self.pipes.retain(|q| q.id != pipe);
+        // Zalamania zostaja tam, gdzie byly.
+        let last = pts.len() - 1;
+        let first: Vec<V2> = pts[1..=seg.min(last)].iter().copied().filter(|_| seg >= 1).collect();
+        let second: Vec<V2> = pts[(seg + 1).min(last)..last].to_vec();
+        self.join(q.from, (id, 0), &first);
+        self.join((id, 1), q.to, &second);
+        id
+    }
+
+    fn chains(&self) -> Vec<Chain> {
+        let mut out = vec![];
+        let mut seen: Vec<u32> = vec![];
+        for p in &self.pipes {
+            if seen.contains(&p.id) {
+                continue;
+            }
+            // Idziemy do poczatku ciagu, potem do przodu.
+            let gear = |e: End| self.item(e.0).is_some_and(|i| i.kind.inline());
+            let next = |e: End, not: u32| self.pipes.iter().find(|q| q.id != not && (q.from == (e.0, 1 - e.1) || q.to == (e.0, 1 - e.1)));
+            let (mut cur, mut fwd) = (p, true);
+            for _ in 0..self.pipes.len() {
+                let start = if fwd { cur.from } else { cur.to };
+                if !gear(start) { break }
+                let Some(q) = next(start, cur.id) else { break };
+                fwd = q.to == (start.0, 1 - start.1);
+                cur = q;
+            }
+            let start = if fwd { cur.from } else { cur.to };
+            let mut c = Chain { role: Role::None, pipes: vec![], gear: vec![] };
+            let mut end;
+            loop {
+                if c.pipes.iter().any(|x| x.0 == cur.id) { end = start; break }
+                c.pipes.push((cur.id, fwd));
+                seen.push(cur.id);
+                end = if fwd { cur.to } else { cur.from };
+                if !gear(end) { break }
+                c.gear.push((end.0, end.1 == 0));
+                let Some(q) = next(end, cur.id) else { break };
+                fwd = q.from == (end.0, 1 - end.1);
+                cur = q;
+            }
+            let (role, turn) = self.role(start, end);
+            c.role = role;
+            if turn {
+                c.pipes.reverse();
+                c.gear.reverse();
+                c.pipes.iter_mut().chain(c.gear.iter_mut()).for_each(|x| x.1 = !x.1);
+            }
+            out.push(c);
+        }
+        out
+    }
+
+    /// Czy polaczenie tych przylaczy ma sens. Armatura pasuje do wszystkiego.
+    pub fn fits(&self, a: End, b: End) -> bool {
+        let gear = |e: End| self.item(e.0).is_some_and(|i| i.kind.inline());
+        a.0 != b.0 && (gear(a) || gear(b) || self.role(a, b).0 != Role::None)
+    }
+
+    fn role(&self, a: End, b: End) -> (Role, bool) {
+        let side = |e: End| self.item(e.0).filter(|i| !i.kind.inline()).map(|i| (i.kind, i.socket(e.1).port));
+        let (Some(a), Some(b)) = (side(a), side(b)) else { return (Role::None, false) };
+        let one = |a: (Kind, Port), b: (Kind, Port)| -> Role {
+            match (a, b) {
+                ((Vessel, Port::Steam | Port::Relief), (Boiler, Port::Hot)) => Role::HotLeg,
+                ((Boiler, Port::Cold), (Vessel, Port::Feed)) => Role::ColdLeg,
+                ((Pressurizer, Port::Drain), (Vessel, Port::Steam | Port::Relief)) => Role::Surge,
+                ((Pressurizer, Port::Relief), (Containment, Port::Water)) => Role::Relief,
+                ((Vessel | Boiler, Port::Steam | Port::Relief), (Turbine, Port::In)) => Role::Main,
+                ((Turbine, Port::Out), (Condenser, Port::In)) => Role::Exhaust,
+                ((Condenser, Port::Drain), (Vessel | Boiler, Port::Feed)) => Role::Feed,
+                // Dolne i gorne przylacze wolno zamienic: woda wejdzie wtedy od gory.
+                ((Condenser | Exchanger, Port::Hot | Port::Cold), (Tower, Port::Hot)) => Role::Hot,
+                ((Tower, Port::Cold), (Condenser | Exchanger, Port::Hot | Port::Cold)) => Role::Cold,
+                ((Vessel, Port::Steam | Port::Relief), (Containment, Port::Water)) => Role::Relief,
+                ((Vessel | Boiler, Port::Steam | Port::Relief), (Condenser, Port::In)) => Role::Bypass,
+                ((Injection, Port::Out), (Vessel | Pool, Port::Feed)) => Role::Injection,
+                ((Pool, Port::Drain), (Exchanger, Port::In)) => Role::PoolOut,
+                ((Exchanger, Port::Out), (Pool, Port::Feed)) => Role::PoolIn,
+                _ => Role::None,
+            }
+        };
+        match one(a, b) {
+            Role::None => (one(b, a), one(b, a) != Role::None),
+            r => (r, false),
+        }
+    }
+
+    /// Sprawdza polaczenia i przelicza wymiary z rysunku na liczby dla modelu.
+    pub fn check(&self) -> Check {
+        let chains = self.chains();
+        let mut c = Check { chains, notes: vec![], spec: None, cooling: 0.0, top: false, feed: false, relief: false, bypass: false, injection: false, generator: false, valve: false };
+        let mut say = |l: Level, s: &str| c.notes.push((l, s.to_string()));
+        use Level::*;
+        let Some(core) = self.first(Core) else {
+            say(Bad, "Brak rdzenia");
+            return c;
+        };
+        let Some(home) = self.items.iter().find(|i| matches!(i.kind, Vessel | Pool) && core.within(i)) else {
+            say(Bad, "Rdzeń musi stać w zbiorniku albo w basenie");
+            return c;
+        };
+        let mut k = core.fuel.spec();
+        let open = home.kind == Pool;
+        if open != k.open {
+            say(Bad, if open { "To paliwo potrzebuje zbiornika ciśnieniowego" } else { "Paliwo szkolne pracuje w otwartym basenie" });
+            return c;
+        }
+        // --- wymiary: gotowiec razy stosunek do rozmiaru wzorcowego ---
+        let model = Plan::preset(core.fuel);
+        let was = |k: Kind| model.first(k).map(|i| i.size);
+        let ratio = |i: &Item, axis: usize| (i.size[axis] / was(i.kind).unwrap_or(i.kind.size())[axis]) as f64;
+        let rc = ratio(core, 0).powi(2) * ratio(core, 1);
+        for x in [&mut k.rated, &mut k.fuel_ua, &mut k.fuel_c, &mut k.zirc, &mut k.core_flow, &mut k.riser] {
+            *x *= rc;
+        }
+        // W wiekszym rdzeniu neutrony maja dalej z jednego konca na drugi.
+        for a in 0..2 { k.spread[a] /= ratio(core, a).powi(2) }
+        k.grid = crate::lattice::size(k.grid, [ratio(core, 0), ratio(core, 1)]);
+        let (rw, rh) = (ratio(home, 0), ratio(home, 1));
+        if let Some(l) = &mut k.primary {
+            // Zbiornik reaktora ustala ilosc wody w obiegu, a wytwornica reszte.
+            let r = rw * rw * rh;
+            l.volume *= r;
+            l.bare = l.bare.map(|b| b * r);
+            if let Some(b) = self.first(Boiler) {
+                let (w, h) = (ratio(b, 0), ratio(b, 1));
+                l.ua *= w * w * h;
+                k.area *= w * w;
+                k.volume *= w * w * h;
+                k.level *= h;
+            }
+            if let Some(z) = self.first(Pressurizer) { l.cushion *= ratio(z, 0).powi(2) * ratio(z, 1) }
+        } else {
+            k.area *= rw * rw;
+            k.volume *= rw * rw * rh;
+            k.level *= rh;
+        }
+        let was_home = model.first(home.kind).unwrap();
+        let was_core = model.first(Core).unwrap();
+        let foot = |h: &Item, i: &Item| ((h.at[1] + h.size[1] - i.at[1] - i.size[1]) / h.size[1]).max(0.02) as f64;
+        let metre = (k.core[1] - k.core[0]) / was_core.size[1] as f64;
+        let shift = (foot(home, core) * home.size[1] as f64 - foot(was_home, was_core) * was_home.size[1] as f64) * metre;
+        let base = (k.core[0] + shift).max(0.1);
+        k.core = [base, base + (k.core[1] - k.core[0]) * ratio(core, 1)];
+        if k.primary.is_none() && k.core[1] > 0.8 * k.level {
+            say(Bad, "Rdzeń wystaje nad wodę");
+        }
+        let dir = |role: Role, c: &Check| -> f64 {
+            c.chains.iter().filter(|x| x.role == role).flat_map(|x| &x.gear).filter_map(|&(id, f)| {
+                self.item(id).filter(|i| i.kind == Pump).map(|i| if f != i.flip { i.power as f64 } else { -i.power as f64 })
+            }).sum()
+        };
+        let has = |role: Role, c: &Check| c.chains.iter().any(|x| x.role == role);
+        let (cold, hot) = (has(Role::Cold, &c), has(Role::Hot, &c));
+        let push = dir(Role::Cold, &c) + dir(Role::Hot, &c);
+        let mut notes: Vec<(Level, &str)> = vec![];
+        let cooler = if open { Exchanger } else { Condenser };
+        if let Some(t) = self.first(Tower) {
+            k.basin *= ratio(t, 0).powi(2);
+        }
+        if let Some(x) = self.first(cooler) {
+            k.film *= ratio(x, 0) * ratio(x, 1);
+        }
+        let ring = cold && hot && self.first(Tower).is_some();
+        if ring && push != 0.0 {
+            k.coolant *= push.abs();
+            c.top = self.enters_top();
+            if push > 0.0 {
+                c.cooling = 1.0;
+                notes.push((Good, "Obieg chłodzenia jest zamknięty"));
+            } else {
+                notes.push((Warn, "Pompa chłodząca stoi odwrotnie: zassie powietrze z chłodni"));
+            }
+            if c.top && open {
+                // Obie wody plyna w te sama strone, wiec koncowe temperatury sie nie mijaja.
+                k.film *= 0.75;
+                notes.push((Warn, "Zimna woda wchodzi od góry: wymiennik odda o jedną czwartą mniej ciepła"));
+            } else if c.top {
+                notes.push((Good, "Zimna woda wchodzi od góry: przy skraplaniu to prawie bez różnicy"));
+            }
+        } else if ring {
+            notes.push((Bad, "W obiegu chłodzenia brakuje pompy"));
+        } else {
+            notes.push((if open { Warn } else { Bad }, if open { "Basen nie ma chłodzenia i będzie się grzał" } else { "Skraplacz nie jest połączony z chłodnią" }));
+        }
+        if open {
+            let loop_ok = has(Role::PoolOut, &c) && has(Role::PoolIn, &c) && dir(Role::PoolOut, &c) + dir(Role::PoolIn, &c) > 0.0;
+            if !loop_ok {
+                notes.push((Warn, "Woda z basenu nie płynie przez wymiennik"));
+                c.cooling = 0.0;
+            }
+            c.injection = has(Role::Injection, &c);
+        } else {
+            if let Some(t) = self.first(Turbine) {
+                let r = ratio(t, 0) * ratio(t, 1);
+                k.steam *= r;
+                if rc / r > 1.35 {
+                    notes.push((Warn, "Turbina za mała dla tego rdzenia"));
+                }
+            }
+            if k.primary.is_some() {
+                let pump = dir(Role::ColdLeg, &c) + dir(Role::HotLeg, &c);
+                let ring = has(Role::HotLeg, &c) && has(Role::ColdLeg, &c);
+                notes.push(match (ring, pump) {
+                    (false, _) => (Bad, "Woda z reaktora musi krążyć przez wytwornicę pary: dwie rury"),
+                    (_, f) if f > 0.0 => (Good, "Obieg pierwotny jest zamknięty"),
+                    (_, f) if f < 0.0 => (Bad, "Pompa obiegowa stoi odwrotnie"),
+                    _ => (Bad, "W obiegu pierwotnym brakuje pompy"),
+                });
+                if !has(Role::Surge, &c) { notes.push((Bad, "Reaktor nie jest połączony ze stabilizatorem ciśnienia")) }
+                if self.first(Lid).is_some() { notes.push((Warn, "Pokrywa nie działa w tym reaktorze")) }
+            }
+            for (role, bad) in [
+                (Role::Main, "Para z reaktora nie trafia do turbiny"),
+                (Role::Exhaust, "Turbina nie ma wylotu do skraplacza"),
+                (Role::Feed, "Woda ze skraplacza nie wraca do reaktora"),
+            ] {
+                if !has(role, &c) {
+                    notes.push((Bad, bad));
+                }
+            }
+            if has(Role::Main, &c) && has(Role::Exhaust, &c) && has(Role::Feed, &c) {
+                let feed = dir(Role::Feed, &c);
+                c.feed = feed > 0.0;
+                notes.push(match feed {
+                    f if f > 0.0 => (Good, "Obieg pary i wody jest zamknięty"),
+                    f if f < 0.0 => (Warn, "Pompa zasilająca stoi odwrotnie: woda nie dojdzie do reaktora"),
+                    _ => (Bad, "W rurze zasilającej brakuje pompy"),
+                });
+            }
+            c.relief = c.chains.iter().any(|x| x.role == Role::Relief && x.gear.iter().any(|g| self.item(g.0).is_some_and(|i| i.kind == Relief)));
+            c.bypass = has(Role::Bypass, &c);
+            c.valve = c.chains.iter().any(|x| x.role == Role::Main && x.gear.iter().any(|g| self.item(g.0).is_some_and(|i| i.kind == Valve)));
+            if !c.valve { notes.push((Warn, "Brak zaworu na rurze parowej: pęknięcia nie da się odciąć")) }
+            c.injection = has(Role::Injection, &c);
+            if !c.relief { notes.push((Warn, "Brak zaworu bezpieczeństwa")) }
+            if !c.bypass { notes.push((Warn, "Brak obejścia turbiny")) }
+            if !c.injection { notes.push((Warn, "Brak wtrysku awaryjnego")) }
+            c.generator = self.first(Generator).is_some_and(|g| self.first(Turbine).is_some_and(|t| {
+                let end = t.at[0] + if t.flip { 0.0 } else { t.size[0] };
+                let near = if t.flip { g.at[0] + g.size[0] } else { g.at[0] };
+                (end - near).abs() <= 80.0 && (g.center()[1] - t.center()[1]).abs() < 25.0
+            }));
+            if !c.generator { notes.push((Warn, "Generator nie jest na wale turbiny: nie będzie prądu")) }
+            k.contained = self.first(Containment).is_some_and(|b| home.within(b));
+            if !k.contained { notes.push((Warn, "Brak obudowy: wyciek trafi na zewnątrz")) }
+            match self.first(Lid) {
+                Some(l) => {
+                    let mut lid = k.lid.unwrap_or(crate::plant::Lid { mass: 90.0, area: 36.0, bolts: 110.0, space: 100.0 });
+                    lid.mass *= if k.lid.is_some() { ratio(l, 0) * ratio(l, 1) } else { 1.0 };
+                    k.lid = Some(lid);
+                }
+                None => k.lid = None,
+            }
+            if k.primary.is_some() { k.lid = None }
+        }
+        c.notes.extend(notes.into_iter().map(|(l, s)| (l, s.to_string())));
+        c.spec = Some(k);
+        c
+    }
+
+    pub fn preset(f: Fuel) -> Plan {
+        match f {
+            Fuel::Pool => pool(),
+            Fuel::Test => test(),
+            Fuel::Bwr => bwr(),
+            Fuel::Rbmk => rbmk(),
+            Fuel::Pwr => pwr(),
+        }
+    }
+    pub fn load(text: &str) -> Result<Plan, String> {
+        let p: Plan = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        // Uszkodzony plik nie moze wywrocic rysowania.
+        for q in &p.pipes {
+            if p.end(q.from).is_none() || p.end(q.to).is_none() {
+                return Err(format!("rura {} nie ma do czego dojść", q.id));
+            }
+        }
+        if !(p.unit > 0.0) || p.items.iter().any(|i| !i.at.iter().chain(&i.size).all(|v| v.is_finite()) || i.size[0] < 10.0 || i.size[1] < 10.0) {
+            return Err("złe wymiary".into());
+        }
+        Ok(p)
+    }
+    pub fn save(&self) -> String {
+        serde_json::to_string_pretty(self).expect("json")
+    }
+    /// Prostokat obejmujacy wszystko.
+    pub fn extent(&self) -> [f32; 4] {
+        let mut e = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        let mut eat = |p: V2| {
+            e = [e[0].min(p[0]), e[1].min(p[1]), e[2].max(p[0]), e[3].max(p[1])];
+        };
+        for i in &self.items {
+            let b = i.bounds();
+            eat([b[0], b[1]]);
+            eat([b[2], b[3]]);
+        }
+        for p in &self.pipes {
+            self.path(p).into_iter().for_each(&mut eat);
+        }
+        if e[0] > e[2] { [0.0, 0.0, 1200.0, 700.0] } else { e }
+    }
+    fn put(&mut self, k: Kind, x: f32, y: f32, w: f32, h: f32) -> u32 {
+        let id = self.add(k, [x, y]);
+        self.item_mut(id).unwrap().size = [w, h];
+        id
+    }
+    fn gear(&mut self, k: Kind, x: f32, y: f32, pipe: u32) -> u32 {
+        let (_, seg) = self.pipes.iter().find(|p| p.id == pipe).map(|p| {
+            let pts = self.path(p);
+            pts.windows(2).enumerate().map(|(n, s)| (dist([x, y], s[0], s[1]), n)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap()
+        }).unwrap();
+        self.insert(k, [x, y], pipe, seg)
+    }
+}
+
+/// Czesc wspolna: turbina, generator, skraplacz, chlodnia i ich rury. Zwraca (turbina, skraplacz).
+fn machines(p: &mut Plan, x: f32, y: f32) -> (u32, u32) {
+    let t = p.put(Turbine, x, y, 180.0, 110.0);
+    p.put(Generator, x + 210.0, y + 15.0, 110.0, 80.0);
+    let c = p.put(Condenser, x + 60.0, y + 230.0, 240.0, 160.0);
+    let w = p.put(Tower, x + 480.0, y + 90.0, 230.0, 440.0);
+    p.join((t, 1), (c, 0), &[]);
+    p.join((c, 2), (w, 0), &[]);
+    let cold = p.join((w, 1), (c, 3), &[[x + 380.0, y + 400.0]]);
+    p.gear(Pump, x + 380.0, y + 410.0, cold);
+    (t, c)
+}
+
+fn bwr() -> Plan {
+    let mut p = Plan { name: "BWR, wodny wrzący".into(), unit: 20.0, ..Default::default() };
+    let b = p.put(Containment, 0.0, 0.0, 420.0, 640.0);
+    let v = p.put(Vessel, 130.0, 100.0, 160.0, 420.0);
+    p.put(Core, 165.0, 350.0, 90.0, 80.0);
+    let (t, c) = machines(&mut p, 520.0, 10.0);
+    let main = p.join((v, 0), (t, 0), &[[210.0, 70.0]]);
+    p.gear(Valve, 460.0, 70.0, main);
+    let relief = p.join((v, 1), (b, 0), &[]);
+    p.gear(Relief, 361.0, 320.0, relief);
+    let by = p.join((v, 1), (c, 4), &[[340.0, 200.0], [500.0, 200.0]]);
+    p.gear(Valve, 540.0, 200.0, by);
+    let feed = p.join((c, 1), (v, 2), &[]);
+    p.gear(Pump, 540.0, 460.0, feed);
+    let i = p.put(Injection, -140.0, 420.0, 90.0, 110.0);
+    p.join((i, 0), (v, 3), &[]);
+    p
+}
+
+fn pwr() -> Plan {
+    let mut p = Plan { name: "PWR, wodny ciśnieniowy".into(), unit: 20.0, ..Default::default() };
+    let b = p.put(Containment, 0.0, 0.0, 610.0, 640.0);
+    let v = p.put(Vessel, 190.0, 210.0, 130.0, 330.0);
+    let core = p.put(Core, 210.0, 400.0, 90.0, 80.0);
+    p.item_mut(core).unwrap().fuel = Fuel::Pwr;
+    let z = p.put(Pressurizer, 70.0, 60.0, 70.0, 170.0);
+    let g = p.put(Boiler, 400.0, 100.0, 120.0, 350.0);
+    let (t, c) = machines(&mut p, 730.0, 10.0);
+    p.join((v, 1), (g, 3), &[]);
+    let cold = p.join((g, 4), (v, 2), &[[350.0, 500.0]]);
+    p.gear(Pump, 420.0, 500.0, cold);
+    p.join((z, 0), (v, 4), &[]);
+    let relief = p.join((z, 1), (b, 1), &[[40.0, 300.0], [40.0, 560.0]]);
+    p.gear(Relief, 40.0, 340.0, relief);
+    let main = p.join((g, 0), (t, 0), &[[460.0, 70.0]]);
+    p.gear(Valve, 670.0, 70.0, main);
+    let by = p.join((g, 1), (c, 4), &[[560.0, 200.0], [720.0, 200.0]]);
+    p.gear(Valve, 750.0, 200.0, by);
+    let feed = p.join((c, 1), (g, 2), &[]);
+    p.gear(Pump, 730.0, 460.0, feed);
+    let i = p.put(Injection, -140.0, 430.0, 90.0, 110.0);
+    p.join((i, 0), (v, 3), &[]);
+    p
+}
+
+fn test() -> Plan {
+    let mut p = Plan { name: "Reaktor testowy z pokrywą".into(), unit: 60.0, ..Default::default() };
+    let v = p.put(Vessel, 120.0, 160.0, 150.0, 320.0);
+    p.put(Core, 150.0, 350.0, 90.0, 70.0);
+    p.put(Lid, 110.0, 140.0, 170.0, 30.0);
+    let (t, c) = machines(&mut p, 440.0, 40.0);
+    // Obejscie pod spodem: na wspolnym odcinku widac rure glowna.
+    let by = p.join((v, 1), (c, 4), &[[300.0, 300.0], [460.0, 300.0], [460.0, 230.0]]);
+    p.gear(Valve, 380.0, 300.0, by);
+    let main = p.join((v, 1), (t, 0), &[]);
+    p.gear(Valve, 330.0, 237.0, main);
+    let feed = p.join((c, 1), (v, 2), &[]);
+    p.gear(Pump, 440.0, 480.0, feed);
+    for i in &mut p.items {
+        if i.kind == Core { i.fuel = Fuel::Test }
+    }
+    p
+}
+
+fn pool() -> Plan {
+    let mut p = Plan { name: "Reaktor szkolny w basenie".into(), unit: 60.0, ..Default::default() };
+    let b = p.put(Pool, 0.0, 60.0, 260.0, 460.0);
+    p.put(Core, 95.0, 410.0, 70.0, 40.0);
+    let x = p.put(Exchanger, 480.0, 280.0, 160.0, 100.0);
+    let w = p.put(Tower, 860.0, 60.0, 230.0, 440.0);
+    let out = p.join((b, 0), (x, 0), &[]);
+    p.gear(Pump, 350.0, 198.0, out);
+    p.join((x, 1), (b, 1), &[]);
+    p.join((x, 2), (w, 0), &[]);
+    let cold = p.join((w, 1), (x, 3), &[[740.0, 420.0]]);
+    p.gear(Pump, 740.0, 430.0, cold);
+    for i in &mut p.items {
+        if i.kind == Core { i.fuel = Fuel::Pool }
+    }
+    p
+}
+
+fn rbmk() -> Plan {
+    let mut p = Plan { name: "RBMK, reaktor grafitowy".into(), unit: 20.0, ..Default::default() };
+    let v = p.put(Vessel, 60.0, 140.0, 280.0, 340.0);
+    p.put(Core, 100.0, 270.0, 200.0, 170.0);
+    p.put(Lid, 50.0, 120.0, 300.0, 40.0);
+    let (t, c) = machines(&mut p, 520.0, 40.0);
+    // Obejscie pod spodem: na wspolnym odcinku widac rure glowna.
+    let by = p.join((v, 1), (c, 4), &[[370.0, 290.0], [540.0, 290.0], [540.0, 230.0]]);
+    p.gear(Valve, 450.0, 290.0, by);
+    let main = p.join((v, 1), (t, 0), &[]);
+    p.gear(Valve, 420.0, 222.0, main);
+    let feed = p.join((c, 1), (v, 2), &[]);
+    p.gear(Pump, 500.0, 480.0, feed);
+    let i = p.put(Injection, -120.0, 340.0, 90.0, 110.0);
+    p.join((i, 0), (v, 3), &[]);
+    for i in &mut p.items {
+        if i.kind == Core { i.fuel = Fuel::Rbmk }
+    }
+    p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gotowce_sa_poprawne_i_przezywaja_zapis() {
+        for f in Fuel::ALL {
+            let p = Plan::preset(f);
+            let c = p.check();
+            assert!(c.ready(), "{}: {:?}", p.name, c.notes);
+            assert!(c.cooling == 1.0, "{}: {:?}", p.name, c.notes);
+            assert!(c.chains.iter().all(|c| c.role != Role::None), "{}: {:?}", p.name, c.chains);
+            assert_eq!(Plan::load(&p.save()).unwrap(), p);
+            let s = c.spec.unwrap();
+            assert!((s.rated / f.spec().rated - 1.0).abs() < 1e-6 && (s.core[0] - f.spec().core[0]).abs() < 1e-3, "{s:?}");
+        }
+    }
+
+    #[test]
+    fn odwrocona_pompa_odwraca_przeplyw() {
+        let mut p = Plan::preset(Fuel::Bwr);
+        let id = p.items.iter().find(|i| i.kind == Pump && p.check().gear(i.id).0 == Role::Cold).unwrap().id;
+        p.item_mut(id).unwrap().flip = true;
+        let c = p.check();
+        assert_eq!(c.cooling, 0.0, "{:?}", c.notes);
+        assert!(c.ready());
+        let mut p = Plan::preset(Fuel::Bwr);
+        p.swap_entry(p.first(Condenser).unwrap().id);
+        let c = p.check();
+        assert!(c.top && c.cooling == 1.0 && c.ready(), "{:?}", c.notes);
+    }
+
+    #[test]
+    fn pompe_mozna_wyjac_i_wstawic() {
+        let mut p = Plan::preset(Fuel::Bwr);
+        let c = p.check();
+        let id = p.items.iter().find(|i| i.kind == Pump && c.gear(i.id).0 == Role::Feed).unwrap().id;
+        let at = p.item(id).unwrap().center();
+        let n = p.pipes.len();
+        p.remove(id);
+        assert_eq!(p.pipes.len(), n - 1);
+        assert!(!p.check().ready());
+        let (pipe, seg) = p.pipe_at(at, 20.0).expect("rura zostaje na miejscu");
+        p.insert(Pump, at, pipe, seg);
+        assert!(p.check().ready(), "{:?}", p.check().notes);
+    }
+
+    #[test]
+    fn wiekszy_rdzen_to_wieksza_moc() {
+        let mut p = Plan::preset(Fuel::Bwr);
+        let id = p.first(Core).unwrap().id;
+        p.item_mut(id).unwrap().size[1] *= 0.5;
+        let s = p.check().spec.unwrap();
+        assert!((s.rated / BWR.rated - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn gotowce_pracuja_spokojnie() {
+        std::thread::scope(|t| {
+            for f in Fuel::ALL {
+                t.spawn(move || {
+                    let mut p = Plan::preset(f).check().plant().unwrap();
+                    p.run(400.0);
+                    let r = p.power() / p.spec.rated;
+                    assert!((0.95..1.05).contains(&r) && p.events.is_empty(), "{f:?} {r} {:?}", p.events);
+                    assert!(f == Fuel::Pool || p.electric > 0.0);
+                });
+            }
+        });
+    }
+}

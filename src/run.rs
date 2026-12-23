@@ -1,0 +1,426 @@
+//! Pracujaca elektrownia: model, historia do wykresow, ruch na ekranie, efekty i dzwieki.
+
+use crate::audio::{Snd, ALARM, BOIL, HUM, LOOPS, STEAM};
+use crate::fx::{Fx, Puff};
+use crate::paint::V2;
+use crate::plan::{Check, Item, Kind, Plan, Role};
+use crate::plant::{Break, Plant};
+use crate::scene::Motion;
+
+/// Punkt historii: moc, prad, cisnienie, poziom, proznia [kPa], woda chlodzaca [C], ksenon [pcm], stabilizator [%], bor [ppm].
+pub type Point = [f32; 9];
+
+pub struct Run {
+    pub plant: Plant,
+    pub motion: Motion,
+    pub fx: Fx,
+    pub speed: f32,
+    pub paused: bool,
+    pub history: Vec<Point>,
+    /// Co ile sekund jest punkt historii.
+    pub every: f64,
+    next: f64,
+    left: f64,
+    /// Dziura w rurze: miejsce, kierunek i co z niej leci.
+    pub hole: Option<(V2, V2, Role)>,
+    pub rods_goal: f64,
+    pub sounds: Vec<(Snd, f32, f32)>,
+    pub loops: [f32; LOOPS],
+    seen: usize,
+    flew: bool,
+    blew: bool,
+    split: bool,
+    tera: bool,
+    /// Kiedy cos wybuchlo: na chwile wracamy do zwyklego tempa.
+    pub news: bool,
+    /// Rozruch krok po kroku: co juz sie udalo. Brak, gdy elektrownia zaczyna od pelnej mocy.
+    pub steps: Option<[bool; 5]>,
+    /// Scenariusz TMI: ile zdarzen z przebiegu juz bylo.
+    tmi: Option<usize>,
+    /// Scenariusz Fukushimy trwa.
+    pub fuku: bool,
+}
+
+/// Od trzesienia ziemi do utraty pradu w bloku 1 minelo 51 minut.
+const WAVE: f64 = 51.0 * 60.0;
+
+impl Run {
+    pub fn new(check: &Check, plan: &Plan) -> Option<Self> {
+        let mut plant = check.plant()?;
+        // Chwila na ustalenie wskazan.
+        plant.run(20.0);
+        plant.events.clear();
+        plant.time = 0.0;
+        plant.peak = 0.0;
+        let mut fx = Fx::default();
+        fx.floor = plan.extent()[3] + 18.0;
+        fx.room = plan.first(Kind::Containment).map(|b| [b.at[0] + 22.0, b.at[1] + 22.0, b.at[0] + b.size[0] - 22.0, b.at[1] + b.size[1] - 22.0]);
+        Some(Run {
+            rods_goal: plant.rods,
+            plant,
+            motion: Motion::default(),
+            fx,
+            speed: 1.0,
+            paused: false,
+            history: vec![],
+            every: 0.5,
+            next: 0.0,
+            left: 0.0,
+            hole: None,
+            sounds: vec![],
+            loops: [0.0; LOOPS],
+            seen: 0,
+            flew: false,
+            blew: false,
+            split: false,
+            tera: false,
+            news: false,
+            steps: None,
+            tmi: None,
+            fuku: false,
+        })
+    }
+
+    /// Ta sama elektrownia, ale zimna i wylaczona.
+    pub fn cold(check: &Check, plan: &Plan) -> Option<Self> {
+        let mut r = Self::new(check, plan)?;
+        r.plant.cool_down();
+        r.rods_goal = 1.0;
+        r.steps = Some([false; 5]);
+        Some(r)
+    }
+
+    /// Noc 26 kwietnia 1986: mala moc, prety wyciagniete, pompy zwalniaja.
+    pub fn night(&mut self) {
+        let p = &mut self.plant;
+        p.auto = false;
+        // Doba na polowie mocy, potem spadek prawie do zera: ksenon narasta.
+        p.history(&[(0.5, 23.0), (0.01, 1.5)]);
+        p.hold(0.0625, 0.0, 900.0);
+        p.recirc_on = false;
+        p.events.push((p.time, "Mała moc, pręty wyciągnięte, pompy zwalniają"));
+        self.rods_goal = 0.0;
+        self.speed = 1.0;
+    }
+
+    /// 28 marca 1979, Three Mile Island: pompy zasilajace staja, zawor stabilizatora sie zacina,
+    /// a operatorzy wylaczaja wtrysk, bo wskaznik pokazuje pelny stabilizator.
+    pub fn three_mile(&mut self) {
+        let p = &mut self.plant;
+        p.stuck = true;
+        p.feed_on = false;
+        p.feed = 0.0;
+        p.injection_ok = false;
+        p.stop_turbine("Stają pompy zasilające, turbina odcięta");
+        self.tmi = Some(0);
+        self.speed = 1.0;
+    }
+
+    /// 11 marca 2011, Fukushima: trzesienie ziemi odcina siec, a po 51 minutach fala zalewa diesle.
+    pub fn fukushima(&mut self) {
+        self.plant.quake();
+        self.fuku = true;
+        self.motion.quake = 7.0;
+        self.speed = 1.0;
+        self.sounds.push((Snd::Groan, 0.9, 0.6));
+        self.sounds.push((Snd::Debris, 0.5, 0.6));
+    }
+
+    /// Dalszy ciag tamtego dnia: zasilanie po osmiu minutach, pompy obiegowe stop po stu.
+    fn follow(&mut self) {
+        if self.fuku && !self.plant.dark && self.plant.time > WAVE {
+            self.plant.drown();
+            self.motion.wave = 0.01;
+            // Fale trzeba zobaczyc, wiec czas wraca do zwyklego tempa.
+            (self.speed, self.left) = (1.0, 0.0);
+            self.sounds.push((Snd::Groan, 1.0, 0.5));
+            self.sounds.push((Snd::Debris, 0.9, 0.6));
+        }
+        let Some(n) = self.tmi else { return };
+        let p = &mut self.plant;
+        if n == 0 && p.time > 480.0 {
+            p.feed_on = true;
+            p.events.push((p.time, "Ktoś otwiera zawory: woda znów płynie do wytwornicy"));
+            self.tmi = Some(1);
+        } else if n == 1 && p.time > 6000.0 {
+            // Tylko jezeli nikt nie uratowal reaktora wczesniej.
+            if p.primary.void > 0.2 && p.recirc_on {
+                p.recirc_on = false;
+                p.events.push((p.time, "Pompy obiegowe drżą od pary: operatorzy je zatrzymują"));
+            }
+            self.tmi = None;
+        }
+    }
+
+    /// Dziura w rurze `pipe`.
+    pub fn burst(&mut self, at: V2, dir: V2, pipe: u32, check: &Check, plan: &Plan, height: f64) {
+        let role = check.role(pipe).0;
+        let p = &mut self.plant;
+        p.outside = !self.fx.room.is_some_and(|r| at[0] > r[0] && at[1] > r[1] && at[0] < r[2] && at[1] < r[3]);
+        p.guards = role == Role::Main && check.behind(plan, pipe, Kind::Valve);
+        // Przed pompa zasilajaca nie ma cisnienia reaktora: ginie tylko woda ze skraplacza.
+        let dry = role == Role::Feed && !check.behind(plan, pipe, Kind::Pump);
+        let big = p.spec.steam.max(1.0) / 2122.0;
+        match role {
+            Role::Relief if p.spec.primary.is_some() => p.hole = Some(Break::Loop(0.002)),
+            Role::Main | Role::Bypass | Role::Relief => p.hole = Some(Break::Steam(0.08 * big)),
+            Role::Feed if dry => {}
+            Role::Injection if p.spec.primary.is_some() => p.hole = Some(Break::Loop(0.006 * big.max(0.05))),
+            Role::Feed | Role::Injection if !p.spec.open => p.hole = Some(Break::Water(0.06 * big)),
+            Role::PoolOut | Role::PoolIn | Role::Injection | Role::Feed => {
+                p.hole = Some(Break::Drain(0.004, height));
+                p.cooling_set = 0.0;
+            }
+            Role::Hot | Role::Cold => p.cooling_ok = false,
+            Role::Exhaust => p.air_leak = true,
+            Role::HotLeg | Role::ColdLeg | Role::Surge => p.hole = Some(Break::Loop(0.010 * big.max(0.05))),
+            Role::None => return,
+        }
+        if role == Role::Feed {
+            p.feed_on = false;
+        }
+        self.hole = Some((at, dir, role));
+        self.sounds.push((Snd::Crack, 0.9, 1.0));
+        self.fx.shake = self.fx.shake.max(0.12);
+        self.plant.events.push((self.plant.time, "Pęka rura"));
+    }
+
+    pub fn step(&mut self, dt: f32, plan: &Plan) {
+        self.news = false;
+        if self.paused {
+            return;
+        }
+        let sim = dt as f64 * self.speed as f64;
+        self.left += sim;
+        while self.left > 0.0 {
+            if !self.plant.auto && self.plant.scram.is_none() {
+                let d = self.rods_goal - self.plant.rods;
+                self.plant.rods += d.clamp(-0.0005, 0.0005);
+            }
+            self.plant.step();
+            self.follow();
+            self.left -= 0.01;
+            if self.plant.time >= self.next {
+                let p = &self.plant;
+                self.history.push([p.power() as f32, p.electric as f32, p.pressure() as f32, p.level() as f32, p.back() as f32 * 100.0, (2.0 * p.coil - p.basin) as f32, (p.poisoning() * 1.0e5) as f32, p.primary.level as f32 * 100.0, p.boron as f32]);
+                self.next = p.time + self.every;
+                if self.history.len() > 1600 {
+                    let mut k = 0;
+                    self.history.retain(|_| { k += 1; k % 2 == 0 });
+                    self.every *= 2.0;
+                }
+            }
+        }
+        if self.plant.auto {
+            self.rods_goal = self.plant.rods;
+        }
+        if let Some(s) = &mut self.steps {
+            let p = &self.plant;
+            let now = [p.neutrons > 1.0e-5, p.vessel.s.p > 0.97 * p.spec.pressure, p.speed > 0.995, p.grid, p.power() > 0.95 * p.spec.rated];
+            // Kazdy krok liczy sie dopiero po poprzednim i zostaje zaliczony.
+            for n in 0..5 {
+                let skip = p.spec.open && (1..4).contains(&n);
+                s[n] = s[n] || ((n == 0 || s[n - 1]) && (skip || now[n]));
+            }
+        }
+        self.animate(dt, plan);
+    }
+
+    fn animate(&mut self, dt: f32, plan: &Plan) {
+        let p = &self.plant;
+        let k = p.spec;
+        let flow = dt * self.speed.min(4.0);
+        let part = |w: f64| (w / k.steam.max(1e-6)) as f32;
+        self.fx.begin(dt);
+        let old = self.motion;
+        let m = &mut self.motion;
+        m.main += part(p.steam) * 16.0 * flow;
+        m.exhaust += part(p.steam) * 11.0 * flow;
+        m.feed += if k.open { p.cooling as f32 } else { part(p.feed) } * 5.0 * flow;
+        m.cooling += p.cooling as f32 * 6.0 * flow;
+        m.relief += (p.relief * 18.0) as f32 * flow;
+        m.bypass += (p.bypass * 16.0) as f32 * flow;
+        m.injection += if p.injection > 0.0 { 6.0 * flow } else { 0.0 };
+        // Polaczona z siecia turbina kreci sie zawsze tak samo szybko; po odcieciu dlugo wybiega.
+        m.primary += (p.recirc + (1.0 - p.recirc) * k.natural) as f32 * 14.0 * flow;
+        // Predkosc wzoru w jednostkach rysunku na sekunde.
+        let rate = |a: f32, b: f32| if dt > 0.0 { (a - b) * 10.0 / dt } else { 0.0 };
+        m.speed = [rate(m.main, old.main), rate(m.exhaust, old.exhaust), rate(m.bypass, old.bypass), rate(m.relief, old.relief), rate(m.primary, old.primary)];
+        m.shaft += dt * 2.2 * p.speed as f32;
+        if m.quake > 0.0 {
+            m.quake -= dt;
+            self.fx.shake = self.fx.shake.max(0.5 * (m.quake / 3.0).clamp(0.0, 1.0));
+        }
+        if m.wave > 0.0 { m.wave += dt }
+        m.truck += (p.trucks as u8 as f32 - m.truck) * (dt * 1.6).min(1.0);
+        let gone = p.melted().max(if p.shattered { 0.25 } else { 0.0 }) as f32;
+        m.melted += (gone - m.melted) * (dt * 2.0).min(1.0);
+
+        if p.lid[0] > 0.02 {
+            let goal = (p.lid[0] as f32 * 0.2).min(1.2).max(m.tilt);
+            m.tilt += (goal - m.tilt) * (dt * 5.0).min(1.0);
+        }
+
+        for n in self.seen..p.events.len() {
+            let e = p.events[n].1;
+            if e.starts_with("SCRAM") { self.sounds.push((Snd::Click, 0.8, 0.8)) }
+            if e.starts_with("Utrata") || e.starts_with("Turbina") { self.sounds.push((Snd::Groan, 0.5, 1.2)) }
+            self.news = true;
+        }
+        self.seen = p.events.len();
+
+        // --- efekty ---
+        if let Some(t) = plan.first(Kind::Tower) {
+            let load = p.plume() as f32;
+            let c = [t.at[0] + t.size[0] / 2.0, t.at[1] - 4.0];
+            self.fx.spray(Puff::Steam, c, t.size[0] * 0.26, [14.0, -52.0], 16.0, 95.0 * load, dt);
+        }
+        let home = plan.items.iter().find(|i| matches!(i.kind, Kind::Vessel | Kind::Pool)).cloned();
+        let core = plan.first(Kind::Core).cloned();
+        if let Some((at, dir, role)) = self.hole {
+            let push = match role {
+                Role::Main | Role::Bypass | Role::Relief | Role::Feed | Role::Injection | Role::PoolOut | Role::PoolIn | Role::HotLeg | Role::ColdLeg | Role::Surge => (p.leak.max(if role == Role::Feed { p.feed } else { 0.0 }) / (0.25 * k.steam.max(20.0))).clamp(0.0, 1.0) as f32,
+                Role::Hot | Role::Cold => (p.cooling as f32).max(if p.cooling_set > 0.0 { 0.25 } else { 0.0 }),
+                _ => 0.15,
+            };
+            let hot = p.vessel.s.t > 105.0;
+            // Zrodlo stoi tuz za scianka, bo w stali gaz nie poplynie.
+            let off = crate::scene::pipe_width(role) / 2.0 + 9.0;
+            self.motion.hole = Some((at, dir, role));
+            let at = [at[0] + dir[0] * off, at[1] + dir[1] * off];
+            let v = [dir[0] * 420.0 * push.max(0.1), dir[1] * 420.0 * push.max(0.1)];
+            if matches!(role, Role::Main | Role::Bypass | Role::Relief | Role::Exhaust) || (hot && matches!(role, Role::Feed | Role::Injection | Role::HotLeg | Role::ColdLeg | Role::Surge)) {
+                self.fx.jet(Puff::Steam, at, 4.0, v, 60.0, 420.0 * push, dt);
+            }
+            if !matches!(role, Role::Main | Role::Bypass | Role::Relief | Role::Exhaust) {
+                self.fx.jet(Puff::Water, at, 4.0, [v[0] * 0.6, v[1] * 0.6], 40.0, 380.0 * push, dt);
+            }
+        }
+        let m = self.motion;
+        if m.wave > 0.0 && m.wave < 7.0 {
+            let (win, foot) = (crate::real::Window::around(plan.extent()), plan.extent()[3] + 20.0);
+            let x = crate::scene::front(&win, m.wave) + 90.0;
+            if x > win.from[0] {
+                self.fx.jet(Puff::Water, [x, foot - 110.0], 30.0, [-300.0, -190.0], 130.0, 420.0, dt);
+                self.fx.shake = self.fx.shake.max(0.22);
+            }
+        }
+        if p.hatch {
+            if let Some(b) = plan.first(Kind::Containment) {
+                let k = ((p.containment - 1.013) * 1.6).clamp(0.12, 1.0) as f32;
+                self.fx.jet(Puff::Steam, [b.at[0] + 0.8 * b.size[0], b.at[1] - 58.0], 7.0, [30.0, -240.0 * k], 30.0, 260.0 * k, dt);
+            }
+        }
+        if p.relief > 0.02 {
+            if let Some(b) = plan.first(Kind::Containment) {
+                let end = plan.pipes.iter().find_map(|q| [q.from, q.to].into_iter().find(|e| e.0 == b.id)).and_then(|e| plan.end(e));
+                if let Some(s) = end {
+                    self.fx.jet(Puff::Steam, s.at, 26.0, [0.0, -30.0], 60.0, 260.0 * p.relief as f32, dt);
+                }
+            }
+        }
+        let Some(home) = home else { return };
+        self.disasters(&home, core.as_ref(), plan, dt);
+
+        // --- dzwiek ---
+        let p = &self.plant;
+        let power = (p.power() / k.rated).min(1.5) as f32;
+        self.loops[BOIL] = 0.10 * power.max(0.0).sqrt() + 0.25 * p.void as f32 * if k.open { 0.0 } else { 1.0 };
+        self.loops[HUM] = 0.22 * p.speed as f32;
+        let leak = (p.leak / (0.3 * k.steam.max(20.0))).min(1.0) as f32;
+        self.loops[STEAM] = (0.6 * leak + 0.5 * p.relief as f32).min(0.8);
+        if m.wave > 0.0 && m.wave < 14.0 { self.loops[STEAM] = 0.7 * (1.0 - m.wave / 14.0) }
+        self.loops[ALARM] = if p.scram.is_some_and(|s| p.time - s.1 < 6.0 * self.speed as f64) { 0.16 } else { 0.0 };
+        if self.paused {
+            self.loops = [0.0; LOOPS];
+        }
+    }
+
+    fn disasters(&mut self, home: &Item, core: Option<&Item>, plan: &Plan, dt: f32) {
+        let p = &self.plant;
+        let c = core.map_or(home.center(), |i| i.center());
+        let top = [home.center()[0], home.at[1]];
+        let huge = p.spec.lid.is_some_and(|l| l.mass > 200.0);
+        let (lid, ruptured, exploded, shattered) = (p.lid[0], p.ruptured, p.exploded, p.shattered);
+        let (leak, steam) = (p.leak, p.spec.steam.max(1.0));
+        if lid > 0.0 && !self.flew {
+            self.flew = true;
+            self.news = true;
+            // Maly reaktor: slup pary i wody. RBMK: takze plonacy grafit i paliwo.
+            let n = if huge { 5 } else { 1 };
+            self.fx.burst(Puff::Steam, top, home.size[0] * 0.4, 520.0, 700.0, 500 * n);
+            self.fx.burst(Puff::Water, top, home.size[0] * 0.3, 260.0, 620.0, 260 * n);
+            self.fx.shake = if huge { 1.0 } else { 0.45 };
+            self.fx.flash = if huge { 0.9 } else { 0.15 };
+            if huge {
+                self.fx.burst(Puff::Fire, c, home.size[0] * 0.5, 620.0, 520.0, 1500);
+                self.fx.burst(Puff::Debris, c, home.size[0] * 0.4, 520.0, 700.0, 420);
+                self.fx.burst(Puff::Spark, c, home.size[0] * 0.4, 700.0, 600.0, 700);
+                self.sounds.push((Snd::Boom, 1.0, 0.7));
+                self.sounds.push((Snd::Debris, 0.9, 1.0));
+            } else {
+                self.sounds.push((Snd::Boom, 0.55, 1.5));
+            }
+        }
+        // Terawaty: paliwo paruje, zanim cokolwiek zdazy peknac.
+        if shattered && self.plant.peak > 1.0e6 && !self.tera {
+            self.tera = true;
+            self.news = true;
+            self.fx.room = None;
+            self.fx.burst(Puff::Fire, c, home.size[0] * 0.5, 1100.0, 300.0, 3600);
+            self.fx.burst(Puff::Steam, c, home.size[0] * 0.5, 900.0, 300.0, 1600);
+            self.fx.burst(Puff::Spark, c, home.size[0] * 0.4, 1200.0, 500.0, 1400);
+            self.fx.burst(Puff::Debris, c, home.size[0] * 0.4, 800.0, 600.0, 500);
+            self.fx.flash = 1.0;
+            self.fx.shake = 1.2;
+            self.sounds.push((Snd::Boom, 1.0, 0.6));
+            self.sounds.push((Snd::Debris, 1.0, 0.9));
+        }
+        if exploded && !self.blew {
+            self.blew = true;
+            self.fx.room = None;
+            self.news = true;
+            let at = plan.first(Kind::Containment).map_or(top, |b| [b.center()[0], b.at[1] + 10.0]);
+            let wide = plan.first(Kind::Containment).map_or(home.size[0], |b| b.size[0]) * 0.4;
+            // Wodor plonie szybko i jasno, prawie bez dymu; dym daje dach.
+            self.fx.burst(Puff::Fire, at, wide, 900.0, 420.0, 2600);
+            self.fx.burst(Puff::Spark, at, wide, 900.0, 500.0, 900);
+            self.fx.burst(Puff::Debris, at, wide, 560.0, 560.0, 420);
+            self.fx.burst(Puff::Smoke, at, wide, 260.0, 260.0, 700);
+            self.fx.flash = 1.0;
+            self.fx.shake = 1.0;
+            self.sounds.push((Snd::Boom, 1.0, 1.0));
+            self.sounds.push((Snd::Debris, 0.8, 1.0));
+        }
+        let side = [home.at[0] + home.size[0], home.at[1] + home.size[1] * 0.55];
+        if ruptured && !self.split {
+            self.split = true;
+            self.news = true;
+            self.fx.burst(Puff::Steam, side, 30.0, 700.0, 100.0, 1800);
+            self.fx.burst(Puff::Water, side, 30.0, 520.0, 160.0, 900);
+            self.fx.burst(Puff::Debris, side, 20.0, 520.0, 200.0, 60);
+            self.fx.shake = 0.8;
+            self.sounds.push((Snd::Boom, 0.8, 1.2));
+        }
+        let push = (leak / (3.0 * steam)).clamp(0.0, 1.0) as f32;
+        if ruptured && self.hole.is_none() {
+            self.fx.jet(Puff::Steam, side, 12.0, [460.0, -40.0], 120.0, 700.0 * push, dt);
+            self.fx.jet(Puff::Water, side, 12.0, [300.0, 0.0], 80.0, 300.0 * push, dt);
+        }
+        if lid > 0.0 {
+            self.fx.jet(Puff::Steam, top, home.size[0] * 0.35, [0.0, -260.0], 70.0, if huge { 200.0 } else { 500.0 } * push.max(if huge { 0.1 } else { 0.0 }), dt);
+            if huge && shattered {
+                // Grafit plonie u gory szybu, nad woda.
+                let mouth = [c[0], top[1] + 4.0];
+                self.fx.jet(Puff::Fire, mouth, home.size[0] * 0.26, [0.0, -130.0], 60.0, 90.0, dt);
+                self.fx.jet(Puff::Smoke, [mouth[0], mouth[1] - 26.0], home.size[0] * 0.3, [20.0, -150.0], 40.0, 150.0, dt);
+            }
+        }
+        if exploded {
+            if let Some(b) = plan.first(Kind::Containment) {
+                self.fx.jet(Puff::Smoke, [b.center()[0], b.at[1]], b.size[0] * 0.3, [26.0, -90.0], 30.0, 45.0, dt);
+            }
+        }
+        self.fx.step(dt);
+    }
+}
