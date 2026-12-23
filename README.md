@@ -71,11 +71,11 @@ Programy z [Releases](https://github.com/bzoz/pplant-pub/releases) i gra zbudowa
 | | Dźwięki | Licencja dźwięków |
 |---|---|---|
 | Kod w tym repo | policzone z wzorów przez [tools/synteza.py](tools/synteza.py), bez nagrań i bez modeli AI | [MIT](LICENSE), rób z nimi, co chcesz |
-| Gotowe programy z Releases | wygenerowane w ElevenLabs i wbudowane w grę | [tylko jako część gry](docs/dzwieki-w-programach.md) |
+| Gotowe programy z Releases i gra w przeglądarce | wygenerowane w ElevenLabs i wbudowane w grę | [tylko jako część gry](docs/dzwieki-w-programach.md) |
 
 Warunki ElevenLabs pozwalają wbudować dźwięki w grę, ale nie pozwalają udostępniać ich jako osobnych plików. Dlatego nie ma ich w repo.
 
-*The ready-made builds in Releases contain sound effects generated with ElevenLabs. Their terms allow the sounds inside a game but not as separate files, so this repository ships its own synthesised sounds instead. Everything else is identical.*
+*The ready-made builds in Releases and the browser version contain sound effects generated with ElevenLabs. Their terms allow the sounds inside a game but not as separate files, so this repository ships its own synthesised sounds instead. Everything else is identical.*
 
 ## Licencja
 

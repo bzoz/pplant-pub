@@ -1,6 +1,6 @@
 # Dźwięki w gotowych programach
 
-Dotyczy gotowych programów gry Elektrownia z zakładki Releases. Nie dotyczy dźwięków z `assets/dzwieki` w repo, które są na licencji MIT.
+Dotyczy gotowych programów gry Elektrownia z zakładki Releases i wersji w przeglądarce. Nie dotyczy dźwięków z `assets/dzwieki` w repo, które są na licencji MIT.
 
 Efekty dźwiękowe wbudowane w te programy powstały w ElevenLabs. Nie są objęte licencją MIT.
 
@@ -11,7 +11,7 @@ Chcesz użyć dźwięków z gry u siebie? Weź te z repo.
 
 # Sounds in the ready-made builds
 
-This applies to the Elektrownia builds in Releases. It does not apply to the sounds in `assets/dzwieki` in the repository, which are under the MIT licence.
+This applies to the Elektrownia builds in Releases and to the browser version. It does not apply to the sounds in `assets/dzwieki` in the repository, which are under the MIT licence.
 
 The sound effects built into these programs were generated with ElevenLabs. They are not covered by the MIT licence.
 

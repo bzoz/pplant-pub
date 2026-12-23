@@ -19,6 +19,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
+      # Wbudowane w plik .wasm; same nagrania nie trafiaja na strone.
+      - name: Dzwieki
+        uses: actions/checkout@v7
+        with:
+          repository: bzoz/pplant-dzwieki
+          ssh-key: ${{ secrets.DZWIEKI_KLUCZ }}
+          path: assets/elevenlabs
+          persist-credentials: false
       - name: Budowanie
         run: |
           rustup toolchain install stable --profile minimal

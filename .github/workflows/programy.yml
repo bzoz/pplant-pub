@@ -1,5 +1,5 @@
 # Testuje i buduje gre na trzech systemach. Tag v* dodatkowo wydaje wersje w Releases.
-# Tylko wydania maja wbudowane dzwieki z prywatnego repo; reszta uzywa tych z assets/dzwieki.
+# Tylko wydania (i strona, zob. strona.yml) maja wbudowane dzwieki z prywatnego repo; reszta uzywa tych z assets/dzwieki.
 name: programy
 on:
   push:
