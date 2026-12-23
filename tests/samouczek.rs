@@ -214,3 +214,38 @@ fn element_rysuje_sie_przeciagnieciem() {
         assert!((b.check.spec.unwrap().rated / (Fuel::Bwr.spec().rated * ratio) - 1.0).abs() < 1e-3, "{tag}");
     }
 }
+
+/// Na telefonie karta lekcji nie zaslania elektrowni, a obraz da sie przesunac palcem w kazda strone.
+#[test]
+fn karta_nie_zaslania_a_palec_przesuwa() {
+    for s in &SCREENS[1..] {
+        for real in [false, true] {
+            let mut b = app(4, &format!("widok-{}-{real}", s.0), *s);
+            b.start();
+            b.real = real;
+            frames(&mut b, 5);
+            let what = format!("{} realistyczny={real}", s.0);
+            let e = b.plan.extent();
+            let c = b.lesson.as_ref().unwrap().card;
+            let (p, q) = (place(&b, [e[0], e[1]]), place(&b, [e[2], e[3]]));
+            assert!(p[0] >= 0.0 && q[1] <= b.h, "{what}: elektrownia poza ekranem {p:?} {q:?}");
+            assert!(p[1] >= c[1] + c[3] || q[0] <= c[0], "{what}: karta {c:?} zaslania {p:?} {q:?}");
+            for (dx, dy) in [(0.0, 200.0), (0.0, -200.0), (150.0, 0.0), (-150.0, 0.0)] {
+                b.fit = true;
+                frames(&mut b, 2);
+                let was = place(&b, [e[0], e[1]]);
+                let from = [b.w * 0.3, b.h * 0.7];
+                let to = [from[0] + dx, from[1] + dy];
+                for i in [
+                    Input { mouse: from, pressed: true, left: true, touch: true, ..Default::default() },
+                    Input { mouse: to, left: true, touch: true, ..Default::default() },
+                    Input { mouse: to, released: true, touch: true, ..Default::default() },
+                ] { b.a.frame(&i, b.w, b.h, 1.0 / 60.0); }
+                frames(&mut b, 2);
+                let now = place(&b, [e[0], e[1]]);
+                let went = (now[0] - was[0]) * dx.signum() * dx.abs().min(1.0) + (now[1] - was[1]) * dy.signum() * dy.abs().min(1.0);
+                assert!(went > 100.0, "{what}: przeciagniecie o {dx} {dy} przesunelo tylko o {went}");
+            }
+        }
+    }
+}

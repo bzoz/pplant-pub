@@ -264,6 +264,16 @@ fn shoulder(c: vec3f, top: f32) -> vec3f {
     return select(knee + (top - knee) * (1.0 - exp(-(c - knee) / (top - knee))), c, c <= vec3f(knee));
 }
 
+// Za brzegiem sceny odbija sie w te i z powrotem waski pas przy krawedzi:
+// u gory samo niebo nad ksiezycem, na dole ziemia, po bokach okolica.
+fn fold(w: f32, size: f32, near: f32, far: f32) -> f32 {
+    let out = max(-w, w - size);
+    if (out <= 0.0) { return w; }
+    let band = select(far, near, w < 0.0);
+    let d = band - abs(out % (2.0 * band) - band);
+    return select(size - d, d, w < 0.0);
+}
+
 // a obraz, b poswiata
 @fragment
 fn final_fs(i: FV) -> @location(0) vec4f {
@@ -277,11 +287,14 @@ fn final_fs(i: FV) -> @location(0) vec4f {
         let k = (r - 60.0 - 1240.0 * (1.0 - exp(-view.since * 1.9))) / 22.0;
         w -= d / r * k * exp(-k * k) * 22.0 * exp(-view.since * 2.4);
     }
+    let out = max(max(-w, w - SCENE), vec2f(0.0));
+    w = vec2f(fold(w.x, SCENE.x, 240.0, 240.0), fold(w.y, SCENE.y, 110.0, 260.0));
     // Piksele maja rowna wielkosc przy kazdym powiekszeniu: ostry srodek,
     // wygladzona tylko granica miedzy sasiadami.
     let t = w - 0.5;
     let uv = (floor(t) + 0.5 + clamp((fract(t) - 0.5) * max(view.scale, 1.0) + 0.5, vec2f(0.0), vec2f(1.0))) / SCENE;
     var col = textureSampleLevel(tex_a, samp, uv, 0.0).rgb + textureSampleLevel(tex_b, samp, w / SCENE, 0.0).rgb * 0.42;
+    col *= exp(-max(out.x, out.y) / 1100.0);
     let q = rel / view.field.zw - 0.5;
     col *= 1.0 - dot(q, q) * 0.45;
     return vec4f(shoulder(col, view.top) * view.white, 1.0);

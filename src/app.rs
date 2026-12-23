@@ -678,13 +678,20 @@ impl App {
             }
         }
         if self.run.is_some() && self.real {
-            // Scena ma brzegi: kamera nie wyjezdza poza nie.
+            // Scena ma brzegi. Na duzym ekranie wypelnia cale pole; na telefonie miesci sie
+            // cala obok karty lekcji i ma luz, a za jej brzegiem ciagnie sie niebo i grunt.
             let win = Window::around(self.plan.extent());
             let size = win.size();
-            self.zoom = self.zoom.max(f[2] / size[0]).max(f[3] / size[1]);
+            let c = self.clear(w, h);
+            let fill = [c[2] / size[0], c[3] / size[1]];
+            self.zoom = self.zoom.max(if self.small { fill[0].min(fill[1]) } else { fill[0].max(fill[1]) });
             for a in 0..2 {
-                let half = f[2 + a] / 2.0 / self.zoom;
-                self.cam[a] = self.cam[a].max(win.from[a] + half).min(win.from[a] + size[a] - half);
+                let slack = if self.small { c[2 + a] * 0.35 } else { 0.0 };
+                let (near, far) = (c[a], c[a] + c[2 + a] - size[a] * self.zoom);
+                let middle = f[a] + f[2 + a] / 2.0;
+                let at = middle + (win.from[a] - self.cam[a]) * self.zoom;
+                let at = at.max(near.min(far) - slack).min(near.max(far) + slack);
+                self.cam[a] = win.from[a] + (middle - at) / self.zoom;
             }
         }
         let mut org = self.origin(w, h);
