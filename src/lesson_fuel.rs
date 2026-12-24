@@ -109,7 +109,7 @@ pub const CLADDING: Course = Course {
         s("Wybierz stal", "Stal w parze oddaje dziesięć razy mniej ciepła niż cyrkon, więc rdzeń topi się później. Wodór też robi. Gdzie jest drugi haczyk?", Pick(Kind::Core, "Stal", |i| i.clad == Clad::Steel)),
         s("Uruchom ze stalą", "Tym razem bez awarii. Zobaczymy zwykłą pracę.", Start).hold(1),
         s("Poczekaj kilka minut", "Automat próbuje dojść do pełnej mocy. Patrz na pręty.", Do("60×", |a| plant(a, |p| p.time > 300.0))).show(share),
-        s("Zobacz, co zabrała stal", "Pręty są wysunięte do końca, a mocy brakuje ponad 10%. Stal łapie neutrony, a cyrkon prawie nie. Pomogłoby mocniejsze paliwo, ale za nie też się płaci.", Read).show(share),
+        s("Zobacz, co zabrała stal", "Automat zatrzymał pręty na 22%, bo dalej nie dodają już mocy. Brakuje jej ok. 8%. Stal łapie neutrony, a cyrkon prawie nie. Pomogłoby mocniejsze paliwo, ale za nie też się płaci.", Read).show(share),
         s("Znów wróć do projektu", "Został trzeci materiał.", Do("Projekt", |a| a.run.is_none())),
         s("Wybierz ceramikę", "To węglik krzemu. Nie zabiera mocy i prawie nie reaguje z parą, ale kosztuje w grze 150 mln zł.", Pick(Kind::Core, "Ceramika", |i| i.clad == Clad::Carbide)),
         s("Uruchom z ceramiką", "Moc będzie pełna, więc od razu powtórzymy awarię.", Start).hold(1),
@@ -142,7 +142,7 @@ pub const ENRICHMENT: Course = Course {
     steps: &[
         s("Włóż uran z kopalni", "Na tysiąc atomów uranu z kopalni tylko siedem to uran-235, który łatwo pęka. Reszta to uran-238, który głównie łapie neutrony. Ustaw 0,7%.", Pick(Kind::Core, "Wzbogacenie paliwa", |i| grade(i, 0.7))),
         s("Uruchom elektrownię", "Zgadnij, ile mocy da taki rdzeń.", Start).hold(1),
-        s("Poczekaj kilka minut", "Automat wyciągnął wszystkie pręty. Patrz, co zrobi moc.", Do("60×", |a| plant(a, |p| p.time > 300.0))).show(share),
+        s("Poczekaj kilka minut", "Automat wysunął pręty tak daleko, jak to coś daje. Patrz, co zrobi moc.", Do("60×", |a| plant(a, |p| p.time > 300.0))).show(share),
         s("Zobacz, czego brakuje", "Zostało kilka procent mocy. Neutrony łapie uran-238 i zwykła woda, więc nowych jest za mało. Uranu z kopalni używa CANDU, ale on ma ciężką wodę.", Read).show(share),
         s("Wróć do projektu", "Potrzeba więcej uranu-235.", Do("Projekt", |a| a.run.is_none())),
         s("Wzbogać uran", "Wirówki oddzielają część uranu-238, więc uranu-235 jest w reszcie więcej. Ustaw 4,2%. Podobne paliwo mają zwykłe elektrownie.", Pick(Kind::Core, "Wzbogacenie paliwa", |i| grade(i, 4.2))),

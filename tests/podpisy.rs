@@ -1,0 +1,39 @@
+//! Podpisy na rysunku: na zadnym ekranie nie nachodza na siebie i zaden nie znika.
+use elektrownia::app::{App, Input};
+use elektrownia::plan::{Fuel, Kind, Plan};
+
+fn part(a: [f32; 4], b: [f32; 4]) -> f32 {
+    let side = |n: usize| (a[n + 2].min(b[n + 2]) - a[n].max(b[n])).max(0.0);
+    side(0) * side(1) / ((a[2] - a[0]) * (a[3] - a[1]))
+}
+
+#[test]
+fn podpisy_nie_nachodza_na_siebie() {
+    let idle = Input { mouse: [-1.0e6; 2], ..Default::default() };
+    for english in [false, true] {
+        elektrownia::tr::set_english(english);
+        for f in Fuel::ALL {
+            for (w, h, dpi) in [(1080.0, 2340.0, 3.0), (2340.0, 1080.0, 3.0), (1290.0, 2796.0, 3.0), (720.0, 1600.0, 2.0), (2560.0, 1440.0, 1.0)] {
+                for (run, real, whole) in [(false, false, false), (true, false, false), (true, true, false), (true, false, true)] {
+                    let mut a = App::new();
+                    a.dpi = dpi;
+                    a.folder = std::env::temp_dir().join("elektrownia-podpisy");
+                    a.open(Plan::preset(f));
+                    a.real = real;
+                    if run { a.start() }
+                    (a.whole, a.fit) = (whole, true);
+                    for _ in 0..3 { a.frame(&idle, w, h, 1.0 / 60.0); }
+                    let (names, what) = (a.paint().names.clone(), format!("{f:?} {w}x{h} praca {run} realistyczny {real} caly {whole} angielski {english}"));
+                    for (n, p) in names.iter().enumerate() {
+                        for q in &names[n + 1..] { assert!(part(p.0, q.0) == 0.0, "{what}: {} i {}", p.1, q.1) }
+                    }
+                    if whole && f == Fuel::Sub { continue }
+                    // Zaden podpis nie znikl.
+                    let all = a.plan.items.iter().filter(|i| !i.kind.inline() && !matches!(i.kind, Kind::Core | Kind::Lid | Kind::Vessel | Kind::Wall)).count();
+                    assert_eq!(names.len(), all + if f == Fuel::Sub { 3 } else { 0 }, "{what}: {names:?}");
+                }
+            }
+        }
+    }
+    elektrownia::tr::set_english(false);
+}

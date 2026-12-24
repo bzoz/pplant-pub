@@ -1428,7 +1428,7 @@ fn czesci_maja_liczby_z_modelu() {
     size(&mut plan, Kind::Turbine, 0, 270.0);
     let mut p = model(&plan);
     p.run(300.0);
-    assert!((1500.0..1900.0).contains(&p.electric) && p.scram.is_none());
+    assert!((1800.0..1980.0).contains(&p.electric) && p.scram.is_none());
     assert!(plan.check().room[0] > 0.95 && plan.check().room[1..].iter().all(|&v| v < 0.7));
 }
 
@@ -1796,8 +1796,9 @@ fn lekcje_o_paliwie_mowia_prawde() {
     says(n, &format!("{:.0} mln zł", Clad::Carbide.price()));
     let mut p = make(Clad::Steel, 0.0);
     p.run(300.0);
-    says(n, "ponad 10%");
-    assert!(p.rods < 0.01 && (0.8..0.9).contains(&(p.power() / p.spec.rated)) && p.scram.is_none());
+    says(n, "pręty na 22%");
+    says(n, "ok. 8%");
+    assert!((p.rods - 0.22).abs() < 0.005 && (0.91..0.93).contains(&(p.power() / p.spec.rated)) && p.scram.is_none());
     let p = make(Clad::Carbide, 0.0);
     assert!((p.power() / p.spec.rated - 1.0).abs() < 0.02);
 
@@ -1806,7 +1807,7 @@ fn lekcje_o_paliwie_mowia_prawde() {
     p.run(300.0);
     says(n, "0,7%");
     says(n, "kilka procent mocy");
-    assert!(p.rods < 0.01 && (0.015..0.06).contains(&(p.power() / p.spec.rated)) && p.scram.is_none());
+    assert!((p.rods - 0.22).abs() < 0.005 && (0.015..0.06).contains(&(p.power() / p.spec.rated)) && p.scram.is_none());
     assert_eq!(Fuel::Heavy.spec().feed.normal, 0.7);
     says(n, "4,2%");
     says(n, "sześć razy");

@@ -889,6 +889,8 @@ impl App {
         self.scale = if small { (self.dpi * 0.75).min(w / 500.0) } else { (w / 2560.0).min(h / 1440.0).max(0.5) };
         let mut paint = self.paint.take().expect("pioro");
         paint.shapes.clear();
+        paint.busy.clear();
+        paint.names.clear();
         if let Some(m) = &mut self.message {
             m.1 -= dt;
             if m.1 <= 0.0 { self.message = None }
@@ -1013,7 +1015,7 @@ impl App {
                 r.fx.grains(s.p, s.org, s.zoom);
                 let shapes = std::mem::take(&mut s.p.shapes);
                 (s.org, s.zoom) = (org, self.zoom);
-                if remote { s.rooms() } else { s.labels() }
+                if remote { s.rooms() }
                 s.p.world = Some(World {
                     shapes,
                     emits: r.fx.emits.clone(),
@@ -1036,13 +1038,14 @@ impl App {
                     grid(s.p, f, org, self.zoom, self.plan.unit, self.scale);
                 }
                 s.draw();
-                if remote { s.rooms() } else if self.plan.hull.is_some() { s.labels() }
+                if remote { s.rooms() }
                 if let Some(r) = &self.run {
                     r.fx.draw(&mut paint, org, self.zoom);
                 }
             }
         }
         let mut ink = Ink { p: &mut paint, i, s: self.scale, l: if self.run.is_some() { &WORK } else { &EDIT }, point: self.point(), spot: None, time: self.time };
+        let first = ink.p.shapes.len();
         // Z daleka plakietki zaslonilyby cala silownie.
         if !remote && self.rig().is_none() && !hall { self.chips(&mut ink, org) }
         if hall {
@@ -1072,6 +1075,13 @@ impl App {
         } else if !self.menu {
             self.hints(&mut ink, w, h);
             self.edit(&mut ink, w, h, inside);
+        }
+        if !hall && !remote {
+            // Podpisy omijaja plakietki, ale leza pod nimi i pod dymkami.
+            let seen = ink.p.shapes.len();
+            Scene { p: ink.p, plan: &self.plan, check: &self.check, run: None, fluid: None, look, org, zoom: self.zoom, ui: self.scale * if self.small { 0.76 } else { 1.0 }, time: self.time }.labels([f[0], f[1], f[0] + f[2], f[1] + f[3]]);
+            let new = ink.p.shapes.len() - seen;
+            ink.p.shapes[first..].rotate_right(new);
         }
         if let Some(r) = &self.run {
             let k = r.fx.flash;
@@ -2032,6 +2042,7 @@ impl App {
             let on = run.is_none_or(|p| p.pumps.iter().position(|x| x.id == id).is_some_and(|n| p.running(n)));
             let (w, h) = (38.0 * s, 26.0 * s);
             let r = [q[0] - w / 2.0, q[1] - h / 2.0, w, h];
+            k.p.busy.push([r[0], r[1], r[0] + w, r[1] + h]);
             k.p.rect(r[0], r[1], w, h, 6.0 * s, if on { ACCENT } else { INK });
             k.p.frame(r[0], r[1], w, h, 6.0 * s, 1.5 * s, if on { ACCENT } else { RED });
             k.p.center(q[0], q[1] + 6.0 * s, &format!("P{number}"), 17.0 * s, Bold, if on { INK } else { LINE });
@@ -2044,10 +2055,14 @@ impl App {
         let Some(r) = &self.run else { return };
         let p = &r.plant;
         let z = self.zoom;
+        let chips = k.p.busy.len();
         let mut tag = |at: V2, t: String, hot: bool| {
             let s = self.scale * if self.small { 0.72 } else { 1.0 };
             let w = k.p.width(&t, 18.0 * s, Bold) + 26.0 * s;
             let (x, y) = (org[0] + at[0] * z - w / 2.0, org[1] + at[1] * z - 17.0 * s);
+            // Numer pompy zostaje widoczny: liczba staje nad nim.
+            let y = k.p.busy[..chips].iter().filter(|b| x < b[2] && b[0] < x + w && y < b[3] && b[1] < y + 34.0 * s).fold(y, |y, b| y.min(b[1] - 36.0 * s));
+            k.p.busy.push([x, y, x + w, y + 34.0 * s]);
             k.p.rect(x, y, w, 34.0 * s, 6.0 * s, alpha(INK, 0.9));
             k.p.frame(x, y, w, 34.0 * s, 6.0 * s, 1.5 * s, if hot { RED } else { WORK.edge });
             k.p.center(x + w / 2.0, y + 23.5 * s, &t, 18.0 * s, Bold, LINE);
@@ -2100,6 +2115,7 @@ impl App {
             let (x, y) = (org[0] + at[0] * self.zoom - w / 2.0, org[1] + at[1] * self.zoom - 17.0 * s);
             let x = if self.small { x.max(8.0 * s) } else { x };
             let lit = alarm && self.time * 2.0 % 1.0 < 0.6;
+            k.p.busy.push([x, y, x + w, y + 34.0 * s]);
             k.p.rect(x, y, w, 34.0 * s, 6.0 * s, if lit { RED } else { alpha(INK, 0.9) });
             k.p.frame(x, y, w, 34.0 * s, 6.0 * s, 1.5 * s, if alarm { RED } else { WORK.edge });
             // Znak promieniowania: trzy skrzydla.

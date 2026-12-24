@@ -74,6 +74,10 @@ pub struct Paint {
     /// Woda i para piksel po pikselu oraz ile wierszy tego obrazu jest nowych.
     pub sheet: Vec<[u8; 4]>,
     pub rows: usize,
+    /// Plakietki z liczbami, ktore juz leza na rysunku: podpisy je omijaja.
+    pub busy: Vec<[f32; 4]>,
+    /// Rozlozone podpisy elementow.
+    pub names: Vec<([f32; 4], &'static str)>,
 }
 
 impl Default for Paint {
@@ -99,6 +103,8 @@ impl Paint {
             dirty: true,
             sheet: vec![],
             rows: 0,
+            busy: vec![],
+            names: vec![],
         }
     }
 

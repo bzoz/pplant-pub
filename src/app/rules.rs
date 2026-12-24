@@ -280,6 +280,7 @@ impl App {
                     k.p.dash([t[0], c[1]], [t[0], t[1]], 2.0 * s, 9.0 * s, col);
                 }
             }
+            k.p.busy.push([c[0] - r, c[1] - r, c[0] + r, c[1] + r]);
             k.p.disc(c[0], c[1], r + 1.5 * s, if live { INK } else { alpha(LINE, 0.9) });
             k.p.disc(c[0], c[1], r, if live { ACCENT } else { INK });
             k.p.center(c[0], c[1] + 5.5 * s, q.sign(), 16.0 * s, Bold, if live { INK } else { LINE });

@@ -1797,8 +1797,9 @@ impl Plant {
     }
 
     /// Najdalej wysuniete prety, na jakie pozwala automat. W RBMK glebiej zaczynaja szkodzic koncowki.
+    /// W BWR prety stoja od dolu. Wysuniete dalej spychaja moc na dol, woda wrze nizej, a para zabiera wiecej reaktywnosci, niz dodaly prety.
     fn reserve(&self) -> f64 {
-        if self.spec.tips > 0.0 { 0.2 } else { 0.0 }
+        if self.spec.tips > 0.0 { 0.2 } else if self.spec.below { 0.22 } else { 0.0 }
     }
 
     fn control(&mut self, dt: f64) {
@@ -2893,6 +2894,31 @@ mod tests {
         assert!(part < 0.05 && starved, "{part} {starved}");
         assert!(go(RBMK, 48.0).0 > 0.1);
         assert!(go(BWR, 8.0).0 > 0.1);
+    }
+
+    /// Automat wyciagal prety BWR do konca, a tam dawaly mniej mocy, wiec po nocy reaktor stal na 86-90%.
+    #[test]
+    fn bwr_wraca_po_nocy_do_pelnej_mocy() {
+        let mut p = Plant::bwr();
+        p.target = 0.3;
+        p.run(6.0 * 3600.0);
+        assert!(p.xenon > 1.4, "{}", p.xenon);
+        p.target = 1.0;
+        p.run(1800.0);
+        let mut out = p.clone();
+        assert!(p.power() > 0.9 * BWR.rated && p.scram.is_none(), "{} {:?}", p.power(), p.events);
+        std::thread::scope(|t| {
+            t.spawn(|| {
+                p.run(4.5 * 3600.0);
+                assert!(p.power() > 0.99 * BWR.rated, "{} prety {}", p.power(), p.rods);
+            });
+            // Ten sam rdzen z pretami wyciagnietymi do konca: moc zjezdza na dol i jest jej mniej.
+            t.spawn(|| {
+                (out.auto, out.rods) = (false, 0.0);
+                out.run(4.5 * 3600.0);
+                assert!(out.power() < 0.9 * BWR.rated, "{}", out.power());
+            });
+        });
     }
 
     /// SCRAM wylacza kazdy reaktor na dobre, takze gdy paliwo ostygnie.

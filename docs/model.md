@@ -239,6 +239,7 @@ Te ułamki, progi i przeliczenie na dawkę są przyjęte, tylko co do rzędu wie
 - Stan reaktora przed wybuchem w Czarnobylu jest zadany z góry: mała moc, wyciągnięte pręty, słabnące pompy. Ilość ksenonu wynika z historii tej doby (połowa mocy, potem spadek prawie do zera), ale resztę reaktywności dobiera się tak, żeby reaktor był krytyczny przy wyciągniętych prętach. Bez wciśnięcia SCRAM ten reaktor w modelu też wybucha, po kilkunastu sekundach.
 - Waga ksenonu i tempo jego wypalania są przyjęte dla typowego strumienia neutronów, nie obliczone z budowy rdzenia. Zapas prętów też jest przyjęty, a to on decyduje, czy reaktor wpadnie w jamę jodową. W modelu wpada w nią RBMK, a BWR nie.
 - Automat RBMK nie wysuwa prętów dalej niż do 20% wsunięcia. To umowny odpowiednik wymaganego zapasu prętów.
+- Automat BWR zatrzymuje pręty przy 22% wsunięcia. W modelu wyciągnięte dalej zabierają moc: przesuwa się ona na dół rdzenia, woda wrze niżej, a para hamuje reakcję. Po nocy na 30% reaktor ma od razu ok. 92% mocy, a całą po ok. 4 godzinach, gdy ubędzie ksenonu. Prawdziwy BWR reguluje moc także przepływem wody, czego gra nie liczy.
 - Zbyt szybkie grzanie tylko wywołuje ostrzeżenie. Naprężenia w ścianie nie są liczone.
 - Automat zawsze utrzymuje 55 °C/h, a źródło neutronów jest stałe.
 - Siatka jest płaska: nie widać, co dzieje się w głąb rysunku. Jedna komórka zastępuje wiele kaset.

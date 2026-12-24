@@ -321,6 +321,7 @@ impl App {
         let mut tag = |at: V2, t: &str, magic: bool| {
             let w = k.p.width(t, 17.0 * s, Bold) + 24.0 * s;
             let (x, y) = ((org[0] + at[0] * z - w / 2.0).min(edge[1] - w).max(edge[0]), org[1] + at[1] * z - 16.0 * s);
+            k.p.busy.push([x, y, x + w, y + 32.0 * s]);
             k.p.rect(x, y, w, 32.0 * s, 6.0 * s, if magic { hex(0x4B3A8C) } else { alpha(INK, 0.9) });
             k.p.frame(x, y, w, 32.0 * s, 6.0 * s, 1.5 * s, if magic { hex(0xB79BE8) } else { WORK.edge });
             k.p.center(x + w / 2.0, y + 22.0 * s, t, 17.0 * s, Bold, LINE);

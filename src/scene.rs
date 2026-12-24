@@ -61,6 +61,14 @@ pub fn front(w: &crate::real::Window, t: f32) -> f32 {
     w.from[0] + w.size()[0] - 520.0 * t
 }
 
+/// Podpis elementu: zwykle miejsce (poczatek linii pisma) i prostokat elementu na ekranie.
+struct Label {
+    text: &'static str,
+    at: V2,
+    body: [f32; 4],
+    col: Col,
+}
+
 pub struct Scene<'a> {
     pub p: &'a mut Paint,
     pub plan: &'a Plan,
@@ -367,7 +375,7 @@ impl Scene<'_> {
         self.hull();
         if self.real() { self.pillars() }
         self.flood();
-        self.draw_items();
+        self.parts();
         self.rescue();
     }
 
@@ -444,8 +452,13 @@ impl Scene<'_> {
         if self.real() { self.slab(blue, 0.0, hex(0x3A7BFF), [LAMP, if on { 7.0 } else { 0.3 }, 0.0, 0.0]) } else { self.slab(blue, 0.0, if on { hex(0x8FC0FF) } else { hex(0x2A4FA0) }, [0.0; 4]) }
     }
 
-    /// Same elementy i rury, bez tla (takze podglad i miniatury).
+    /// Same elementy i rury z podpisami, bez tla: podglad i miniatury.
     pub fn draw_items(&mut self) {
+        self.parts();
+        if self.plan.hull.is_none() { self.labels([f32::MIN, f32::MIN, f32::MAX, f32::MAX]) }
+    }
+
+    fn parts(&mut self) {
         let items: Vec<Item> = self.plan.items.clone();
         for i in items.iter().filter(|i| i.kind == Containment) {
             self.containment(i);
@@ -489,10 +502,6 @@ impl Scene<'_> {
             self.gear(i, None);
         }
         if self.real() { self.gash() }
-        // Na okrecie podpisy wybiera aplikacja: z daleka widac nazwy przedzialow zamiast elementow.
-        if !self.real() && self.plan.hull.is_none() {
-            self.labels();
-        }
     }
 
     /// Przylacze lezy na boku prostokata, a sciana zbiornika jest zaokraglona. Krociec dochodzi do niej pod spodem.
@@ -539,15 +548,69 @@ impl Scene<'_> {
         }
     }
 
-    /// Podpisy: w widoku realistycznym osobno, bo leza na gotowym obrazie.
-    pub fn labels(&mut self) {
-        if self.ui * 17.0 < 11.0 {
+    /// Podpisy elementow. Rysuje je aplikacja na koncu, gdy wiadomo juz, gdzie leza plakietki z liczbami.
+    /// Podpis stoi na zwyklym miejscu, a gdy tam cos juz jest, szuka wolnego przy swoim elemencie. Bez wolnego miejsca znika.
+    /// `field` to widoczna czesc rysunku.
+    pub fn labels(&mut self, field: [f32; 4]) {
+        self.p.names.clear();
+        let busy = std::mem::take(&mut self.p.busy);
+        let px = 17.0 * self.ui;
+        if px < 11.0 {
             return;
         }
-        for i in self.plan.items.clone() {
-            self.label(&i);
+        // Naped nie ma innego miejsca na podpis, wiec wybiera pierwszy.
+        let mut list = self.drive_labels();
+        list.extend(self.plan.items.iter().filter_map(|i| self.label(i)));
+        let gap = 3.0 * self.ui;
+        let wide: Vec<f32> = list.iter().map(|l| self.p.width(l.text, px, Weight::Medium)).collect();
+        // Od gory liter do dolu ogonkow.
+        let room = |at: V2, w: f32| [at[0], at[1] - 0.8 * px, at[0] + w, at[1] + 0.25 * px];
+        let near = |a: [f32; 4], b: [f32; 4]| a[0] < b[2] + gap && b[0] < a[2] + gap && a[1] < b[3] && b[1] < a[3];
+        let grown = |b: [f32; 4]| [b[0] - gap, b[1], b[2] + gap, b[3]];
+        // Jaka czesc podpisu `a` lezy na `b`.
+        let over = |a: [f32; 4], b: [f32; 4]| (a[2].min(b[2]) - a[0].max(b[0])).max(0.0) * (a[3].min(b[3]) - a[1].max(b[1])).max(0.0) / ((a[2] - a[0]) * (a[3] - a[1]));
+        let usual: Vec<_> = (0..list.len()).map(|n| room(list[n].at, wide[n])).collect();
+        // Najpierw te, ktorym nic nie przeszkadza: zostaja tam, gdzie zawsze.
+        // Plakietka moze najwyzej musnac brzeg podpisu.
+        let hides = |a: [f32; 4], b: [f32; 4]| Some(over(a, grown(b))).filter(|v| *v > 0.03);
+        let calm = |n: usize| !busy.iter().any(|b| hides(usual[n], *b).is_some()) && !(0..usual.len()).any(|m| m != n && near(usual[n], usual[m]));
+        let mut order: Vec<usize> = (0..list.len()).collect();
+        order.sort_by_key(|&n| !calm(n));
+        let mut bodies: Vec<[f32; 4]> = self.plan.items.iter().filter(|i| !matches!(i.kind, Containment | Wall)).map(|i| self.frame(i.bounds())).collect();
+        // Pod turbina napedowa stoi jej skraplacz.
+        bodies.extend(self.plan.drive().map(|b| self.frame([b[0], b[1], b[2], b[3] + 1.7 * (b[3] - b[1])])));
+        for n in order {
+            let (l, w) = (&list[n], wide[n]);
+            let b = l.body;
+            let (above, below) = (b[1] - 9.0 * self.ui, b[3] + 1.1 * px);
+            // Najpierw male przesuniecia, potem inne strony elementu.
+            let mut spots: Vec<V2> = [0.0, 0.6, 1.1, 1.6].iter().map(|k| [l.at[0], l.at[1] - k * px]).collect();
+            for y in [above, below, above - 1.1 * px, below + 1.1 * px, above - 2.2 * px] {
+                spots.extend([b[0], b[2] - w, (b[0] + b[2] - w) / 2.0].map(|x| [x, y]));
+            }
+            spots.extend([b[2] + 8.0 * self.ui, b[0] - w - 8.0 * self.ui].map(|x| [x, (b[1] + b[3]) / 2.0 + 0.3 * px]));
+            // Element jest na ekranie, wiec jego przesuniety podpis tez ma sie na nim zmiescic.
+            let c = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
+            if c[0] > field[0] && c[0] < field[2] && c[1] > field[1] && c[1] < field[3] {
+                for q in &mut spots[1..] { q[0] = q[0].min(field[2] - w - gap).max(field[0] + gap) }
+                spots.retain(|q| q[1] - px > field[1] && q[1] + 0.3 * px < field[3]);
+            }
+            let cost = |(k, &at): (usize, &V2)| {
+                let r = room(at, w);
+                if self.p.names.iter().any(|q| near(r, q.0)) { return None }
+                let badge = busy.iter().filter_map(|b| hides(r, *b)).map(|v| 1.0 + 3.0 * v).sum::<f32>();
+                let part = if at == l.at { 0.0 } else { bodies.iter().map(|b| over(r, *b)).sum::<f32>() + 0.05 * k as f32 };
+                Some((badge + part, at))
+            };
+            let Some((_, at)) = spots.iter().enumerate().filter_map(cost).min_by(|a, b| a.0.total_cmp(&b.0)) else { continue };
+            self.p.names.push((room(at, w), l.text));
+            self.p.text(at[0], at[1], l.text, px, Weight::Medium, l.col);
         }
-        self.drive_labels();
+    }
+    /// Prostokat rysunku na ekranie.
+    fn frame(&self, b: [f32; 4]) -> [f32; 4] {
+        let (p, q) = (self.at([b[0], b[1]]), self.at([b[2], b[3]]));
+        [p[0], p[1], q[0], q[1]]
     }
 
     /// Slupy pod tym, co inaczej wisialoby w powietrzu.
@@ -836,13 +899,15 @@ impl Scene<'_> {
     }
 
     /// Podpisy napedu, ktory nie jest elementem projektu.
-    fn drive_labels(&mut self) {
-        let Some(h) = self.plan.hull else { return };
+    fn drive_labels(&mut self) -> Vec<Label> {
+        let Some(h) = self.plan.hull else { return vec![] };
         let k = (h[3] - h[1]) / 720.0;
-        for (x, v, t) in [(290.0, 585.0, "Turbina napędowa i skraplacz"), (905.0, 585.0, "Przekładnia"), (1340.0, 490.0, "Silnik awaryjny")] {
-            let q = self.at([h[2] + x * k, h[1] + v * k]);
-            self.p.center(q[0], q[1], crate::tr::tr(t), 17.0 * self.ui, Weight::Medium, alpha(LINE, 0.75));
-        }
+        let px = 17.0 * self.ui;
+        [(290.0, 585.0, "Turbina napędowa i skraplacz"), (905.0, 585.0, "Przekładnia"), (1340.0, 490.0, "Silnik awaryjny")].into_iter().map(|(x, v, t)| {
+            let (q, text) = (self.at([h[2] + x * k, h[1] + v * k]), crate::tr::tr(t));
+            let half = self.p.width(text, px, Weight::Medium) / 2.0;
+            Label { text, at: [q[0] - half, q[1]], body: [q[0] - half, q[1] - 0.6 * px, q[0] + half, q[1]], col: alpha(LINE, 0.75) }
+        }).collect()
     }
 
     /// Nazwy przedzialow pod kadlubem, gdy widac caly okret.
@@ -852,7 +917,7 @@ impl Scene<'_> {
         let wall = self.plan.first(Containment).map_or([h[0], h[0] + 0.55 * (h[2] - h[0])], |i| [i.bounds()[0], i.bounds()[2]]);
         let ui = self.ui.max(0.76);
         let low = self.at([0.0, h[3] + PLATE + 62.0])[1];
-        for (n, (x, t)) in [
+        for (x, t) in [
             (h[0] - 5150.0 * k, "Sonar i torpedy"),
             (h[0] - 3640.0 * k, "Centrum dowodzenia"),
             (h[0] - 1400.0 * k, "Wyrzutnie rakiet"),
@@ -861,11 +926,16 @@ impl Scene<'_> {
             (h[2] + 290.0 * k, "Turbina napędowa"),
             (h[2] + 905.0 * k, "Przekładnia"),
             (h[2] + 1500.0 * k, "Silnik awaryjny"),
-        ].into_iter().enumerate() {
-            // Co druga nazwa nizej, zeby sie nie stykaly na telefonie.
-            let (q, y) = (self.at([x, 0.0])[0], low + (24.0 + 26.0 * (n % 2) as f32) * ui);
+        ] {
+            let (t, px, q) = (crate::tr::tr(t), 17.0 * ui, self.at([x, 0.0])[0]);
+            let half = self.p.width(t, px, Weight::Medium) / 2.0;
+            // Nazwa schodzi do pierwszego rzedu, w ktorym ma miejsce.
+            let room = |n: i32| { let y = low + (24.0 + 26.0 * n as f32) * ui; [q - half, y - 0.8 * px, q + half, y + 0.25 * px] };
+            let n = (0..8).find(|n| { let r = room(*n); !self.p.names.iter().any(|(b, _)| r[0] < b[2] + 0.5 * px && b[0] < r[2] + 0.5 * px && r[1] < b[3] && b[1] < r[3]) }).unwrap_or(7);
+            let y = low + (24.0 + 26.0 * n as f32) * ui;
+            self.p.names.push((room(n), t));
             self.p.line([q, low - 8.0 * ui], [q, y - 17.0 * ui], 1.5 * ui, alpha(LINE, 0.55));
-            self.p.center(q, y, crate::tr::tr(t), 17.0 * ui, Weight::Medium, alpha(LINE, 0.9));
+            self.p.text(q - half, y, t, px, Weight::Medium, alpha(LINE, 0.9));
         }
     }
 
@@ -2286,35 +2356,29 @@ impl Scene<'_> {
         self.sign([b[0] + 13.0, top - 7.0], fine, busy);
     }
 
-    fn label(&mut self, i: &Item) {
+    /// Zwykle miejsce podpisu tego elementu.
+    fn label(&mut self, i: &Item) -> Option<Label> {
         if i.kind.inline() || matches!(i.kind, Core | Lid | Vessel | Wall) {
-            return;
+            return None;
         }
         let q = self.at([i.at[0], i.at[1]]);
-        let c = if self.look == Look::Edit { alpha(LINE, 0.8) } else { hex(0xA9B8D3) };
-        let (s, px) = (crate::tr::tr(if i.kind == Pool && i.fuel == Fuel::Magic { "Czajnik" } else { i.kind.name() }), 17.0 * self.ui);
-        if i.kind == Sea {
-            let x = q[0] - self.p.width(s, px, Weight::Medium) - 10.0 * self.ui;
-            self.p.text(x, self.at([0.0, i.bounds()[3]])[1], s, px, Weight::Medium, c);
-            return;
-        }
-        // Nad skraplaczem wchodza dwie rury: podpis stoi miedzy nimi a krawedzia.
-        let q = if i.kind == Condenser { self.at([i.at[0] + if i.flip { 0.0 } else { 0.5 * i.size[0] }, i.at[1]]) } else { q };
-        if i.kind == Tower {
+        let col = if self.look == Look::Edit { alpha(LINE, 0.8) } else { hex(0xA9B8D3) };
+        let text = crate::tr::tr(if i.kind == Pool && i.fuel == Fuel::Magic { "Czajnik" } else { i.kind.name() });
+        let wide = self.p.width(text, 17.0 * self.ui, Weight::Medium);
+        let up = q[1] - 9.0 * self.ui;
+        let at = match i.kind {
+            Sea => [q[0] - wide - 10.0 * self.ui, self.at([0.0, i.bounds()[3]])[1]],
             // Obok wylotu, zeby para go nie zaslaniala.
-            let x = self.at([i.at[0] + 0.19 * i.size[0] - 8.0, 0.0])[0] - self.p.width(s, px, Weight::Medium);
-            self.p.text(x, q[1] + 16.0 * self.ui, s, px, Weight::Medium, c);
-            return;
-        }
-        if i.kind == Containment && self.look != Look::Edit {
+            Tower => [self.at([i.at[0] + 0.19 * i.size[0] - 8.0, 0.0])[0] - wide, q[1] + 16.0 * self.ui],
             // Po lewej stronie wisi mapa rdzenia, wiec podpis stoi przy prawej krawedzi.
-            let x = self.at([i.at[0] + i.size[0], 0.0])[0] - self.p.width(s, px, Weight::Medium);
-            self.p.text(x, q[1] - 9.0 * self.ui, s, px, Weight::Medium, c);
-            return;
-        }
-        // Nad wytwornica srodkiem idzie rura z para, wiec podpis konczy sie przed nia.
-        let x = if i.kind == Boiler { self.at([i.at[0] + 0.5 * i.size[0] - 20.0, 0.0])[0] - self.p.width(s, px, Weight::Medium) } else { q[0] };
-        self.p.text(x, q[1] - 9.0 * self.ui, s, px, Weight::Medium, c);
+            Containment if self.look != Look::Edit => [self.at([i.at[0] + i.size[0], 0.0])[0] - wide, up],
+            // Nad skraplaczem wchodza dwie rury: podpis stoi miedzy nimi a krawedzia.
+            Condenser => [self.at([i.at[0] + if i.flip { 0.0 } else { 0.5 * i.size[0] }, 0.0])[0], up],
+            // Nad wytwornica srodkiem idzie rura z para, wiec podpis konczy sie przed nia.
+            Boiler => [self.at([i.at[0] + 0.5 * i.size[0] - 20.0, 0.0])[0] - wide, up],
+            _ => [q[0], up],
+        };
+        Some(Label { text, at, body: self.frame(i.bounds()), col })
     }
 
     pub fn background(&self) -> Col {

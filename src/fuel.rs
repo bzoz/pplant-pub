@@ -149,8 +149,7 @@ impl Plant {
             }
             if self.boron > 0.0 { return true }
         }
-        // W BWR dalsze wyciaganie pretow od dolu dodaje tylko pary, a ta zabiera reaktywnosc z powrotem.
-        let (mut a, mut b) = (if self.spec.below { 0.22 } else { Plant::reserve(self) }, 0.98);
+        let (mut a, mut b) = (Plant::reserve(self), 0.98);
         self.rods = a;
         if self.reach() < 0.0 { return false }
         for _ in 0..16 {
