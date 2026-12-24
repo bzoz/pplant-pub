@@ -5,6 +5,7 @@ use crate::audio::{Snd, LOOPS};
 use crate::paint::{alpha, hex, Col, Frame, Paint, Weight, V2};
 use crate::paint::blend;
 use crate::lesson::{find, like, tail, Goal, Lesson, CHAPTERS, COURSES};
+use crate::order::ORDERS;
 use crate::plan::{dist, route, Check, End, Fuel, Item, Kind, Level, Plan, Role, Socket, SNAP, WALL};
 use crate::plant::{Circle, Plant, Source, Spec, Trip};
 use crate::run::Run;
@@ -18,6 +19,7 @@ mod bench;
 mod duty;
 mod rules;
 mod trials;
+mod orders;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Key {
@@ -280,6 +282,8 @@ pub struct App {
     pub run: Option<Run>,
     /// Proby awarii projektu; brak, gdy ich nie widac.
     pub trials: Option<Vec<crate::trial::Trial>>,
+    /// Numer zlecenia, nad ktorym gracz pracuje.
+    pub order: Option<usize>,
     pub real: bool,
     pub tool: Tool,
     pub chosen: Option<u32>,
@@ -355,6 +359,7 @@ impl App {
             plan,
             run: None,
             trials: None,
+            order: None,
             real: false,
             tool: Tool::Select,
             chosen: None,
@@ -436,6 +441,8 @@ impl App {
         }
     }
     pub fn open(&mut self, p: Plan) {
+        self.put_by();
+        self.order = None;
         self.plan = p;
         self.check = self.plan.check();
         self.run = None;
@@ -690,6 +697,7 @@ impl App {
         self.launch(Run::cold);
     }
     fn launch(&mut self, make: fn(&Check, &Plan) -> Option<Run>) {
+        self.put_by();
         self.run = make(&self.check, &self.plan);
         self.launched += 1;
         self.drawer = None;
@@ -716,6 +724,7 @@ impl App {
     pub fn save(&mut self) {
         // Po wczytaniu zostalby sam element, bez magii.
         if self.plan.bench.is_some() { return self.say(tr("Warsztatu nie da się zapisać. Dostępny jest zawsze z ekranu Projekty.")) }
+        self.put_by();
         let r = store::write(&self.file(), &self.plan.save());
         match r {
             Ok(()) => {
@@ -2237,7 +2246,7 @@ impl App {
                 };
                 y = k.p.wrap(x, y + 70.0 * s, wide, tr(t), 16.5 * s, l.sub) + 22.0 * s;
             }
-            let price = self.plan.price(&i);
+            let price = if self.order.is_some() { crate::order::worth(&self.plan, &i) } else { self.plan.price(&i) };
             if price > 0.0 {
                 k.text(x, y, tr("Cena"), 17.5, Medium, l.sub);
                 k.p.right(x + wide, y, &format!("{} {}", num(price, 0), tr("mln zł")), 18.5 * s, Bold, l.text);
@@ -2296,7 +2305,8 @@ impl App {
         if self.check.room.iter().any(|v| (v - 1.0).abs() > 0.05) {
             // Najmniejsza z tych liczb mowi, ile mocy rdzenia zamieni sie w prad.
             k.text(x, y, tr("Ile ciepła rdzenia odbiorą:"), 17.5, Regular, l.sub);
-            for (v, name) in self.check.room.into_iter().zip(["Turbina", "Skraplacz", "Pompa chłodząca"]) {
+            for (v, name) in self.check.room.into_iter().zip(["Turbina", "Skraplacz", "Pompa chłodząca", "Chłodnia"]) {
+                if name == "Chłodnia" && self.plan.first(Kind::Tower).is_none() { continue }
                 y += 28.0 * s;
                 k.text(x + 26.0 * s, y, tr(name), 17.5, Medium, l.text);
                 k.p.right(x + wide, y, &format!("{}%", num(100.0 * v, 0)), 18.5 * s, Bold, if v < 0.95 { ACCENT } else { l.text });
@@ -2315,10 +2325,15 @@ impl App {
         let ready = self.check.ready();
         if ready && self.lesson.as_ref().is_none_or(|l| l.course().guards()) && self.plan.bench.is_none() && self.check.spec.is_some_and(|q| !q.open && !q.magic && !q.ship) {
             y += 20.0 * s;
-            let paid = crate::trial::cost(&self.plan);
-            k.text(x, y, tr("Zabezpieczenia"), 17.5, Medium, l.sub);
-            k.p.right(x + wide, y, &trials::budget(paid), 18.5 * s, Bold, if paid <= crate::trial::BUDGET { l.text } else { RED });
-            if k.button([x, y + 14.0 * s, wide, 44.0 * s], tr("Próby awarii"), self.trials.is_some()) && !self.menu { self.try_out() }
+            let (paid, limit) = self.bill();
+            if let Some(n) = self.order {
+                k.text(x, y, tr("Zamówiona moc"), 17.5, Medium, l.sub);
+                k.p.right(x + wide, y, &format!("{} MW", num(crate::order::ORDERS[n].mw, 0)), 18.5 * s, Bold, l.text);
+                y += 28.0 * s;
+            }
+            k.text(x, y, tr(if self.order.is_some() { "Cała elektrownia" } else { "Zabezpieczenia" }), 17.5, Medium, l.sub);
+            k.p.right(x + wide, y, &trials::budget(paid, limit), 18.5 * s, Bold, if paid <= limit { l.text } else { RED });
+            if k.button([x, y + 14.0 * s, wide, 44.0 * s], tr(if self.order.is_some() { "Odbiór" } else { "Próby awarii" }), self.trials.is_some()) && !self.menu { self.try_out() }
             y += 78.0 * s;
         }
         let r = [x, h - 100.0 * s, wide, 64.0 * s];
@@ -3110,23 +3125,30 @@ impl App {
         let next = crate::lesson::order().find(|n| !learned.contains(n));
         let open = self.chapter.unwrap_or_else(|| CHAPTERS.iter().position(|c| c.1.iter().any(|&n| next == Some(n))).unwrap_or(0));
         // Zakladki rozdzialow: na komputerze obok tytulu, na telefonie pod nim po dwie w rzedzie.
-        let shown: Vec<usize> = (0..CHAPTERS.len()).filter(|&c| !CHAPTERS[c].1.is_empty()).collect();
+        let mut shown: Vec<usize> = (0..CHAPTERS.len()).filter(|&c| !CHAPTERS[c].1.is_empty()).collect();
+        // Zlecenia sa ostatnia zakladka.
+        shown.push(CHAPTERS.len());
+        let book = self.deals();
         let all = cols as f32 * (cw + gap) - gap;
         let (tx, ty, tw, per) = if wide {
             let from = title + 40.0 * s;
             (from, 134.0 * s, (x0 + all - from + 12.0 * s) / shown.len() as f32, shown.len())
         } else { (x0, 190.0 * s, (all + 12.0 * s) / 2.0, 2) };
         for (at, &c) in shown.iter().enumerate() {
-            let list = CHAPTERS[c].1;
-            let done = list.iter().filter(|n| learned.contains(n)).count();
+            let (name, done, all) = match CHAPTERS.get(c) {
+                Some((name, list)) => (*name, list.iter().filter(|n| learned.contains(n)).count(), list.len()),
+                None => ("Zlecenia", book.count(), ORDERS.len()),
+            };
             let r = [tx + (at % per) as f32 * tw, ty + (at / per) as f32 * 56.0 * s, tw - 12.0 * s, 46.0 * s];
-            if k.button(r, &format!("{}  {done}/{}", tr(CHAPTERS[c].0), list.len()), open == c) { self.chapter = Some(c) }
+            if k.button(r, &format!("{}  {done}/{all}", tr(name)), open == c) { self.chapter = Some(c) }
         }
         let top = if wide { 200.0 * s } else { ty + shown.len().div_ceil(per) as f32 * 56.0 * s + 8.0 * s };
         let cell = |n: usize| [x0 + (n % cols) as f32 * (cw + gap), top + (n / cols) as f32 * (116.0 * s + low)];
-        let list = CHAPTERS[open].1;
+        let orders = open == CHAPTERS.len();
+        let list = if orders { &[] } else { CHAPTERS[open].1 };
+        let count = if orders { ORDERS.len() } else { list.len() };
         // Dyzur ma stale miejsce na koncu drugiego rzedu.
-        let slots = (list.len() + 1).div_ceil(cols).max(2) * cols;
+        let slots = (count + 1).div_ceil(cols).max(2) * cols;
         let mut lesson = None;
         for (place, &n) in list.iter().enumerate() {
             let c = &COURSES[n];
@@ -3149,9 +3171,11 @@ impl App {
             k.p.wrap(r[0] + 24.0 * s, r[1] + 78.0 * s, cw - 48.0 * s, tr(c.about), 16.5 * s, hex(0xC5D4F0));
             if k.hit(r) { lesson = Some(n) }
         }
+        let mut order = None;
+        if orders { for n in 0..ORDERS.len() { let at = cell(n); if self.order_card(k, n, &book, [at[0], at[1], cw, 116.0 * s]) { order = Some(n) } } }
         // --- dyzur ---
         let end = cell(slots - 1);
-        let y0 = 248.0 * s + cell(list.len() - 1)[1];
+        let y0 = 248.0 * s + cell(count - 1)[1];
         if !wide { k.text(x0, y0 - 62.0 * s, tr("Dyżur"), 38.0, Bold, LINE); }
         let r = if wide { [end[0], end[1], cw, 116.0 * s] } else { [x0, y0 - 38.0 * s, if cols > 1 { 2.0 * cw + gap } else { cw }, if cols > 1 { 116.0 } else { 140.0 } * s] };
         let over = k.over(r);
@@ -3215,7 +3239,12 @@ impl App {
         if !self.small && k.button(r, tr("Zamknij"), false) { self.menu = false }
         if let Some(p) = open { self.open(p) }
         if let Some(n) = lesson { self.learn(n) }
-        if duty { self.new_duty() }
+        if let Some(n) = order { self.take(n) }
+        if duty {
+            self.put_by();
+            self.order = None;
+            self.new_duty()
+        }
     }
 }
 

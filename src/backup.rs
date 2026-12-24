@@ -68,6 +68,11 @@ pub const HOURS: f64 = 4.0;
 const WATER: f64 = 240_000.0;
 const GAS: [f64; 2] = [45.0, 0.35];
 
+/// Ile pradu potrzebuje blok tej mocy wzgledem gotowego BWR. Mniejszym wystarcza to samo urzadzenie.
+pub fn bulk(rated: f64) -> f64 {
+    (rated / 3926.0).max(1.0)
+}
+
 impl Backup {
     pub fn has(&self, kind: Source) -> bool {
         self.units.iter().any(|u| u.kind == kind)
@@ -91,6 +96,12 @@ impl Plant {
     /// Prad do pomp wtrysku: z sieci albo z diesli.
     pub fn ac(&self) -> bool {
         !self.lost || self.backup.cut > START && self.backup.ready(Source::Diesel)
+    }
+    /// Jaka czesc pomp wtrysku uciagna diesle. Jeden wzorcowej wielkosci wystarcza na blok jak gotowy BWR.
+    pub fn might(&self) -> f64 {
+        if !self.lost { return 1.0 }
+        let all: f64 = self.backup.units.iter().filter(|u| u.kind == Source::Diesel && u.ready()).map(|u| u.size).sum();
+        (all / bulk(self.spec.rated)).min(1.0)
     }
     /// Prad do zaworow i przyrzadow. Wystarcza pompie, ktora napedza para z reaktora.
     pub fn dc(&self) -> bool {
@@ -124,7 +135,7 @@ impl Plant {
         if ac {
             for u in self.backup.units.iter_mut().filter(|u| u.kind == Source::Battery && !u.wet) { u.left = (u.left + dt / 36_000.0).min(1.0) }
         } else if self.backup.ready(Source::Battery) {
-            if let Some(u) = self.backup.units.iter_mut().find(|u| u.kind == Source::Battery && u.ready()) { u.left = (u.left - dt / (HOURS * 3600.0 * u.size)).max(0.0) }
+            if let Some(u) = self.backup.units.iter_mut().find(|u| u.kind == Source::Battery && u.ready()) { u.left = (u.left - dt / (HOURS * 3600.0 * u.size) * bulk(self.spec.rated)).max(0.0) }
             if !self.backup.ready(Source::Battery) { self.log("Akumulatory się rozładowały") }
         }
         if !self.hatch && self.spec.contained && self.containment > 3.8 && self.backup.ready(Source::Filter) {
@@ -169,7 +180,7 @@ impl Plant {
     pub(super) fn upkeep(&mut self, dt: f64) {
         self.backup.aux = 0.0;
         if !self.lost || self.spec.open { return }
-        if self.ac() { self.pool -= 0.01 * self.spec.rated * ((self.pool - 25.0) / 65.0).max(0.0) * 1000.0 / (self.pool_mass * CP) * dt }
+        if self.ac() { self.pool -= self.might() * 0.01 * self.spec.rated * ((self.pool - 25.0) / 65.0).max(0.0) * 1000.0 / (self.pool_mass * CP) * dt }
         if self.spec.primary.is_some() && self.dc() && (self.vessel.s.p > 8.0 || self.ac()) {
             self.backup.aux = 0.04 * self.spec.steam * ((self.spec.level - self.level()) / (0.02 * self.spec.level)).clamp(0.0, 1.0);
             self.vessel.add(self.backup.aux, CP * 40.0, dt);

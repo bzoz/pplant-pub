@@ -170,7 +170,7 @@ pub const GROW: Course = Course {
         s("Poszerz rdzeń do 5,5 m", "Szerszy rdzeń mieści więcej paliwa. Moc rośnie szybciej niż szerokość, bo rdzeń jest okrągły: będzie jej o połowę więcej.", Tune(Kind::Core, "Szerokość", [5.3, 5.5, 5.7])),
         s("Uruchom większy rdzeń", "Zgadnij, ile prądu będzie teraz.", Start),
         s("Sprawdź wynik", "Zero. Turbina jest ta sama i nie przyjmie tyle pary. Ciśnienie skoczyło, a wtedy woda w rdzeniu mniej wrze i moc rośnie jeszcze bardziej. Automat zrobił SCRAM.", Read).show(grid),
-        s("Wróć do projektu", "W panelu Sprawdzenie projektu są teraz trzy liczby: jaką część ciepła odbiorą turbina, skraplacz i pompa chłodząca.", Do("Projekt", |a| a.run.is_none())),
+        s("Wróć do projektu", "W panelu Sprawdzenie projektu są teraz cztery liczby: jaką część ciepła odbiorą turbina, skraplacz, pompa chłodząca i chłodnia.", Do("Projekt", |a| a.run.is_none())),
         s("Poszerz turbinę do 13,5 m", "Najpierw to, co zatrzymało reaktor. Turbina też ma być o połowę większa.", Tune(Kind::Turbine, "Szerokość", [13.3, 13.5, 13.7])),
         s("Uruchom z większą turbiną", "Rdzeń i turbina pasują już do siebie.", Start),
         s("Poczekaj kilka minut", "Reaktor pracuje pełną mocą. Patrz na ciśnienie za turbiną.", Do("60×", |a| plant(a, |p| p.time > 300.0))).calm()
@@ -180,5 +180,5 @@ pub const GROW: Course = Course {
         s("Zrób 2000 MW", "Powiększ to, co nie nadąża. Kliknij element, a jego suwaki pokażą się w panelu. Elektrownia ma utrzymać 2000 MW przez dziesięć minut.", Try(|a| plant(a, |p| p.electric >= 2000.0 && p.time >= 600.0 && p.scram.is_none())))
             .show(|r| vec![("Prąd do sieci", mw(r.plant.electric)), ("Czas pracy", format!("{} / 10 min", num((r.plant.time / 60.0).min(10.0), 0)))]),
     ],
-    end: "Elektrownia jest tak duża, jak jej najmniejsza część. Gdy rośnie rdzeń, tak samo muszą urosnąć turbina, skraplacz i pompa chłodząca. W zwykłej grze te trzy liczby pokażą się w każdym projekcie, w którym coś do siebie nie pasuje.",
+    end: "Elektrownia jest tak duża, jak jej najmniejsza część. Gdy rośnie rdzeń, tak samo muszą urosnąć turbina, skraplacz, pompa chłodząca i chłodnia. W zwykłej grze te cztery liczby pokażą się w każdym projekcie, w którym coś do siebie nie pasuje.",
 };

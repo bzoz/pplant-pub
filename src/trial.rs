@@ -12,6 +12,8 @@ const WAVE: f64 = 3000.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Case {
+    /// Odbior zlecenia: praca pelna moca.
+    Full,
     Grid,
     Wave,
     Break,
@@ -23,6 +25,7 @@ impl Case {
     pub const ALL: [Case; 5] = [Case::Grid, Case::Wave, Case::Break, Case::Pumps, Case::Worst];
     pub fn name(self) -> &'static str {
         match self {
+            Case::Full => "Praca pełną mocą",
             Case::Grid => "Brak sieci",
             Case::Wave => "Trzęsienie ziemi i fala",
             Case::Break => "Pęknięta rura i brak sieci",
@@ -33,6 +36,7 @@ impl Case {
     /// Co zwykle pomaga.
     pub fn hint(self) -> &'static str {
         match self {
+            Case::Full => "Co nie nadąża za rdzeniem, mówi Sprawdzenie projektu.",
             Case::Grid => "Bez sieci stoją pompy. Pomoże generator awaryjny albo duże akumulatory.",
             Case::Wave => "Fala zalewa wszystko, co stoi nisko. Postaw zasilanie wyżej albo dodaj wodę, która nie potrzebuje prądu.",
             Case::Break => "Woda ucieka szybko, więc trzeba ją szybko uzupełnić. Akumulatory nie uciągną dużych pomp.",
@@ -42,6 +46,8 @@ impl Case {
     }
     fn hours(self) -> f64 {
         match self {
+            // Kwadrans na ustalenie temperatur i dziesiec minut pomiaru.
+            Case::Full => 25.0 / 60.0,
             Case::Grid => 4.0,
             Case::Wave => 10.0,
             Case::Break => 2.0,
@@ -54,6 +60,9 @@ impl Case {
 pub struct Trial {
     pub case: Case,
     plant: Plant,
+    /// Ile pradu zamowiono i najmniej, ile bylo w ostatnich dziesieciu minutach [MW].
+    want: f64,
+    least: f64,
     /// Wynik: czy sie udalo, kiedy stopil sie rdzen, czy pekl zbiornik i jaka czesc wyszla na zewnatrz.
     pub done: Option<Outcome>,
 }
@@ -64,16 +73,22 @@ pub struct Outcome {
     pub melted: Option<f64>,
     pub burst: bool,
     pub out: f64,
+    /// Prad, ktory elektrownia utrzymala [MW]; liczy sie tylko przy pracy pelna moca.
+    pub mw: f64,
 }
 
 impl Trial {
     pub fn new(case: Case, check: &Check) -> Option<Trial> {
+        Self::ordered(case, check, 0.0)
+    }
+    fn ordered(case: Case, check: &Check, want: f64) -> Option<Trial> {
         let mut p = check.plant()?;
         p.run(10.0);
         p.time = 0.0;
         p.events.clear();
         let hole = if p.spec.primary.is_some() { Break::Loop(0.01) } else { Break::Water(0.05 * p.spec.rated / 3926.0) };
         match case {
+            Case::Full => {}
             Case::Grid => p.blackout(),
             Case::Wave => p.quake(),
             Case::Break => {
@@ -92,10 +107,14 @@ impl Trial {
                 for u in &mut p.backup.units { if u.kind != crate::plant::Source::Filter { (u.left, u.wet) = (0.0, true) } }
             }
         }
-        Some(Trial { case, plant: p, done: None })
+        Some(Trial { case, plant: p, want, least: f64::MAX, done: None })
     }
     pub fn all(check: &Check) -> Vec<Trial> {
         Case::ALL.iter().filter_map(|&c| Trial::new(c, check)).collect()
+    }
+    /// Tylko wybrane proby; `want` to zamowiona moc [MW].
+    pub fn some(check: &Check, cases: &[Case], want: f64) -> Vec<Trial> {
+        cases.iter().filter_map(|&c| Trial::ordered(c, check, want)).collect()
     }
     pub fn part(&self) -> f64 {
         if self.done.is_some() { 1.0 } else { self.plant.time / (3600.0 * self.case.hours()) }
@@ -110,8 +129,17 @@ impl Trial {
         let over = p.time >= 3600.0 * self.case.hours();
         let worst = self.case == Case::Worst;
         let burst = p.ruptured || p.lid[0] > 0.0;
+        if self.case == Case::Full {
+            if p.time > 900.0 { self.least = self.least.min(p.electric) }
+            // Wylaczony reaktor juz tej proby nie zda.
+            if over || p.scram.is_some() || burst || melted.is_some() {
+                let mw = if p.scram.is_some() || self.least == f64::MAX { 0.0 } else { self.least };
+                self.done = Some(Outcome { good: over && melted.is_none() && !burst && mw >= self.want, melted, burst, out: p.dose.out, mw });
+            }
+            return;
+        }
         if !over && (worst || melted.is_none() && !burst) { return }
-        self.done = Some(Outcome { good: if worst { p.dose.out < LEAK } else { melted.is_none() && !burst }, melted: melted.filter(|_| !worst), burst: burst && !worst, out: p.dose.out });
+        self.done = Some(Outcome { good: if worst { p.dose.out < LEAK } else { melted.is_none() && !burst }, melted: melted.filter(|_| !worst), burst: burst && !worst, out: p.dose.out, mw: 0.0 });
     }
 }
 

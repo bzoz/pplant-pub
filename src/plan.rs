@@ -4,7 +4,7 @@
 use crate::clad::Clad;
 use crate::auto::Rule;
 use crate::plant::bench::Rig;
-use crate::plant::{Circle, Plant, Pump as Motor, Source, Spec, Unit, BWR, HEAVY, KETTLE, LIDDED, MAGIC, PEBBLE, POOL, PWR, RBMK, SUB};
+use crate::plant::{Circle, Plant, Pump as Motor, Source, Spec, Unit, BWR, DRAFT, HEAVY, KETTLE, LIDDED, MAGIC, PEBBLE, POOL, PWR, RBMK, SUB};
 use serde::{Deserialize, Serialize};
 
 pub type V2 = [f32; 2];
@@ -429,8 +429,8 @@ pub struct Check {
     pub generator: bool,
     /// Zwykly zawor na rurze parowej.
     pub valve: bool,
-    /// Jaka czesc ciepla rdzenia odbiora turbina, skraplacz i pompa chlodzaca (1 = cale, tak jak w gotowym projekcie).
-    pub room: [f64; 3],
+    /// Jaka czesc ciepla rdzenia odbiora turbina, skraplacz, pompa chlodzaca i chlodnia (1 = cale, tak jak w gotowym projekcie).
+    pub room: [f64; 4],
     /// Pompy, ktorymi da sie sterowac.
     pub pumps: Vec<Motor>,
     /// Zasilanie awaryjne, zbiorniki pod azotem i filtry; czy jest drugi wtrysk.
@@ -780,7 +780,7 @@ impl Plan {
     /// Sprawdza polaczenia i przelicza wymiary z rysunku na liczby dla modelu.
     pub fn check(&self) -> Check {
         let chains = self.chains();
-        let mut c = Check { chains, notes: vec![], spec: None, cooling: 0.0, top: false, feed: false, relief: false, bypass: false, injection: false, generator: false, valve: false, room: [1.0; 3], pumps: vec![], units: vec![], spare: false, rules: None };
+        let mut c = Check { chains, notes: vec![], spec: None, cooling: 0.0, top: false, feed: false, relief: false, bypass: false, injection: false, generator: false, valve: false, room: [1.0; 4], pumps: vec![], units: vec![], spare: false, rules: None };
         let mut say = |l: Level, s: &str| c.notes.push((l, s.to_string()));
         use Level::*;
         if self.first(Wall).is_some() { say(Warn, "Ściany nie trzymają jeszcze wody: potrzebne jest dno i dwa boki, które się stykają") }
@@ -809,6 +809,9 @@ impl Plan {
         for x in [&mut k.rated, &mut k.fuel_ua, &mut k.fuel_c, &mut k.zirc, &mut k.core_flow, &mut k.riser, &mut k.feed.tons] {
             *x *= rc;
         }
+        // Im szerszy albo wyzszy rdzen, tym luzniej zwiazane sa jego konce.
+        k.sweeps = 1 + (10.0 * (ratio(core, 0).max(ratio(core, 1)) - 1.05)).ceil().clamp(0.0, 8.0) as usize;
+        if !magic && k.rated > crate::plant::LARGEST { say(Bad, "Rdzeń jest za mocny: gra pozwala na 6000 MW ciepła, a największe prawdziwe reaktory mają ok. 4600") }
         if let Some(g) = &mut k.gas { (g.wide, g.tall) = (ratio(core, 0), ratio(core, 1)) }
         // W wiekszym rdzeniu neutrony maja dalej z jednego konca na drugi.
         for a in 0..2 { k.spread[a] /= ratio(core, a).powi(2) }
@@ -832,6 +835,9 @@ impl Plan {
         if let Some(l) = &mut k.primary {
             // Zbiornik reaktora ustala ilosc wody w obiegu, a wytwornica reszte.
             let r = rw * rw * rh;
+            // Zawory i rury dobiera sie do mocy. Wielkosc dziury na helu ma juz w sobie `scale`.
+            l.scale *= rc;
+            if k.gas.is_none() { l.hole *= rc }
             l.volume *= r;
             l.bare = l.bare.map(|b| b * r);
             if let Some(b) = self.first(Boiler) {
@@ -889,6 +895,8 @@ impl Plan {
         let ring = cold && hot && (self.first(Tower).is_some() || k.sea);
         if ring && push != 0.0 {
             k.coolant *= push.abs();
+            // Duza chlodnia ma wiecej miejsca na krople i mocniejszy ciag, a wiecej wody trudniej ochlodzic.
+            if let Some(t) = self.first(Tower) { k.draft = 1.0 - (1.0 - DRAFT).powf(ratio(t, 0).powi(2) * ratio(t, 1).sqrt() / push.abs()) }
             c.top = self.enters_top();
             if push > 0.0 {
                 c.cooling = 1.0;
@@ -920,10 +928,11 @@ impl Plan {
                 let r = ratio(t, 0) * ratio(t, 1);
                 k.steam *= r;
                 let film = self.first(Condenser).map_or(1.0, |x| ratio(x, 0) * ratio(x, 1));
-                if !magic { c.room = [r, film, push.abs()].map(|v| v / rc) }
+                if !magic { c.room = [r, film, push.abs(), if k.sea { rc } else { self.first(Tower).map_or(rc, |t| ratio(t, 0).powi(2) * ratio(t, 1).sqrt()) }].map(|v| v / rc) }
                 if rc / r > 1.35 {
                     notes.push((Warn, "Turbina za mała dla tego rdzenia"));
                 }
+                if !magic && c.room[3] < 0.7 { notes.push((Warn, "Chłodnia za mała dla tego rdzenia: woda wróci do skraplacza za ciepła")) }
             }
             if k.primary.is_some() {
                 let pump = dir(Role::ColdLeg, &c) + dir(Role::HotLeg, &c);
@@ -1020,9 +1029,22 @@ impl Plan {
                 c.units.push(Unit::new(i.id, source, self.bulk(i), self.dry(i)));
             }
             let has = |s: Source| c.units.iter().any(|u| u.kind == s);
+            let diesel: f64 = c.units.iter().filter(|u| u.kind == Source::Diesel).map(|u| u.size).sum();
+            if c.injection && diesel > 0.0 && diesel < 0.95 * crate::plant::bulk(k.rated) { notes.push((Warn, "Generator awaryjny za mały dla tej mocy: pompy wtrysku będą tłoczyć słabiej")) }
             if c.injection && !has(Source::Diesel) && !has(Source::Battery) {
                 notes.push((Warn, "Brak generatora awaryjnego: gdy zniknie sieć, stanie też wtrysk"));
             }
+        }
+        for (kind, text) in [
+            (Core, "Drugi rdzeń nic tu nie daje: pracuje tylko jeden"),
+            (Turbine, "Druga turbina nic tu nie daje: pracuje tylko jedna. Powiększ pierwszą"),
+            (Generator, "Drugi generator nic tu nie daje: pracuje tylko jeden"),
+            (cooler, "Drugi wymiennik albo skraplacz nic tu nie daje: pracuje tylko jeden"),
+            (Tower, "Druga chłodnia nic tu nie daje: pracuje tylko jedna. Powiększ pierwszą"),
+            (Boiler, "Druga wytwornica pary nic tu nie daje: pracuje tylko jedna. Powiększ pierwszą"),
+            (Pressurizer, "Drugi stabilizator nic tu nie daje: pracuje tylko jeden"),
+        ] {
+            if self.items.iter().filter(|i| i.kind == kind).count() > 1 { notes.push((Warn, text)) }
         }
         for i in self.items.iter().filter(|i| i.kind == Pump) {
             let (role, fwd) = c.gear(i.id);
@@ -1099,7 +1121,7 @@ impl Plan {
         let size = self.bulk(i);
         let high = if self.dry(i) { 1.5 } else { 1.0 };
         match i.kind {
-            Diesel => 80.0 * high,
+            Diesel => 80.0 * size * high,
             Battery => 40.0 * size * high,
             Injection => 70.0,
             Accumulator => 90.0 * size,
@@ -1554,6 +1576,70 @@ mod tests {
         p.item_mut(id).unwrap().size[1] *= 0.5;
         let s = p.check().spec.unwrap();
         assert!((s.rated / BWR.rated - 0.5).abs() < 1e-6);
+    }
+
+    /// Projekt z rdzeniem `w` na `h` razy gotowiec; wszystko, co odbiera cieplo, rosnie razem z moca.
+    fn grown(f: Fuel, w: f32, h: f32) -> Plan {
+        let mut p = Plan::preset(f);
+        let r = (w * w * h).sqrt();
+        for i in &mut p.items {
+            let (x, y) = match i.kind { Core => (w, h), Turbine | Condenser => (r, r), Tower | Boiler | Pressurizer => (r, 1.0), Diesel => (r, 1.0), _ => (1.0, 1.0) };
+            if i.kind == Core { i.at = [i.at[0] - i.size[0] * (w - 1.0) / 2.0, i.at[1] - i.size[1] * (h - 1.0)] }
+            i.size = [i.size[0] * x, i.size[1] * y];
+            if i.kind == Pump { i.power *= r * r }
+        }
+        p
+    }
+    /// Szeroki i niski rdzen kolysal moca z boku na bok i po kilku minutach robil SCRAM.
+    #[test]
+    fn szeroki_rdzen_pracuje_spokojnie() {
+        std::thread::scope(|t| {
+            for (w, h) in [(1.23, 1.0), (1.45, 0.72), (1.6, 0.59), (1.7, 0.52), (1.0, 1.44)] {
+                t.spawn(move || {
+                    let mut p = grown(Fuel::Bwr, w, h).check().plant().unwrap();
+                    // Wal nie zawsze trafia tu w generator, a chodzi o sam rdzen.
+                    p.generator = true;
+                    p.run(1800.0);
+                    assert!(p.scram.is_none() && p.tilt() < 0.05 && (p.power() / p.spec.rated - 1.0).abs() < 0.02, "{w}x{h}: {} {:?}", p.tilt(), p.events);
+                });
+            }
+        });
+        assert!(!grown(Fuel::Bwr, 1.3, 1.0).check().ready(), "ponad 6000 MW");
+    }
+    /// Za mala chlodnia to cieplejsza woda, gorsza proznia i mniej pradu, a duza odwrotnie.
+    #[test]
+    fn wielkosc_chlodni_ma_znaczenie() {
+        let go = |size: f32| {
+            let mut p = Plan::preset(Fuel::Bwr);
+            let id = p.first(Tower).unwrap().id;
+            p.item_mut(id).unwrap().size[0] *= size;
+            let c = p.check();
+            let mut m = c.plant().unwrap();
+            m.run(3600.0);
+            println!("chlodnia {size}: basen {:.1} C, {:.1} kPa, {:.0} MWe {:?}", m.basin, m.condenser.s.p * 100.0, m.electric, m.events);
+            (m.basin, m.electric, c.notes.iter().any(|n| n.1.starts_with("Chłodnia za mała")))
+        };
+        let (a, b, c) = std::thread::scope(|t| { let (a, b) = (t.spawn(|| go(0.75)), t.spawn(|| go(1.0))); let c = go(1.4); (a.join().unwrap(), b.join().unwrap(), c) });
+        assert!(a.0 > b.0 + 5.0 && b.0 > c.0 + 2.0 && a.1 < b.1 - 15.0 && b.1 < c.1 - 5.0 && a.2 && !b.2 && !c.2, "{a:?} {b:?} {c:?}");
+    }
+    /// Zawory i dziury PWR rosna z moca, maly diesel slabiej zasila pompy, a drugi element tylko ostrzega.
+    #[test]
+    fn duzy_blok_potrzebuje_duzych_zabezpieczen() {
+        let (a, b) = (Plan::preset(Fuel::Pwr).check().spec.unwrap().primary.unwrap(), grown(Fuel::Pwr, 1.0, 1.4).check().spec.unwrap().primary.unwrap());
+        assert!((b.scale / a.scale - 1.4).abs() < 1.0e-3 && (b.hole / a.hole - 1.4).abs() < 1.0e-3);
+        let warned = |p: &Plan, t: &str| p.check().notes.iter().any(|n| n.0 == Level::Warn && n.1.starts_with(t));
+        let mut p = grown(Fuel::Bwr, 1.0, 1.4);
+        assert!(!warned(&p, "Generator awaryjny za mały"));
+        let id = p.first(Diesel).unwrap().id;
+        p.item_mut(id).unwrap().size = Diesel.size();
+        assert!(warned(&p, "Generator awaryjny za mały"));
+        let mut m = p.check().plant().unwrap();
+        m.blackout();
+        m.run(20.0);
+        assert!((m.might() - 1.0 / 1.4).abs() < 0.01, "{}", m.might());
+        assert!(!warned(&p, "Druga turbina"));
+        p.add(Turbine, [900.0, -400.0]);
+        assert!(warned(&p, "Druga turbina"));
     }
 
     #[test]

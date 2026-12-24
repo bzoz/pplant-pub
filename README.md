@@ -100,6 +100,10 @@ Gdy znasz już podstawy, weź **dyżur** z ekranu startowego: jedną dobę w BWR
 
 W ciągu doby psuje się jedno urządzenie i gra tego nie zapowiada. Panel dalej pokazuje, że wszystko jest w porządku, ale rysunek i pozostałe wskaźniki mówią prawdę. Gdy zgadniesz, co zawiodło, wyślij tam ekipę. Sprawdzenie trwa 20 minut. Na końcu dostajesz ocenę do 100 punktów i wyjaśnienie, po czym można było poznać usterkę.
 
+## Zlecenia
+
+Zakładka **Zlecenia** na ekranie startowym to budowa coraz większych elektrowni: 450, 1350 i 2000 MW. Miasto podaje moc i budżet, a Ty przerabiasz BWR, aż zmieści się w cenie. Tu kosztuje każdy element, nie tylko zabezpieczenia. Potem **Odbiór** sprawdza pracę pełną mocą i wybrane awarie, a na koniec czeka dyżur we własnej elektrowni. Dobry wynik dyżuru daje premię do następnego budżetu. Porażka nic nie kosztuje.
+
 ## Klawisze
 
 | Klawisz | Działanie |

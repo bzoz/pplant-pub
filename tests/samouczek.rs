@@ -51,6 +51,10 @@ fn enlarge(b: &mut Bot) {
     let i = b.plan.item_mut(c).unwrap();
     (i.at[1], i.size[1]) = (i.at[1] - 0.5 * i.size[1], 1.5 * i.size[1]);
     b.plan.item_mut(p).unwrap().power = 1.5;
+    let t = b.plan.first(Kind::Tower).unwrap().id;
+    b.plan.item_mut(t).unwrap().size[0] *= 1.25;
+    let d = b.plan.first(Kind::Diesel).unwrap().id;
+    b.plan.item_mut(d).unwrap().size[0] *= 1.25;
     b.check = b.plan.check();
 }
 /// Miejsce podswietlonej kontrolki. Na telefonie moze najpierw trzeba wysunac panel, w ktorym jest.

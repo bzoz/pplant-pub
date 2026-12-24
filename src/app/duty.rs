@@ -19,12 +19,12 @@ impl App {
         self.start();
         let Some(r) = &mut self.run else { return };
         r.shift = Some(Shift::new(seed, r.plant.electric));
-        r.speed = 10.0;
+        r.speed = 60.0;
         self.message = Some((tr("Jest 18:00. Suwakiem Moc zadana prowadź prąd za żółtą linią na dole. W ciągu doby coś się zepsuje, a wskaźniki mogą kłamać.").into(), 14.0));
     }
     pub(super) fn new_duty(&mut self) {
         let t = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
-        self.duty(t);
+        if self.order.is_some() { self.order_duty(t) } else { self.duty(t) }
     }
     pub(super) fn judged(&self) -> bool {
         self.run.as_ref().and_then(|r| r.shift.as_ref()).is_some_and(|s| s.done)
@@ -100,7 +100,7 @@ impl App {
         let (x, inner) = (x0 + 28.0 * s, wide - 56.0 * s);
         let back = k.p.shapes.len();
         k.p.rect(x0, y0, wide, 100.0, 12.0 * s, WORK.panel);
-        let c = if d.wreck.is_some() || score < 40 { RED } else if score < 70 { ACCENT } else { GREEN };
+        let c = if d.wreck.is_some() || score < 60 { RED } else if score < 75 { ACCENT } else { GREEN };
         k.p.frame(x0, y0, wide, 100.0, 12.0 * s, 2.0 * s, c);
         k.text(x, y0 + 52.0 * s, tr(d.verdict()), 32.0, Bold, LINE);
         k.p.right(x + inner, y0 + 56.0 * s, &format!("{score} / 100"), 38.0 * s, Bold, c);
@@ -125,6 +125,9 @@ impl App {
             };
             k.text(x, y, &when, 19.0, Bold, ACCENT);
             y = k.p.wrap(x, y + 30.0 * s, inner, tr(d.fault.truth()), 18.0 * s, hex(0xC9D5EA));
+        }
+        if let Some(t) = self.outcome(score) {
+            y = k.p.wrap(x, y + 8.0 * s, inner, &t, 19.0 * s, if score >= crate::order::PASS { GREEN } else { ACCENT }) + 6.0 * s;
         }
         y += 4.0 * s;
         let old = k.l;
@@ -153,6 +156,7 @@ impl App {
         self.rules = false;
         self.breaking = false;
         let score = self.run.as_ref().and_then(|r| r.shift.as_ref()).map_or(0, |d| d.score());
+        if let Some(n) = self.order { return self.settle(n, score) }
         if self.best().is_none_or(|b| score > b) {
             if let Err(e) = store::write(&self.medals(), &score.to_string()) { self.say(format!("{} {e}", tr("Nie udało się zapisać:"))) }
         }

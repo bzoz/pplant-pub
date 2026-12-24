@@ -56,6 +56,81 @@ fn cores(only: &str) {
     });
 }
 
+/// Elektrownie roznej wielkosci: kazda jednostke liczy osobny watek.
+/// Rdzen: szerokosc i wysokosc wzgledem gotowca, reszta (turbina, skraplacz, pompy, chlodnia) dopasowana albo nie.
+fn sizes() {
+    use elektrownia::plan::{Fuel, Kind, Plan};
+    let mut cases: Vec<(Fuel, f32, f32, f32, bool)> = vec![];
+    for f in [Fuel::Bwr, Fuel::Pwr] {
+        for (w, h) in [(0.6, 0.9), (1.0, 1.0), (1.1, 1.0), (1.2, 1.0), (1.3, 1.0), (1.0, 1.44), (1.2, 1.2)] { cases.push((f, w, h, 1.0, true)) }
+    }
+    for (w, h) in [(1.2, 1.0), (1.35, 1.0), (1.45, 1.0), (1.55, 1.0), (1.0, 2.1)] { for all in [false, true] { cases.push((Fuel::Bwr, w, h, if all { 9.0 } else { 1.0 }, false)) } }
+    for t in [0.5, 0.7, 1.0, 1.4] { cases.push((Fuel::Bwr, 1.0, 1.0, t, false)) }
+    std::thread::scope(|s| {
+        for (f, w, h, tower, fit) in cases {
+            s.spawn(move || {
+                let mut plan = Plan::preset(f);
+                let r = w * w * h;
+                for i in &mut plan.items {
+                    let (x, y) = match i.kind {
+                        Kind::Core => (w, h),
+                        Kind::Turbine | Kind::Condenser if fit || tower == 9.0 => (r.sqrt(), r.sqrt()),
+                        Kind::Tower if fit || tower == 9.0 => (r.sqrt(), 1.0),
+                        Kind::Tower => (tower, 1.0),
+                        Kind::Vessel if fit => (w, 1.0),
+                        Kind::Boiler | Kind::Pressurizer => (r.sqrt(), 1.0),
+                        _ => (1.0, 1.0),
+                    };
+                    if i.kind == Kind::Core { i.at[0] -= i.size[0] * (x - 1.0) / 2.0; i.at[1] -= i.size[1] * (y - 1.0) }
+                    if i.kind == Kind::Vessel { i.at[0] -= i.size[0] * (x - 1.0) / 2.0 }
+                    (i.size[0], i.size[1]) = (i.size[0] * x, i.size[1] * y);
+                    if i.kind == Kind::Pump && (fit || tower == 9.0) { i.power *= r }
+                }
+                let c = plan.check();
+                let bad: Vec<_> = c.notes.iter().filter(|n| n.0 != elektrownia::plan::Level::Good).map(|n| n.1.clone()).collect();
+                let Some(mut p) = c.plant() else { return println!("{f:?} {w}x{h}: {bad:?}") };
+                p.run(1800.0);
+                println!("{f:?} rdzen {w}x{h} chlodnia {tower} siatka {:?}: {:.0} z {:.0} MWt, {:.0} MWe, basen {:.1} C, {:.1} kPa, poziom {:.1}/{:.1}, prety {:.2}, uwagi {bad:?}, {:?}", p.spec.grid, p.power(), p.spec.rated, p.electric, p.basin, p.condenser.s.p * 100.0, p.level(), p.spec.level, p.rods, p.events);
+            });
+        }
+    });
+}
+
+/// Ksztalt rdzenia, zbiornik i stabilnosc: rozrzut mocy w kolejnych pieciu minutach i przechyl miedzy kolumnami.
+fn shapes() {
+    use elektrownia::plan::{Fuel, Kind, Plan};
+    std::thread::scope(|s| {
+        for (w, h) in [(1.0, 1.0), (1.23, 1.0), (1.3, 0.9), (1.45, 0.72), (1.6, 0.6), (1.7, 0.52), (1.35, 1.0), (1.45, 1.0)] { for wide in [1.0, 1.25, 1.5] {
+            s.spawn(move || {
+                let mut plan = Plan::preset(Fuel::Bwr);
+                let r: f32 = w * w * h;
+                for i in &mut plan.items {
+                    let (x, y) = match i.kind {
+                        Kind::Core => (w, h),
+                        Kind::Turbine | Kind::Condenser | Kind::Tower => (r.sqrt(), r.sqrt()),
+                        Kind::Vessel => (wide, 1.0),
+                        _ => (1.0, 1.0),
+                    };
+                    if matches!(i.kind, Kind::Core | Kind::Vessel) { i.at[0] -= i.size[0] * (x - 1.0) / 2.0 }
+                    if i.kind == Kind::Core { i.at[1] -= i.size[1] * (y - 1.0) }
+                    (i.size[0], i.size[1]) = (i.size[0] * x, i.size[1] * y);
+                    if i.kind == Kind::Pump { i.power *= r }
+                }
+                let c = plan.check();
+                let Some(mut p) = c.plant() else { return println!("{w}x{h} zbiornik {wide}: {:?}", c.notes.iter().filter(|n| n.0 == elektrownia::plan::Level::Bad).collect::<Vec<_>>()) };
+                p.generator = true;
+                let mut row = String::new();
+                for _ in 0..6 {
+                    let (mut a, mut b, mut t) = (f64::MAX, 0.0f64, 0.0f64);
+                    for _ in 0..600 { p.run(0.5); let v = p.power() / p.spec.rated; a = a.min(v); b = b.max(v); t = t.max(p.tilt()) }
+                    row += &format!(" {:.0}-{:.0}% ({:.2})", a * 100.0, b * 100.0, t);
+                }
+                println!("{w}x{h} zbiornik {wide} {:.0} MWt siatka {:?}:{row} {:?}", p.spec.rated, p.spec.grid, p.scram);
+            });
+        } }
+    });
+}
+
 fn main() {
     let only = std::env::args().nth(1).unwrap_or_default();
     if only == "tmi" {
@@ -72,6 +147,8 @@ fn main() {
         }
         return println!("{:?}", p.events);
     }
+    if only == "wielkosci" { return sizes() }
+    if only == "ksztalty" { return shapes() }
     if only == "rdzen" { return cores(&std::env::args().nth(2).unwrap_or_default()) }
     let all: [(&str, Spec, usize, usize, fn(&mut Plant)); 14] = [
         ("praca", BWR, 600, 100, |_| {}),

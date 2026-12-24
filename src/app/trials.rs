@@ -1,14 +1,18 @@
 //! Proby awarii na ekranie: piec wypadkow liczonych w tle i ich wyniki.
 
 use super::*;
-use crate::trial::{cost, Trial, BUDGET};
+use crate::plan::Fuel;
+use crate::trial::Case;
 
 /// Tyle czasu klatki wolno zajac liczeniem prob [ms]. W przegladarce liczy jeden rdzen, wiec dostaje wiecej.
 const SLICE: u128 = if cfg!(target_arch = "wasm32") { 24 } else { 10 };
 
 impl App {
     pub fn try_out(&mut self) {
-        self.trials = Some(Trial::all(&self.check));
+        if self.order.is_some() && self.plan.first(Kind::Core).is_some_and(|c| c.fuel != Fuel::Bwr) { return self.say(tr("To zlecenie jest na reaktor BWR.")) }
+        self.put_by();
+        self.message = None;
+        self.trials = Some(self.exams());
         self.drawer = None;
         self.trace = None;
         self.tool = Tool::Select;
@@ -47,14 +51,14 @@ impl App {
         let (x0, y0) = (f[0] + (f[2] - wide) / 2.0, f[1] + if self.small { 10.0 * s - self.scroll[3] } else { 60.0 * s });
         let (x, inner) = (x0 + 28.0 * s, wide - 56.0 * s);
         let back = k.p.shapes.len();
-        let paid = cost(&self.plan);
-        let fits = paid <= BUDGET;
+        let (paid, limit) = self.bill();
+        let fits = paid <= limit;
         let over = all.iter().all(|t| t.done.is_some());
         let good = all.iter().filter(|t| t.done.is_some_and(|d| d.good)).count();
         let c = if !over { ACCENT } else if good == all.len() && fits { GREEN } else { ACCENT };
         k.p.rect(x0, y0, wide, 100.0, 12.0 * s, WORK.panel);
         k.p.frame(x0, y0, wide, 100.0, 12.0 * s, 2.0 * s, c);
-        k.text(x, y0 + 50.0 * s, tr("Próby awarii"), 30.0, Bold, LINE);
+        k.text(x, y0 + 50.0 * s, tr(if self.order.is_some() { "Odbiór elektrowni" } else { "Próby awarii" }), 30.0, Bold, LINE);
         k.p.right(x + inner, y0 + 50.0 * s, &format!("{good} / {}", all.len()), 32.0 * s, Bold, c);
         let mut y = y0 + 94.0 * s;
         for t in all {
@@ -73,7 +77,9 @@ impl App {
                         format!("{} {} {}", tr("Rdzeń zaczął się topić po"), num(t / 3600.0, 1), tr("godz."))
                     } else if d.burst {
                         tr("Pękł zbiornik reaktora: nic nie spuściło ciśnienia.").into()
-                    } else if t.case == crate::trial::Case::Worst {
+                    } else if t.case == Case::Full {
+                        if d.mw > 0.0 { format!("{} {} MW.", tr("Elektrownia utrzymała:"), num(d.mw, 0)) } else { tr("Reaktor się wyłączył.").into() }
+                    } else if t.case == Case::Worst {
                         format!("{} {}%", tr("Na zewnątrz wyszło jodu:"), num(100.0 * d.out, if d.out < 0.0001 { 4 } else if d.out < 0.01 { 2 } else { 0 }))
                     } else {
                         tr("Rdzeń jest cały.").into()
@@ -84,10 +90,11 @@ impl App {
             }
         }
         y += 6.0 * s;
-        k.text(x, y, tr("Zabezpieczenia"), 19.0, Bold, LINE);
-        k.p.right(x + inner, y, &budget(paid), 18.5 * s, Bold, if fits { GREEN } else { RED });
+        k.text(x, y, tr(if self.order.is_some() { "Cała elektrownia" } else { "Zabezpieczenia" }), 19.0, Bold, LINE);
+        k.p.right(x + inner, y, &budget(paid, limit), 18.5 * s, Bold, if fits { GREEN } else { RED });
         y += 30.0 * s;
         let end = if !over { "Liczę kolejne godziny każdej awarii." }
+            else if good == all.len() && fits && self.order.is_some() { "Elektrownia przyjęta. Zostaje dyżur: doba pracy dla miasta." }
             else if good < all.len() { "Popraw projekt i spróbuj jeszcze raz." }
             else if fits { "Elektrownia przetrwała wszystko i zmieściła się w budżecie." }
             else { "Elektrownia przetrwała wszystko, ale kosztuje za dużo. Da się taniej." };
@@ -99,14 +106,18 @@ impl App {
             k.p.rect(f[0], list[1] + list[3], f[2], foot, 0.0, WORK.panel);
             y = list[1] + list[3] + 10.0 * s;
         }
-        let leave = k.button([x, y, inner, 46.0 * s], tr("Zamknij"), over) && !self.menu;
+        let pass = self.order.is_some() && over && fits && good == all.len();
+        let half = if pass { (inner - 14.0 * s) / 2.0 } else { inner };
+        let leave = k.button([x, y, half, 46.0 * s], tr("Zamknij"), over && !pass) && !self.menu;
+        let go = pass && k.button([x + half + 14.0 * s, y, half, 46.0 * s], tr("Zacznij dyżur"), true) && !self.menu;
         k.l = old;
         for q in &mut k.p.shapes[back..back + 2] { q.ab[3] = y0 + tall }
         if self.small { self.tall[3] = tall + 20.0 * s }
         if leave { self.trials = None }
+        if go { self.new_duty() }
     }
 }
 
-pub(super) fn budget(paid: f64) -> String {
-    format!("{} / {} {}", num(paid, 0), num(BUDGET, 0), tr("mln zł"))
+pub(super) fn budget(paid: f64, limit: f64) -> String {
+    format!("{} / {} {}", num(paid, 0), num(limit, 0), tr("mln zł"))
 }

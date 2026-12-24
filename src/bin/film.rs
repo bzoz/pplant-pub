@@ -94,6 +94,11 @@ fn main() {
                 "start" => app.start(),
                 "cold" => app.start_cold(),
                 "duty" => app.duty(num(1) as u64),
+                "dpi" => app.dpi = num(1),
+                "tab" => app.chapter = Some(num(1) as usize),
+                "order" => app.take(num(1) as usize),
+                "tryout" => { app.try_out(); while app.trials.as_ref().is_some_and(|t| t.iter().any(|t| t.done.is_none())) { app.attempt() } }
+                "ownduty" => app.order_duty(num(1) as u64),
                 "goto" => {
                     let r = app.run.as_mut().unwrap();
                     let mut d = r.shift.take().unwrap();

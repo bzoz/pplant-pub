@@ -15,7 +15,7 @@ mod heavy;
 #[path = "bench.rs"]
 pub mod bench;
 pub use pebble::{Bed, Gas, LIMIT as TRISO};
-pub use backup::{Backup, Source, Unit, HOURS};
+pub use backup::{bulk, Backup, Source, Unit, HOURS};
 
 use crate::clad::Clad;
 use crate::auto::{defaults, wants, watch, Act, Rule, Sensor};
@@ -114,7 +114,16 @@ pub struct Spec {
     pub clad: Clad,
     /// Ciezka woda: moderator stoi w osobnym zbiorniku, a nie plynie z chlodziwem.
     pub heavy: bool,
+    /// Ile razy na krok liczy sie ksztalt strumienia. W szerokim rdzeniu jeden raz nie nadaza za para i moc sama sie kolysze.
+    pub sweeps: usize,
+    /// Jaka czesc ciepla ponad temperature powietrza zabiera wodzie chlodnia.
+    pub draft: f64,
 }
+
+/// Chlodnia gotowego projektu przy jego pompie.
+pub const DRAFT: f64 = 0.636;
+/// Najwieksza moc cieplna rdzenia [MW]. Najwieksze prawdziwe reaktory maja ok. 4600.
+pub const LARGEST: f64 = 6000.0;
 
 /// Obieg pierwotny: woda, ktora chlodzi rdzen i nie wrze.
 #[derive(Clone, Copy, Debug)]
@@ -199,6 +208,8 @@ pub const BWR: Spec = Spec {
     gas: None,
     clad: Clad::Zircon,
     heavy: false,
+    sweeps: 1,
+    draft: DRAFT,
 };
 
 /// Reaktor basenowy do nauki: 1 MW, rdzen 5 m pod woda, paliwo samo hamuje reakcje (jak TRIGA).
@@ -251,6 +262,8 @@ pub const POOL: Spec = Spec {
     gas: None,
     clad: Clad::Zircon,
     heavy: false,
+    sweeps: 1,
+    draft: DRAFT,
 };
 
 /// Maly reaktor pod pokrywa, wzorowany na SL-1 (1961): jeden pret o ogromnej wadze,
@@ -304,6 +317,8 @@ pub const LIDDED: Spec = Spec {
     gas: None,
     clad: Clad::Zircon,
     heavy: false,
+    sweeps: 1,
+    draft: DRAFT,
 };
 
 /// RBMK-1000: grafit zamiast wody jako moderator, dlatego para dodaje mocy.
@@ -357,6 +372,8 @@ pub const RBMK: Spec = Spec {
     gas: None,
     clad: Clad::Zircon,
     heavy: false,
+    sweeps: 1,
+    draft: DRAFT,
 };
 
 /// PWR wzorowany na TMI-2: woda pod cisnieniem 150 bar nie wrze, a pare robi wytwornica.
@@ -410,6 +427,8 @@ pub const PWR: Spec = Spec {
     gas: None,
     clad: Clad::Zircon,
     heavy: false,
+    sweeps: 1,
+    draft: DRAFT,
 };
 
 /// Ile razy reaktor okretowy jest mniejszy od wielkiego PWR.
@@ -2118,6 +2137,7 @@ impl Plant {
         let k = self.spec;
         if self.scram.is_none() { self.align() } else { self.hold_rods() }
         let g = self.local();
+        for _ in 1..k.sweeps { self.core.sweep(&g); }
         self.rho = self.core.sweep(&g) + self.critical + self.extra + self.common();
         let w = (self.rho - B) / k.life;
         let src: f64 = (0..6).map(|i| LAMBDA[i] * self.groups[i]).sum::<f64>() + 1.0e-6;
@@ -2438,7 +2458,7 @@ impl Plant {
         let outlet = self.outlet();
         let carried = flow * CP * (outlet - inlet) / 1000.0;
         self.coil += (q - carried) * 1000.0 / (10.1 * k.coolant * CP) * dt;
-        self.rejected = flow * CP * 0.636 * (outlet - 18.0).max(0.0) / 1000.0;
+        self.rejected = flow * CP * k.draft * (outlet - 18.0).max(0.0) / 1000.0;
         self.basin += (carried - self.rejected) * 1000.0 / (k.basin * CP) * dt;
         // Morze jest tak wielkie, ze sie nie nagrzeje.
         if k.sea { (self.rejected, self.basin) = (carried, SEA) }
@@ -2482,13 +2502,13 @@ impl Plant {
             let cool = !self.primary.boiling && self.primary.level > 0.6 && self.primary.t < at_p(now).t - 25.0;
             let need = wants(self, Act::Inject) > 0.0 && !cool || (self.injection > 0.0 && !cool);
             if motor && need && !self.starting {
-                inject = k.rated / 2772.0 * (70.0 * (1.0 - (now / 200.0).powi(2)).max(0.0) + 400.0 * (1.0 - now / 40.0).clamp(0.0, 1.0));
+                inject = self.might() * k.rated / 2772.0 * (70.0 * (1.0 - (now / 200.0).powi(2)).max(0.0) + 400.0 * (1.0 - now / 40.0).clamp(0.0, 1.0));
                 if self.injection == 0.0 { self.log("Rusza wtrysk awaryjny") }
             }
             inject += self.gush(now, !cool && !self.starting && (self.primary.boiling || self.primary.level < 0.3), dt);
         } else if (motor || turbo && v.p > 8.0) && wants(self, Act::Inject) > 0.0 {
             // Male cisnienie: dochodza mocne pompy na prad. Bez pradu zostaje pompa, ktora napedza para.
-            inject = k.rated / 3926.0 * if v.p > 12.0 || !motor { 36.3 } else { 36.3 + 253.8 * 3.0 };
+            inject = k.rated / 3926.0 * if v.p > 12.0 || !motor { 36.3 } else { 36.3 + 253.8 * 3.0 * self.might() };
             if self.injection == 0.0 {
                 self.log("Rusza wtrysk awaryjny");
             }

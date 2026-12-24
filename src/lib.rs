@@ -9,6 +9,7 @@ pub mod clad;
 pub mod dose;
 pub mod fx;
 pub mod paint;
+pub mod order;
 pub mod plan;
 pub mod plant;
 pub mod real;

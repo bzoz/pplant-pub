@@ -137,7 +137,7 @@ impl Shift {
         // --- usterka narasta powoli, zeby bylo co zauwazyc ---
         let age = if self.fixed.is_some() { 0.0 } else { (p.time - self.from).max(0.0) / 3600.0 };
         match self.fault {
-            Place::Gauge => p.drift = 5.8 * (age / 5.0).min(1.0),
+            Place::Gauge => p.drift = 0.43 * p.spec.level * (age / 5.0).min(1.0),
             Place::Bypass => p.seep = 0.30 * (age / 1.5).min(1.0),
             _ => p.worn = 0.75 * (age / 3.0).min(1.0),
         }
@@ -185,7 +185,7 @@ impl Shift {
         let pct = |v: f64| crate::app::num(part(v), 1) + "%";
         let mut v = vec![
             ("Miastu zabrakło prądu", pct(self.short), (2.0 * part(self.short)).min(60.0)),
-            ("Prąd, którego nikt nie chciał", pct(self.over), part(self.over).min(30.0)),
+            ("Prąd, którego nikt nie chciał", pct(self.over), (2.0 * part(self.over)).min(50.0)),
             ("Wyłączenia reaktora (SCRAM)", self.scrams.to_string(), 10.0 * self.scrams as f64),
             ("Ekipa wysłana na próżno", self.wrong.to_string(), 5.0 * self.wrong as f64),
         ];
@@ -200,8 +200,8 @@ impl Shift {
         match self.score() {
             _ if self.wreck.is_some() => "Reaktor zniszczony",
             90.. => "Wzorowy dyżur",
-            70.. => "Dobry dyżur",
-            40.. => "Dyżur zaliczony",
+            75.. => "Dobry dyżur",
+            60.. => "Dyżur zaliczony",
             _ => "Ciężki dyżur",
         }
     }
