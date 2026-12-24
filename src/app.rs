@@ -17,6 +17,7 @@ use Weight::*;
 
 mod bench;
 mod duty;
+mod hall;
 mod rules;
 mod trials;
 mod orders;
@@ -40,6 +41,10 @@ pub enum Key {
     Two,
     Three,
     Four,
+    Left,
+    Right,
+    Up,
+    Down,
 }
 
 /// Co zrobil uzytkownik od ostatniej klatki.
@@ -306,7 +311,7 @@ pub struct App {
     pub layer: usize,
     naming: bool,
     saved: bool,
-    message: Option<(String, f32)>,
+    pub message: Option<(String, f32)>,
     pub time: f32,
     pub sounds: Vec<(Snd, f32, f32)>,
     pub loops: [f32; LOOPS],
@@ -322,6 +327,9 @@ pub struct App {
     pub rule: Option<usize>,
     /// Ktory to juz rozruch: przy nowym gaz z poprzedniego znika.
     launched: u32,
+    /// Hala paliwa: ktora czesc widac (za hakiem, cala, reaktor, plac) i gdzie teraz jest widok.
+    pub bay: usize,
+    eye: Option<[f32; 3]>,
     /// Szerokosc okna w pikselach.
     wide: f32,
     /// Skala interfejsu wybrana przez wielkosc okna.
@@ -391,6 +399,8 @@ impl App {
             rules: false,
             rule: None,
             launched: 0,
+            bay: 0,
+            eye: None,
             wide: 0.0,
             scale: 1.0,
             folder: "projekty".into(),
@@ -847,6 +857,7 @@ impl App {
         } else {
             self.loops = [0.0; LOOPS];
         }
+        self.bulletin();
         self.reshape();
         self.record(judged);
         self.attempt();
@@ -875,12 +886,13 @@ impl App {
             let off = [0, 1].map(|a| (f[a] + f[a + 2] / 2.0 - c[a] - c[a + 2] / 2.0) / self.zoom);
             self.cam = [(e[0] + e[2]) / 2.0 + off[0], (e[1] - head + e[3] + pad) / 2.0 + room / 2.0 / self.zoom + off[1]];
         }
-        let map = self.ship_map(w, h);
+        let map = self.ship_map(w, h).filter(|_| !self.in_hall());
         let inside = !map.is_some_and(|r| i.mouse[0] > r[0] && i.mouse[1] > r[1] && i.mouse[0] < r[0] + r[2] && i.mouse[1] < r[1] + r[3]) && i.mouse[0] > f[0] && i.mouse[0] < f[0] + f[2] && i.mouse[1] > f[1] && i.mouse[1] < f[1] + f[3] && self.drawer.is_none() && !self.console(w, h).is_some_and(|c| i.mouse[0] > c[0] && i.mouse[1] > c[1] && i.mouse[0] < c[0] + c[2] && i.mouse[1] < c[1] + c[3]) && !self.rules && !self.judged() && !self.tried() && !self.lesson.as_ref().is_some_and(|l| {
             let c = l.card;
             i.mouse[0] > c[0] && i.mouse[0] < c[0] + c[2] && i.mouse[1] > c[1] && i.mouse[1] < c[1] + c[3]
         });
-        if inside && !self.menu {
+        let hall = self.in_hall();
+        if inside && !self.menu && !hall {
             self.navigate(i, w, h);
         }
         if let Drag::View(a) = self.drag {
@@ -892,7 +904,7 @@ impl App {
                 self.drag = Drag::None;
             }
         }
-        if self.run.is_some() && self.real {
+        if self.run.is_some() && self.real && !hall {
             // Scena ma brzegi. Na duzym ekranie wypelnia cale pole; na telefonie miesci sie
             // cala obok karty lekcji i ma luz, a za jej brzegiem ciagnie sie niebo i grunt.
             let win = self.plan.whole().map_or_else(|| Window::around(self.plan.extent()), Window::entire);
@@ -920,7 +932,9 @@ impl App {
             (_, false) => Look::Blocks,
             _ => Look::Real,
         };
-        {
+        if hall {
+            paint.world = None;
+        } else {
             let run = self.run.as_ref().map(|r| (&r.plant, r.motion));
             let mut s = Scene { p: &mut paint, plan: &self.plan, check: &self.check, run, look, org, zoom: self.zoom, ui: self.scale * if self.small { 0.76 } else { 1.0 }, time: self.time };
             if let (Look::Real, Some(r)) = (look, &self.run) {
@@ -964,8 +978,10 @@ impl App {
         }
         let mut ink = Ink { p: &mut paint, i, s: self.scale, l: if self.run.is_some() { &WORK } else { &EDIT }, point: self.point(), spot: None, time: self.time };
         // Z daleka plakietki zaslonilyby cala silownie.
-        if !remote && self.rig().is_none() { self.chips(&mut ink, org) }
-        if self.rig().is_some() {
+        if !remote && self.rig().is_none() && !hall { self.chips(&mut ink, org) }
+        if hall {
+            self.hall_scene(&mut ink, w, h);
+        } else if self.rig().is_some() {
             self.spells(&mut ink, org);
         } else if self.run.is_some() {
             if !remote {
@@ -1023,7 +1039,9 @@ impl App {
         if let Some((t, left)) = self.message.clone() {
             let s = self.scale;
             let wide = ink.p.width(&t, 19.0 * s, Medium) + 40.0 * s;
-            let (x, y) = (f[0] + (f[2] - wide) / 2.0, f[1] + 24.0 * s);
+            // W hali u gory jezdzi suwnica, wiec napis schodzi na dol.
+            let y = f[1] + if self.in_hall() && !self.small { f[3] - 70.0 * s } else { 24.0 * s };
+            let x = f[0] + (f[2] - wide) / 2.0;
             let k = left.min(1.0);
             if wide > f[2] - 20.0 * s {
                 let back = ink.p.shapes.len();
@@ -1072,6 +1090,7 @@ impl App {
             return;
         }
         for k in &i.keys {
+            if self.in_hall() && !self.menu && self.steer(*k) { continue }
             match k {
                 Key::Z if i.ctrl && self.run.is_none() => self.back(),
                 Key::Y if i.ctrl && self.run.is_none() => {
@@ -2093,6 +2112,7 @@ impl App {
             self.top_run(k, w);
             let w = w0;
             if self.rig().is_some() { return self.bench_panels(k, w) }
+            if self.in_hall() { return self.hall_panels(k, w, h) }
             self.left_run(k, h);
             self.right_run(k, w, h);
             if !self.rules {
@@ -2381,7 +2401,8 @@ impl App {
         let (top, low) = self.bars(w);
         let on = self.run.is_some();
         let bench = self.rig().is_some();
-        if bench && !self.menu { self.bench_pocket(k, w, h) } else if on && !self.menu && !self.rules {
+        let hall = self.in_hall();
+        if hall && !self.menu { self.hall_pocket(k, w, h) } else if bench && !self.menu { self.bench_pocket(k, w, h) } else if on && !self.menu && !self.rules {
             self.core_map(k, h);
             self.latest(k, w, h);
             // Na lezacym telefonie karta lekcji siega az tutaj, a mowi to samo.
@@ -2400,7 +2421,7 @@ impl App {
         // Podswietlona kontrolka moze byc w zamknietej szufladzie: wtedy swieci jej przycisk.
         let mut inner = [None; 2];
         for side in [Side::Left, Side::Right] {
-            if self.menu || self.rules || bench { break }
+            if self.menu || self.rules || bench || hall { break }
             let open = self.drawer == Some(side);
             if open || !k.point.is_empty() { inner[side as usize] = self.slide(k, side, w, h) }
         }
@@ -2451,9 +2472,9 @@ impl App {
             for (t, v) in [("1×", 1.0), ("10×", 10.0), ("60×", 60.0), ("600×", 600.0)] {
                 if next(k, 56.0, t, !r.paused && r.speed == v) { (r.speed, r.paused) = (v, false) }
             }
-            if !r.plant.spec.magic && !bench && next(k, 76.0, tr("Rdzeń"), self.map) { self.map = !self.map }
+            if !r.plant.spec.magic && !bench && !hall && next(k, 76.0, tr("Rdzeń"), self.map) { self.map = !self.map }
             // Bez WebGPU nie ma czego przelaczac.
-            if !self.flat && !bench && next(k, 106.0, tr("Realistyczny"), self.real) { self.show(!self.real) }
+            if !self.flat && !bench && !hall && next(k, 106.0, tr("Realistyczny"), self.real) { self.show(!self.real) }
         } else if k.button([w0 - 66.0 * s - side - 80.0 * s, y, 80.0 * s, tall], tr("Zapisz"), false) {
             self.save();
         }
@@ -2466,6 +2487,7 @@ impl App {
             let one = (w - 20.0 * s - (of - 1.0) * gap) / of;
             [10.0 * s + n * (one + gap), y, one, tall]
         };
+        if hall { return self.hall_bar(k, [each(0.0, 2.0), each(1.0, 2.0)]) }
         if bench {
             if k.button(each(1.0, 3.0), tr("Od nowa"), false) { self.again() }
             return;
@@ -2588,7 +2610,7 @@ impl App {
         }
         x -= 92.0 * s;
         if k.button([x, 17.0 * s, 86.0 * s, 38.0 * s], tr("Pauza"), r.paused) { r.paused = !r.paused }
-        if r.bench.is_some() { return }
+        if r.bench.is_some() || r.hall.as_ref().is_some_and(|h| h.inside) { return }
         x -= 100.0 * s;
         let core = !r.plant.spec.magic;
         if core && k.button([x, 17.0 * s, 92.0 * s, 38.0 * s], tr("Rdzeń"), self.map) { self.map = !self.map }
@@ -2824,7 +2846,13 @@ impl App {
             if k.button([14.0 * s, y + 10.0 * s, 272.0 * s, 44.0 * s], tr("Automatyka"), false) { self.automation(true) }
             y += 64.0 * s;
         }
+        let (door, busy) = self.run.as_ref().map_or((false, false), |r| (r.hall.is_some() && r.calm() && self.lesson.is_none(), r.plant.outage));
+        if self.small && door { y += 50.0 * s }
         let end = y;
+        if door && k.button([14.0 * s, h - 116.0 * s, 272.0 * s, 44.0 * s], tr("Hala paliwa"), busy) {
+            self.enter(true);
+            return end;
+        }
         let again = k.button([14.0 * s, h - 66.0 * s, 132.0 * s, 44.0 * s], tr("Od nowa"), false);
         let cold = !magic && !duty && self.lesson.as_ref().is_none_or(|l| l.course().uses("Rozruch")) && k.button([154.0 * s, h - 66.0 * s, 132.0 * s, 44.0 * s], tr("Rozruch"), false);
         if dull {
@@ -2927,10 +2955,10 @@ impl App {
     /// Przekroj rdzenia: kazda komorka siatki osobno.
     fn core_map(&mut self, k: &mut Ink, h: f32) {
         if !self.map { return }
-        enum Do { Month, Open, Close, Swap(usize) }
+        enum Do { Month, Hall, Swap(usize) }
         let mut act = None;
         let Some(r) = self.run.as_ref().filter(|r| !r.plant.spec.magic) else { return };
-        let p = &r.plant;
+        let (p, r0) = (&r.plant, r);
         let s = self.scale;
         let (nx, nz) = (p.core.nx, p.core.nz);
         // Przyciski paliwa sa tylko w zwyklej pracy: lekcja, dyzur i scenariusz maja wlasny bieg.
@@ -3007,18 +3035,18 @@ impl App {
         k.text(gx, y, tr(name), 17.0, Medium, WORK.sub);
         k.p.right(gx + wide, y, &value, 18.0 * s, Bold, LINE);
         let about = ["Moc względem średniej", "Średnia temperatura pastylek", "Udział pary w wodzie", "100% to równowaga przy pełnej mocy",
-            if !fuel { "Zielone paliwo jest świeże, ciemne zużyte" } else if p.changing.is_some() { "Maszyna wymienia paliwo" } else if p.outage || p.online() { "Kliknij kolumnę, aby dać jej świeże paliwo" } else { "Wymiana wymaga otwarcia reaktora" }][self.layer];
+            if !fuel { "Zielone paliwo jest świeże, ciemne zużyte" } else if p.changing.is_some() { "Maszyna wymienia paliwo" } else if p.online() { "Kliknij kolumnę, aby dać jej świeże paliwo" } else { "Paliwo wymienia się w hali, po otwarciu reaktora" }][self.layer];
         k.text(gx, y + 24.0 * s, tr(about), 15.5, Regular, WORK.sub);
         if fuel {
             let half = wide / 2.0 - 4.0 * s;
             let r = [gx, y0 + tall + 114.0 * s, half, 40.0 * s];
             if p.outage {
-                if k.button([gx, r[1], wide, r[3]], tr("Zamknij reaktor"), true) { act = Some(Do::Close) }
-            } else if p.online() {
+                if k.button([gx, r[1], wide, r[3]], tr("Hala paliwa"), true) { act = Some(Do::Hall) }
+            } else if r0.hall.is_none() || self.lesson.is_some() {
                 if k.button([gx, r[1], wide, r[3]], tr("Miesiąc pracy"), false) { act = Some(Do::Month) }
             } else {
                 if k.button(r, tr("Miesiąc pracy"), false) { act = Some(Do::Month) }
-                if k.button([gx + half + 8.0 * s, r[1], half, r[3]], tr("Otwórz reaktor"), false) { act = Some(Do::Open) }
+                if k.button([gx + half + 8.0 * s, r[1], half, r[3]], tr("Hala paliwa"), false) { act = Some(Do::Hall) }
             }
         }
         // Szuflada albo menu lezy na wierzchu, wiec klikniecie nalezy do nich.
@@ -3027,17 +3055,15 @@ impl App {
         let said = match act {
             Do::Month if !r.plant.steady() => "Miesiąc można przeskoczyć tylko przy spokojnej pracy z automatem",
             Do::Month => if r.month() { "Minął miesiąc pracy" } else { "Paliwo się kończy: pręty są już wysunięte" },
-            Do::Open if r.plant.scram.is_none() => "Najpierw wyłącz reaktor przyciskiem SCRAM",
-            Do::Open => if r.open_up() { "Reaktor otwarty do wymiany paliwa" } else { "Teraz nie da się otworzyć reaktora" },
-            Do::Close => { r.close_up(); "Reaktor zamknięty, gotowy do rozruchu" }
-            Do::Swap(x) if r.plant.changeable() => match r.plant.change(x) {
-                true if r.plant.outage => "Najstarsza trzecia część paliwa w kolumnie jest teraz świeża",
-                true => "Maszyna zaczyna wymianę paliwa",
-                false => "Dość świeżego paliwa: więcej pręty by nie utrzymały",
-            },
+            Do::Hall => return self.enter(true),
+            Do::Swap(_) if !r.plant.online() => "Paliwo wymienia się w hali, po otwarciu reaktora",
+            Do::Swap(x) if r.plant.changeable() => {
+                let old = r.plant.core.burn[x];
+                if r.hall.as_mut().is_some_and(|h| !h.stow(old)) { "W basenie nie ma miejsca. Wejdź do hali i przełóż stare paliwo do pojemnika." }
+                else if r.plant.change(x) { "Maszyna zaczyna wymianę paliwa" } else { "Teraz nie da się wymienić paliwa" }
+            }
             Do::Swap(_) if r.plant.changing.is_some() => "Maszyna jest zajęta inną kolumną",
-            Do::Swap(_) if r.plant.online() => "Teraz nie da się wymienić paliwa",
-            Do::Swap(_) => "Najpierw wyłącz i otwórz reaktor",
+            Do::Swap(_) => "Teraz nie da się wymienić paliwa",
         };
         self.say(tr(said).to_string());
     }

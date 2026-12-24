@@ -36,7 +36,7 @@ fn losowe_klikanie() {
                 let (w, h) = if !touch { (1600.0, 900.0) } else if seed % 2 == 0 { (1170.0, 2340.0) } else { (2532.0, 1170.0) };
                 if touch { a.dpi = 3.0 }
                 let mut i = Input::default();
-                let keys = [Key::Space, Key::Escape, Key::Delete, Key::F, Key::R, Key::S, Key::V, Key::Z, Key::Y, Key::One, Key::Two, Key::Three, Key::Four, Key::Enter, Key::Backspace];
+                let keys = [Key::Space, Key::Escape, Key::Delete, Key::F, Key::R, Key::S, Key::V, Key::Z, Key::Y, Key::One, Key::Two, Key::Three, Key::Four, Key::Enter, Key::Backspace, Key::Left, Key::Right, Key::Up, Key::Down];
                 for n in 0..4000 {
                     i.keys.clear();
                     i.pressed = false;
@@ -52,8 +52,18 @@ fn losowe_klikanie() {
                         a.tool = match r.below(4) { 0 => Tool::Pipe, 1 => Tool::Select, _ => Tool::Place(Kind::ALL[r.below(Kind::ALL.len())]) };
                     }
                     if n % 700 == 699 { a.open(Plan::preset(Fuel::ALL[r.below(Fuel::ALL.len())])); a.start() }
+                    // Co jakis czas robot trafia do hali paliwa, czasem przy otwartym reaktorze.
+                    if n % 700 == 100 {
+                        if let Some(run) = &mut a.run {
+                            if r.below(2) == 0 { run.plant.trip(Trip::Manual); run.plant.run(60.0); run.open_up(); }
+                        }
+                        a.enter(true);
+                    }
                     a.frame(&i, w, h, 1.0 / 60.0);
-                    if let Some(run) = &a.run { sane(&run.plant, "klikanie") }
+                    if let Some(run) = &a.run {
+                        sane(&run.plant, "klikanie");
+                        if let Some(q) = &run.hall { assert!([q.pool.k, q.pool.power, q.dose].iter().all(|x| x.is_finite()) && q.at.iter().all(|x| x.is_finite()) && q.pool.k < 1.3, "{q:?}") }
+                    }
                     // Kazdy stan edytora da sie zapisac i wczytac.
                     if n % 50 == 0 {
                         // Warsztatu gra nie zapisuje, wiec w pliku nie ma o nim znaku.

@@ -39,9 +39,21 @@ Kod: `src/fuel.rs`. Każda kolumna siatki ma własne wypalenie w MWd/kg. Fabrycz
 - **Wzbogacenie** ustawia się w edytorze, od 1,8% do 93%. Mocniejsze paliwo ma większy zapas reaktywności i dłużej pracuje, a w RBMK pokonuje też jamę jodową. Mniej uranu-238 to za to słabsze hamowanie po rozgrzaniu. W reaktorach bez boru rośnie też waga prętów, więc wyrwany pręt jest groźniejszy. Zbyt słabe paliwo nie utrzymuje pełnej mocy.
 - **RBMK od 2,4%** dostaje dodatkowe pochłaniacze i jego para dodaje mniej mocy. Tak [zmieniono te reaktory po 1986 roku](https://world-nuclear.org/information-library/nuclear-fuel-cycle/nuclear-power-reactors/appendices/rbmk-reactors). W modelu noc z Czarnobyla kończy się wybuchem przy 2,0%, a przy 2,4% już nie.
 - **Wypalanie** zabiera reaktywność tam, gdzie była moc. „Miesiąc pracy” liczy trzy kroki po dziesięć dób i za każdym razem szuka nowej równowagi mocy, pary, ksenonu, prętów i boru. Zegar wtedy stoi.
-- **Wymiana** odświeża najstarszą trzecią część paliwa w kolumnie. W RBMK robi to maszyna w czasie pracy, przez pół godziny na kolumnę. Naprawdę kolumna z rysunku to kilkadziesiąt kanałów i trwałoby to wiele dni. Pozostałe reaktory trzeba wyłączyć, ostudzić i otworzyć, a gra przeskakuje te kilka dni. Świeżego paliwa nie da się dołożyć tyle, żeby wsunięte pręty nie utrzymały zimnego rdzenia.
+- **Wymiana** odświeża najstarszą trzecią część paliwa w kolumnie. W RBMK robi to maszyna w czasie pracy, przez pół godziny na kolumnę. Naprawdę kolumna z rysunku to kilkadziesiąt kanałów i trwałoby to wiele dni. Pozostałe reaktory trzeba wyłączyć, ostudzić i rozebrać w hali paliwa. Świeżego paliwa nie da się dołożyć tyle, żeby wsunięte pręty nie utrzymały zimnego rdzenia.
 
 Przyjęte, a nie policzone z budowy kaset, są: masa uranu, wypalenie przy wyjmowaniu, tempo utraty reaktywności, zapas na początku i wpływ wzbogacenia na zapas. Czas pracy na jednym wsadzie jest więc orientacyjny. Zwykłe paliwo wystarcza w modelu na ok. 8 miesięcy w BWR, 10 w PWR i 2 w RBMK bez wymiany. Przy bardzo mocnym paliwie nadmiar zjada umowny wypalający się pochłaniacz.
+
+## Hala paliwa i wypadek krytyczny
+
+Kod: `src/hall.rs`, rysunek: `src/app/hall.rs`. Kaseta w hali to jedna trzecia paliwa z jednej lub kilku sąsiednich kolumn siatki, a w rzeczywistości wiele kaset. Wstawienie jej do rdzenia działa tak samo jak wymiana opisana wyżej.
+
+- **Mnożenie neutronów** (`multiply`) to największa wartość własna macierzy, która mówi, ile neutronów z jednej kasety trafia do drugiej. Pojedyncza świeża kaseta w wodzie ma 0,78, dwie obok siebie 0,94, trzy 1,016. Jedno puste miejsce osłabia sąsiedztwo ośmiokrotnie, a płyta boru trzykrotnie. Zużyte paliwo mnoży słabiej o 20%. Kaseta na haku liczy się w miarę opuszczania do stojaka.
+- **Granica 0,95** pochodzi z przepisów: [10 CFR 50.68](https://www.law.cornell.edu/cfr/text/10/50.68) wymaga takiej wartości dla stojaków zalanych czystą wodą.
+- **Wypadek krytyczny.** Od mnożenia równego 1 moc rośnie, a grzejąca się woda i pęcherze pary ją hamują. Dlatego po błysku moc spada i utrzymuje się, dopóki kaset nie odsunie się albo nie doleje boru. Bor zabiera 20% mnożenia. Długi wypadek rozszczelnia świeże kasety. Wzorem przebiegu jest [Tokaimura z 1999 roku](https://world-nuclear.org/information-library/safety-and-security/safety-of-plants/tokaimura-criticality-accident), gdzie reakcja trwała z przerwami 20 godzin.
+- **Ciepło kaset**: około 10 kW na tonę po roku, potem maleje odwrotnie do czasu. Pojemnik przyjmuje do 4 kW na tonę. Naprawdę paliwo stoi w basenie [zwykle co najmniej 5 lat](https://www.nrc.gov/reading-rm/doc-collections/fact-sheets/dry-cask-storage).
+- **Czas.** Suwnica jedzie kilkadziesiąt razy szybciej niż prawdziwa, a 12 sekund w hali to jedna doba postoju. Elektrownia przez ten czas stoi w miejscu.
+
+Przyjęte dla gry, a nie policzone: liczby mnożenia, sprzężenie z grzejącą się wodą, dawka w hali i liczba miejsc. Prawdziwe gęste stojaki mają płyty boru wszędzie, a w basenach PWR bor jest też w wodzie. Tutaj większość stojaka ich nie ma, żeby dało się popełnić błąd. Reaktor z kulami, CANDU i reaktor magiczny nie mają hali.
 
 ## Koszulki i końcówki prętów
 

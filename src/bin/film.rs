@@ -133,7 +133,32 @@ fn main() {
                 "blackout" => app.run.as_mut().unwrap().plant.blackout(),
                 "wave" => app.run.as_mut().unwrap().plant.drown(),
                 "month" => { app.run.as_mut().unwrap().month(); }
-                "open" => assert!(app.run.as_mut().unwrap().open_up()),
+                "open" => {
+                    let r = app.run.as_mut().unwrap();
+                    if r.plant.scram.is_none() { r.plant.trip(Trip::Manual); r.plant.run(60.0) }
+                    assert!(r.open_up());
+                }
+                "hall" => {
+                    app.enter(true);
+                    if c.len() > 1 { app.bay = num(1) as usize }
+                }
+                // Cala robota dzwigu od razu: "crane rack 5" chwyta albo puszcza w tym miejscu.
+                "crane" => {
+                    use elektrownia::hall::Spot;
+                    let n = c.get(2).map_or(0, |n| n.parse().unwrap());
+                    let to = match c[1].as_str() { "stack" => Spot::Stack, "rest" => Spot::Rest(n), "core" => Spot::Core(n), "rack" => Spot::Rack(n), "truck" => Spot::Truck(n), "cell" => Spot::Cell(n), "pit" => Spot::Pit, "pad" => Spot::Pad(n), x => panic!("{x}") };
+                    let r = app.run.as_mut().unwrap();
+                    let h = r.hall.as_mut().unwrap();
+                    let was = h.load.is_some();
+                    h.aim(Some(to), [0.0; 2]);
+                    h.then = true;
+                    // Z czwartym slowem hak dopiero rusza.
+                    if c.len() < 4 {
+                        for _ in 0..4000 { if h.load.is_some() != was { break } h.step(1.0 / 60.0, &mut r.plant) }
+                        assert!(h.load.is_some() != was, "{c:?}: {:?}", h.news);
+                    }
+                }
+                "arrows" => input.keys.push(if num(1) < 0.0 { Key::Left } else { Key::Right }),
                 "shut" => app.run.as_mut().unwrap().close_up(),
                 "swap" => assert!(app.run.as_mut().unwrap().plant.change(num(1) as usize)),
                 "clad" | "blunt" => {

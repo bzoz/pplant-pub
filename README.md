@@ -64,8 +64,20 @@ Tam też wybierasz **koszulki**, czyli rurki, w których siedzi paliwo. Cyrkon n
 
 W czasie pracy otwórz kartę **Rdzeń** i zakładkę **Zużycie**. Przycisk **Miesiąc pracy** przeskakuje trzydzieści dób. Gdy paliwo się kończy, trzeba je wymienić:
 
-- **RBMK** robi to w czasie pracy. Kliknij kolumnę, a maszyna nad reaktorem włoży świeże paliwo.
-- **Pozostałe reaktory** trzeba wyłączyć i otworzyć. Potem klikasz kolumny, zamykasz reaktor i robisz rozruch.
+- **RBMK i CANDU** robią to w czasie pracy. Kliknij kolumnę, a maszyna przy reaktorze włoży świeże paliwo. W RBMK możesz też wymienić kasetę ręcznie w hali paliwa.
+- **Reaktory z pokrywą i basenowy** trzeba wyłączyć i otworzyć w **hali paliwa**.
+
+### Hala paliwa
+
+Przycisk **Hala paliwa** otwiera przekrój hali: reaktor, basen, dostawę i plac. Sterujesz suwnicą. Kliknij miejsce, a hak tam pojedzie; kliknij drugi raz, a chwyci albo puści. Działają też strzałki i spacja.
+
+1. **Otwórz reaktor** i zdejmij z niego części po kolei. W BWR to płyta osłonowa, pokrywa, osuszacz i separator pary. Gdy pokrywa stoi z boku, szyb zalewa woda, bo tylko ona osłania ludzi przed promieniowaniem.
+2. Świeże kasety z dostawy najpierw postaw w basenie. Najciemniejsze kasety z rdzenia odłóż do basenu, a na ich miejsce wstaw zielone.
+3. Odstaw części w odwrotnej kolejności, zamknij reaktor i zrób rozruch.
+
+Basen ma 16 miejsc. Najstarsze, już chłodne kasety włóż do **pojemnika** i wywieź na plac, gdzie chłodzi je samo powietrze.
+
+Uważaj na licznik **mnożenia neutronów**. Dwie świeże kasety obok siebie są jeszcze bezpieczne, trzy już nie: reakcja rusza w basenie i masz **wypadek krytyczny**. Zostawiaj puste miejsca albo użyj stojaka z płytami boru. Gdy jednak błyśnie, odsuń kasetę albo wlej bor.
 
 ## Próby awarii
 
@@ -112,6 +124,7 @@ Zakładka **Zlecenia** na ekranie startowym to budowa coraz większych elektrown
 | 1, 2, 3, 4 | tempo 1×, 10×, 60×, 600× |
 | V | schemat albo widok realistyczny |
 | S | SCRAM, czyli natychmiastowe wsunięcie prętów |
+| Strzałki, spacja | w hali paliwa: sąsiednie miejsce, chwyć albo puść |
 | F, R, Del | odwróć, obróć, usuń zaznaczony element |
 | Ctrl+Z, Ctrl+Y, Ctrl+S | cofnij, ponów, zapisz projekt |
 | L, H, F11 | język, HDR, pełny ekran |

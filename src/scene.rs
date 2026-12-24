@@ -1324,15 +1324,53 @@ impl Scene<'_> {
                 self.fill([cx - 9.0, cy - 9.0, cx + 9.0, cy + 9.0], 9.0, ACCENT);
                 return;
             }
-            // Maszyna jezdzi na szynach nad reaktorem i siega rura do kanalu.
-            let (cx, top) = (b[0] + (x as f32 + 0.5) * step, o.at[1] - 70.0);
-            let (dark, light) = (hex(0x59636E), if real { hex(0xB9C2CC) } else { LINE });
-            self.fill([o.at[0] - 10.0, top + 8.0, o.at[0] + o.size[0] + 10.0, top + 14.0], 1.0, dark);
-            // Rura opuszcza sie po zuzyte paliwo i wraca.
-            let deep = (done as f32 * std::f32::consts::PI).sin().min(0.5) * 2.0;
-            self.fill([cx - 5.0, top, cx + 5.0, top + 20.0 + (b[1] - top - 20.0) * deep], 1.0, light);
-            self.fill([cx - 26.0, top - 44.0, cx + 26.0, top + 8.0], 4.0, dark);
-            self.fill([cx - 20.0, top - 38.0, cx + 20.0, top - 14.0], 2.0, ACCENT);
+            let (dark, light, yellow) = (hex(0x59636E), if real { hex(0xB9C2CC) } else { LINE }, hex(0xF2B52E));
+            let cx = b[0] + (x as f32 + 0.5) * step;
+            let done = done as f32;
+            if i.fuel == Fuel::Pebble {
+                // Kule sypia sie rura z gory, a zuzyte wypadaja dolem.
+                let (mid, top, low) = (o.center()[0], o.at[1] - 46.0, o.at[1] + o.size[1]);
+                for (y0, y1) in [(top, o.at[1] + 6.0), (low - 6.0, low + 40.0)] {
+                    self.fill([mid - 7.0, y0, mid + 7.0, y1], 2.0, dark);
+                    self.fill([mid - 4.5, y0, mid + 4.5, y1], 0.0, hex(0x0B1730));
+                    for n in 0..4 {
+                        let y = y0 + (y1 - y0 - 8.0) * ((n as f32 / 4.0 + self.time * 0.6).fract()) + 4.0;
+                        self.fill([mid - 3.5, y - 3.5, mid + 3.5, y + 3.5], 3.5, if y0 == top { hex(0x7BE08A) } else { hex(0xC98A2E) });
+                    }
+                }
+                return;
+            }
+            // Suwnica hali: dwa slupy, kratownica i wozek z chwytakiem na linach.
+            let (l, r, rail, foot) = (o.at[0] - 34.0, o.at[0] + o.size[0] + 34.0, o.at[1] - 108.0, o.at[1] - 6.0);
+            for x in [l, r] {
+                self.fill([x - 5.0, rail, x + 5.0, foot], 1.0, dark);
+                self.fill([x - 13.0, foot - 5.0, x + 13.0, foot], 1.0, dark);
+            }
+            for y in [rail - 16.0, rail] { self.fill([l - 14.0, y - 2.5, r + 14.0, y + 2.5], 1.0, yellow) }
+            let n = ((r - l) / 18.0).round().max(1.0);
+            let bay = (r - l) / n;
+            for k in 0..n as usize {
+                let x = l + k as f32 * bay;
+                self.bar([x, rail], [x + bay / 2.0, rail - 16.0], 2.0, yellow, [0.0; 4]);
+                self.bar([x + bay / 2.0, rail - 16.0], [x + bay, rail], 2.0, yellow, [0.0; 4]);
+            }
+            // Najpierw wyjmuje zuzyta kasete, odwozi ja na bok i wraca ze swieza.
+            let (t, fresh) = ((done * 2.0).fract(), done >= 0.5);
+            let (side, down) = if t < 0.4 { (if fresh { 1.0 - t / 0.4 } else { 0.0 }, 0.0) } else { (if fresh { 0.0 } else { ((t - 0.7) / 0.3).max(0.0) }, 1.0 - ((t - 0.55).abs() / 0.15).min(1.0)) };
+            let hx = cx + (r - 30.0 - cx) * side;
+            let hy = rail + 24.0 + (b[1] - rail - 24.0) * down;
+            let held = if fresh { t < 0.55 } else { t >= 0.55 };
+            for d in [-3.0, 3.0] { self.fill([hx + d - 0.8, rail, hx + d + 0.8, hy], 0.0, light) }
+            self.fill([hx - 20.0, rail - 30.0, hx + 20.0, rail - 18.0], 3.0, yellow);
+            for d in [-13.0, 13.0] { self.fill([hx + d - 4.0, rail - 22.0, hx + d + 4.0, rail - 14.0], 4.0, dark) }
+            self.fill([hx + 8.0, rail + 4.0, hx + 24.0, rail + 20.0], 2.0, yellow);
+            self.fill([hx + 10.0, rail + 6.0, hx + 22.0, rail + 13.0], 1.0, hex(0xBFE6FF));
+            self.fill([hx - 6.0, hy - 6.0, hx + 6.0, hy + 2.0], 1.5, yellow);
+            if held {
+                let c = if fresh { hex(0x7BE08A) } else { hex(0x8A5A34) };
+                self.fill([hx - 4.0, hy + 2.0, hx + 4.0, hy + 74.0], 1.0, c);
+                for n in 0..4 { let y = hy + 10.0 + n as f32 * 18.0; self.fill([hx - 5.0, y, hx + 5.0, y + 2.0], 0.0, light) }
+            }
         }
         if self.look == Look::Edit {
             self.block([b[0] - 4.0, b[1] - 4.0, b[2] + 4.0, b[3] + 4.0], 2.0, 1.2 * self.ui / self.zoom, 0.0, alpha(LINE, 0.5), [0.0; 4], [0.0; 2]);

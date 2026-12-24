@@ -5,7 +5,7 @@
 
 #[path = "fuel.rs"]
 mod fuel;
-pub use fuel::Feed;
+pub use fuel::{Feed, MARGIN};
 #[path = "backup.rs"]
 mod backup;
 #[path = "pebble.rs"]
@@ -892,6 +892,8 @@ pub struct Plant {
     /// Doby pracy na pelnej mocy; kolumna, w ktorej maszyna wymienia paliwo: numer, dawne wypalenie i postep.
     pub days: f64,
     pub changing: Option<(usize, f64, f64)>,
+    /// Kasety z suwnicy w pracujacym reaktorze: kolumna, zmiana wypalenia i ile jej zostalo.
+    mix: Vec<(usize, f64, f64)>,
     /// Reaktor otwarty do wymiany paliwa; paliwo za slabe na pelna moc.
     pub outage: bool,
     pub weak: bool,
@@ -1327,6 +1329,7 @@ impl Plant {
             worn: 0.0,
             days: 0.0,
             changing: None,
+            mix: vec![],
             outage: false,
             weak: false,
             dose: Default::default(),

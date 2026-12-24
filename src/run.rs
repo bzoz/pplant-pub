@@ -2,6 +2,7 @@
 
 use crate::audio::{Snd, ALARM, BOIL, HUM, LOOPS, STEAM};
 use crate::fx::{Fx, Puff};
+use crate::hall::{Hall, News};
 use crate::paint::V2;
 use crate::plan::{Check, Item, Kind, Plan, Role};
 use crate::plant::bench::Bench;
@@ -47,6 +48,10 @@ pub struct Run {
     pub shift: Option<Shift>,
     /// Warsztat z samouczka: liczy sie tylko jeden element.
     pub bench: Option<Bench>,
+    /// Hala paliwa; brak, gdy ten reaktor wymienia paliwo inaczej.
+    pub hall: Option<Hall>,
+    /// Do nastepnego trzasku licznika.
+    tick: f32,
 }
 
 /// Od trzesienia ziemi do utraty pradu w bloku 1 minelo 51 minut.
@@ -64,6 +69,7 @@ impl Run {
         plant.events.clear();
         plant.time = 0.0;
         plant.peak = 0.0;
+        let hall = Hall::new(&plant).filter(|_| bench.is_none());
         let mut fx = Fx::default();
         fx.floor = plan.floor() - 2.0;
         fx.room = plan.first(Kind::Containment).map(|b| [b.at[0] + 22.0, b.at[1] + 22.0, b.at[0] + b.size[0] - 22.0, b.at[1] + b.size[1] - 22.0]);
@@ -94,6 +100,8 @@ impl Run {
             fuku: false,
             shift: None,
             bench,
+            hall,
+            tick: 0.0,
         })
     }
 
@@ -113,6 +121,7 @@ impl Run {
     pub fn month(&mut self) -> bool {
         let done = self.plant.month();
         self.rods_goal = self.plant.rods;
+        if let Some(h) = &mut self.hall { h.grow(30.0) }
         done
     }
     /// Postoj zeruje zegar, wiec wykresy zaczynaja sie od nowa.
@@ -129,6 +138,7 @@ impl Run {
     }
     pub fn close_up(&mut self) {
         self.plant.close_up();
+        if let Some(h) = &mut self.hall { h.closed() }
         self.anew();
         self.steps = Some([false; 5]);
     }
@@ -249,7 +259,8 @@ impl Run {
         }
         if let Some(s) = &mut self.shift { s.watch(dt) }
         let sim = dt as f64 * self.speed as f64;
-        self.left += sim;
+        // Przy otwartym reaktorze elektrownia stoi, a czas liczy hala.
+        if !self.plant.outage { self.left += sim }
         while self.left > 0.0 {
             if let Some(b) = &mut self.bench {
                 b.step(&mut self.plant);
@@ -290,6 +301,36 @@ impl Run {
             }
         }
         self.animate(dt, plan);
+        self.handle(dt, sim);
+    }
+
+    /// Hala paliwa: suwnica, neutrony w basenie i licznik, ktory trzaska coraz szybciej.
+    fn handle(&mut self, dt: f32, sim: f64) {
+        let Some(h) = &mut self.hall else { return };
+        if !self.plant.outage { h.grow(sim / 86400.0) }
+        h.step(dt, &mut self.plant);
+        let mut say = |s, v, r| self.sounds.push((s, v, r));
+        for n in &h.news {
+            match n {
+                News::Took => say(Snd::Click, 0.7, 0.7),
+                News::Put => { say(Snd::Click, 0.7, 0.5); if h.inside { say(Snd::Groan, 0.12, 1.9) } }
+                News::Flash => { say(Snd::Boom, 0.45, 1.7); say(Snd::Crack, 0.5, 1.4) }
+                News::Broke => say(Snd::Crack, 0.7, 0.8),
+                News::Arrived => say(Snd::Groan, 0.3, 1.5),
+                News::Flooded | News::Drained | News::Calm | News::Refused(_) => {}
+            }
+        }
+        if h.news.contains(&News::Flash) { self.fx.flash = 0.6 }
+        if h.live { self.loops[ALARM] = 0.16 }
+        if !h.inside { return }
+        if h.live { self.loops[BOIL] = 0.5 } else if self.plant.outage { self.loops[BOIL] = 0.0 }
+        // Bez paliwa obok siebie slychac tylko tlo, a tuz przed reakcja trzaski zlewaja sie w terkot.
+        let near = h.worst();
+        self.tick += dt * (0.8 + 1.2 * ((near - 0.80).max(0.0) * 26.0).exp().min(40.0)) as f32 * (0.4 + 1.2 * (self.motion.shaft.sin() * 43758.5 + h.at[0] * 91.7 + self.tick * 57.3).sin().abs());
+        if self.tick > 1.0 {
+            self.tick = 0.0;
+            self.sounds.push((Snd::Tick, 0.35, 1.0));
+        }
     }
 
     fn animate(&mut self, dt: f32, plan: &Plan) {

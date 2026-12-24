@@ -1,6 +1,7 @@
 pub mod app;
 pub mod audio;
 pub mod auto;
+pub mod hall;
 pub mod lattice;
 pub mod lesson;
 pub mod scene;

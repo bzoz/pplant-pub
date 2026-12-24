@@ -18,10 +18,12 @@ pub struct Feed {
 
 /// Maszyna RBMK wymienia kolumne w pol godziny. Naprawde to kilkadziesiat kanalow, po jednym lub dwa na dobe.
 const SWAP: f64 = 1800.0;
+/// Tyle trwa, zanim kanal z nowa kaseta dojdzie do swojej mocy.
+const SETTLE: f64 = 900.0;
 /// Wymienia sie najstarsza trzecia czesc kaset w kolumnie, a reszta zostaje: swieze paliwo miesza sie ze starym.
 const KEEP: f64 = 2.0 / 3.0;
 /// Tyle reaktywnosci musi brakowac zimnemu rdzeniowi z wsunietymi pretami.
-const MARGIN: f64 = -0.01;
+pub const MARGIN: f64 = -0.01;
 
 /// Mnoznosc neutronow rosnie ze wzbogaceniem coraz wolniej.
 fn grade(e: f64) -> f64 {
@@ -110,6 +112,18 @@ impl Plant {
                 self.core.share = self.core.shares();
                 self.log("Maszyna wymieniła paliwo w kolumnie");
             }
+        }
+        // Po wymianie z suwnicy w czasie pracy kanal rozgrzewa sie i dochodzi do mocy powoli.
+        let part = (dt / SETTLE).min(1.0);
+        for m in &mut self.mix {
+            let d = part.min(m.2);
+            m.2 -= d;
+            self.core.burn[m.0] = (self.core.burn[m.0] + m.1 * d).max(0.0);
+        }
+        if self.mix.iter().any(|m| m.2 <= 0.0) {
+            self.mix.retain(|m| m.2 > 0.0);
+            self.weak = false;
+            self.core.share = self.core.shares();
         }
         self.refresh();
     }
@@ -222,7 +236,7 @@ impl Plant {
     pub fn online(&self) -> bool {
         self.spec.tips > 0.0 || self.spec.gas.is_some() || self.spec.heavy
     }
-    fn whole(&self) -> bool {
+    pub fn whole(&self) -> bool {
         !self.shattered && !self.ruptured && self.hole.is_none() && self.slag == 0.0 && self.lid[0] == 0.0 && self.melted() == 0.0 && !self.lost
     }
     /// Czy reaktor da sie teraz ostudzic i otworzyc.
@@ -246,6 +260,39 @@ impl Plant {
         self.weak = false;
         self.cool_down();
         self.events.push((self.time, "Reaktor zamknięty, gotowy do rozruchu"));
+    }
+    /// Miejsca w rdzeniu widoczne z hali: kazde to jedna, dwie albo trzy kolumny siatki.
+    pub fn groups(&self) -> usize {
+        let nx = self.core.nx;
+        nx.div_ceil(nx.div_ceil(12))
+    }
+    fn columns(&self, g: usize) -> std::ops::Range<usize> {
+        let (n, nx) = (self.groups(), self.core.nx);
+        g * nx / n..(g + 1) * nx / n
+    }
+    /// Najstarsza trzecia czesc paliwa w miejscu `g`: wypalenie [MWd/kg]. Przy otwartym reaktorze kasety
+    /// maja za soba jeden, dwa i trzy okresy pracy, a RBMK wymienia je pojedynczo, wiec bierze przecietna.
+    pub fn oldest(&self, g: usize) -> f64 {
+        mean(&self.core.burn[self.columns(g)]) * if self.online() { 1.0 } else { 1.5 }
+    }
+    /// Kaseta o wypaleniu `new` zamiast wyjetej o wypaleniu `old`.
+    pub fn insert(&mut self, g: usize, old: f64, new: f64) {
+        let d = (new - old) / 3.0;
+        let whole = mean(&self.core.burn[self.columns(g)]).max(1.0e-9);
+        for x in self.columns(g) {
+            // Zmiana jest proporcjonalna, zeby zadna kolumna nie zeszla ponizej zera.
+            let d = if d < 0.0 { d * self.core.burn[x] / whole } else { d };
+            if self.outage { self.core.burn[x] = (self.core.burn[x] + d).max(0.0) } else { self.mix.push((x, d, 1.0)) }
+        }
+        if self.outage {
+            self.refresh();
+            self.rods = 1.0;
+            self.rho = self.reach();
+        }
+    }
+    /// Czy kanal po wymianie dochodzi jeszcze do mocy.
+    pub fn mixing(&self) -> bool {
+        !self.mix.is_empty()
     }
     pub fn changeable(&self) -> bool {
         self.outage || self.online() && self.changing.is_none() && self.whole()
