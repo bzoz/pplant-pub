@@ -1,6 +1,7 @@
-//! Lekcje o pracy dla miasta: pierwsze zlecenie i noc, w ktorej prawie nikt nie chce pradu.
+//! Lekcje o pracy dla miasta: dwa pierwsze zlecenia i noc, w ktorej prawie nikt nie chce pradu.
 
 use super::*;
+use crate::app::Tool;
 
 /// Kto juz zaczal dyzur, ten odbior zdal.
 fn accepted(a: &App) -> bool {
@@ -33,6 +34,68 @@ pub const ORDER: Course = Course {
         s("Zobacz, co cię czeka", "Żółta linia to prąd, którego chce miasto, godzina po godzinie. Prowadzisz za nią moc suwakiem, a po drodze coś się zepsuje. Od 60 punktów zlecenie jest wykonane. Każdy punkt ponad to dodaje 5 mln zł do następnego budżetu.", Read).hold(1),
     ],
     end: "Tę dobę zagrasz naprawdę, gdy weźmiesz zlecenie. Zlecenia są ostatnią zakładką na ekranie Projekty. Po miasteczku czeka 1350 MW, a potem 2000 MW, i tam trzeba już powiększać. Zawsze tak samo: najpierw rdzeń, potem to, co odbiera ciepło, na końcu cena.",
+};
+
+/// Czego nauczyl ostatni odbior tego samego rysunku. Wyniki z poprzednich krokow lekcja juz omowila.
+fn marks(a: &App) -> Option<Vec<(Case, bool)>> {
+    let l = a.lesson.as_ref()?;
+    l.marks(&a.plan).filter(|m| m.1 == l.at).map(|m| m.0.to_vec())
+}
+fn passed(m: &[(Case, bool)], c: Case) -> bool {
+    m.iter().any(|m| m.0 == c && m.1)
+}
+fn close(a: &App) -> &'static str {
+    if a.trials.is_some() { "Zamknij" } else { "" }
+}
+/// Co zawiodlo i czego zabraklo.
+fn missing(a: &App) -> Option<(&'static str, &'static str)> {
+    if a.trials.is_none() && a.check.notes.iter().any(|n| matches!(n.1.as_str(), "Wtrysk awaryjny nie jest połączony z reaktorem" | "Zbiornik pod azotem nie jest połączony z reaktorem")) {
+        return Some(("Woda z nowego miejsca nie ma którędy popłynąć. Połącz je rurą z reaktorem.", if a.tool == Tool::Pipe { "" } else { "Rura" }));
+    }
+    let why = match marks(a)?.iter().find(|m| !m.1)?.0 {
+        Case::Full => "Elektrownia nie dała 1350 MW. Coś jest za małe na ten rdzeń: cofnij tę zmianę.",
+        Case::Grid => "Bez sieci stanął wtrysk. Coś musi dać mu prąd.",
+        Case::Break => "Z pękniętej rury woda ucieka szybko. Nadąży wtrysk, gdy prąd da mu diesel.",
+        _ => "Znowu zabrakło wody. Prąd i filtr jej nie dolewają.",
+    };
+    Some((why, close(a)))
+}
+/// Odbior z akumulatorami zamiast diesla: siec ma byc zdana, a peknieta rura nie.
+fn thrifty(a: &App) -> bool {
+    marks(a).is_some_and(|m| passed(&m, Case::Grid) && !passed(&m, Case::Break))
+}
+fn odd(a: &App) -> Option<(&'static str, &'static str)> {
+    let m = marks(a)?;
+    Some((if passed(&m, Case::Break) {
+        "Zapas pod azotem jest tak duży, że wystarczył i bez diesla. Zostaw jeden zwykły zbiornik i zobacz, co potrafią same akumulatory."
+    } else {
+        "Te akumulatory nie wystarczyły nawet na sam brak sieci. Postaw większe."
+    }, close(a)))
+}
+
+pub const STRICT: Course = Course {
+    name: "Surowszy odbiór",
+    about: "Miasto zamawia 1350 MW. Gotowiec daje tyle prądu i mieści się w cenie, a jednak go nie przyjmą.",
+    fuel: Fuel::Bwr,
+    given: Given::Order(1),
+    calm: false,
+    rough: false,
+    steps: &[
+        s("Przeczytaj zamówienie", "Większe miasto chce 1350 MW i ma 2950 mln zł. Gotowy BWR daje 1385 MW i mieści się w cenie. Tyle że to miasto sprawdza więcej awarii. Zgadnij, czy gotowiec je przetrwa.", Read),
+        s("Zrób odbiór gotowca", "Próby są cztery: pełna moc, brak sieci, pęknięta rura bez sieci i zepsuty główny wtrysk, czyli pompy, które dolewają wodę do reaktora.", Do("Odbiór", |a| stock(a) && marks(a).is_some())),
+        s("Znajdź, czego zabrakło", "Trzy próby zdane. W czwartej rdzeń zaczął się topić po niecałych 20 minutach. Prąd był cały czas. Zabrakło wody, bo jedyny wtrysk nie działał.", Read),
+        s("Otwórz cennik", "Do wydania zostało jeszcze ok. 250 mln zł. Zgadnij, co w tej elektrowni kosztuje najwięcej.", Do(PRICES, |a| a.prices)),
+        s("Policz, na co cię stać", "Sam rdzeń kosztuje 700 mln zł, a diesel i wtrysk razem tylko 150. Ceny zabezpieczeń są też na liście elementów. Po jednym z każdego to 340 mln zł, czyli za dużo. Trzeba wybrać.", Read),
+        s("Zdaj odbiór", "Wybierz to, co naprawi niezdaną próbę. Dostaw tylko to i zrób odbiór.", Try(accepted)).advice(missing)
+            .hint("", "Woda musi mieć drugie źródło: wtrysk awaryjny za 70 mln zł albo zbiornik pod azotem za 90. Połącz je rurą z reaktorem."),
+        s("Usuń generator awaryjny", "Miasto już by zapłaciło. A może da się taniej? Akumulatory też dają prąd, a kosztują 40 mln zł zamiast 80. Zgadnij, którą próbę wtedy oblejesz.", Drop(Kind::Diesel)),
+        s("Postaw akumulatory", "Postaw je nisko. Wysoko kosztują o połowę więcej, a w tym odbiorze nie ma fali, która mogłaby je zalać.", Add(Kind::Battery)).hold(1),
+        s("Zrób odbiór z akumulatorami", "Te same cztery próby. Gdy zniknie sieć, prąd dadzą już tylko akumulatory.", Do("Odbiór", thrifty)).hold(2).advice(odd),
+        s("Porównaj diesla z akumulatorami", "Sam brak sieci akumulatory wytrzymały, bo wystarczą małej pompie, którą napędza para. Z pękniętej rury woda uciekała jednak za szybko, a dużych pomp akumulatory nie ruszą. Ta oszczędność zniszczyła rdzeń.", Read),
+        s("Zdaj odbiór jeszcze raz", "Napraw to, co zawiodło tym razem, i dalej mieść się w cenie.", Try(accepted)).advice(missing)
+            .hint("", "Postaw z powrotem generator awaryjny za 80 mln zł. Akumulatory możesz zostawić albo usunąć."),
+    ],
+    end: "Po każdym odbiorze pytaj tak samo: co zawiodło, czego zabrakło i co najtaniej to daje. W prawdziwym zleceniu czeka cię potem jeszcze dyżur. Trzecie miasto sprawdzi też falę i stopiony rdzeń, więc będzie potrzebować innych zabezpieczeń.",
 };
 
 /// Dziesiata wieczorem: tu zaczyna sie noc.

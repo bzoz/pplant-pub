@@ -1098,6 +1098,9 @@ impl Plan {
         }
         if !open && !magic {
             c.spare = c.chains.iter().filter(|x| x.role == Role::Injection).count() > 1;
+            let joined = |i: &Item| c.chains.iter().any(|x| x.role == Role::Injection && x.pipes.iter().any(|q| self.pipes.iter().any(|p| p.id == q.0 && (p.from.0 == i.id || p.to.0 == i.id))));
+            // Gdy zaden nie jest podlaczony, mowi o tym juz inna uwaga.
+            if c.injection && self.items.iter().any(|i| i.kind == Injection && !joined(i)) { notes.push((Warn, "Wtrysk awaryjny nie jest połączony z reaktorem")) }
             for i in &self.items {
                 let source = match i.kind {
                     Diesel => Source::Diesel,

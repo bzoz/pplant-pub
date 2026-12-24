@@ -59,9 +59,36 @@ impl App {
     /// Co kosztuje projekt i ile wolno wydac: w zleceniu liczy sie wszystko, poza nim same zabezpieczenia.
     pub fn bill(&self) -> (f64, f64) {
         match self.order {
-            Some(n) => (crate::order::cost(&self.plan), self.deals().budget(n)),
+            // Premia gracza nie zmienia lekcji, ktora podaje budzet w tekscie.
+            Some(n) => (crate::order::cost(&self.plan), if self.deal().is_some() { self.deals().budget(n) } else { ORDERS[n].budget }),
             None => (crate::trial::cost(&self.plan), crate::trial::BUDGET),
         }
+    }
+    /// Cennik w panelu projektu: najdrozsze elementy albo wszystkie. Klikniecie zaznacza element.
+    pub(super) fn price_list(&mut self, k: &mut Ink, x: f32, mut y: f32, wide: f32) -> f32 {
+        const SHORT: usize = 4;
+        let (s, l) = (self.scale, k.l);
+        let all = crate::order::prices(&self.plan);
+        let shown = if self.prices { all.len() } else { SHORT.min(all.len()) };
+        for &(kind, n, v) in &all[..shown] {
+            let r = [x - 8.0 * s, y - 20.0 * s, wide + 16.0 * s, 28.0 * s];
+            if k.over(r) { k.p.rect(r[0], r[1], r[2], r[3], 5.0 * s, l.edge) }
+            let name = tr(kind.name());
+            k.text(x, y, &if n > 1 { format!("{name} × {n}") } else { name.into() }, 17.5, Regular, l.sub);
+            k.p.right(x + wide, y, &num(v, 0), 17.5 * s, Medium, l.text);
+            if k.hit(r) && !self.menu { self.chosen = self.plan.first(kind).map(|i| i.id) }
+            y += 28.0 * s;
+        }
+        if all.len() > SHORT {
+            if k.button([x, y - 12.0 * s, wide, 38.0 * s], tr(if self.prices { "Zwiń cennik" } else { PRICES }), false) && !self.menu { self.prices = !self.prices }
+            y += 26.0 * s;
+        }
+        for t in crate::order::waste(&self.plan) {
+            y += 28.0 * s;
+            k.p.disc(x + 7.0 * s, y - 6.0 * s, 6.0 * s, ACCENT);
+            y = k.p.wrap(x + 26.0 * s, y, wide - 26.0 * s, tr(t), 17.5 * s, l.text) - 19.0 * s;
+        }
+        y
     }
     pub(super) fn exams(&self) -> Vec<Trial> {
         match self.order {

@@ -26,7 +26,7 @@ cargo run --release
 
 ## Od czego zacząć
 
-Najlepiej od **samouczka** na ekranie startowym. Pięćdziesiąt osiem krótkich lekcji podświetla, co kliknąć, i od razu pokazuje skutek. Są w dziewięciu rozdziałach:
+Najlepiej od **samouczka** na ekranie startowym. Pięćdziesiąt dziewięć krótkich lekcji podświetla, co kliknąć, i od razu pokazuje skutek. Są w dziewięciu rozdziałach:
 
 - **Od czajnika do prądu**: zaczynasz od magicznego źródła ciepła, a kończysz na całej elektrowni i rozruchu od zera.
 - **Części elektrowni**: obudowa bezpieczeństwa, generator i sieć, zawory, zasilanie awaryjne, pompy, próby awarii, własne reguły automatyki i powiększanie elektrowni.
@@ -35,7 +35,7 @@ Najlepiej od **samouczka** na ekranie startowym. Pięćdziesiąt osiem krótkich
 - **Paliwo**: ksenon, zużycie paliwa, koszulki i wzbogacenie, wymiana paliwa w hali, basen i wypadek krytyczny.
 - **Wycieki**: dziura w basenie, pęknięta rura parowa, zasilająca i rurka wytwornicy, duży wyciek, CANDU bez wody w rurach i RBMK bez obudowy.
 - **Awarie**: po czym poznać awarię i co zrobić po kolei. Ratowanie rdzenia, PWR bez prądu, wyrwany pręt, wyciek na okręcie, stopiony rdzeń, skraplacz bez próżni i ćwiczenia przed dyżurem.
-- **Praca dla miasta**: pierwsze zlecenie z ceną i odbiorem oraz noc, w której miasto prawie nie chce prądu.
+- **Praca dla miasta**: pierwsze zlecenie z ceną i odbiorem, drugie z surowszymi próbami oraz noc, w której miasto prawie nie chce prądu.
 - **Wielkie wypadki**: Three Mile Island, Fukushima, wybuch wodoru i Czarnobyl.
 
 Trzy lekcje to **warsztaty**: budujesz tylko jeden element, a resztą zajmuje się magia. W warsztacie rdzenia widać, ile neutronów dodają i zabierają pręty, para, temperatura wody, wielkość rdzenia i paliwo. W warsztacie wytwornicy sprawdzasz, ile ciepła przejdzie przez wymiennik. W warsztacie sprawności wyciskasz z tego samego ciepła jak najwięcej prądu. Liczby dają te same wzory, co w całej grze.
@@ -136,7 +136,7 @@ W ciągu doby psuje się jedno urządzenie i gra tego nie zapowiada. Panel dalej
 
 ## Zlecenia
 
-Zakładka **Zlecenia** na ekranie startowym to budowa coraz większych elektrowni: 450, 1350 i 2000 MW. Miasto podaje moc i budżet, a Ty przerabiasz BWR, aż zmieści się w cenie. Tu kosztuje każdy element, nie tylko zabezpieczenia. Potem **Odbiór** sprawdza pracę pełną mocą i wybrane awarie, a na koniec czeka dyżur we własnej elektrowni. Dobry wynik dyżuru daje premię do następnego budżetu. Porażka nic nie kosztuje.
+Zakładka **Zlecenia** na ekranie startowym to budowa coraz większych elektrowni: 450, 1350 i 2000 MW. Miasto podaje moc i budżet, a Ty przerabiasz BWR, aż zmieści się w cenie. Tu kosztuje każdy element, nie tylko zabezpieczenia. **Cennik** w panelu projektu zaczyna się od najdroższego: kliknij pozycję, a gra zaznaczy ten element. Gdy zbiornik albo obudowa są o wiele za duże na swój rdzeń, przeczytasz o tym pod cennikiem. Potem **Odbiór** sprawdza pracę pełną mocą i wybrane awarie, a na koniec czeka dyżur we własnej elektrowni. Dobry wynik dyżuru daje premię do następnego budżetu. Porażka nic nie kosztuje.
 
 ## Klawisze
 

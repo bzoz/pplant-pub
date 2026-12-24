@@ -9,6 +9,7 @@ use crate::plant::Plant;
 use crate::run::Run;
 use crate::shift::Shift;
 use crate::tr::tr;
+use crate::trial::Case;
 use Goal::*;
 
 // Nowe lekcje, po jednym pliku na rozdzial. Kazda jest stala typu `Course`, wpisana na koniec `COURSES` i do `CHAPTERS`.
@@ -79,6 +80,10 @@ pub enum Goal {
     Boost(Role, [f32; 3]),
     /// Ustaw cos w panelu elementu: element, kontrolka i warunek. W przeciwienstwie do budowy nastepny taki krok moze to zmienic.
     Pick(Kind, &'static str, fn(&Item) -> bool),
+    /// Usun element. Jak przy `Pick`, nastepny krok moze to zmienic.
+    Drop(Kind),
+    /// Dostaw element gdziekolwiek. Tez nie jest pilnowany do konca lekcji.
+    Add(Kind),
     /// Praca w hali paliwa: warunek i to, co z tego stanu hali trzeba zrobic dalej.
     Crane(fn(&App) -> bool, fn(&Hall, &Plant) -> To),
 }
@@ -123,6 +128,8 @@ pub struct Step {
     /// Podpowiedz, ktora zmienia sie z kazdym ruchem.
     guide: Option<Guide>,
     needs: &'static [Need],
+    /// To samo w projekcie: co poszlo nie tak i ktora kontrolka to naprawi.
+    advice: Option<fn(&App) -> Option<(&'static str, &'static str)>>,
 }
 
 pub struct Course {
@@ -202,7 +209,7 @@ enum Given {
 }
 
 const fn s(title: &'static str, text: &'static str, goal: Goal) -> Step {
-    Step { title, text, goal, hold: 0, calm: false, show: None, halt: false, raw: false, fresh: false, hint: None, crew: None, guide: None, needs: &[] }
+    Step { title, text, goal, hold: 0, calm: false, show: None, halt: false, raw: false, fresh: false, hint: None, crew: None, guide: None, needs: &[], advice: None }
 }
 impl Step {
     const fn hold(self, hold: usize) -> Step {
@@ -231,6 +238,9 @@ impl Step {
     }
     const fn needs(self, needs: &'static [Need]) -> Step {
         Step { needs, ..self }
+    }
+    const fn advice(self, f: fn(&App) -> Option<(&'static str, &'static str)>) -> Step {
+        Step { advice: Some(f), ..self }
     }
     /// Czy to zadanie z podpowiedzia.
     pub fn quiz(&self) -> bool {
@@ -301,7 +311,7 @@ pub const CHAPTERS: [(&str, &[usize]); 9] = [
     ("Paliwo", &[11, 12, 30, 31, 32, 33]),
     ("Wycieki", &[49, 18, 45, 50, 19, 34, 35, 36, 53]),
     ("Awarie", &[4, 47, 48, 54, 51, 23, 46]),
-    ("Praca dla miasta", &[55, 56]),
+    ("Praca dla miasta", &[55, 58, 56]),
     ("Wielkie wypadki", &[20, 21, 29, 22]),
 ];
 /// Wszystkie lekcje w kolejnosci z listy.
@@ -309,7 +319,7 @@ pub fn order() -> impl Iterator<Item = usize> {
     CHAPTERS.iter().flat_map(|c| c.1.iter().copied())
 }
 
-pub static COURSES: [Course; 58] = [
+pub static COURSES: [Course; 59] = [
     Course {
         name: "Zbuduj pierwszy reaktor",
         about: "Od pustej kartki do działającego reaktora w basenie.",
@@ -692,6 +702,7 @@ pub static COURSES: [Course; 58] = [
     orders::ORDER,
     orders::NIGHT,
     bigger::PWR,
+    orders::STRICT,
 ];
 
 pub struct Lesson {
@@ -711,6 +722,8 @@ pub struct Lesson {
     pub asked: bool,
     /// Ile sekund przed ekranem trwa juz czekanie w tym kroku, liczone we wlasciwym tempie.
     pub waited: f32,
+    /// Ostatni odbior: rysunek, wyniki i krok, w ktorym byl. Po zamknieciu wynikow rada zostaje na karcie.
+    pub graded: Option<(Plan, Vec<(Case, bool)>, usize)>,
 }
 /// Zaden krok nie kaze czekac nawet tyle, wiec cos poszlo inaczej niz w lekcji [s].
 const LONG: f32 = 90.0;
@@ -725,7 +738,7 @@ impl Lesson {
             Given::Order(n) => { let p = crate::order::begin(n); Plan { name: format!("{} (lekcja)", p.name), ..p } }
             _ => Plan::preset(COURSES[n].fuel),
         };
-        Lesson { n, at: 0, launched: 0, model, card: [0.0; 4], back: 0, far: 0, asked: false, waited: 0.0 }
+        Lesson { n, at: 0, launched: 0, model, card: [0.0; 4], back: 0, far: 0, asked: false, waited: 0.0, graded: None }
     }
     pub fn course(&self) -> &'static Course {
         &COURSES[self.n]
@@ -748,6 +761,10 @@ impl Lesson {
     pub fn shell<'a>(&self, plan: &'a Plan, k: Kind) -> Option<&'a Item> {
         let c = self.model.first(k)?.center();
         plan.items.iter().find(|i| plan.hollow(i) && i.holds(c))
+    }
+    /// Wyniki odbioru, jezeli od tamtej pory nic sie na rysunku nie zmienilo.
+    pub fn marks(&self, plan: &Plan) -> Option<(&[(Case, bool)], usize)> {
+        self.graded.as_ref().filter(|g| g.0 == *plan).map(|g| (&g.1[..], g.2))
     }
     /// Biezacy krok albo nic, gdy lekcja jest skonczona.
     pub fn step(&self) -> Option<&'static Step> {
@@ -884,6 +901,10 @@ impl Goal {
     pub fn build(&self) -> bool {
         matches!(self, Place(_) | Wall(_) | Shell(_) | Fit(..) | Join(..) | Gear(..) | Lift(_) | Tune(..) | Boost(..))
     }
+    /// Czy ten krok robi sie na rysunku.
+    pub fn draws(&self) -> bool {
+        self.build() || matches!(self, Pick(..) | Move(..) | Drop(_) | Add(_))
+    }
     pub fn asks(&self, name: &str) -> bool {
         matches!(self, Do(n, _) if *n == name)
     }
@@ -900,6 +921,8 @@ impl Goal {
             Do(_, done) | Try(done) | Crane(done, _) => done(a),
             Set(_, now, [lo, _, hi]) => a.run.as_ref().is_some_and(|r| (*lo..=*hi).contains(&now(r))),
             Read => false,
+            Drop(k) => a.plan.first(*k).is_none(),
+            Add(k) => a.plan.first(*k).is_some(),
             Pick(k, _, good) => a.plan.first(*k).is_some_and(good),
             Move(r, up) => sucks(&a.plan, &a.check, *r).is_some_and(|need| if *up < 0.0 { need > 1.4 } else { need <= 1.0 }),
             Wall(n) => a.plan.first(Kind::Pool).is_some() || a.lesson.as_ref().and_then(|l| l.wall(*n)).is_some_and(|w| a.plan.items.iter().any(|i| i.kind == Kind::Wall && like(i, &w))),
@@ -936,7 +959,7 @@ impl Goal {
         let again = if a.run.as_ref().is_some_and(|r| r.steps.is_some()) { "Rozruch" } else { "Od nowa" };
         let design = !bench(a, |_, _| true) && a.lesson.as_ref().is_some_and(|l| l.course().design());
         Some(match self {
-            _ if (self.build() || matches!(self, Pick(..) | Move(..))) && a.run.is_some() => ("Budowa nie jest jeszcze skończona.", "Projekt"),
+            _ if (self.draws() || self.asks(PRICES)) && a.run.is_some() => ("Budowa nie jest jeszcze skończona.", "Projekt"),
             Move(r, _) if sucks(&a.plan, &a.check, *r).is_none() => ("Tego elementu już nie ma. Cofnij ostatnią zmianę.", if a.small() { "Cofnij" } else { "" }),
             Boost(r, _) if pump(&a.plan, &a.check, *r).is_none() => ("Tej pompy już nie ma w rurze. Cofnij ostatnią zmianę.", if a.small() { "Cofnij" } else { "" }),
             Pick(k, ..) | Tune(k, ..) if a.plan.first(*k).is_none() => ("Tego elementu już nie ma. Cofnij ostatnią zmianę.", if a.small() { "Cofnij" } else { "" }),
@@ -972,8 +995,9 @@ impl Goal {
                 if !a.check.ready() { "Rysunek jest niepełny. Cofnij ostatnią zmianę albo zacznij od gotowca." }
                 else if a.check.spec.is_some_and(|s| s.contained) { "Miasto zamówiło reaktor BWR. Cofnij ostatnią zmianę albo zacznij od gotowca." }
                 else { "Obudowa nie obejmuje całego zbiornika, a miasto tego wymaga. Cofnij ostatnią zmianę albo zacznij od gotowca." }, "Zacznij od gotowca"),
-            Do("Odbiór", _) if a.order.is_some() && !stock(a) => ("Ten projekt jest już zmieniony, a miasto ma najpierw sprawdzić gotowca. Zacznij od niego.", if a.trials.is_some() { "Zamknij" } else { "Zacznij od gotowca" }),
+            Do("Odbiór", _) if a.order.is_some() && !stock(a) && early(a, "Odbiór") => ("Ten projekt jest już zmieniony, a miasto ma najpierw sprawdzić gotowca. Zacznij od niego.", if a.trials.is_some() { "Zamknij" } else { "Zacznij od gotowca" }),
             Try(_) if a.order.is_some() && a.bill().0 > a.bill().1 => ("Elektrownia kosztuje jeszcze za dużo.", if a.trials.is_some() { "Zamknij" } else { "" }),
+            Do("Odbiór", _) | Try(_) if design && advice(a).is_some() => return advice(a),
             Try(_) if design && a.order.is_none() && a.lesson.as_ref().is_some_and(|l| l.course().guards()) && a.bill().0 > a.bill().1 => ("Zabezpieczenia kosztują za dużo. Da się taniej.", ""),
             Try(_) if design && paused => ("Czas stoi.", "60×"),
             Do(..) | Set(..) | Try(_) if spoiled(a) => ("Coś się zepsuło i tak tej lekcji nie skończysz. Spróbuj jeszcze raz.", again),
@@ -1000,6 +1024,8 @@ impl Goal {
     }
 }
 
+/// Przycisk, ktory rozwija cennik zlecenia.
+pub const PRICES: &str = "Cały cennik";
 /// Czy na kartce jest dalej gotowiec z lekcji: poznac po cenie.
 fn stock(a: &App) -> bool {
     a.lesson.as_ref().is_some_and(|l| (crate::order::cost(&l.model) - crate::order::cost(&a.plan)).abs() < 1.0)
@@ -1010,6 +1036,9 @@ fn outside(a: &App, name: &'static str) -> &'static str {
     if a.in_hall() { "Wróć do elektrowni" } else { name }
 }
 
+fn advice(a: &App) -> Option<(&'static str, &'static str)> {
+    a.lesson.as_ref()?.step()?.advice?(a)
+}
 /// Czego brakuje temu krokowi.
 fn need(a: &App) -> Option<(&'static str, &'static str)> {
     let needs = a.lesson.as_ref()?.step()?.needs;

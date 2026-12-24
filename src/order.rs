@@ -97,8 +97,41 @@ pub fn worth(plan: &Plan, i: &Item) -> f64 {
     };
     own + plan.price(i)
 }
+/// Cena takiego elementu, jaki daje lista: zwyklej wielkosci i nisko nad ziemia.
+pub fn fresh(k: Kind) -> f64 {
+    let mut p = Plan { unit: 20.0, ..Default::default() };
+    p.add(k, [0.0; 2]);
+    cost(&p)
+}
 pub fn cost(plan: &Plan) -> f64 {
     plan.items.iter().map(|i| worth(plan, i)).sum()
+}
+
+/// Cennik od najdrozszego: rodzaj, ile sztuk i ile kosztuja razem.
+pub fn prices(plan: &Plan) -> Vec<(Kind, usize, f64)> {
+    let mut all: Vec<(Kind, usize, f64)> = vec![];
+    for i in &plan.items {
+        let v = worth(plan, i);
+        match all.iter_mut().find(|a| a.0 == i.kind) {
+            Some(a) => (a.1, a.2) = (a.1 + 1, a.2 + v),
+            None => all.push((i.kind, 1, v)),
+        }
+    }
+    all.retain(|a| a.2 > 0.0);
+    all.sort_by(|a, b| b.2.total_cmp(&a.2));
+    all
+}
+/// Tyle razy wieksze niz w gotowcu, liczac na moc rdzenia, moga byc zbiornik i obudowa, zanim gra to wypomni.
+const ROOMY: f32 = 1.8;
+/// Za co miasto placi bez potrzeby. Wielkosc obudowy w modelu nic nie zmienia, a zbiornika tylko zapas wody.
+pub fn waste(plan: &Plan) -> Vec<&'static str> {
+    let model = Plan::preset(Fuel::Bwr);
+    let ratio = |k: Kind| plan.first(k).zip(model.first(k)).map_or(0.0, |(i, was)| (i.size[0] / was.size[0]).powi(2) * i.size[1] / was.size[1]);
+    let over = |k: Kind| ratio(k) > ROOMY * ratio(Kind::Core) && ratio(Kind::Core) > 0.0;
+    [
+        (Kind::Vessel, "Zbiornik jest o wiele za duży na ten rdzeń. Węższy kosztuje mniej, ale ma też mniej wody na czas awarii."),
+        (Kind::Containment, "Obudowa jest o wiele za duża na ten rdzeń. Wystarczy, że obejmie cały zbiornik."),
+    ].into_iter().filter(|w| over(w.0)).map(|w| w.1).collect()
 }
 
 /// Projekt, od ktorego zaczyna sie zlecenie.
@@ -179,6 +212,41 @@ mod tests {
         for n in 0..ORDERS.len() {
             let p = begin(n);
             assert!(cost(&p) > ORDERS[n].budget || judge(n, &p).iter().any(|o| !o.1.good), "{n}");
+        }
+    }
+    #[test]
+    fn cennik_zgadza_sie_z_suma() {
+        for p in [begin(0), solved(0), solved(2)] {
+            let l = prices(&p);
+            assert!((l.iter().map(|a| a.2).sum::<f64>() - cost(&p)).abs() < 1.0e-6 && l.windows(2).all(|w| w[0].2 >= w[1].2), "{l:?}");
+            assert_eq!(l.iter().find(|a| a.0 == Kind::Pump).unwrap().1, 2);
+        }
+        assert!(waste(&begin(0)).is_empty() && waste(&solved(1)).is_empty() && waste(&solved(2)).is_empty());
+    }
+    /// Po zmniejszeniu rdzenia gra wypomina zbiornik i obudowe, i ma racje: mniejsze sa o wiele tansze, a miasto je przyjmuje.
+    #[test]
+    fn uwaga_o_zbiorniku_mowi_prawde() {
+        let mut p = solved(0);
+        assert_eq!(waste(&p).len(), 2);
+        let was = cost(&p);
+        for (k, w, h) in [(Kind::Vessel, 110.0, 380.0), (Kind::Containment, 200.0, 560.0)] {
+            let id = p.first(k).unwrap().id;
+            let i = p.item_mut(id).unwrap();
+            i.at = [i.at[0] + (i.size[0] - w) / 2.0, i.at[1] + i.size[1] - h];
+            i.size = [w, h];
+        }
+        assert!(waste(&p).is_empty() && cost(&p) < was - 500.0, "{was} {}", cost(&p));
+        assert!(judge(0, &p).iter().all(|o| o.1.good));
+        // Mniej wody naprawde skraca czas: ta sama usterka, ktorej w tym zleceniu miasto nie sprawdza.
+        let last = |p: &Plan| { let mut t = Trial::new(Case::Pumps, &p.check()).unwrap(); while t.done.is_none() { t.go(60.0) } t.done.unwrap() };
+        assert!(last(&solved(0)).good && !last(&p).good);
+    }
+    /// Nazwa projektu jest na gornym pasku, takze w lekcji.
+    #[test]
+    fn nazwa_projektu_ma_tlumaczenie() {
+        for n in 0..ORDERS.len() {
+            let name = begin(n).name;
+            for t in [format!("{name} (lekcja)"), name] { assert!(crate::tr::table().contains_key(&t), "{t}") }
         }
     }
     /// Malenka obudowa i zbiornik wezszy od rdzenia byly prawie za darmo.

@@ -76,6 +76,14 @@ fn slim(b: &mut Bot) {
     b.trials = None;
     frames(b, 2);
 }
+/// Dostawia zabezpieczenie po lewej stronie, razem z rura.
+fn furnish(b: &mut Bot, k: Kind) {
+    b.plan.equip(k, 0.0);
+    b.check = b.plan.check();
+    b.trials = None;
+    b.fit = true;
+    frames(b, 3);
+}
 /// Miejsce podswietlonej kontrolki. Na telefonie moze najpierw trzeba wysunac panel, w ktorym jest.
 fn lit(b: &mut Bot, what: &str) -> [f32; 4] {
     for _ in 0..2 {
@@ -138,6 +146,7 @@ fn clear(b: &Bot, what: &str) {
         Goal::Gear(k, r) => spots.extend(l.gear(*k, *r)),
         Goal::Lift(k) => for i in [&l.model, &b.plan].map(|p| p.first(*k).unwrap().bounds()) { spots.extend([[i[0], i[1]], [i[2], i[3]]]) }
         Goal::Move(r, up) => for i in [l.moved(*r, *up).unwrap().bounds(), pump(&b.plan, &b.check, *r).unwrap().bounds()] { spots.extend([[i[0], i[1]], [i[2], i[3]]]) }
+        Goal::Drop(k) => spots.push(b.plan.first(*k).unwrap().center()),
         Goal::Tune(k, ..) => spots.push(b.plan.first(*k).unwrap().center()),
         Goal::Boost(r, _) => spots.push(pump(&b.plan, &b.check, *r).unwrap().center()),
         Goal::Do("Pęknięcie rury", _) => spots.push(weak(&b.plan, &b.check).unwrap().0),
@@ -230,6 +239,29 @@ fn act(a: &mut Bot) {
                 frames(a, 2);
             }
             if a.spot.is_some() { spot(a, name) }
+        }
+        Goal::Try(_) if name.starts_with("Zdaj odbiór") => {
+            // Na telefonie robot kupuje zbiornik pod azotem, a na komputerze drugi wtrysk.
+            let k = if name != "Zdaj odbiór" { Kind::Diesel } else if a.touch { Kind::Accumulator } else { Kind::Injection };
+            let have = |k: Kind| a.plan.items.iter().filter(|i| i.kind == k).count();
+            if if k == Kind::Diesel { have(k) == 0 } else { have(Kind::Injection) < 2 && have(Kind::Accumulator) == 0 } {
+                a.lesson.as_mut().unwrap().asked = true;
+                frames(a, 2);
+                clear(a, name);
+                furnish(a, k);
+            }
+            if a.spot.is_some() { spot(a, name) }
+        }
+        Goal::Drop(k) => {
+            let p = place(a, a.plan.first(*k).unwrap().center());
+            click(a, p);
+            spot(a, name);
+        }
+        Goal::Add(_) => {
+            spot(a, name);
+            // Nisko, tam, gdzie przedtem stal diesel.
+            let p = place(a, model.first(Kind::Diesel).unwrap().center());
+            click(a, p);
         }
         // Zadanie z podpowiedzia: robot od razu o nia prosi.
         Goal::Try(_) if step.quiz() => {
@@ -2714,7 +2746,7 @@ fn trudne_awarie_wybaczaja_pomylki() {
     });
 }
 
-const CITY: [&str; 2] = ["Pierwsze zlecenie", "Miasto zasypia"];
+const CITY: [&str; 3] = ["Pierwsze zlecenie", "Miasto zasypia", "Surowszy odbiór"];
 
 /// Krotkie czekanie w lekcjach o pracy dla miasta.
 #[test]
@@ -2804,6 +2836,7 @@ fn lekcje_o_miescie_wybaczaja_pomylki() {
             mend(&mut b);
             finish(&mut b, s.0);
         }); }
+        for s in &SCREENS[..3] { t.spawn(move || strict_slips(s)); }
         // Noc: za nisko, za wysoko, wylaczony automat, SCRAM i odcieta turbina.
         for s in &SCREENS[..2] { t.spawn(move || {
             let mut b = app(called(CITY[1]), &format!("noc-{}", s.0), *s);
@@ -2845,6 +2878,116 @@ fn lekcje_o_miescie_wybaczaja_pomylki() {
             finish(&mut b, s.0);
         }); }
     });
+}
+/// Usuwa pierwszy taki element.
+fn take_away(b: &mut Bot, k: Kind) {
+    let id = b.plan.first(k).unwrap().id;
+    b.plan.remove(id);
+    b.check = b.plan.check();
+    b.trials = None;
+    frames(b, 3);
+}
+/// Odbior az do wynikow, a potem to, co podswietli lekcja: zamkniecie wynikow.
+fn fails(b: &mut Bot, advice: &str) {
+    spot(b, "odbior");
+    wait(b, "wyniki", |b| b.trials.as_ref().is_some_and(|t| t.iter().all(|t| t.done.is_some())));
+    frames(b, 3);
+    let said = |b: &Bot| b.lesson.as_ref().unwrap().step().unwrap().goal.slip(&b.a).unwrap_or("");
+    assert!(said(b).starts_with(advice), "{}: {:?}", title(b), said(b));
+    // Najdluzsza karta: podpowiedz, rada i polecenie naraz.
+    let asked = std::mem::replace(&mut b.lesson.as_mut().unwrap().asked, true);
+    frames(b, 2);
+    clear(b, advice);
+    b.lesson.as_mut().unwrap().asked = asked;
+    frames(b, 2);
+    spot(b, "zamknij");
+    // Rada zostaje, a odbior tego samego rysunku nie swieci, bo nic nowego nie powie.
+    assert!(b.trials.is_none() && said(b).starts_with(advice) && b.spot.is_none(), "{}: {:?}", title(b), said(b));
+}
+/// Surowszy odbior: rozruch zamiast odbioru, zly zakup, brak rury, za wysoka cena, cofniety diesel, za slabe akumulatory i gotowiec w polowie.
+fn strict_slips(s: &(&str, f32, f32, f32)) {
+    let mut b = app(called(CITY[2]), &format!("surowy-{}", s.0), *s);
+    until(&mut b, "Zrób odbiór gotowca");
+    b.start();
+    frames(&mut b, 3);
+    mend(&mut b);
+    assert!(b.run.is_none());
+    resize(&mut b, Kind::Core, 0, 60.0);
+    mend(&mut b);
+    // Poprawiony juz projekt nie zalicza odbioru gotowca, bo nastepny krok mowi o jego wyniku.
+    b.plan.equip(Kind::Injection, 0.0);
+    b.check = b.plan.check();
+    b.try_out();
+    wait(&mut b, "wyniki", |b| b.trials.as_ref().is_some_and(|t| t.iter().all(|t| t.done.is_some())));
+    frames(&mut b, 3);
+    assert_eq!(title(&b), "Zrób odbiór gotowca");
+    mend(&mut b);
+    until(&mut b, "Otwórz cennik");
+    // Zaznaczony element nie chowa cennika, o ktory prosi lekcja.
+    b.chosen = Some(b.plan.first(Kind::Turbine).unwrap().id);
+    b.start();
+    frames(&mut b, 3);
+    mend(&mut b);
+    until(&mut b, "Zdaj odbiór");
+    assert!(!slip(&b) && b.spot.is_none(), "{}: od razu nic nie podpowiada", s.0);
+    // Drugi diesel daje prad, a zabraklo wody.
+    furnish(&mut b, Kind::Diesel);
+    fails(&mut b, "Znowu zabrakło wody");
+    let id = b.plan.items.iter().filter(|i| i.kind == Kind::Diesel).map(|i| i.id).max().unwrap();
+    b.plan.remove(id);
+    // Zbiornik bez rury, ale lekcja prowadzi do narzedzia.
+    b.plan.equip(Kind::Accumulator, 0.0);
+    let all = b.plan.clone();
+    b.plan.pipes.pop();
+    b.check = b.plan.check();
+    frames(&mut b, 3);
+    assert!(slip(&b), "bez rury");
+    spot(&mut b, "rura");
+    assert_eq!(b.tool, Tool::Pipe);
+    b.tool = Tool::Select;
+    b.plan = all;
+    // Wszystko naraz jest za drogie.
+    for k in [Kind::Injection, Kind::Battery, Kind::Diesel, Kind::Filter] { b.plan.equip(k, 0.0); }
+    b.check = b.plan.check();
+    frames(&mut b, 3);
+    assert!(b.bill().0 > b.bill().1 && slip(&b), "cena");
+    b.plan.items.retain(|i| !matches!(i.kind, Kind::Battery | Kind::Filter));
+    take_away(&mut b, Kind::Accumulator);
+    let id = b.plan.items.iter().filter(|i| i.kind == Kind::Diesel).map(|i| i.id).max().unwrap();
+    b.plan.remove(id);
+    b.check = b.plan.check();
+    until(&mut b, "Postaw akumulatory");
+    // Cofniety diesel wraca do usuwania.
+    furnish(&mut b, Kind::Diesel);
+    assert_eq!(title(&b), "Usuń generator awaryjny");
+    b.start();
+    frames(&mut b, 3);
+    mend(&mut b);
+    until(&mut b, "Zrób odbiór z akumulatorami");
+    take_away(&mut b, Kind::Battery);
+    assert_eq!(title(&b), "Postaw akumulatory");
+    until(&mut b, "Zrób odbiór z akumulatorami");
+    // Malutkie akumulatory nie starcza na nic, a dwa zbiorniki pod azotem na wszystko.
+    resize(&mut b, Kind::Battery, 0, 40.0);
+    resize(&mut b, Kind::Battery, 1, 30.0);
+    fails(&mut b, "Te akumulatory");
+    resize(&mut b, Kind::Battery, 0, 80.0);
+    resize(&mut b, Kind::Battery, 1, 60.0);
+    for _ in 0..2 { furnish(&mut b, Kind::Accumulator) }
+    fails(&mut b, "Zapas pod azotem");
+    for _ in 0..2 { take_away(&mut b, Kind::Accumulator) }
+    until(&mut b, "Zdaj odbiór jeszcze raz");
+    assert!(!slip(&b) && b.spot.is_none(), "{}: od razu nic nie podpowiada", s.0);
+    // Gotowiec w polowie: znowu brakuje drugiego wtrysku.
+    let mine = b.plan.clone();
+    b.plan = elektrownia::plan::Plan { name: mine.name.clone(), ..elektrownia::order::begin(1) };
+    b.check = b.plan.check();
+    frames(&mut b, 3);
+    fails(&mut b, "Znowu zabrakło wody");
+    // Bez akumulatorow, z drugim zbiornikiem: to tez dobre rozwiazanie.
+    furnish(&mut b, Kind::Accumulator);
+    finish(&mut b, s.0);
+    assert!(b.bill().0 <= b.bill().1);
 }
 /// Jedno klikniecie podpowiedzi; po nowej nocy karta od razu prosi o nizsza moc.
 fn mend_once(b: &mut Bot) {
@@ -2893,6 +3036,29 @@ fn lekcja_nie_psuje_zlecen_gracza() {
     b.open(elektrownia::plan::Plan::preset(elektrownia::plan::Fuel::Pwr));
     same(&b);
     assert!(b.order.is_none());
+    // Tak samo zwykla lekcja: gotowiec nazywa sie jak projekt gracza.
+    b.save();
+    let file = b.folder.join(format!("{}.json", b.plan.name.replace(|c: char| !c.is_alphanumeric() && c != '-', "_")));
+    let mine_pwr = std::fs::read_to_string(&file).unwrap();
+    b.learn(called(BIGGER));
+    resize(&mut b, Kind::Core, 0, 120.0);
+    b.save();
+    assert!(!b.plan.name.contains("lekcja") && std::fs::read_to_string(&file).unwrap() == mine_pwr);
+    // Drugie zlecenie: premia gracza nie zmienia budzetu z lekcji, a jego rysunek zostaje.
+    let two = std::fs::read_to_string(b.folder.join("zlecenie-2.txt")).unwrap();
+    b.learn(called(CITY[2]));
+    frames(&mut b, 3);
+    assert!(b.deals().bonus(1) > 0.0 && b.bill().1 == elektrownia::order::ORDERS[1].budget);
+    until(&mut b, "Usuń generator awaryjny");
+    b.trials = None;
+    b.order_duty(5);
+    plant(&mut b).time = elektrownia::shift::DAY - 0.05;
+    frames(&mut b, 5);
+    b.save();
+    same(&b);
+    assert_eq!(std::fs::read_to_string(b.folder.join("zlecenie-2.txt")).unwrap(), two);
+    b.take(1);
+    assert!(b.plan.name == "Moje" && b.bill().1 > elektrownia::order::ORDERS[1].budget);
     std::fs::remove_dir_all(&b.folder).unwrap();
 }
 
@@ -2969,6 +3135,29 @@ fn lekcje_o_miescie_mowia_prawde() {
             until(&mut b, "Porównaj obie noce");
             let p = plant(&mut b);
             assert!(p.rods > held + 0.02 && p.electric > 0.97 * p.spec.rated / 2.87, "{} {held} {}", p.rods, p.electric);
+        });
+        t.spawn(move || {
+            use elektrownia::order::fresh;
+            use elektrownia::trial::Case;
+            let mut b = app(called(CITY[2]), "prawda-surowy", SCREENS[0]);
+            says(2, "Przeczytaj zamówienie", &format!("{:.0} MW i ma {:.0} mln", ORDERS[1].mw, ORDERS[1].budget));
+            assert!(ORDERS[1].cases == [Case::Full, Case::Grid, Case::Break, Case::Pumps]);
+            until(&mut b, "Znajdź, czego zabrakło");
+            let done = |b: &Bot| b.trials.as_ref().unwrap().iter().map(|t| t.done.unwrap()).collect::<Vec<_>>();
+            let good = |b: &Bot| done(b).iter().map(|d| d.good).collect::<Vec<_>>();
+            assert!(good(&b) == [true, true, true, false] && (full(&b) - 1385.0).abs() < 1.0);
+            assert!((15.0..20.0).contains(&(done(&b)[3].melted.unwrap() / 60.0)), "{:?}", done(&b));
+            let left = b.bill().1 - b.bill().0;
+            assert!((245.0..265.0).contains(&left), "{left}");
+            let price = |k| worth(&b.plan, b.plan.first(k).unwrap());
+            assert!(price(Kind::Core) == 700.0 && price(Kind::Diesel) + price(Kind::Injection) == 150.0 && elektrownia::order::prices(&b.plan)[0].0 == Kind::Core);
+            let each = [Kind::Injection, Kind::Accumulator, Kind::Diesel, Kind::Battery, Kind::Filter].map(fresh);
+            assert!(each == [70.0, 90.0, 80.0, 40.0, 60.0] && each.iter().sum::<f64>() == 340.0 && left < 340.0);
+            // Sama elektrownia bez diesla oblewa, a z akumulatorami tylko probe z rura, takze ze zbiornikiem pod azotem.
+            until(&mut b, "Porównaj diesla z akumulatorami");
+            assert_eq!(good(&b), [true, true, false, true]);
+            assert_eq!(worth(&b.plan, b.plan.first(Kind::Battery).unwrap()), 40.0);
+            assert!(ORDERS[2].cases.contains(&Case::Wave) && ORDERS[2].cases.contains(&Case::Worst));
         });
         // Granica, o ktorej mowi podpowiedz, i cena przetrwania.
         for low in [0.59, 0.60, 0.65, 0.75] {
@@ -3105,6 +3294,24 @@ fn lekcja_o_wiekszym_pwr_wybacza_pomylki() {
             fix(&mut b);
             finish(&mut b, "zadanie");
         });
+        // Kto powiekszy czesci przed czasem, nie czeka na awarie, ktorej juz nie bedzie.
+        for (n, early) in ["wytwornica", "obieg", "wszystko", "skraplacz"].into_iter().enumerate() {
+            t.spawn(move || {
+                let mut b = app(called(BIGGER), &format!("wiekszy-naraz-{early}"), SCREENS[n]);
+                until(&mut b, if early == "skraplacz" { "Uruchom jeszcze raz" } else { "Uruchom większy rdzeń" });
+                match early {
+                    "wytwornica" => resize(&mut b, Kind::Boiler, 0, 160.0),
+                    "skraplacz" => resize(&mut b, Kind::Condenser, 1, 290.0),
+                    _ => { resize(&mut b, Kind::Boiler, 0, 160.0); boost(&mut b, Role::ColdLeg, 1.8) }
+                }
+                if early == "wszystko" { complete(&mut b) }
+                b.start();
+                frames(&mut b, 3);
+                let next = match early { "wytwornica" => "Ustaw pompę obiegową na 180%", "obieg" => "Patrz na maszyny", _ => "Zrób 1600 MW" };
+                assert_eq!(title(&b), next, "{early}");
+                finish(&mut b, early);
+            });
+        }
         // Koniec: nowy start i powrot do projektu miedzy SCRAM a patrzeniem.
         t.spawn(move || {
             let mut b = app(called(BIGGER), "wiekszy-koniec", SCREENS[2]);

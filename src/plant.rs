@@ -1961,10 +1961,10 @@ impl Plant {
                 toward(&mut self.rods, if e > 0.0 { 1.0 } else { out }, (e.abs() * 0.12).min(if k.primary.is_some() { 1.0 / 400.0 } else { 1.0 / 60.0 }));
             }
         }
-        if !self.starved && self.rods <= least + 1.0e-3 && self.boron < 20.0 && self.xenon > 1.05 && self.rho < 0.0 && part < 0.9 * goal {
+        if !self.starved && self.rods <= least + 1.0e-3 && self.boron < 20.0 && self.xenon > 1.05 && self.rho < 0.0 && part < 0.8 * goal {
             self.starved = true;
             self.log("Zabrakło prętów do wyciągnięcia: ksenon dusi reaktor");
-        } else if self.starved && self.rods > least + 0.03 {
+        } else if self.starved && (self.rods > least + 0.03 || part > 0.85 * goal) {
             self.starved = false;
         }
     }
@@ -2894,6 +2894,23 @@ mod tests {
         assert!(part < 0.05 && starved, "{part} {starved}");
         assert!(go(RBMK, 48.0).0 > 0.1);
         assert!(go(BWR, 8.0).0 > 0.1);
+    }
+
+    /// Po zwyklej nocy BWR oddaje prawie cala moc, wiec to nie jest jama jodowa.
+    #[test]
+    fn noc_nie_jest_jama_dla_bwr() {
+        std::thread::scope(|t| for low in [0.3, 0.6] {
+            t.spawn(move || {
+                let mut p = Plant::bwr();
+                p.target = low;
+                p.run(6.0 * 3600.0);
+                p.target = 1.0;
+                for _ in 0..240 {
+                    p.run(60.0);
+                    assert!(!p.starved, "{low}: {} po {}", p.power() / p.spec.rated, p.time);
+                }
+            });
+        });
     }
 
     /// Automat wyciagal prety BWR do konca, a tam dawaly mniej mocy, wiec po nocy reaktor stal na 86-90%.
