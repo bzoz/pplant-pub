@@ -21,7 +21,7 @@ fn material(i: V) -> vec4f {
     if (id == 1u) { c3 = mix(vec3f(0.12, 0.44, 0.82), heat(i.mat.y), step(0.001, i.mat.y)); }
     if (id == 2u) { c3 = mix(vec3f(0.66, 0.78, 0.86), vec3f(1.0, 0.90, 0.75), i.mat.y); }
     if (id == 4u) {
-        c3 = vec3f(0.10, 0.40, 0.78);
+        c3 = mix(vec3f(0.10, 0.40, 0.78), heat(i.mat.z), step(0.06, i.mat.z));
         let depth = clamp((w.y - i.alt.x) / max(i.alt.y - i.alt.x, 1.0), 0.0, 1.0);
         let rise = c + vec2f(0.0, floor(fr.time * (3.0 + 5.0 * hash(vec2f(c.x, 3.0)))));
         let b = step(hash(rise + 5.0), i.mat.y * (1.15 - depth));

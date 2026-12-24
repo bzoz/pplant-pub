@@ -102,8 +102,9 @@ fn clear(b: &Bot, what: &str) {
     }
     let mut spots: Vec<[f32; 2]> = vec![];
     match &l.step().unwrap().goal {
-        Goal::Place(k) => { let i = l.model.first(*k).unwrap().bounds(); spots.extend([[i[0], i[1]], [i[2], i[3]]]) }
+        Goal::Place(k) | Goal::Shell(k) => { let i = l.model.first(*k).unwrap().bounds(); spots.extend([[i[0], i[1]], [i[2], i[3]]]) }
         Goal::Wall(n) => { let i = l.wall(*n).unwrap().bounds(); spots.extend([[i[0], i[1]], [i[2], i[3]]]) }
+        Goal::Fit(..) => spots.push(b.plan.items.iter().find(|i| b.plan.hollow(i)).unwrap().center()),
         Goal::Join(_, p, q, _) => spots.extend([p, q].map(|e| b.plan.end(find(&b.plan, *e).unwrap()).unwrap().at)),
         Goal::Gear(k, r) => spots.extend(l.gear(*k, *r)),
         Goal::Lift(k) => for i in [&l.model, &b.plan].map(|p| p.first(*k).unwrap().bounds()) { spots.extend([[i[0], i[1]], [i[2], i[3]]]) }
@@ -132,6 +133,21 @@ fn act(a: &mut Bot) {
             let p = place(a, [c[0] + 25.0, c[1] - 20.0]);
             click(a, p);
             assert_eq!(a.plan.first(*k).unwrap().at, model.first(*k).unwrap().at, "{name}");
+        }
+        Goal::Shell(k) => {
+            spot(a, name);
+            assert_eq!(a.tool, Tool::Place(Kind::Vessel));
+            let c = model.first(*k).unwrap().center();
+            let p = place(a, [c[0] + 15.0, c[1] - 15.0]);
+            click(a, p);
+            assert!(a.plan.items.iter().any(|i| a.plan.hollow(i) && i.at == model.first(*k).unwrap().at), "{name}");
+        }
+        Goal::Fit(_, k) => {
+            spot(a, name);
+            let c = a.plan.items.iter().find(|i| a.plan.hollow(i)).unwrap().center();
+            let p = place(a, c);
+            click(a, p);
+            assert_eq!(a.plan.first(*k).unwrap().center(), c, "{name}");
         }
         Goal::Wall(n) => {
             let w = l.wall(*n).unwrap().bounds();
@@ -304,9 +320,9 @@ fn kazda_lekcje_da_sie_przejsc() {
                 let mut ready = elektrownia::plan::Plan::preset(COURSES[n].fuel);
                 let blunt = a.plan.first(Kind::Core).is_some_and(|c| c.blunt);
                 for i in ready.items.iter_mut().filter(|i| i.kind == Kind::Core) { i.blunt = blunt }
-                let ready = ready.check().notes;
+                let (ready, big) = (ready.check().notes, COURSES[n].name);
                 if matches!(COURSES[n].fuel, elektrownia::plan::Fuel::Rbmk | elektrownia::plan::Fuel::Test) { assert_eq!(format!("{:?}", a.check.notes), format!("{ready:?}")) }
-                else { assert!(a.check.notes.iter().all(|n| n.0 == elektrownia::plan::Level::Good), "{:?}", a.check.notes) }
+                else { assert!(a.check.notes.iter().all(|n| n.0 == elektrownia::plan::Level::Good || n.1.starts_with("Większy niż każdy prawdziwy reaktor") && big == "Powiększ elektrownię"), "{:?}", a.check.notes) }
                 assert_eq!(std::fs::read_to_string(a.folder.join("samouczek.txt")).unwrap(), n.to_string());
                 std::fs::remove_dir_all(&a.folder).unwrap();
             });

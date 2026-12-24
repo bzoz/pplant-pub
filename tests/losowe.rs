@@ -1,6 +1,6 @@
 //! Losowe klikanie i losowe projekty: nic nie moze sie wywrocic ani dac bzdurnych liczb.
 use elektrownia::app::{App, Input, Key, Tool};
-use elektrownia::plan::{Fuel, Kind, Plan};
+use elektrownia::plan::{Fill, Fuel, Kind, Plan};
 use elektrownia::plant::{Plant, Trip};
 
 struct Rng(u64);
@@ -49,7 +49,7 @@ fn losowe_klikanie() {
                     if r.below(50) == 0 { i.pan = !i.pan }
                     if r.below(12) == 0 { i.ctrl = r.below(2) == 0; i.keys.push(keys[r.below(keys.len())]) }
                     if a.run.is_none() && r.below(8) == 0 {
-                        a.tool = match r.below(4) { 0 => Tool::Pipe, 1 => Tool::Select, _ => Tool::Place(Kind::ALL[r.below(Kind::ALL.len())]) };
+                        a.tool = match r.below(5) { 0 => Tool::Pipe, 1 => Tool::Select, 2 => Tool::Fit([Fill::Coil, Fill::Heater, Fill::Gas][r.below(3)]), _ => Tool::Place(Kind::ALL[r.below(Kind::ALL.len())]) };
                     }
                     if n % 700 == 699 { a.open(Plan::preset(Fuel::ALL[r.below(Fuel::ALL.len())])); a.start() }
                     // Co jakis czas robot trafia do hali paliwa, czasem przy otwartym reaktorze.

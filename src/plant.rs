@@ -122,8 +122,8 @@ pub struct Spec {
 
 /// Chlodnia gotowego projektu przy jego pompie.
 pub const DRAFT: f64 = 0.636;
-/// Najwieksza moc cieplna rdzenia [MW]. Najwieksze prawdziwe reaktory maja ok. 4600.
-pub const LARGEST: f64 = 6000.0;
+/// Moc cieplna wieksza niz w kazdym prawdziwym reaktorze [MW]; RBMK-1500 mial 4800. Wieksze tez dzialaja, model sprawdzony do ok. 13 000.
+pub const LARGEST: f64 = 5000.0;
 
 /// Obieg pierwotny: woda, ktora chlodzi rdzen i nie wrze.
 #[derive(Clone, Copy, Debug)]
@@ -715,6 +715,24 @@ pub struct Primary {
     calm: f64,
 }
 
+/// Stabilizator: automat sam trzyma cisnienie i poziom, a bez niego robi to operator czterema przyciskami.
+#[derive(Clone, Copy, Debug)]
+pub struct Keeper {
+    pub auto: bool,
+    pub heat: bool,
+    pub spray: bool,
+    /// Zawor dopuszcza do obiegu zimna wode, a drugi ja upuszcza.
+    pub fill: bool,
+    pub drain: bool,
+    /// Co naprawde pracuje, 0..1; do rysunku. `flow` to doplyw albo upust.
+    pub heating: f64,
+    pub spraying: f64,
+    pub flow: f64,
+}
+impl Keeper {
+    pub const AUTO: Self = Self { auto: true, heat: false, spray: false, fill: false, drain: false, heating: 0.0, spraying: 0.0, flow: 0.0 };
+}
+
 #[derive(Clone, Debug)]
 pub struct Plant {
     pub spec: Spec,
@@ -876,6 +894,9 @@ pub struct Plant {
     pub lost: bool,
     /// Ratunek bez pradu: zawory otwarte z akumulatorow, wozy strazackie, upust gazu z obudowy.
     pub blow: bool,
+    /// Kran nad czajnikiem i zawory stabilizatora.
+    pub tap: bool,
+    pub keeper: Keeper,
     pub trucks: bool,
     pub hatch: bool,
     /// Woda z wozow [kg/s].
@@ -984,6 +1005,7 @@ impl Plant {
         let sat = at_p(c.p);
         let liquid = at_t(c.t).hf;
 
+        (self.keeper.heating, self.keeper.spraying) = (0.0, 0.0);
         // --- zawory i dziury ---
         let out = (c.p - self.containment).max(0.0) / c.p.max(1.0);
         let full = c.level > 0.96;
@@ -1001,7 +1023,9 @@ impl Plant {
         let tube = if self.tube { 3.0 * l.scale * (c.p - sg.p).max(0.0).sqrt() } else { 0.0 };
         self.vessel.add(tube, liquid, dt);
         // Uklad uzupelniania trzyma poziom w stabilizatorze; po uruchomieniu wtrysku stoi.
-        let trim = if self.injection > 0.0 || c.boiling || c.p < 20.0 { 0.0 } else { ((0.6 - c.level) * 100.0).clamp(-12.0, 5.0) * l.scale };
+        // Bez automatu tyle, ile daja zawory otwarte przez operatora; pompa doplywu potrzebuje pradu.
+        let mut hand = self.keeper;
+        let trim = if !hand.auto { 12.0 * l.scale * ((hand.fill && !self.dark) as u8 as f64 - (hand.drain && c.p > 2.0) as u8 as f64) } else if self.injection > 0.0 || c.boiling || c.p < 20.0 { 0.0 } else { ((0.6 - c.level) * 100.0).clamp(-12.0, 5.0) * l.scale };
         // Woda wynosi bor, para go zostawia, a wtrysk przynosi swoj.
         let wet = tube + trim.min(0.0).abs() + relief * (1.0 - gas) + if c.void < 0.6 { hole } else { 0.0 };
         self.boric = (self.boric + (inject * INJECTED + (trim.max(0.0) - wet) * self.boron) * 1.0e-6 * dt).max(0.0);
@@ -1031,8 +1055,11 @@ impl Plant {
             c.cushion.u += surge * sat.hf - relief * hr * dt;
             // Grzalki podnosza cisnienie, prysznic z zimnej nitki je obniza. W wychlodzonym obiegu grzalki sa odlaczone, tak jak uzupelnianie wody.
             let heats = c.level > 0.1 && (self.starting || c.p > 20.0);
-            let heater = 1.8 * l.scale * ((l.pressure - c.p) / 1.0).clamp(0.0, 1.0) * heats as u8 as f64;
-            let spray = 12.0 * l.scale * ((c.p - l.pressure - 1.0) / 3.0).clamp(0.0, 1.0) * self.recirc;
+            hand.heating = if hand.auto { ((l.pressure - c.p) / 1.0).clamp(0.0, 1.0) * heats as u8 as f64 } else { (hand.heat && c.level > 0.1 && !self.dark) as u8 as f64 };
+            hand.spraying = if hand.auto { ((c.p - l.pressure - 1.0) / 3.0).clamp(0.0, 1.0) } else { hand.spray as u8 as f64 } * self.recirc;
+            let heater = 1.8 * l.scale * hand.heating;
+            // Operator otwiera prysznic do konca, automat tylko uchyla.
+            let spray = if hand.auto { 12.0 } else { 30.0 } * l.scale * hand.spraying;
             c.cushion.u += (heater * 1000.0 - spray * (sat.hf - liquid)) * dt;
             c.loop_.u += spray * (sat.hf - liquid) * dt;
             c.cushion.settle();
@@ -1079,6 +1106,9 @@ impl Plant {
             c.told = false;
             self.events.push((self.time, "Obieg pierwotny znów jest pełen wody"));
         }
+        hand.flow = trim / (12.0 * l.scale);
+        if c.boiling { (hand.heating, hand.spraying) = (0.0, 0.0) }
+        self.keeper = hand;
         self.primary = c;
         let steam = relief * gas;
         [steam, relief - steam + hole + spill, relief * hr + hole * hh + spill * sat.hf]
@@ -1227,6 +1257,8 @@ impl Plant {
             dark: false,
             lost: false,
             blow: false,
+            tap: false,
+            keeper: Keeper::AUTO,
             trucks: false,
             hatch: false,
             hosed: 0.0,
@@ -1708,6 +1740,7 @@ impl Plant {
             n.m = n.m.max(0.3 * n.v);
             n.u = n.u.clamp(n.m * 80.0, n.m * 3300.0);
         }
+        if self.tap { self.pour(dt) }
         if self.spec.open {
             let steam = self.vessel.settle_open();
             self.boiled += steam;
@@ -2178,11 +2211,12 @@ impl Plant {
         if by_power { self.target = (self.neutrons * 20.0).round().clamp(0.0, 30.0) / 20.0 } else { self.heat_set = self.fuel.round() }
     }
 
-    /// Dolewa zimnej wody do zwyklego poziomu.
-    pub fn refill(&mut self) {
-        let miss = (self.spec.level * self.spec.area - self.vessel.water()).max(0.0) * 998.0;
-        self.vessel.add(miss, CP * 15.0, 1.0);
-        self.vessel.settle_open();
+    /// Kran: pelny czajnik w kilkanascie sekund. Nadmiar przelewa sie przez brzeg.
+    fn pour(&mut self, dt: f64) {
+        let full = self.spec.level * self.spec.area * 998.0;
+        self.vessel.add(full / 15.0, CP * 15.0, dt);
+        let over = self.vessel.m - 1.12 * full;
+        if over > 0.0 { self.vessel.add(-over, self.vessel.u / self.vessel.m, 1.0) }
     }
 
     /// Paliwo oddaje cieplo wodzie; odsloniete tylko troche, parze. Zwraca, ile dostala woda [MW].
@@ -2586,9 +2620,36 @@ mod tests {
         assert!(p.fuel < 120.0);
         p.run(1800.0);
         assert!(p.level() < 0.002 && p.fuel > 600.0, "{} {}", p.level(), p.fuel);
-        p.refill();
+        p.tap = true;
         p.run(20.0);
         assert!(p.level() > 0.08 && p.fuel < 200.0, "{} {}", p.level(), p.fuel);
+        // Otwarty kran przelewa, ale nie podnosi wody bez konca.
+        p.run(300.0);
+        assert!(p.level() < 0.1 && p.vessel.s.t < 60.0, "{} {}", p.level(), p.vessel.s.t);
+    }
+
+    /// Reczny stabilizator: grzalki podnosza cisnienie, prysznic je obniza, a zawory zmieniaja poziom.
+    #[test]
+    fn stabilizator_recznie() {
+        let go = |f: fn(&mut Keeper), t: f64| {
+            let mut p = Plant::new(PWR);
+            p.run(60.0);
+            p.keeper.auto = false;
+            f(&mut p.keeper);
+            p.run(t);
+            println!("{:.0} s: {:.1} bar, poziom {:.2}, {:?} {:?}", t, p.primary.p, p.primary.level, p.scram, p.events);
+            p
+        };
+        let still = go(|_| (), 300.0);
+        assert!((still.primary.p - 150.0).abs() < 4.0 && still.scram.is_none());
+        let hot = go(|k| k.heat = true, 300.0);
+        assert!(hot.primary.p > still.primary.p + 3.0);
+        let wet = go(|k| k.spray = true, 60.0);
+        assert!(wet.primary.p < 145.0);
+        assert!(go(|k| k.fill = true, 300.0).primary.level > still.primary.level + 0.05);
+        assert!(go(|k| k.drain = true, 300.0).primary.level < still.primary.level - 0.05);
+        // Zostawiony prysznic zdejmuje cisnienie tak dlugo, az automat wylaczy reaktor.
+        assert!(go(|k| k.spray = true, 1200.0).scram.is_some());
     }
 
     #[test]

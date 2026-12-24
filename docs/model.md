@@ -10,6 +10,8 @@ Krok czasu wynosi 0,01 s.
 - **Wysokość mocy**: kinetyka z sześcioma grupami neutronów opóźnionych, wspólna dla całego rdzenia.
 - **Bor (PWR)**: ilość boru w obiegu liczona z bilansu. Rozcieńcza go czysta woda, dodaje stężony roztwór albo wtrysk awaryjny. Przy pełnej mocy jest go 800 ppm, a 1 ppm zabiera 10 pcm.
 - **Obieg pierwotny PWR**: woda w pętli, poduszka pary w stabilizatorze i wymiana ciepła w wytwornicy. Gdy ciśnienie spadnie do punktu wrzenia, cały obieg jest liczony jako mieszanina wody i pary. Poniżej 20 barów, czyli w wychłodzonym obiegu, grzałki stabilizatora są odłączone, żeby nie podnosiły ciśnienia z powrotem.
+- **Stabilizator ręcznie**: w PWR grzałki 1,8 MW, prysznic 30 kg/s, dopływ i upust po 12 kg/s, w innych reaktorach w proporcji do mocy. Bez prądu nie działają. Liczby są przyjęte tak, żeby skutek było widać w kilka minut.
+- **Kran nad czajnikiem**: pełny czajnik w 15 s, a nadmiar się przelewa.
 - **Jod i ksenon**: jod-135 rozpada się w ksenon-135, a ten pochłania neutrony, aż się wypali albo rozpadnie. Szczyt wypada 7–11 godzin po wyłączeniu.
 - **Rozruch**: reaktor od poziomu źródła neutronów, grzanie najwyżej 55 °C/h, upust puchnącej wody, rozpędzanie turbiny przez 10 minut i synchronizacja z siecią.
 - **Ciepło powyłączeniowe**: cztery składniki o różnym czasie zaniku.

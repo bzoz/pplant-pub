@@ -167,7 +167,7 @@ pub const GROW: Course = Course {
         s("Uruchom elektrownię", "Najpierw zobaczmy, ile prądu daje teraz.", Start),
         s("Zapamiętaj tę liczbę", "Niecałe 1400 MW prądu z ponad 3900 MW ciepła. Miasto rośnie i prosi o 2000 MW.", Read).show(grid),
         s("Wróć do projektu", "Zaczniemy od rdzenia, bo stamtąd bierze się ciepło.", Do("Projekt", |a| a.run.is_none())),
-        s("Poszerz rdzeń do 5,5 m", "Szerszy rdzeń mieści więcej paliwa. Moc rośnie szybciej niż szerokość, bo rdzeń jest okrągły: będzie jej o połowę więcej.", Tune(Kind::Core, "Szerokość", [5.3, 5.5, 5.7])),
+        s("Poszerz rdzeń do 5,5 m", "Szerszy rdzeń mieści więcej paliwa. Moc rośnie szybciej niż szerokość, bo rdzeń jest okrągły: będzie jej o połowę więcej. Takiego olbrzyma nikt jeszcze nie zbudował.", Tune(Kind::Core, "Szerokość", [5.3, 5.5, 5.7])),
         s("Uruchom większy rdzeń", "Zgadnij, ile prądu będzie teraz.", Start),
         s("Sprawdź wynik", "Zero. Turbina jest ta sama i nie przyjmie tyle pary. Ciśnienie skoczyło, a wtedy woda w rdzeniu mniej wrze i moc rośnie jeszcze bardziej. Automat zrobił SCRAM.", Read).show(grid),
         s("Wróć do projektu", "W panelu Sprawdzenie projektu są teraz cztery liczby: jaką część ciepła odbiorą turbina, skraplacz, pompa chłodząca i chłodnia.", Do("Projekt", |a| a.run.is_none())),

@@ -90,6 +90,19 @@ Gotowy BWR zdaje dwie próby z pięciu, bo jego jedyny generator stoi w piwnicy,
 
 Awarię wywołasz przyciskiem po lewej albo klikając rurę. W czasie awarii panel **Co zrobić** podaje następny ruch, na przykład kiedy wcisnąć SCRAM, otworzyć obejście turbiny albo wyłączyć wtrysk. Tych samych ruchów uczą lekcje z rozdziału Awarie. Podpowiedzi nie ma na dyżurze ani w scenariuszu Fukushima: tam radzisz sobie sam.
 
+## Stabilizator ciśnienia
+
+W reaktorach PWR, CANDU i na okręcie kliknij stabilizator na rysunku. Zwykle pilnuje go automat. Możesz też przejąć go sam: grzałki podnoszą ciśnienie, prysznic je obniża, a dwa zawory dopuszczają albo upuszczają wodę.
+
+## Budowanie z części
+
+Elementy z listy możesz też złożyć samodzielnie. Postaw pusty zbiornik ciśnieniowy albo narysuj go z czterech ścian, a potem włóż coś do środka:
+
+- rurki: wytwornica pary (zbiornik stojący), skraplacz albo wymiennik ciepła (leżący),
+- grzałka: stabilizator ciśnienia,
+- azot: zbiornik pod azotem,
+- pompa: wtrysk awaryjny.
+
 ## Okręt podwodny
 
 To okręt z rakietami balistycznymi, wzorowany na amerykańskim typie Ohio: 170 metrów i 24 wyrzutnie. Cały nie mieści się na ekranie. Kliknij miejsce na małym rysunku nad kadłubem, żeby je obejrzeć.

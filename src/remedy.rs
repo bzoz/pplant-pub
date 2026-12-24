@@ -63,7 +63,7 @@ pub fn remedy(p: &Plant) -> Option<(Move, &'static str)> {
         // Schlodzonemu reaktorowi wystarczy woda w rurach. Dolewanie do pelnego stabilizatora trzyma w nim cisnienie i wyciek.
         let short = p.bare() > 0.02 || c.void > 0.3 || c.water < 0.8 * l.volume && !(p.tube && steam);
         if steam && !(short && off) {
-            if p.bypass_auto { return Some((Bypass, "Kliknij Obejście turbiny, żeby zabrać je automatowi, i otwórz je suwakiem do końca. Para zabierze ciepło, ciśnienie w reaktorze spadnie i wyciek osłabnie.")) }
+            if p.bypass_auto { return Some((Bypass, "Kliknij Obejście turbiny, żeby zabrać je automatowi. Przełącznik zgaśnie, a niżej pojawi się suwak: przesuń go do końca. Para zabierze ciepło, ciśnienie w reaktorze spadnie i wyciek osłabnie.")) }
             if p.bypass_set < 0.4 { return Some((Bypass, "Przesuń suwak Otwarcie obejścia do końca. Para zabierze ciepło, ciśnienie w reaktorze spadnie i wyciek osłabnie.")) }
         }
         // Sama rurka: wtrysk trzyma wysokie cisnienie i pcha przez nia wode.
@@ -71,18 +71,21 @@ pub fn remedy(p: &Plant) -> Option<(Move, &'static str)> {
             if short && off { return Some((Inject(true), "Włącz Wtrysk awaryjny. W reaktorze jest już za mało wody.")) }
             if short { return Some((Watch, "Poczekaj, aż wtrysk uzupełni wodę w reaktorze.")) }
             if steam && !off && (c.p > 20.0 || c.boiling || c.void > 0.01) {
-                return Some((Watch, "Dobrze. Teraz poczekaj, najlepiej przy 60×. Reaktor stygnie, a wtrysk go napełnia. Nie wyłączaj wtrysku, dopóki w reaktorze jest para."));
+                return Some((Watch, "Dobrze. Teraz poczekaj, najlepiej przy 10×. Reaktor stygnie, a wtrysk go napełnia. Gdy zniknie para, czas zwolni, a ty od razu wyłącz wtrysk."));
             }
             if !off && (steam || c.p > p.vessel.s.p + 3.0) {
                 return Some((Inject(false), "Wyłącz Wtrysk awaryjny. Reaktor jest pełny, a wtrysk już tylko pcha wodę przez pękniętą rurkę."));
             }
+            if steam && c.p < 20.0 && c.p > p.vessel.s.p + 3.0 { return Some((Watch, "W stabilizatorze jest za dużo wody i to on trzyma ciśnienie. Nic więcej nie musisz robić. Przyspiesz czas: gdy woda z niego ubędzie, wyciek prawie ustanie.")) }
             if c.p > p.vessel.s.p + 3.0 { return Some((Watch, "Dobrze. Teraz poczekaj, najlepiej przy 60×. Ciśnienie w reaktorze spada, a gdy zrówna się z ciśnieniem w wytwornicy, wyciek prawie ustanie.")) }
             return Some((Watch, "Opanowane: po obu stronach rurki jest prawie to samo ciśnienie. Pilnuj tylko, żeby pompa dawała wodę do wytwornicy. Gdy woda w reaktorze zacznie znikać, włącz wtrysk."));
         }
     }
+    if k.heavy && p.bath.heat > 1.0 && p.bare() > 0.3 && off && !p.dark { return Some((Inject(true), "Paliwo chłodzi teraz tylko moderator. Nie wylewaj go i włącz Wtrysk awaryjny.")) }
+    // Bez pradu wtrysk i tak nie ruszy.
+    if p.dark && p.backup.has(Source::Diesel) && !p.backup.on[Source::Diesel as usize] { return Some((Diesel, "Włącz Diesle. Bez prądu nie ruszy żadna pompa.")) }
     if off { return Some((Inject(true), "Włącz Wtrysk awaryjny. Paliwo grzeje jeszcze długo po wyłączeniu i cały czas trzeba mu dolewać wody.")) }
     if p.lost {
-        if p.dark && p.backup.has(Source::Diesel) && !p.backup.on[Source::Diesel as usize] { return Some((Diesel, "Włącz Diesle. Bez prądu nie ruszy żadna pompa.")) }
         if p.dark && p.backup.ready(Source::Diesel) { return Some((Watch, "Poczekaj chwilę. Diesle właśnie ruszają i zaraz dadzą prąd pompom wtrysku.")) }
         if p.dark && p.dc() { return Some((Watch, "Akumulatory wystarczą na kilka godzin. Przywróć sieć przyciskiem Brak prądu, zanim się rozładują.")) }
         if p.dark { return Some((Watch, "Nie ma czym dolać wody. Przywróć sieć przyciskiem Brak prądu, zanim odsłoni się rdzeń.")) }
@@ -97,6 +100,8 @@ pub fn remedy(p: &Plant) -> Option<(Move, &'static str)> {
     if p.bare() > 0.02 {
         return Some((Watch, if p.injection > 0.0 { "Wtrysk dolewa wodę, a rdzeń jeszcze wystaje. Nie wyłączaj wtrysku, dopóki poziom nie wróci." } else { "Rdzeń wystaje z wody, a wtrysk nie płynie. Sprawdź, czy ma prąd." }));
     }
+    // Wtrysk rusza i staje co chwile, wiec rada jest jedna.
+    if p.hole.is_some() { return Some((Watch, "Opanowane. Zostaw wtrysk włączony. Sam rusza i staje, gdy trzeba dolać wody.")) }
     Some((Watch, if p.injection > 0.0 { "Wtrysk uzupełnia to, co ucieka. Zostaw go włączony i pilnuj, żeby rdzeń był pod wodą." } else { "Rdzeń ma wodę. Zostaw wtrysk gotowy: ruszy sam, gdy zacznie jej brakować." }))
 }
 

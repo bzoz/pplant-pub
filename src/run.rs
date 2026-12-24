@@ -38,6 +38,8 @@ pub struct Run {
     tera: bool,
     /// Kiedy cos wybuchlo: na chwile wracamy do zwyklego tempa.
     pub news: bool,
+    /// Reaktor z peknieta rurka jest pelny, a wtrysk dalej leje.
+    pub brim: bool,
     /// Rozruch krok po kroku: co juz sie udalo. Brak, gdy elektrownia zaczyna od pelnej mocy.
     pub steps: Option<[bool; 5]>,
     /// Scenariusz TMI: ile zdarzen z przebiegu juz bylo.
@@ -95,6 +97,7 @@ impl Run {
             fell: false,
             tera: false,
             news: false,
+            brim: false,
             steps: None,
             tmi: None,
             fuku: false,

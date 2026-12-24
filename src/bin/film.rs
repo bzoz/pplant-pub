@@ -5,7 +5,7 @@
 use elektrownia::app::{App, Input, Key, Tool};
 use elektrownia::audio::{Mixer, SR};
 use elektrownia::paint::Press;
-use elektrownia::plan::{Fuel, Kind, Plan, Role};
+use elektrownia::plan::{Fill, Fuel, Kind, Plan, Role};
 use elektrownia::plant::{Break, Trip};
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -215,6 +215,12 @@ fn main() {
                 "rules" => { app.automation(true); app.rule = c.get(1).map(|n| n.parse().unwrap()) }
                 "phone" => app.dpi = num(1),
                 "alone" => if let Some(r) = &mut app.run { r.leave_alone() },
+                "tap" => app.run.as_mut().unwrap().plant.tap = true,
+                "keeper" => {
+                    let k = &mut app.run.as_mut().unwrap().plant.keeper;
+                    k.auto = false;
+                    match c[1].as_str() { "heat" => k.heat = true, "spray" => k.spray = true, "fill" => k.fill = true, _ => k.drain = true }
+                }
                 "jam" => app.run.as_mut().unwrap().plant.jam(),
                 "dump" => app.run.as_mut().unwrap().plant.dump(),
                 "bypass" => {
@@ -291,6 +297,9 @@ fn main() {
                 "tool" => app.tool = match c[1].as_str() {
                     "pipe" => Tool::Pipe,
                     "select" => Tool::Select,
+                    "coil" => Tool::Fit(Fill::Coil),
+                    "heater" => Tool::Fit(Fill::Heater),
+                    "gas" => Tool::Fit(Fill::Gas),
                     k => Tool::Place(kind(k)),
                 },
                 "rupture" => app.breaking = true,

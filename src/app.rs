@@ -6,7 +6,7 @@ use crate::paint::{alpha, hex, Col, Frame, Paint, Weight, V2};
 use crate::paint::blend;
 use crate::lesson::{find, like, tail, weak, Goal, Lesson, To, CHAPTERS, COURSES};
 use crate::order::ORDERS;
-use crate::plan::{dist, route, Check, End, Fuel, Item, Kind, Level, Plan, Role, Socket, SNAP, WALL};
+use crate::plan::{dist, route, Check, End, Fill, Fuel, Item, Kind, Level, Plan, Role, Socket, SNAP, WALL};
 use crate::plant::{Circle, Plant, Source, Spec, Trip};
 use crate::run::Run;
 use crate::real::{Window, World};
@@ -95,6 +95,8 @@ pub enum Tool {
     Select,
     Pipe,
     Place(Kind),
+    /// Wlozenie czegos do pustego zbiornika.
+    Fit(Fill),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -356,6 +358,9 @@ pub struct App {
     hover: Option<u32>,
     /// Do ktorej podswietlonej kontrolki szuflada juz sie przewinela.
     led: &'static str,
+    /// Karta stabilizatora na rysunku: czy otwarta i gdzie lezy.
+    keeper: bool,
+    held: Option<R>,
 }
 
 impl App {
@@ -382,6 +387,8 @@ impl App {
             menu: true,
             breaking: false,
             topic: 0,
+            keeper: false,
+            held: None,
             map: true,
             layer: 0,
             naming: false,
@@ -468,6 +475,7 @@ impl App {
         self.breaking = false;
         self.lesson = None;
         self.drawer = None;
+        self.keeper = false;
         (self.rules, self.rule) = (false, None);
     }
     pub fn learn(&mut self, n: usize) {
@@ -599,6 +607,8 @@ impl App {
             Goal::Do("Pęknięcie rury", _) if self.breaking => "",
             Goal::Place(k) if self.tool != Tool::Place(k) => self.called(k).0,
             Goal::Wall(_) if self.tool != Tool::Place(Kind::Wall) => Kind::Wall.name(),
+            Goal::Shell(_) if self.tool != Tool::Place(Kind::Vessel) => Kind::Vessel.name(),
+            Goal::Fit(f, _) if self.tool != fitting(f) => f.name(),
             Goal::Gear(k, ..) if self.tool != Tool::Place(k) => k.name(),
             Goal::Join(..) if self.tool != Tool::Pipe => "Rura",
             Goal::Start => "Uruchom",
@@ -620,8 +630,10 @@ impl App {
             ("", g) => {
                 if g.slip(self).is_some() && !self.unpicked() { return None }
                 return Some(tr(match g {
-                    Goal::Place(_) if small => "Stuknij zaznaczone miejsce.",
-                    Goal::Place(_) => "Kliknij zaznaczone miejsce.",
+                    Goal::Fit(..) if small => "Stuknij pusty zbiornik.",
+                    Goal::Fit(..) => "Kliknij pusty zbiornik.",
+                    Goal::Place(_) | Goal::Shell(_) if small => "Stuknij zaznaczone miejsce.",
+                    Goal::Place(_) | Goal::Shell(_) => "Kliknij zaznaczone miejsce.",
                     Goal::Wall(_) => "Przeciągnij od jednego końca zaznaczenia do drugiego.",
                     Goal::Gear(..) if small => "Stuknij rurę w zielonym kółku.",
                     Goal::Gear(..) => "Kliknij rurę w zielonym kółku.",
@@ -644,6 +656,8 @@ impl App {
                 }).to_string());
             }
             ("Dalej", _) => return None,
+            (n, _) if HAND.contains(&n) && !self.keeper => return Some(tr(if small { "Stuknij stabilizator na rysunku." } else { "Kliknij stabilizator na rysunku." }).to_string()),
+            (n, _) if HAND.contains(&n) => if small { "Stuknij na rysunku:" } else { "Kliknij na rysunku:" },
             _ if self.target().is_some() => match (self.again_there(), small) {
                 (false, true) => "Stuknij w hali:",
                 (false, false) => "Kliknij w hali:",
@@ -690,6 +704,7 @@ impl App {
         match self.point() {
             "Rura za zaworem" => past(true),
             "Rura przed zaworem" => past(false),
+            n if HAND.contains(&n) && !self.keeper => self.plan.first(Kind::Pressurizer).map(|i| (i.center(), i.id)),
             "Zawór na rurze parowej" => {
                 let c = self.check.chains.iter().find(|c| c.role == Role::Main)?;
                 c.gear.iter().filter_map(|g| self.plan.item(g.0)).find(|i| i.kind == Kind::Valve).map(|i| (i.center(), i.id))
@@ -703,6 +718,8 @@ impl App {
         match self.lesson.as_ref().and_then(|l| l.step()).map(|s| &s.goal) {
             Some(Goal::Place(k) | Goal::Gear(k, _)) => t == Tool::Place(*k),
             Some(Goal::Wall(_)) => t == Tool::Place(Kind::Wall),
+            Some(Goal::Shell(_)) => t == Tool::Place(Kind::Vessel),
+            Some(Goal::Fit(f, _)) => t == fitting(*f),
             Some(Goal::Join(..)) => t == Tool::Pipe,
             _ => true,
         }
@@ -865,6 +882,13 @@ impl App {
             if r.news && r.speed > 60.0 && !asked {
                 r.speed = 10.0;
             }
+            // Przy peknietej rurce liczy sie chwila, w ktorej reaktor jest juz pelny: wtedy trzeba wylaczyc wtrysk.
+            let full = r.plant.tube && r.plant.hole.is_none() && r.plant.scram.is_some() && r.plant.injection > 0.0 && r.plant.primary.p < 20.0 && !r.plant.primary.boiling;
+            if full && !r.brim && r.shift.is_none() {
+                r.plant.events.push((r.plant.time, "Reaktor jest pełny"));
+                r.speed = r.speed.min(1.0);
+            }
+            r.brim = full;
             self.sounds.append(&mut r.sounds);
             self.loops = r.loops;
         } else {
@@ -900,7 +924,7 @@ impl App {
             self.cam = [(e[0] + e[2]) / 2.0 + off[0], (e[1] - head + e[3] + pad) / 2.0 + room / 2.0 / self.zoom + off[1]];
         }
         let map = self.ship_map(w, h).filter(|_| !self.in_hall());
-        let inside = !map.is_some_and(|r| i.mouse[0] > r[0] && i.mouse[1] > r[1] && i.mouse[0] < r[0] + r[2] && i.mouse[1] < r[1] + r[3]) && i.mouse[0] > f[0] && i.mouse[0] < f[0] + f[2] && i.mouse[1] > f[1] && i.mouse[1] < f[1] + f[3] && self.drawer.is_none() && !self.console(w, h).is_some_and(|c| i.mouse[0] > c[0] && i.mouse[1] > c[1] && i.mouse[0] < c[0] + c[2] && i.mouse[1] < c[1] + c[3]) && !self.rules && !self.judged() && !self.tried() && !self.lesson.as_ref().is_some_and(|l| {
+        let inside = !map.is_some_and(|r| i.mouse[0] > r[0] && i.mouse[1] > r[1] && i.mouse[0] < r[0] + r[2] && i.mouse[1] < r[1] + r[3]) && i.mouse[0] > f[0] && i.mouse[0] < f[0] + f[2] && i.mouse[1] > f[1] && i.mouse[1] < f[1] + f[3] && self.drawer.is_none() && !self.console(w, h).is_some_and(|c| i.mouse[0] > c[0] && i.mouse[1] > c[1] && i.mouse[0] < c[0] + c[2] && i.mouse[1] < c[1] + c[3]) && !self.held.is_some_and(|c| i.mouse[0] > c[0] && i.mouse[1] > c[1] && i.mouse[0] < c[0] + c[2] && i.mouse[1] < c[1] + c[3]) && !self.rules && !self.judged() && !self.tried() && !self.lesson.as_ref().is_some_and(|l| {
             let c = l.card;
             i.mouse[0] > c[0] && i.mouse[0] < c[0] + c[2] && i.mouse[1] > c[1] && i.mouse[1] < c[1] + c[3]
         });
@@ -1314,6 +1338,7 @@ impl App {
             }
             Tool::Place(kind) => self.ghost(k, kind, m, &to),
             Tool::Pipe => self.trace(k, m, &to),
+            Tool::Fit(f) => self.fit_in(k, f, m, &to),
         }
     }
 
@@ -1333,8 +1358,13 @@ impl App {
                 let Some(q) = self.aim().map(|t| to(t.0)) else { return };
                 k.p.ring(q[0], q[1], (26.0 + 5.0 * pulse) * s, 3.0 * s, c);
             }
-            Goal::Place(_) | Goal::Lift(_) | Goal::Wall(_) => {
-                let model = match &step.goal { Goal::Wall(n) => l.wall(*n), Goal::Place(kind) | Goal::Lift(kind) => l.model.first(*kind).cloned(), _ => None };
+            Goal::Fit(..) => {
+                let Some(b) = self.plan.items.iter().find(|i| self.plan.hollow(i)).map(|i| i.center()) else { return };
+                let q = to(b);
+                k.p.ring(q[0], q[1], (34.0 + 5.0 * pulse) * s, 3.0 * s, c);
+            }
+            Goal::Place(_) | Goal::Lift(_) | Goal::Wall(_) | Goal::Shell(_) => {
+                let model = match &step.goal { Goal::Wall(n) => l.wall(*n), Goal::Place(kind) | Goal::Lift(kind) | Goal::Shell(kind) => l.model.first(*kind).cloned(), _ => None };
                 let Some(b) = model.map(|i| i.bounds()) else { return };
                 let (p, q) = (to([b[0], b[1]]), to([b[2], b[3]]));
                 k.p.rect(p[0], p[1], q[0] - p[0], q[1] - p[1], 4.0 * s, alpha(GREEN, 0.10));
@@ -1549,11 +1579,53 @@ impl App {
         k.text(x + 17.0 * s, y + 52.0 * s, body, 16.5, Regular, LINE);
     }
 
+    /// Wkladanie czegos do pustego zbiornika: podglad pokazuje, czym zbiornik sie stanie.
+    fn fit_in(&mut self, k: &mut Ink, f: Fill, m: V2, to: &dyn Fn(V2) -> V2) {
+        if !self.allowed(fitting(f)) { return }
+        let s = self.scale;
+        let empty: Vec<Item> = self.plan.items.iter().filter(|i| self.plan.hollow(i)).cloned().collect();
+        for i in &empty {
+            let b = i.bounds();
+            let (p, q) = (to([b[0], b[1]]), to([b[2], b[3]]));
+            k.p.frame(p[0] - 5.0, p[1] - 5.0, q[0] - p[0] + 10.0, q[1] - p[1] + 10.0, 3.0, 2.0 * s, alpha(ACCENT, 0.7));
+        }
+        let Some(i) = empty.iter().find(|i| i.holds(m)) else {
+            let over = self.plan.items.iter().find(|i| i.kind == Kind::Vessel && i.holds(m));
+            let body = match over {
+                Some(v) if self.plan.hot(v) => "Tu stoi rdzeń. Postaw osobny, pusty zbiornik.",
+                Some(_) => "Najpierw odłącz rury od tego zbiornika.",
+                None if empty.is_empty() => "Najpierw postaw pusty zbiornik ciśnieniowy albo narysuj go z czterech ścian.",
+                None => "Najedź na pusty zbiornik",
+            };
+            self.tip(k, tr(f.name()), tr(body), true);
+            return;
+        };
+        let mut trial = self.plan.clone();
+        let Some(kind) = trial.stuff(i.id, f) else { return };
+        let made = Plan { unit: self.plan.unit, items: trial.item(i.id).into_iter().cloned().collect(), ..Default::default() };
+        let check = made.check();
+        Scene { p: k.p, plan: &made, check: &check, run: None, look: Look::Edit, org: to([0.0, 0.0]), zoom: self.zoom, ui: s, time: 0.0 }.draw_items();
+        self.tip(k, tr(kind.name()), tr("Tym stanie się ten zbiornik. Kliknij, aby włożyć."), false);
+        if k.i.drop() {
+            self.mark();
+            self.plan = trial;
+            if let Some(l) = &self.lesson { l.wire(&mut self.plan) }
+            self.chosen = Some(i.id);
+            self.tool = Tool::Select;
+            self.changed();
+            self.sounds.push((Snd::Click, 0.4, 1.3));
+        }
+    }
+
     /// Podglad: co sie pojawi, gdzie i jak daleko od sasiadow.
     fn ghost(&mut self, k: &mut Ink, kind: Kind, m: V2, to: &dyn Fn(V2) -> V2) {
         if !self.allowed(Tool::Place(kind)) { return }
         let s = self.scale;
         let z = self.zoom;
+        // Pompa wlozona do pustego zbiornika robi z niego wtrysk awaryjny.
+        if kind == Kind::Pump && (self.lesson.as_ref().and_then(|l| l.step()).is_some_and(|q| matches!(q.goal, Goal::Fit(..))) || self.plan.items.iter().any(|i| i.holds(m) && self.plan.hollow(i))) {
+            return self.fit_in(k, Fill::Pump, m, to);
+        }
         if kind.inline() {
             // W lekcji pompa i zawor pasuja tylko do rury, o ktorej mowi karta.
             let role = self.lesson.as_ref().and_then(|l| l.step()).and_then(|q| if let Goal::Gear(_, r) = q.goal { Some(r) } else { None });
@@ -1611,12 +1683,13 @@ impl App {
         }
         let done = matches!(self.drag, Drag::Draw(_)) && k.i.released;
         // Krok lekcji czeka na ten element w zaznaczonym miejscu, wiec gdzie indziej nie da sie go postawic.
-        let aimed = self.lesson.as_ref().and_then(|l| l.step()).is_some_and(|q| matches!(q.goal, Goal::Place(_)));
+        let aimed = self.lesson.as_ref().and_then(|l| l.step()).is_some_and(|q| matches!(q.goal, Goal::Place(_) | Goal::Shell(_)));
         let mut astray = aimed;
         if let Some(l) = &self.lesson {
             // W samouczku element ma od razu dobry rozmiar i wskakuje na zaznaczone miejsce.
             fuel = l.course().fuel;
-            if let Some(i) = l.model.first(kind).filter(|i| {
+            let like = l.step().map_or(kind, |q| if let Goal::Shell(k) = q.goal { k } else { kind });
+            if let Some(i) = l.model.first(like).filter(|i| {
                 // To, co narysowano mniej wiecej na miejscu, tez wskakuje, ale dopiero po puszczeniu.
                 let (c, reach) = (i.center(), 0.35 * i.size[0].max(i.size[1]).max(90.0));
                 !drawn || done && (at[0] + size[0] / 2.0 - c[0]).hypot(at[1] + size[1] / 2.0 - c[1]) < reach
@@ -1968,11 +2041,12 @@ impl App {
         }
         let e = self.plan.extent();
         list.push(([e[0] + if self.plan.hull.is_some() { 150.0 } else { 80.0 }, if self.plan.hull.is_some() { e[3] } else { e[3] + 52.0 }], p.dose.outside, p.dose.alarm[1]));
-        if let Some(b) = self.plan.first(Kind::Boiler).filter(|_| p.dose.alarm[2]) { list.push(([b.center()[0], b.at[1] + 0.32 * b.size[1]], f64::NAN, true)) }
+        if let Some(b) = self.plan.first(Kind::Boiler).filter(|_| p.dose.alarm[2]) { list.push(([b.center()[0], b.at[1] + if self.small { 0.5 } else { 0.32 } * b.size[1]], f64::NAN, true)) }
         for (at, v, alarm) in list {
             let t = if v.is_nan() { tr("skażona para").to_string() } else { sievert(v) };
             let w = k.p.width(&t, 18.0 * s, Bold) + 54.0 * s;
             let (x, y) = (org[0] + at[0] * self.zoom - w / 2.0, org[1] + at[1] * self.zoom - 17.0 * s);
+            let x = if self.small { x.max(8.0 * s) } else { x };
             let lit = alarm && self.time * 2.0 % 1.0 < 0.6;
             k.p.rect(x, y, w, 34.0 * s, 6.0 * s, if lit { RED } else { alpha(INK, 0.9) });
             k.p.frame(x, y, w, 34.0 * s, 6.0 * s, 1.5 * s, if alarm { RED } else { WORK.edge });
@@ -2010,6 +2084,25 @@ impl App {
             self.tip(k, &format!("P{}  {}", x.number, tr(name)), tr(if on { "Kliknij, aby zatrzymać pompę." } else { "Kliknij, aby włączyć pompę." }), false);
             return;
         }
+        // Kran i stabilizator obsluguje sie wprost na rysunku.
+        if let (Some(q), Some(r)) = (self.plan.tap(), &mut self.run) {
+            if (q[0] - m[0]).abs() < 34.0 + slack && (q[1] - m[1]).abs() < 34.0 + slack {
+                if click {
+                    r.plant.tap = !r.plant.tap;
+                    self.sounds.push((Snd::Click, 0.5, 1.0));
+                }
+                let on = r.plant.tap;
+                return self.tip(k, tr("Kran"), tr(if on { "Kliknij, aby zakręcić wodę." } else { "Kliknij, aby puścić wodę." }), false);
+            }
+        }
+        if gear.is_none() && self.plan.first(Kind::Pressurizer).is_some_and(|i| i.holds(m)) && self.run.as_ref().is_some_and(|r| r.plant.spec.primary.is_some() && r.plant.spec.gas.is_none()) {
+            if click {
+                self.keeper = !self.keeper;
+                self.sounds.push((Snd::Click, 0.5, 1.0));
+            }
+            if !self.keeper { self.tip(k, tr("Stabilizator ciśnienia"), tr("Kliknij, aby sterować ciśnieniem."), false) }
+            return;
+        }
         let Some(i) = gear else { return };
         let role = self.check.gear(i.id).0;
         let Some(r) = &mut self.run else { return };
@@ -2040,6 +2133,55 @@ impl App {
         };
         if click { self.sounds.push((Snd::Click, 0.5, 1.0)) }
         self.tip(k, tr(i.kind.name()), tr(text), false);
+    }
+
+    /// Karta obok stabilizatora: automat albo cztery reczne ruchy.
+    fn keeper_card(&mut self, k: &mut Ink, w: f32, h: f32) {
+        self.held = None;
+        let Some(i) = self.plan.first(Kind::Pressurizer).filter(|_| self.keeper && !self.menu && !self.rules && self.drawer.is_none()) else { return };
+        let b = i.bounds();
+        let (p, q) = (self.screen([b[0], b[1]], w, h), self.screen([b[2], b[3]], w, h));
+        k.p.frame(p[0] - 5.0, p[1] - 5.0, q[0] - p[0] + 10.0, q[1] - p[1] + 10.0, 8.0, 2.0 * self.scale, ACCENT);
+        let f = self.field(w, h);
+        let s = self.scale * if self.small { 1.0 } else { 1.15 };
+        let (wide, tall) = (300.0 * s, 262.0 * s);
+        // Nad rysunkiem, obok mapy rdzenia, a na telefonie pod nim: elektrownia ma byc caly czas widoczna.
+        let x = if self.small { f[0] + 10.0 * s } else { f[0] + if self.map { 364.0 } else { 12.0 } * self.scale };
+        let y = if self.small { f[1] + f[3] - tall - 52.0 * s } else { f[1] + 10.0 * s };
+        let r = [x, y, wide, tall];
+        self.held = Some(r);
+        let Some(run) = &mut self.run else { return };
+        let plant = &mut run.plant;
+        let was = std::mem::replace(&mut k.s, s);
+        k.p.rect(x, y, wide, tall, 10.0 * s, alpha(INK, 0.97));
+        k.p.frame(x, y, wide, tall, 10.0 * s, 1.5 * s, k.l.edge);
+        k.text(x + 16.0 * s, y + 29.0 * s, tr("Stabilizator ciśnienia"), 18.5, Bold, k.l.text);
+        let shut = k.button([x + wide - 42.0 * s, y + 9.0 * s, 32.0 * s, 32.0 * s], "×", false);
+        let c = &plant.primary;
+        let t = format!("{} bar, {} {}%", num(c.p, 1), tr("woda"), num(c.level * 100.0, 0));
+        k.text(x + 16.0 * s, y + 55.0 * s, &t, 16.5, Medium, k.l.sub);
+        let hand = &mut plant.keeper;
+        if k.switch([x + 12.0 * s, y + 68.0 * s, wide - 24.0 * s, 56.0 * s], tr("Automat stabilizatora"), tr(if hand.auto { "trzyma ciśnienie i poziom" } else { "wyłączony, sterujesz sam" }), hand.auto) {
+            *hand = crate::plant::Keeper { auto: !hand.auto, ..crate::plant::Keeper::AUTO };
+        }
+        let half = (wide - 32.0 * s) / 2.0;
+        for (n, name) in ["Grzałki", "Prysznic", "Dopływ wody", "Upust wody"].into_iter().enumerate() {
+            let on = if hand.auto { [hand.heating > 0.05, hand.spraying > 0.05, hand.flow > 0.02, hand.flow < -0.02][n] } else { [hand.heat, hand.spray, hand.fill, hand.drain][n] };
+            let r = [x + 12.0 * s + (n % 2) as f32 * (half + 8.0 * s), y + 134.0 * s + (n / 2) as f32 * 58.0 * s, half, 50.0 * s];
+            k.mark(r, tr(name));
+            if k.button(r, tr(name), on) {
+                // Pierwszy ruch reka zabiera stabilizator automatowi.
+                if hand.auto { *hand = crate::plant::Keeper { auto: false, ..crate::plant::Keeper::AUTO } }
+                match n {
+                    0 => hand.heat = !on,
+                    1 => hand.spray = !on,
+                    2 => (hand.fill, hand.drain) = (!on, false),
+                    _ => (hand.drain, hand.fill) = (!on, false),
+                }
+            }
+        }
+        k.s = was;
+        if shut { self.keeper = false }
     }
 
     fn rupture(&mut self, k: &mut Ink, w: f32, h: f32) {
@@ -2131,6 +2273,7 @@ impl App {
             self.right_run(k, w, h);
             if !self.rules {
                 self.core_map(k, h);
+                self.keeper_card(k, w, h);
                 self.timeline(k, w, h);
                 self.mission(k, w, h);
                 self.demand(k, w, h);
@@ -2150,32 +2293,38 @@ impl App {
     fn left_edit(&mut self, k: &mut Ink) -> f32 {
         let s = self.scale;
         let mut y = 104.0 * s;
-        let groups: [(&str, &[Tool]); 5] = [
+        let groups: [(&str, &[Tool]); 6] = [
             ("Zbiorniki", &[Tool::Place(Kind::Wall), Tool::Place(Kind::Vessel), Tool::Place(Kind::Pool), Tool::Place(Kind::Containment), Tool::Place(Kind::Lid)]),
             ("Reaktor", &[Tool::Place(Kind::Core), Tool::Place(Kind::Injection), Tool::Place(Kind::Boiler), Tool::Place(Kind::Pressurizer)]),
             ("Rury i armatura", &[Tool::Pipe, Tool::Place(Kind::Pump), Tool::Place(Kind::Valve), Tool::Place(Kind::Relief)]),
             ("Maszyny", &[Tool::Place(Kind::Turbine), Tool::Place(Kind::Generator), Tool::Place(Kind::Condenser), Tool::Place(Kind::Exchanger), Tool::Place(if self.plan.hull.is_some() { Kind::Sea } else { Kind::Tower })]),
             ("Zabezpieczenia", &[Tool::Place(Kind::Diesel), Tool::Place(Kind::Battery), Tool::Place(Kind::Accumulator), Tool::Place(Kind::Filter)]),
+            ("Do pustego zbiornika", &[Tool::Fit(Fill::Coil), Tool::Fit(Fill::Heater), Tool::Fit(Fill::Gas)]),
         ];
         let mut about = None;
+        let row = if self.small { 45.0 } else { 41.0 } * s;
         for (n, (name, tools)) in groups.into_iter().enumerate() {
             // Magiczne zrodlo i wiekszosc lekcji obywaja sie bez zasilania awaryjnego.
+            if n == 5 && (self.magic() || self.lesson.as_ref().is_some_and(|l| !l.course().fits())) { continue }
             if n == 4 && (self.magic() || self.lesson.as_ref().is_some_and(|l| !l.course().guards())) { continue }
             k.text(28.0 * s, y + 14.0 * s, tr(name), 17.0, Medium, k.l.sub);
             y += 28.0 * s;
+            let mut col = 0.0;
             for &t in tools {
                 // Czajnik buduje sie ze scian, wiec nie ma go na liscie gotowych elementow.
                 if t == Tool::Place(Kind::Pool) && self.magic() { continue }
-                let r = [14.0 * s, y, 272.0 * s, 44.0 * s];
+                // To, co wklada sie do zbiornika, stoi w jednym rzedzie.
+                let cell = matches!(t, Tool::Fit(_));
+                let r = if cell { [14.0 * s + 92.0 * s * col, y, 88.0 * s, 62.0 * s] } else { [14.0 * s, y, 272.0 * s, row - 1.0 * s] };
                 let on = self.tool == t;
                 if on { k.p.rect(r[0], r[1], r[2], r[3], 7.0 * s, ACCENT) } else if k.over(r) { k.p.rect(r[0], r[1], r[2], r[3], 7.0 * s, k.l.edge) }
                 let c = if on { INK } else { k.l.text };
-                icon(k.p, t, 44.0 * s, y + 22.0 * s, s, c);
-                let n = if let Tool::Place(q) = t { self.called(q).0 } else { "Rura" };
-                k.text(76.0 * s, y + 29.0 * s, tr(n), 19.0, Medium, c);
+                icon(k.p, t, if cell { r[0] + 0.5 * r[2] } else { 44.0 * s }, y + if cell { 22.0 * s } else { 0.5 * row }, s, c);
+                let n = match t { Tool::Place(q) => self.called(q).0, Tool::Fit(f) => f.name(), _ => "Rura" };
+                if cell { k.p.center(r[0] + 0.5 * r[2], y + 53.0 * s, tr(n), 16.5 * s, Medium, c) } else { k.text(76.0 * s, y + 0.5 * row + 6.5 * s, tr(n), 19.0, Medium, c); }
                 k.mark(r, tr(n));
                 if k.over(r) {
-                    about = Some((if let Tool::Place(q) = t { self.called(q).1 } else { "Łączy przyłącza elementów. Sama układa się pod kątem prostym." }, y));
+                    about = Some((match t { Tool::Place(q) => self.called(q).1, Tool::Fit(f) => f.about(), _ => "Łączy przyłącza elementów. Sama układa się pod kątem prostym." }, y));
                 }
                 if k.hit(r) && !self.menu {
                     self.tool = if on { Tool::Select } else { t };
@@ -2183,8 +2332,9 @@ impl App {
                     self.chosen = None;
                     self.drawer = None;
                 }
-                y += 45.0 * s;
+                if cell { col += 1.0 } else { y += row }
             }
+            if col > 0.0 { y += 62.0 * s }
             y += 12.0 * s;
         }
         if k.button([14.0 * s, y, 272.0 * s, 44.0 * s], tr("Automatyka"), self.rules) { self.automation(!self.rules) }
@@ -2419,7 +2569,8 @@ impl App {
         if hall && !self.menu { self.hall_pocket(k, w, h) } else if bench && !self.menu { self.bench_pocket(k, w, h) } else if on && !self.menu && !self.rules {
             self.core_map(k, h);
             self.latest(k, w, h);
-            if self.drawer.is_none() { self.rescue(k, w, h) }
+            if self.drawer.is_none() && !self.keeper { self.rescue(k, w, h) }
+            self.keeper_card(k, w, h);
             // Na lezacym telefonie karta lekcji siega az tutaj, a mowi to samo.
             if self.lesson.is_none() || self.upright(w) { self.mission(k, w, h) }
             self.demand(k, w, h);
@@ -2600,7 +2751,9 @@ impl App {
         let wide = (w - 20.0 * s).min(430.0 * s);
         // Najpierw poza ekranem, zeby poznac wysokosc.
         let tall = k.p.wrap(0.0, -1.0e5, wide - 24.0 * s, tr(t), 16.5 * s, LINE) + 1.0e5 + 34.0 * s;
-        let (x, y) = (10.0 * s, h - self.bars(w).1 - 42.0 * s - tall);
+        // Na lezacym telefonie z lewej sa mierniki dawki i zbiornik wtrysku, wiec rada lezy przy prawej krawedzi.
+        let x = if self.upright(w) { 10.0 * s } else { w - wide - 10.0 * s };
+        let y = h - self.bars(w).1 - 42.0 * s - tall;
         k.p.rect(x, y, wide, tall, 9.0 * s, alpha(INK, 0.94));
         k.p.frame(x, y, wide, tall, 9.0 * s, 1.5 * s, alpha(GREEN, 0.7));
         k.text(x + 12.0 * s, y + 24.0 * s, tr("Co zrobić"), 17.0, Bold, GREEN);
@@ -2784,10 +2937,8 @@ impl App {
             }
             if open {
                 y += 48.0 * s;
-                let r = [14.0 * s, y, 272.0 * s, 48.0 * s];
-                if k.button(r, tr("Dolej wody"), false) { p.refill() }
-                k.mark(r, tr("Dolej wody"));
-                y += 10.0 * s;
+                if k.switch([14.0 * s, y, 272.0 * s, 56.0 * s], tr("Kran"), tr(if p.tap { "otwarty, leci woda" } else { "zakręcony" }), p.tap) { p.tap = !p.tap }
+                y += 18.0 * s;
             }
         } else if p.auto && p.scram.is_none() {
             if let Some(v) = k.slider(20, &mut self.drag, x, y, wide, tr("Moc zadana"), &format!("{}%", num(p.target * 100.0, 0)), p.target as f32) {
@@ -3348,6 +3499,9 @@ impl Default for App {
 }
 
 /// Przycisk awaryjny. Gdy prety sa na dole, ten sam przycisk pozwala wrocic do pracy.
+/// Kontrolki z karty stabilizatora.
+const HAND: [&str; 5] = ["Automat stabilizatora", "Grzałki", "Prysznic", "Dopływ wody", "Upust wody"];
+
 fn scram(k: &mut Ink, p: &mut Plant, b: R) {
     let s = k.s;
     if p.spec.magic {
@@ -3382,6 +3536,11 @@ fn grid(p: &mut Paint, f: R, org: V2, zoom: f32, unit: f32, s: f32) {
             n += 1;
         }
     }
+}
+
+/// Narzedzie, ktorym wklada sie to do zbiornika. Pompa jest zwykla pompa.
+fn fitting(f: Fill) -> Tool {
+    if f == Fill::Pump { Tool::Place(Kind::Pump) } else { Tool::Fit(f) }
 }
 
 fn icon(p: &mut Paint, t: Tool, x: f32, y: f32, s: f32, c: Col) {
@@ -3478,6 +3637,19 @@ fn icon(p: &mut Paint, t: Tool, x: f32, y: f32, s: f32, c: Col) {
                 p.line([x + 5.0 * s, y - 2.0 * s], [x + 10.0 * s, y + a], l, c);
             }
         },
+        Tool::Fit(Fill::Coil) => {
+            for n in 0..4 { p.line([x - a, y + (6.0 * n as f32 - 9.0) * s], [x + a, y + (6.0 * n as f32 - 9.0) * s], l, c) }
+            for (n, e) in [(0, a), (1, -a), (2, a)] { let y = y + (6.0 * n as f32 - 9.0) * s; p.line([x + e, y], [x + e, y + 6.0 * s], l, c) }
+        }
+        Tool::Fit(Fill::Heater) => {
+            for n in 0..3 { let x = x + (8.0 * n as f32 - 8.0) * s; p.line([x, y - a], [x, y + 8.0 * s], l * 1.6, c) }
+            p.line([x - a, y + 10.0 * s], [x + a, y + 10.0 * s], l, c);
+        }
+        Tool::Fit(_) => {
+            p.frame(x - 6.0 * s, y - 8.0 * s, 12.0 * s, 20.0 * s, 5.0 * s, l, c);
+            p.line([x, y - a], [x, y - 8.0 * s], l * 1.6, c);
+            p.line([x - 5.0 * s, y - a], [x + 5.0 * s, y - a], l, c);
+        }
         Tool::Select => {}
     }
 }
@@ -3790,6 +3962,8 @@ fn story_pwr(p: &Plant) -> Option<&'static str> {
     let c = &p.primary;
     Some(if p.dry > p.spec.melt {
         "Rdzeń się topi. W TMI stopiła się prawie połowa, ale zbiornik i obudowa wytrzymały, a na zewnątrz wydostało się niewiele."
+    } else if p.bare() > 0.02 && !p.stuck {
+        "Rdzeń wystaje z wody i się rozgrzewa. Trzeba dolać wody wtryskiem awaryjnym."
     } else if p.bare() > 0.02 {
         "Rdzeń wystaje z wody i się rozgrzewa. Stabilizator nadal pokazuje, że wody jest dość. Zamknij zawór i włącz wtrysk awaryjny."
     } else if p.stuck && p.relief > 0.02 && c.boiling {
@@ -3801,7 +3975,7 @@ fn story_pwr(p: &Plant) -> Option<&'static str> {
     } else if p.leak > 5.0 && c.boiling {
         "Woda ucieka z obiegu pierwotnego. Ciśnienie spadło tak bardzo, że reszta zaczęła wrzeć. Wtrysk musi dolewać szybciej, niż ubywa."
     } else if p.tube {
-        "Pęknięta rurka wpuszcza wodę z reaktora do wytwornicy, bo ciśnienie jest tam dwa razy mniejsze. Radioaktywna woda trafia do pary, mimo że obudowa jest cała."
+        "Woda z reaktora przecieka przez pękniętą rurkę do wytwornicy, dopóki w reaktorze jest wyższe ciśnienie. Promieniotwórcza woda trafia do pary, mimo że obudowa jest cała."
     } else if p.level() < 0.15 * p.spec.level && !p.starting {
         "Wytwornica wyschła i nie odbiera ciepła. Woda w reaktorze grzeje się, puchnie i podnosi ciśnienie."
     } else if c.boiling {

@@ -35,6 +35,11 @@ fn bill(r: &Run) -> Vec<(&'static str, String)> {
     let t = r.plant.primary.lost / 1000.0;
     vec![("Uciekło wody", format!("{} t", num(t, 1))), ("Kosztowała", format!("{} {}", num(0.3 * t, 1), tr("mln dolarów"))), ("Rdzeń pod wodą", percent(1.0 - r.plant.bare()))]
 }
+/// W zadaniu: para, cisnienie i strata naraz.
+fn escape(r: &Run) -> Vec<(&'static str, String)> {
+    let p = &r.plant.primary;
+    vec![("Para w wodzie reaktora", percent(p.void)), ("Ciśnienie w reaktorze", bars(p.p)), ("Uciekło wody", format!("{} t", num(p.lost / 1000.0, 1)))]
+}
 /// Wyscig wycieku z wtryskiem.
 fn race(r: &Run) -> Vec<(&'static str, String)> {
     let p = &r.plant;
@@ -83,7 +88,8 @@ fn tube_next(r: &Run) -> (&'static str, &'static str) {
     if let Some(h) = cool(p) { return h }
     if full(p) && p.primary.p < 20.0 { return ("Wtrysk awaryjny", "Reaktor jest chłodny i pełny. Teraz wtrysk tylko pcha wodę przez pękniętą rurkę, więc go wyłącz.") }
     if !p.injection_ok { return ("Wtrysk awaryjny", "Wtrysk jest wyłączony za wcześnie, bo w reaktorze jest jeszcze para. Włącz go.") }
-    (if r.speed < 60.0 { PACE } else { "" }, "Poczekaj, aż ciśnienie spadnie, a wtrysk wypełni reaktor wodą.")
+    // Przy 60x pelny reaktor mignalby w trzy sekundy.
+    (if r.speed != 10.0 { "10×" } else { "" }, "Poczekaj, aż ciśnienie spadnie, a wtrysk wypełni reaktor wodą.")
 }
 fn leak_next(r: &Run) -> (&'static str, &'static str) {
     let p = &r.plant;
@@ -121,15 +127,15 @@ pub const HEAVY_TUBE: Course = Course {
         s("Rozpoznaj awarię", "Wody ubywa, ale dawka w obudowie stoi, więc woda nie leje się na podłogę. Rośnie dawka na zewnątrz, bo woda wychodzi z parą. To pęknięta rurka wytwornicy.", Read).show(signs),
         s("Wyłącz reaktor", "To pierwszy ruch. Automat zrobiłby to dopiero po kwadransie, a przez ten czas uciekłoby kilkanaście ton wody.", Do("SCRAM", |a| plant(a, |p| p.scram.is_some()))),
         s("Zabierz obejście automatowi", "Wodę przez rurkę pcha ciśnienie w reaktorze. Spadnie, gdy reaktor ostygnie. Najszybciej ostudzi go para, gdy popłynie obejściem turbiny prosto do skraplacza.", Do("Obejście turbiny", |a| plant(a, |p| !p.bypass_auto))).hold(1).show(sides),
-        s("Otwórz obejście", "Automat otwiera je tylko trochę, żeby utrzymać ciśnienie. Ty chcesz je obniżyć, więc otwórz do końca.", Set("Otwarcie obejścia", valve, [0.4, 1.0, 1.0])).hold(2).show(sides),
-        s("Poczekaj, aż zniknie para", "Wody ubyło, więc rusza wtrysk awaryjny: zapas wody z osobną pompą. Nie wyłączaj go, dopóki w reaktorze jest para.", Do("10×", |a| plant(a, |p| full(p) && p.primary.p < 20.0))).hold(3).show(steam).needs(&[THIRSTY]),
-        s("Wyłącz wtrysk", "To ostatni ruch. Reaktor jest chłodny i pełny, a wtrysk dalej dolewałby zwykłą wodę. Wypychałaby ciężką przez rurkę i rozcieńczała resztę.", Do("Wtrysk awaryjny", |a| plant(a, |p| !p.injection_ok))).show(sides),
-        s("Policz straty", "Uciekło kilka ton, a bez ciebie w cztery godziny uciekłoby ok. 160 ton. Kilogram ciężkiej wody kosztuje ok. 300 dolarów i niesie tryt, czyli promieniotwórczy wodór.", Read).show(bill),
+        s("Otwórz obejście", "Przełącznik zgasł, a niżej pojawił się suwak. Automat otwierał obejście tylko trochę. Ty otwórz do końca.", Set("Otwarcie obejścia", valve, [0.4, 1.0, 1.0])).hold(2).show(sides),
+        s("Poczekaj, aż zniknie para", "Woda w reaktorze zaraz zacznie wrzeć, a wtrysk awaryjny ruszy. Nie wyłączaj go, dopóki para się nie pojawi i nie zniknie.", Do("10×", |a| plant(a, |p| full(p) && p.primary.p < 20.0))).hold(3).show(steam).needs(&[THIRSTY]),
+        s("Wyłącz wtrysk", "To ostatni ruch. Zrób go od razu: zwłoka przepełnia stabilizator i po minucie ucieknie potem dwa, trzy razy więcej wody.", Do("Wtrysk awaryjny", |a| plant(a, |p| !p.injection_ok))).show(sides),
+        s("Policz straty", "Uciekło kilka ton. Bez ciebie w cztery godziny uciekłoby ok. 160 ton. Kilogram ciężkiej wody kosztuje ok. 300 dolarów, a zwykła woda z wtrysku rozcieńcza to, co zostało.", Read).show(bill),
         s("Zacznij od nowa", "Teraz zrobisz to bez prowadzenia.", Do("Od nowa", |a| plant(a, |p| !p.tube))).fresh(),
         s("Przebij rurkę jeszcze raz", "Reaktor znów pracuje na pełnej mocy.", Do("Pęknięta rurka wytwornicy", |a| plant(a, |p| p.tube))),
-        s("Uratuj ciężką wodę", "Reaktor ma być wyłączony, chłodny i pełny wody, a wtrysk na końcu wyłączony. Czas możesz przyspieszyć.", Try(|a| plant(a, |p| p.scram.is_some() && !p.injection_ok && full(p) && p.primary.p < 20.0))).hold(1).show(bill).guide(tube_next),
+        s("Uratuj ciężką wodę", "Wyłącz i ostudź reaktor. Gdy para w nim zniknie, od razu wyłącz wtrysk: stabilizator nie musi być pełny. Czekaj przy 10×.", Try(|a| plant(a, |p| p.scram.is_some() && !p.injection_ok && full(p) && p.primary.p < 20.0))).hold(1).show(escape).guide(tube_next),
     ],
-    end: "Zapamiętaj kolejność: SCRAM, obejście turbiny, pełny reaktor, wyłączony wtrysk. Rurka dalej trochę przecieka, bo nikt jej nie zatkał. Prawdziwa załoga odcina teraz uszkodzoną wytwornicę i chłodzi reaktor pozostałymi. W PWR kolejność jest taka sama.",
+    end: "Zapamiętaj kolejność: SCRAM, obejście turbiny, pełny reaktor, wyłączony wtrysk. W PWR jest taka sama, choć w lekcji o nim wyłączyliśmy wtrysk wcześniej, żeby pokazać, co trzyma ciśnienie. Prawdziwa elektrownia ma kilka wytwornic, więc załoga odcina uszkodzoną, zanim zacznie studzić reaktor, i chłodzi go pozostałymi.",
 };
 
 pub const BIG_LEAK: Course = Course {
@@ -141,21 +147,21 @@ pub const BIG_LEAK: Course = Course {
     rough: false,
     steps: &[
         s("Uruchom elektrownię", "To PWR. Woda w reaktorze ma ponad 300 °C i nie wrze tylko dlatego, że ściska ją 150 barów.", Start),
-        s("Rozerwij rurę obiegu", "To gruba rura, którą woda wraca z wytwornicy do reaktora. Leży w obudowie.", Do("Pęknięcie rury", |a| plant(a, |p| p.hole.is_some()))),
+        s("Rozerwij rurę obiegu", "To gruba rura, którą woda wraca z wytwornicy do reaktora. Leży w obudowie. Pęknie w niej dziura wielkości spodka.", Do("Pęknięcie rury", |a| plant(a, |p| p.hole.is_some()))),
         s("Patrz na mierniki", "Zgadnij, która dawka wzrośnie i co zrobi automat.", Do("1×", |a| plant(a, |p| p.scram.is_some()))).hold(1).show(signs),
         s("Rozpoznaj awarię", "Dawka rośnie w obudowie, a na zewnątrz stoi. Przy pękniętej rurce było odwrotnie. Woda leje się więc do obudowy, która ją zatrzymuje. Automat wyłączył już reaktor.", Read).show(signs),
         s("Porównaj wyciek z wtryskiem", "Automat włączył wtrysk awaryjny. Ale przy ok. 70 barach woda ucieka szybko, a pompy wtrysku ledwo tłoczą.", Do("10×", |a| plant(a, |p| p.primary.water < 0.81 * FULL || p.primary.p < 30.0))).hold(3).show(press).needs(&[THIRSTY]),
         s("Zabierz obejście automatowi", "Ciśnienie trzyma gorąca woda, która wrze. Trzeba ją ostudzić. Zrobi to para, gdy popłynie obejściem turbiny do skraplacza.", Do("Obejście turbiny", |a| plant(a, |p| !p.bypass_auto))).show(press),
         s("Otwórz obejście", "Otwórz je do końca i patrz na wyciek i wtrysk.", Set("Otwarcie obejścia", valve, [0.4, 1.0, 1.0])).hold(1).show(press),
         s("Patrz, jak wtrysk wygrywa", "Im niższe ciśnienie, tym wolniej woda ucieka i tym więcej jej wpływa.", Do("10×", |a| plant(a, |p| p.primary.p < 15.0))).hold(2).show(press).needs(&[THIRSTY]),
-        s("Poczekaj, aż reaktor się napełni", "Wtrysk tłoczy teraz ponad pięć razy więcej wody niż na początku.", Do("60×", |a| plant(a, full))).show(race).needs(&[THIRSTY]),
+        s("Poczekaj, aż reaktor się napełni", "Wtrysk tłoczy teraz ponad pięć razy więcej wody niż na początku.", Do("60×", |a| plant(a, |p| full(p) && p.primary.water > 0.99 * FULL))).show(race).needs(&[THIRSTY]),
         s("Zostaw wtrysk włączony", "Reaktor jest pełny, ale dziura została i woda dalej przez nią ucieka. Przy pękniętej rurce ciśnienia się wyrównały i wtrysk był zbędny. Tutaj wtrysku nie wyłączaj.", Read).show(race),
         s("Zacznij od nowa", "Teraz zrobisz to bez prowadzenia.", Do("Od nowa", |a| plant(a, |p| p.hole.is_none()))).fresh(),
         s("Rozerwij tę samą rurę", "Od tej chwili wody zacznie ubywać.", Do("Pęknięcie rury", |a| plant(a, |p| p.hole.is_some()))),
         s("Wygraj wyścig z wyciekiem", "Napełnij reaktor, zanim ucieknie z niego połowa wody. Automat sam by nie zdążył.", Try(|a| plant(a, |p| p.scram.is_some() && p.injection_ok && !p.bypass_auto && full(p) && p.primary.p < 20.0))).hold(1).show(race).guide(leak_next)
             .needs(&[(|p| p.primary.water < 0.5 * FULL, "Uciekła już połowa wody. Zacznij od nowa i obniż ciśnienie wcześniej.", "Od nowa")]),
     ],
-    end: "Zapamiętaj: przy dużym wycieku najpierw obniż ciśnienie, a wtrysku nie wyłączaj. Gdy rośnie dawka w obudowie, dziura jest w obudowie. Gdy rośnie dawka na zewnątrz, pękła rurka wytwornicy. W zwykłej grze rozerwij tak samo rurę w CANDU.",
+    end: "Zapamiętaj: przy takim wycieku najpierw obniż ciśnienie, a wtrysku nie wyłączaj. Gdyby rura urwała się cała, ciśnienie spadłoby samo w pół minuty. Gdy rośnie dawka w obudowie, dziura jest w obudowie. Gdy rośnie dawka na zewnątrz, pękła rurka wytwornicy.",
 };
 
 pub const DRY_PIPES: Course = Course {
@@ -177,5 +183,5 @@ pub const DRY_PIPES: Course = Course {
         s("Patrz, jak moderator wrze", "Najpierw się nagrzewa. Od 100 °C zamienia się w parę i zaczyna go ubywać.", Do("600×", |a| plant(a, |p| p.bath.level < 0.93))).hold(2).show(boiling).needs(&[SPILT, FLOODED]),
         s("Uratuj rdzeń", "Im niżej opadnie moderator, tym więcej rur zostanie bez chłodzenia. Najpierw przywróć prąd jego pompie, a potem wlej wodę do rur.", Try(|a| plant(a, |p| !p.dark && p.injection_ok && p.bare() == 0.0 && p.dry < 350.0))).show(boiling).guide(pipes_next).needs(&[SPILT]),
     ],
-    end: "Zapamiętaj kolejność: najpierw wtrysk, bo on kończy awarię. Gdy nie działa, pilnuj prądu dla pompy moderatora, a masz wiele godzin na naprawę. I nigdy nie wylewaj moderatora, gdy rury są suche. Bez niego paliwo zacznie się topić po kilkunastu minutach.",
+    end: "Zapamiętaj kolejność: najpierw prąd, bo bez niego stoją wszystkie pompy. Potem wtrysk, bo on kończy awarię. Gdy wtrysk nie działa, pilnuj pompy moderatora, a masz wiele godzin na naprawę. I nigdy nie wylewaj moderatora, gdy rury są suche. Bez niego paliwo zacznie się topić po kilkunastu minutach.",
 };

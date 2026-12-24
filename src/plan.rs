@@ -41,6 +41,34 @@ pub enum Kind {
 }
 use Kind::*;
 
+/// Co mozna wlozyc do pustego zbiornika. To, co jest w srodku, decyduje, czym zbiornik sie staje.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Fill {
+    Coil,
+    Heater,
+    Gas,
+    Pump,
+}
+
+impl Fill {
+    pub fn name(self) -> &'static str {
+        match self {
+            Fill::Coil => "Rurki",
+            Fill::Heater => "Grzałka",
+            Fill::Gas => "Azot",
+            Fill::Pump => Pump.name(),
+        }
+    }
+    pub fn about(self) -> &'static str {
+        match self {
+            Fill::Coil => "Włóż je do pustego zbiornika. Stojący stanie się wytwornicą pary, a leżący skraplaczem albo wymiennikiem ciepła.",
+            Fill::Heater => "Włóż ją do pustego zbiornika, a powstanie stabilizator ciśnienia: grzałka robi parę, a para trzyma ciśnienie.",
+            Fill::Gas => "Wpuść go do pustego zbiornika, a powstanie zapas wody, którą gaz sam wypchnie do reaktora.",
+            Fill::Pump => Pump.about(),
+        }
+    }
+}
+
 /// Grubosc sciany na rysunku.
 pub const WALL: f32 = 10.0;
 
@@ -532,7 +560,45 @@ impl Plan {
         self.items.iter_mut().find(|i| i.id == id)
     }
     pub fn first(&self, k: Kind) -> Option<&Item> {
-        self.items.iter().find(|i| i.kind == k)
+        // Obok reaktora moze stac jeszcze pusty zbiornik, wiec pierwszenstwo ma ten z rdzeniem.
+        let home = if k == Vessel { self.items.iter().find(|i| i.kind == k && self.hot(i)) } else { None };
+        home.or_else(|| self.items.iter().find(|i| i.kind == k))
+    }
+    /// Czy w zbiorniku stoi rdzen.
+    pub fn hot(&self, v: &Item) -> bool {
+        self.items.iter().any(|c| c.kind == Core && c.within(v))
+    }
+    /// Zbiornik bez rdzenia i bez rur: mozna go czyms wypelnic.
+    pub fn hollow(&self, i: &Item) -> bool {
+        i.kind == Vessel && !self.hot(i) && self.pipes.iter().all(|p| p.from.0 != i.id && p.to.0 != i.id)
+    }
+    /// Czym stanie sie pusty zbiornik `i` z taka zawartoscia.
+    pub fn turns(&self, i: &Item, f: Fill) -> Kind {
+        let fuel = self.first(Core).map(|c| c.fuel);
+        match f {
+            Fill::Heater => Pressurizer,
+            Fill::Gas => Accumulator,
+            Fill::Pump => Injection,
+            Fill::Coil if fuel == Some(Fuel::Pool) => Exchanger,
+            // Bez drugiego obiegu nie ma czego gotowac, wiec zostaje skraplanie.
+            Fill::Coil if i.size[1] > i.size[0] && fuel.is_none_or(|f| f.spec().primary.is_some()) => Boiler,
+            Fill::Coil => Condenser,
+        }
+    }
+    /// Wklada cos do pustego zbiornika i zamienia go w gotowy element.
+    pub fn stuff(&mut self, id: u32, f: Fill) -> Option<Kind> {
+        let i = self.item(id).filter(|i| self.hollow(i))?;
+        let (kind, c) = (self.turns(i, f), i.center());
+        // Przylacza od razu patrza w strone reaktora.
+        let side = self.items.iter().find(|i| i.kind == Vessel && self.hot(i)).map_or(0.0, |v| c[0] - v.center()[0]);
+        let old = i.clone();
+        self.items.retain(|i| i.id != id);
+        // Dodany od nowa, zeby trafil na wlasciwa warstwe rysunku.
+        let new = self.add(kind, old.at);
+        let i = self.item_mut(new)?;
+        (i.id, i.size, i.fuel) = (id, old.size, old.fuel);
+        i.flip = match kind { Injection | Accumulator => side > 0.0, Boiler => side < 0.0, _ => false };
+        Some(kind)
     }
     pub fn fresh(&self) -> u32 {
         self.items.iter().map(|i| i.id).chain(self.pipes.iter().map(|p| p.id)).max().unwrap_or(0) + 1
@@ -643,6 +709,11 @@ impl Plan {
             if (s.at[0] - c[0]).abs() > 0.4 * i.size[0] { s.at[0] -= side * (r - (r * r - round * round).sqrt()) }
         }
         s
+    }
+    /// Kran nad czajnikiem: miejsce zaworu.
+    pub fn tap(&self) -> Option<V2> {
+        let b = self.first(Pool).filter(|_| self.first(Core).is_some_and(|c| c.fuel == Fuel::Magic))?.bounds();
+        Some([b[0] - 0.12 * (b[2] - b[0]), b[1] - 0.16 * (b[3] - b[1])])
     }
     pub fn path(&self, p: &Pipe) -> Vec<V2> {
         match (self.end(p.from), self.end(p.to)) {
@@ -799,6 +870,7 @@ impl Plan {
             return c;
         };
         if core.size[0] > home.size[0] { say(Bad, "Rdzeń jest szerszy niż zbiornik") }
+        if self.items.iter().any(|i| i.kind == Vessel && !self.hot(i)) { say(Warn, "Pusty zbiornik nic nie robi. Włóż do niego rurki, grzałkę, azot albo pompę") }
         if let Some(rig) = self.bench.filter(|r| *r != Rig::Power) { return self.workshop_check(rig, core.fuel, c) }
         let open = home.kind == Pool;
         let magic = core.fuel == Fuel::Magic;
@@ -817,7 +889,7 @@ impl Plan {
         }
         // Im szerszy albo wyzszy rdzen, tym luzniej zwiazane sa jego konce.
         k.sweeps = 1 + (10.0 * (ratio(core, 0).max(ratio(core, 1)) - 1.05)).ceil().clamp(0.0, 8.0) as usize;
-        if !magic && k.rated > crate::plant::LARGEST { say(Bad, "Rdzeń jest za mocny: gra pozwala na 6000 MW ciepła, a największe prawdziwe reaktory mają ok. 4600") }
+        if !magic && k.rated > crate::plant::LARGEST { say(Warn, "Większy niż każdy prawdziwy reaktor: największe miały ok. 4800 MW ciepła. W takim rdzeniu trudniej utrzymać równą moc, a po wyłączeniu trzeba odebrać dużo więcej ciepła") }
         if let Some(g) = &mut k.gas { (g.wide, g.tall) = (ratio(core, 0), ratio(core, 1)) }
         // W wiekszym rdzeniu neutrony maja dalej z jednego konca na drugi.
         for a in 0..2 { k.spread[a] /= ratio(core, a).powi(2) }
@@ -1494,6 +1566,44 @@ mod tests {
         assert_eq!(Plan::load(&p.save()).unwrap(), p);
     }
 
+    /// Elementy zlozone ze scian i zawartosci dzialaja tak samo jak gotowe.
+    #[test]
+    fn zbiornik_staje_sie_tym_co_w_srodku() {
+        for (fuel, kind, f) in [
+            (Fuel::Pwr, Pressurizer, Fill::Heater), (Fuel::Pwr, Boiler, Fill::Coil), (Fuel::Heavy, Boiler, Fill::Coil), (Fuel::Pwr, Condenser, Fill::Coil), (Fuel::Bwr, Condenser, Fill::Coil),
+            (Fuel::Pool, Exchanger, Fill::Coil), (Fuel::Bwr, Injection, Fill::Pump), (Fuel::Pwr, Injection, Fill::Pump),
+        ] {
+            let whole = Plan::preset(fuel);
+            let old = whole.first(kind).unwrap().clone();
+            let mut p = whole.clone();
+            p.items.retain(|i| i.id != old.id);
+            // Cztery sciany w miejscu gotowego elementu.
+            let b = old.bounds();
+            let (w, h) = (b[2] - b[0], b[3] - b[1]);
+            for (at, size) in [([b[0], b[3] - WALL], [w, WALL]), ([b[0], b[1]], [WALL, h]), ([b[2] - WALL, b[1]], [WALL, h]), ([b[0], b[1]], [w, WALL])] {
+                let id = p.add(Wall, at);
+                p.item_mut(id).unwrap().size = size;
+                p.enclose();
+            }
+            let v = p.items.iter().find(|i| i.kind == Vessel && !p.hot(i)).unwrap_or_else(|| panic!("{fuel:?} {kind:?}")).clone();
+            // Rury starego elementu wisza w powietrzu i czekaja na nowy.
+            assert!(p.hollow(&v) && p.first(Vessel).is_none_or(|r| r.id != v.id || fuel == Fuel::Pool));
+            assert_eq!(p.stuff(v.id, f), Some(kind), "{fuel:?}");
+            for q in &mut p.pipes { for e in [&mut q.from, &mut q.to] { if e.0 == old.id { e.0 = v.id } } }
+            let i = p.item(v.id).unwrap();
+            assert_eq!((i.bounds(), i.flip), (old.bounds(), old.flip), "{fuel:?} {kind:?}");
+            let (a, b) = (whole.check(), p.check());
+            assert!(b.ready() && format!("{:?}", a.spec) == format!("{:?}", b.spec), "{fuel:?} {kind:?} {:?}", b.notes);
+        }
+        // Rdzenia i podlaczonego zbiornika nie da sie niczym wypelnic.
+        let mut p = Plan::preset(Fuel::Pwr);
+        let v = p.first(Vessel).unwrap().id;
+        assert!(p.stuff(v, Fill::Heater).is_none());
+        let id = p.put(Vessel, 2000.0, 0.0, 80.0, 100.0);
+        assert_eq!(p.first(Vessel).unwrap().id, v);
+        assert_eq!(p.stuff(id, Fill::Gas), Some(Accumulator));
+    }
+
     #[test]
     fn odwrocona_pompa_odwraca_przeplyw() {
         let mut p = Plan::preset(Fuel::Bwr);
@@ -1600,7 +1710,7 @@ mod tests {
     #[test]
     fn szeroki_rdzen_pracuje_spokojnie() {
         std::thread::scope(|t| {
-            for (w, h) in [(1.23, 1.0), (1.45, 0.72), (1.6, 0.59), (1.7, 0.52), (1.0, 1.44)] {
+            for (w, h) in [(1.6, 1.3), (1.23, 1.0), (1.45, 0.72), (1.6, 0.59), (1.7, 0.52), (1.0, 1.44)] {
                 t.spawn(move || {
                     let mut p = grown(Fuel::Bwr, w, h).check().plant().unwrap();
                     // Wal nie zawsze trafia tu w generator, a chodzi o sam rdzen.
@@ -1610,7 +1720,9 @@ mod tests {
                 });
             }
         });
-        assert!(!grown(Fuel::Bwr, 1.3, 1.0).check().ready(), "ponad 6000 MW");
+        // Wiekszy od kazdego prawdziwego reaktora tez dziala, z sama uwaga.
+        let big = grown(Fuel::Bwr, 1.6, 1.3).check();
+        assert!(big.ready() && big.spec.unwrap().rated > 12_000.0 && big.notes.iter().any(|n| n.0 == Level::Warn && n.1.starts_with("Większy niż każdy")));
     }
     /// Za mala chlodnia to cieplejsza woda, gorsza proznia i mniej pradu, a duza odwrotnie.
     #[test]

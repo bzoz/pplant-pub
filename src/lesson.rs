@@ -3,7 +3,7 @@
 use crate::app::{num, sievert, watts, App};
 use crate::paint::V2;
 use crate::hall::Hall;
-use crate::plan::{Check, End, Fuel, Item, Kind, Plan, Role};
+use crate::plan::{Check, End, Fill, Fuel, Item, Kind, Plan, Role};
 use crate::plant::bench::{Bench, Rig, BOIL, COLD, FLOW, HOT, PRESS, PUMP, RODS, SIZE, VOID, WATER, WIDE};
 use crate::plant::Plant;
 use crate::run::Run;
@@ -32,6 +32,10 @@ pub enum Goal {
     Place(Kind),
     /// Narysuj sciane naczynia: 0 dno, 1 lewa, 2 prawa.
     Wall(usize),
+    /// Postaw pusty zbiornik tam, gdzie ma powstac ten element.
+    Shell(Kind),
+    /// Wloz cos do pustego zbiornika, zeby stal sie tym elementem.
+    Fit(Fill, Kind),
     /// Poprowadz rure i ewentualne zalamania po drodze. Konce sa podane tak, jak plynie woda.
     Join(Role, Spot, Spot, &'static [V2]),
     /// Wstaw armature w rure.
@@ -113,6 +117,10 @@ impl Course {
     /// Czy lekcja uczy zabezpieczen: wtedy sa na liscie elementow, a obok sprawdzenia projektu jest przycisk prob.
     pub fn guards(&self) -> bool {
         self.steps.iter().any(|s| matches!(s.goal, Place(Kind::Diesel | Kind::Battery | Kind::Accumulator | Kind::Filter) | Do("Próby awarii", _)))
+    }
+    /// Czy w lekcji wklada sie cos do pustego zbiornika.
+    pub fn fits(&self) -> bool {
+        self.steps.iter().any(|s| matches!(s.goal, Fit(..)))
     }
     /// Czy lekcja prosi gdzies o ten przycisk.
     pub fn uses(&self, name: &str) -> bool {
@@ -425,7 +433,8 @@ pub static COURSES: [Course; 37] = [
                 .hold(2).show(|r| vec![("Ilość wody", format!("{} l", num(r.plant.vessel.water() * 1000.0, 2))), ("Temperatura źródła", deg(r.plant.fuel))]),
             s("Zobacz, co robi suche źródło", "Nastawiona moc jest ta sama, ale prawie nie ma już wody, która zabierała ciepło. Źródło nagrzewa samo siebie, aż zacznie świecić.", Do("10×", |a| plant(a, |p| p.fuel > 550.0)))
                 .hold(3).show(|r| vec![("Temperatura źródła", deg(r.plant.fuel))]),
-            s("Dolej wody", "Dokładnie tak topi się reaktor, w którym zabraknie wody. Tu wystarczy dolać.", Do("Dolej wody", |a| plant(a, |p| p.level() > 0.9 * p.spec.level))).show(|r| vec![("Temperatura źródła", deg(r.plant.fuel))]),
+            s("Dolej wody", "Dokładnie tak topi się reaktor, w którym zabraknie wody. Tu wystarczy otworzyć kran.", Do("Kran", |a| plant(a, |p| p.level() > 0.9 * p.spec.level))).show(|r| vec![("Temperatura źródła", deg(r.plant.fuel))]),
+            s("Zakręć kran", "Woda przykryła źródło i od razu je ostudziła. Gdy kran zostanie otwarty, zimna woda przeleje się przez brzeg i zabierze ciepło ze sobą.", Do("Kran", |a| plant(a, |p| !p.tap))),
         ],
         end: "Zapamiętaj trzy rzeczy. Źródło daje moc, a temperatura zależy od tego, jak dobrze ktoś odbiera ciepło. Wrząca woda odbiera je świetnie. Bez wody robi się bardzo gorąco.",
     },
@@ -770,7 +779,7 @@ fn dead(a: &App) -> bool {
 impl Goal {
     /// Czy to budowanie: takie kroki sprawdzamy stale, bo element mozna usunac.
     pub fn build(&self) -> bool {
-        matches!(self, Place(_) | Wall(_) | Join(..) | Gear(..) | Lift(_) | Tune(..))
+        matches!(self, Place(_) | Wall(_) | Shell(_) | Fit(..) | Join(..) | Gear(..) | Lift(_) | Tune(..))
     }
     pub fn asks(&self, name: &str) -> bool {
         matches!(self, Do(n, _) if *n == name)
@@ -797,7 +806,8 @@ impl Goal {
         match self {
             Place(Kind::Core) => check.spec.is_some() && !check.notes.iter().any(|n| n.1 == "Rdzeń wystaje nad wodę"),
             Place(Kind::Vessel) => plan.first(Kind::Vessel).is_some_and(|v| plan.first(Kind::Containment).is_none_or(|b| b.holds(v.center()))),
-            Place(k) => plan.first(*k).is_some(),
+            Place(k) | Fit(_, k) => plan.first(*k).is_some(),
+            Shell(k) => plan.first(*k).is_some() || plan.items.iter().any(|i| plan.hollow(i)),
             Join(r, ..) => check.chains.iter().any(|c| c.role == *r),
             Gear(k, r) => gears(plan, check, *k, *r).any(|good| good),
             Lift(k) => plan.first(*k).is_some_and(|i| plan.dry(i)),
