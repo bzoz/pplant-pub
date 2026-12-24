@@ -77,7 +77,7 @@ pub const STEAM: Course = Course {
         s("Znajdź, co dodało mocy", "Pręty stoją, a mocy przybyło ponad 100 MW. Woda ostygła o ok. 9 °C. Chłodna woda jest gęstsza i lepiej spowalnia neutrony, a powolne łatwiej rozbijają uran.", Read).halt().show(chill),
         s("Naciśnij SCRAM", "Najpierw zgaś reakcję.", Do("SCRAM", |a| plant(a, |p| p.scram.is_some()))).show(chill),
         s("Poczekaj cztery minuty", "Para dalej ucieka i woda dalej stygnie. Patrz, co dolewa wtrysk.", Do("60×", |a| plant(a, |p| p.scram.is_some_and(|s| p.time - s.1 > 240.0)))).hold(1).show(boron).needs(&[DOSED]),
-        s("Zobacz, po co jest bor", "Woda ostygła o ponad 100 °C, a to osłabia hamowanie. Pręty wystarczyły z zapasem, ale gdyby jeden się zaciął, reakcja mogłaby wrócić. Dlatego wtrysk dolewa bor. Nie wyłączaj go.", Read).show(boron),
+        s("Zobacz, po co jest bor", "Woda ostygła o ponad 100 °C, a to osłabia hamowanie. Pręty wystarczyły, ale gdyby jeden się zaciął, reakcja mogłaby wrócić. Dlatego wtrysk dolewa bor.", Read).show(boron),
         s("Zacznij od nowa", "Teraz rura pęknie po drugiej stronie zaworu.", Do("Od nowa", |a| fresh(a) && plant(a, |p| p.auto))).fresh(),
         s("Wybierz awarię drugi raz", "Automat jest włączony. Zgadnij, co zrobi najpierw.", Do("Pęknięcie rury", |a| a.breaking || split(a, true))),
         s("Rozerwij rurę za zaworem", "Ta dziura jest już poza obudową.", Do("Rura za zaworem", |a| split(a, true))).hold(1),
