@@ -361,7 +361,7 @@ impl Run {
         m.primary += (p.recirc + (1.0 - p.recirc) * k.natural) as f32 * 14.0 * flow;
         // Predkosc wzoru w jednostkach rysunku na sekunde.
         let rate = |a: f32, b: f32| if dt > 0.0 { (a - b) * 10.0 / dt } else { 0.0 };
-        m.speed = [rate(m.main, old.main), rate(m.exhaust, old.exhaust), rate(m.bypass, old.bypass), rate(m.relief, old.relief), rate(m.primary, old.primary)];
+        m.speed = [rate(m.main, old.main), rate(m.exhaust, old.exhaust), rate(m.bypass, old.bypass), rate(m.relief, old.relief), rate(m.primary, old.primary), rate(m.feed, old.feed), rate(m.cooling, old.cooling), rate(m.injection, old.injection), rate(m.reserve, old.reserve)];
         m.shaft += dt * 2.2 * p.speed as f32;
         m.screw = (m.screw + dt * 0.35 * p.pace() as f32) % std::f32::consts::TAU;
         m.sail = (m.sail + dt * 7.0 * p.knots as f32) % 100_000.0;

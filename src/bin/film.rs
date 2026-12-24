@@ -77,7 +77,7 @@ fn main() {
     let mut mix = Mixer::new();
     let mut sound: Vec<u8> = vec![];
     let mut input = Input { mouse: [w as f32 / 2.0, h as f32 - 3.0], ..Default::default() };
-    let (mut most, mut slow, mut n) = (0, 0.0f32, 0);
+    let (mut most, mut slow, mut n, mut wet) = (0, 0.0f32, 0, 0.0f32);
     let frames = (secs * fps as f32).max(1.0) as u32;
     let start = std::time::Instant::now();
     for f in 0..frames {
@@ -336,6 +336,8 @@ fn main() {
             }
         }
         let t0 = std::time::Instant::now();
+        app.flow(1.0 / fps as f32);
+        wet += t0.elapsed().as_secs_f32() * 1000.0;
         let frame = app.frame(&input, w as f32, h as f32, 1.0 / fps as f32);
         slow = slow.max(t0.elapsed().as_secs_f32() * 1000.0);
         most = most.max(app.paint().shapes.len());
@@ -378,7 +380,7 @@ fn main() {
             assert!(p.wait().unwrap().success());
         }
     }
-    println!("{n} klatek w {:.1} s, najwiecej {most} ksztaltow, najwolniejsza klatka {slow:.1} ms", start.elapsed().as_secs_f32());
+    println!("{n} klatek w {:.1} s, najwiecej {most} ksztaltow, najwolniejsza klatka {slow:.1} ms, woda srednio {:.1} ms", start.elapsed().as_secs_f32(), wet / frames as f32);
     if let Some(mut e) = enc {
         drop(e.stdin.take());
         assert!(e.wait().unwrap().success());

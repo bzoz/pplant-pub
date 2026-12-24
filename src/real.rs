@@ -212,7 +212,7 @@ fn full(e: &mut wgpu::CommandEncoder, d: &Draw, out: &wgpu::TextureView, keep: b
 }
 
 impl Real {
-    pub fn new(d: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+    pub fn new(d: &wgpu::Device, format: wgpu::TextureFormat, sheet: &wgpu::Texture) -> Self {
         let texture = |w: u32, h: u32, mips: u32| {
             d.create_texture(&wgpu::TextureDescriptor {
                 label: None,
@@ -248,7 +248,8 @@ impl Real {
         let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
         let maps = [big(), big(), big(), big()];
         let m = shader(d, &[include_str!("shape.wgsl"), include_str!("real.wgsl")]);
-        let stamp = draw(d, &m, ("vs", "fs"), &[LAYOUT], true, &[(HDR, over); 4], &[(0, frame.as_entire_binding())]);
+        let wet = sheet.create_view(&Default::default());
+        let stamp = draw(d, &m, ("vs", "fs"), &[LAYOUT], true, &[(HDR, over); 4], &[(0, frame.as_entire_binding()), (3, tv(&wet))]);
         let src = [small(), small()];
         let m = shader(d, &[common, include_str!("source.wgsl")]);
         let one = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };

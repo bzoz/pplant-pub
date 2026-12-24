@@ -140,6 +140,7 @@ impl Shell {
         }
         self.app.dpi = s.window.scale_factor() as f32;
         self.app.full = screen_state(&s.window);
+        self.app.flow(dt);
         let f = self.app.frame(&self.input, s.config.width as f32, s.config.height as f32, dt);
         if std::mem::take(&mut self.app.fill) { fill_screen(&s.window, self.app.full == Some(true)) }
         #[cfg(target_arch = "wasm32")]

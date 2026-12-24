@@ -174,3 +174,21 @@ fn dist_to(i: V, wave: f32) -> f32 {
     }
     return d;
 }
+
+// Woda i para z procesora (fluid.rs): kazdy piksel swiata ma swoj piksel w obrazie. mat: miejsce w obrazie i bok
+// piksela na rysunku; w naczyniu alt.xy to jego rog, a w rurze (alt.w) alt.x to przebyta droga.
+@group(0) @binding(3) var sheet: texture_2d<f32>;
+fn fluid(i: V) -> vec4f {
+    let cell = i.mat.w;
+    var at = floor((i.p - i.alt.xy) / (cell * fr.zoom));
+    if (i.alt.w > 0.5) {
+        // Piksele rury leza na siatce rysunku, takze w kolankach.
+        var j = i;
+        j.p = (floor((i.p - fr.org) / (cell * fr.zoom)) + 0.5) * cell * fr.zoom + fr.org;
+        let l = along(j) / fr.zoom;
+        let wide = i.geo.y / fr.zoom;
+        let rows = max(round(wide / cell), 1.0);
+        at = vec2f((l.x + i.alt.x) / cell, clamp(floor((l.y / wide + 0.5) * rows), 0.0, rows - 1.0));
+    }
+    return textureLoad(sheet, vec2i(floor(i.mat.yz + max(at, vec2f(0.0)))), 0);
+}

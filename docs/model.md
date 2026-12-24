@@ -248,4 +248,5 @@ Te ułamki, progi i przeliczenie na dawkę są przyjęte, tylko co do rzędu wie
 - Zawór bezpieczeństwa wypycha nadmiar wody, gdy obieg pierwotny wypełni się po brzegi.
 - Kierunek wody w skraplaczu nic nie zmienia, bo para skrapla się w stałej temperaturze. W wymienniku woda–woda przepływ od góry obniża wymianę o jedną czwartą. To przyjęta wartość.
 - Długość i średnica rur nie wpływają na opór.
-- Cząstki pary, wody i ognia są tylko obrazem.
+- Cząstki pary, wody i ognia są tylko obrazem. Ruch wody i pary liczy osobna symulacja (`src/fluid.rs`), która dostaje z modelu poziomy, temperatury i przepływy (`src/flow.rs`), ale niczego do niego nie oddaje.
+- Pompa działa, gdy stoi pod lustrem wody, a powyżej niego nie ciągnie wcale. Prawdziwa pompa potrafi podnieść wodę o kilka metrów, o ile jest zalana, ale gorąca woda w skraplaczu zaczęłaby wtedy wrzeć. Gdy pompy stoją jedna za drugą, liczy się tylko pierwsza.

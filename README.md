@@ -152,6 +152,10 @@ Zakładka **Zlecenia** na ekranie startowym to budowa coraz większych elektrown
 
 Elektrownię liczą wzory: bilans masy i ciepła, tablice parowe i kinetyka reaktora. Obraz tylko je pokazuje. Kliknij wskaźnik po prawej, aby zobaczyć jego wzór z podstawionymi wartościami. Opis modelu, źródła i uproszczenia są w [docs/model.md](docs/model.md).
 
+Woda i para na rysunku są zrobione z małych kwadratów, z których każdy się rusza: woda opada i miesza się, pęcherze płyną w górę, a para dochodzi do najbliższego zamkniętego zaworu. Poziom, temperaturę i przepływ podaje im model. Gdy komputer nie nadąża, kwadraty robią się większe.
+
+Pompa musi stać niżej niż lustro wody, którą ciągnie. Stojąca wyżej zasysa powietrze i nic nie pompuje, a projekt o tym ostrzega.
+
 W widoku realistycznym para, dym, ogień i światło są liczone na karcie graficznej piksel po pikselu. Służą tylko do patrzenia: nie zmieniają żadnej liczby na wskaźnikach.
 
 To program do nauki i zabawy. Nie nadaje się do projektowania ani oceny prawdziwych instalacji.

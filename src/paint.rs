@@ -1,5 +1,6 @@
 //! Rysowanie wektorowe na karcie: ksztalty, tekst i materialy. Kolejnosc dodawania = kolejnosc na ekranie.
 
+use crate::flow::SHEET;
 use crate::real::{Real, World};
 use bytemuck::{Pod, Zeroable};
 use std::collections::HashMap;
@@ -70,6 +71,9 @@ pub struct Paint {
     atlas: Vec<u8>,
     pen: (usize, usize, usize),
     dirty: bool,
+    /// Woda i para piksel po pikselu oraz ile wierszy tego obrazu jest nowych.
+    pub sheet: Vec<[u8; 4]>,
+    pub rows: usize,
 }
 
 impl Default for Paint {
@@ -93,6 +97,8 @@ impl Paint {
             atlas: vec![0; SIDE * SIDE],
             pen: (0, 0, 0),
             dirty: true,
+            sheet: vec![],
+            rows: 0,
         }
     }
 
@@ -214,6 +220,7 @@ pub struct Press {
     shapes: wgpu::Buffer,
     room: usize,
     atlas: wgpu::Texture,
+    sheet: wgpu::Texture,
     group: wgpu::BindGroup,
     format: wgpu::TextureFormat,
     real: Option<Real>,
@@ -268,6 +275,16 @@ impl Press {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
+        let sheet = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: SHEET[0] as u32, height: SHEET[1] as u32, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
         let samp = device.create_sampler(&wgpu::SamplerDescriptor::default());
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
@@ -276,11 +293,12 @@ impl Press {
                 wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&atlas.create_view(&Default::default())) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&samp) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&sheet.create_view(&Default::default())) },
             ],
         });
         let room = 4096;
         let shapes = Self::buffer(&device, room);
-        Press { device, queue, pipe, uniform, shapes, room, atlas, group, format, real: None, flat }
+        Press { device, queue, pipe, uniform, shapes, room, atlas, sheet, group, format, real: None, flat }
     }
 
     pub(crate) fn buffer(d: &wgpu::Device, n: usize) -> wgpu::Buffer {
@@ -305,12 +323,21 @@ impl Press {
                 self.atlas.size(),
             );
         }
+        let rows = std::mem::take(&mut p.rows);
+        if rows > 0 {
+            self.queue.write_texture(
+                self.sheet.as_image_copy(),
+                bytemuck::cast_slice(&p.sheet[..rows * SHEET[0]]),
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * SHEET[0] as u32), rows_per_image: None },
+                wgpu::Extent3d { width: SHEET[0] as u32, height: rows as u32, depth_or_array_layers: 1 },
+            );
+        }
         self.queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(f));
         self.queue.write_buffer(&self.shapes, 0, bytemuck::cast_slice(&p.shapes));
         let mut load = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
         if let Some(w) = &p.world {
             let (d, q) = (&self.device, &self.queue);
-            self.real.get_or_insert_with(|| Real::new(d, self.format)).draw(d, q, w, f, out);
+            self.real.get_or_insert_with(|| Real::new(d, self.format, &self.sheet)).draw(d, q, w, f, out);
             load = wgpu::LoadOp::Load;
         }
         let mut e = self.device.create_command_encoder(&Default::default());

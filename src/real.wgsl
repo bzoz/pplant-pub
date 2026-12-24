@@ -66,6 +66,23 @@ fn shade(i: V) -> Out {
     let depth = clamp((w.y - i.alt.x) / max(i.alt.y - i.alt.x, 1.0), 0.0, 1.0);
     o.col = vec4f(lin(i.col.rgb) * i.col.a, i.col.a);
 
+    if (id == 23u) {
+        let f = fluid(i);
+        if (f.r > 0.5) {
+            var c = wash(f.b) * (0.30 + 1.25 * f.a);
+            if (pipe) { let y = abs(lane.y) / (r * 0.5); c *= 1.12 - 0.42 * y * y; }
+            c = mix(c, vec3f(0.80, 0.92, 0.95), f.g * 0.8);
+            o.col = vec4f(lin(c), 1.0);
+            o.stuff = vec4f(0.0, 0.0, 3.0, 1.0);
+        } else {
+            if (f.g < 0.004) { o.col = vec4f(0.0); return o; }
+            // Rura nie jest komora dla gazu, wiec para jest w niej od razu barwa.
+            let c = mix(vec3f(0.07, 0.09, 0.11), mix(vec3f(0.62, 0.69, 0.74), vec3f(0.80, 0.77, 0.70), f.b), select(0.35, 0.85, i.alt.z > 0.5) * f.g);
+            o.col = vec4f(lin(c), 1.0);
+            o.stuff = vec4f(0.0, 0.0, min(f.g * 1.1, 1.0), 1.0);
+        }
+        return o;
+    }
     if (id == 1u || id == 4u || id == 8u) {
         var h = i.mat.y;
         var b0 = 0.0;

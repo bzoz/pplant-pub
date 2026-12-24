@@ -8,6 +8,8 @@ pub mod scene;
 pub mod shift;
 pub mod clad;
 pub mod dose;
+pub mod flow;
+pub mod fluid;
 pub mod fx;
 pub mod paint;
 pub mod order;

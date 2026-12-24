@@ -124,7 +124,10 @@ fn rozruch_przerobionych_elektrowni() {
                             for a in 0..2 { i.size[a] = (i.size[a] * (0.85 + 0.3 * r.next()) / 10.0).round().max(2.0) * 10.0 }
                         }
                     }
-                    let Some(mut m) = p.check().plant() else { return };
+                    let c = p.check();
+                    // Mniejsza chlodnia albo skraplacz moga zostawic pompe nad woda, o czym projekt ostrzega.
+                    if seed > 0 && c.notes.iter().any(|n| n.1.contains("zassie powietrze")) { return }
+                    let Some(mut m) = c.plant() else { return };
                     // Za duzy rdzen przy malej turbinie nie pracuje takze bez rozruchu: to wina projektu.
                     let mut hot = m.clone();
                     hot.run(900.0);

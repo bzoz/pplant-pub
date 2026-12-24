@@ -1,5 +1,6 @@
 //! Rysuje projekt na trzy sposoby: niebieska kreska (edycja), klocki i widok realistyczny.
 
+use crate::flow::{Fluid, Key};
 use crate::paint::{alpha, blend, hex, Col, Paint, Shape, Weight, V2};
 use crate::plan::{Check, Fuel, Item, Kind, Plan, Role, DIRS, PLATE};
 use crate::plant::{Plant, Source};
@@ -34,8 +35,9 @@ pub struct Motion {
     /// Kat i predkosc wirnika kazdej pompy, w kolejnosci z `Plant::pumps`.
     pub wheels: [f32; 12],
     pub spins: [f32; 12],
-    /// Predkosc przeplywu [jednostki rysunku na sekunde]: para, wylot, obejscie, zawor bezpieczenstwa, obieg pierwotny.
-    pub speed: [f32; 5],
+    /// Predkosc przeplywu [jednostki rysunku na sekunde]: para, wylot, obejscie, zawor bezpieczenstwa, obieg pierwotny,
+    /// zasilanie, chlodzenie, wtrysk, zbiorniki pod azotem.
+    pub speed: [f32; 9],
     /// Dziura w rurze: miejsce, kierunek i rodzaj rury.
     pub hole: Option<(V2, V2, Role)>,
     /// Gdzie pekl zbiornik: bok (-1 lewy, 1 prawy) i wysokosc na rysunku.
@@ -64,6 +66,8 @@ pub struct Scene<'a> {
     pub plan: &'a Plan,
     pub check: &'a Check,
     pub run: Option<(&'a Plant, Motion)>,
+    /// Woda i para policzone piksel po pikselu; bez nich rysunek pokazuje klocki.
+    pub fluid: Option<&'a Fluid>,
     pub look: Look,
     pub org: V2,
     pub zoom: f32,
@@ -94,6 +98,8 @@ const SHADE: f32 = 19.0;
 const ROD: f32 = 20.0;
 const GRAPHITE: f32 = 21.0;
 const FLOOD: f32 = 22.0;
+/// Obraz z `fluid`: miejsce w teksturze i bok piksela.
+const FLUID: f32 = 23.0;
 /// Stal i beton, ktore stoja w tle: gaz przechodzi przed nimi.
 const BEHIND: [f32; 4] = [STEEL, 1.0, 0.0, 0.0];
 /// Malowana blacha poszycia, bez rdzy.
@@ -119,11 +125,11 @@ fn s_side(x: f32, c: f32) -> f32 {
 
 /// Jedna skala barw dla calej wody: 0 niebieska, 1 pomaranczowa. Rozciagnieta wokol temperatury pracy, bo nitki
 /// obiegu roznia sie tylko o trzydziesci stopni.
-fn warmth(t: f64) -> f32 {
+pub fn warmth(t: f64) -> f32 {
     if t < 250.0 { (t - 20.0) / 230.0 * 0.45 } else { 0.45 + (t - 250.0) / 80.0 * 0.5 }.clamp(0.0, 1.0) as f32
 }
 /// Zaokraglenie zbiornika.
-fn curve(plan: &Plan, i: &Item) -> f32 {
+pub fn curve(plan: &Plan, i: &Item) -> f32 {
     match i.kind {
         Vessel if plan.first(Core).is_some_and(|c| c.fuel == Fuel::Rbmk) => 30.0,
         Vessel | Boiler | Pressurizer => i.size[0].min(i.size[1]) * 0.48,
@@ -131,12 +137,117 @@ fn curve(plan: &Plan, i: &Item) -> f32 {
     }
 }
 /// Jak daleko od przylacza jest zaokraglona sciana, liczac przy krawedzi rury o szerokosci `wide`.
-fn gap(plan: &Plan, i: &Item, q: &crate::plan::Socket, wide: f32) -> f32 {
+pub fn gap(plan: &Plan, i: &Item, q: &crate::plan::Socket, wide: f32) -> f32 {
     let (b, r) = (i.bounds(), curve(plan, i));
     let a = if q.dir[0] != 0.0 { 1 } else { 0 };
     let near = (q.at[a] - b[a]).min(b[a + 2] - q.at[a]) - wide / 2.0;
     let d = (r - near).clamp(0.0, r);
     r - (r * r - d * d).sqrt()
+}
+
+/// Poziom wody na rysunku.
+pub fn surface(plan: &Plan, i: &Item, p: &Plant) -> f32 {
+    // Wysokosc zbiornika w metrach: rdzen na rysunku ustala skale.
+    let k = p.spec;
+    let Some(core) = plan.first(Core) else { return i.at[1] };
+    if k.gas.is_some() { return i.at[1] + i.size[1] }
+    // Tu widac moderator, a woda chlodzaca plynie w rurach.
+    if k.heavy { return i.at[1] + i.size[1] - 11.0 - p.bath.level as f32 * (i.size[1] - 30.0) }
+    if let Some(l) = k.primary {
+        if !p.primary.boiling { return i.at[1] + 8.0 }
+        let down = ((l.bare[0] - p.primary.water) / (l.bare[0] - l.bare[1])) as f32;
+        return (core.at[1] + down * core.size[1]).clamp(i.at[1] + 8.0, i.at[1] + i.size[1] - 14.0);
+    }
+    let unit = core.size[1] as f64 / (k.core[1] - k.core[0]);
+    let foot = (core.at[1] + core.size[1]) as f64 + k.core[0] * unit;
+    ((foot - p.level() * unit) as f32).clamp(i.at[1] + 8.0, i.at[1] + i.size[1])
+}
+
+/// Rurki wytwornicy w ksztalcie odwroconego U i wezownica skraplacza, zgodnie z biegiem wody.
+pub fn utube(plan: &Plan, i: &Item) -> Vec<V2> {
+    let b = i.bounds();
+    let (mut hot, mut cold) = (i.socket(3).at, i.socket(4).at);
+    // Rurki zaczynaja sie na scianie, a nie na rogu prostokata.
+    hot[0] += if i.flip { -1.0 } else { 1.0 } * gap(plan, i, &i.socket(3), 0.0);
+    cold[1] -= gap(plan, i, &i.socket(4), 0.0);
+    let far = if i.flip { b[0] + b[2] - cold[0] } else { b[0] + i.size[0] * 0.25 };
+    let top = b[1] + i.size[1] * 0.42;
+    vec![hot, [far, hot[1]], [far, top], [cold[0], top], cold]
+}
+pub fn snake(i: &Item) -> Vec<V2> {
+    let b = i.bounds();
+    let (hot, cold) = (i.socket(2).at, i.socket(3).at);
+    let far = if i.flip { b[2] - 33.0 } else { b[0] + 33.0 };
+    if (hot[1] - cold[1]).abs() > 1.0 { vec![cold, [far, cold[1]], [far, hot[1]], hot] } else { vec![cold, hot] }
+}
+
+/// Rura kranu nad czajnikiem i jej srednica.
+pub fn spout(plan: &Plan) -> Option<(Vec<V2>, f32)> {
+    let (at, b) = (plan.tap()?, plan.first(Pool)?.bounds());
+    let k = (b[2] - b[0]) / 260.0;
+    let out = b[0] + 0.14 * (b[2] - b[0]);
+    Some((vec![[at[0] - 90.0 * k, at[1]], [out, at[1]], [out, at[1] + 22.0 * k]], 14.0 * k))
+}
+
+/// Kawalek rury: prosty (`r` = 0, `a` to poczatek) albo kolanko (`a` to srodek luku, znak `r` mowi, w ktora strone skreca).
+#[derive(Clone, Copy, Debug)]
+pub struct Bend {
+    pub a: V2,
+    pub d: V2,
+    pub r: f32,
+    pub len: f32,
+    /// Droga od poczatku rury.
+    pub done: f32,
+}
+impl Bend {
+    /// Punkt na rysunku: `s` wzdluz kawalka, `t` w poprzek.
+    pub fn at(&self, s: f32, t: f32) -> V2 {
+        let (a, d) = (self.a, self.d);
+        if self.r == 0.0 { return [a[0] + d[0] * s - d[1] * t, a[1] + d[1] * s + d[0] * t] }
+        let (turn, r) = (self.r.signum(), self.r.abs());
+        let ((sin, cos), far) = ((s / r).sin_cos(), r - t * turn);
+        [a[0] + (d[1] * turn * cos + d[0] * sin) * far, a[1] + (-d[0] * turn * cos + d[1] * sin) * far]
+    }
+}
+/// Os rury o srednicy `w` z okraglymi kolankami i jej dlugosc.
+pub fn bends(pts: &[V2], w: f32) -> (Vec<Bend>, f32) {
+    let span = |s: &[V2]| (s[0][0] - s[1][0]).abs() + (s[0][1] - s[1][1]).abs();
+    // Zakret o zerowej dlugosci albo na wprost nie jest zakretem.
+    let mut way: Vec<V2> = vec![];
+    for q in pts {
+        if way.last().is_some_and(|l| span(&[*l, *q]) < 0.5) { continue }
+        if let [.., a, b] = way[..] {
+            if (a[0] - b[0]).abs() < 0.1 && (b[0] - q[0]).abs() < 0.1 || (a[1] - b[1]).abs() < 0.1 && (b[1] - q[1]).abs() < 0.1 { way.pop(); }
+        }
+        way.push(*q);
+    }
+    let n = way.len();
+    if n < 2 { return (vec![], 0.0) }
+    let turn = |j: usize| {
+        if j == 0 || j == n - 1 { return 0.0 }
+        let room = |k: usize, end: bool| span(&way[k..k + 2]) * if end { 1.0 } else { 0.5 };
+        (w * 0.5 + 9.0).min(room(j - 1, j == 1)).min(room(j, j == n - 2))
+    };
+    let (mut out, mut done) = (vec![], 0.0);
+    for k in 0..n - 1 {
+        let (a, b) = (way[k], way[k + 1]);
+        let len = span(&way[k..k + 2]);
+        let d = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+        let (r0, r1) = (turn(k), turn(k + 1));
+        let straight = len - r0 - r1;
+        if straight > 0.01 {
+            out.push(Bend { a: [a[0] + d[0] * r0, a[1] + d[1] * r0], d, r: 0.0, len: straight, done });
+            done += straight;
+        }
+        if r1 > 0.0 {
+            let c = way[k + 2];
+            let side = if d[0] * (c[1] - b[1]) - d[1] * (c[0] - b[0]) > 0.0 { 1.0 } else { -1.0 };
+            let len = r1 * std::f32::consts::FRAC_PI_2;
+            out.push(Bend { a: [b[0] - d[0] * r1 - d[1] * side * r1, b[1] - d[1] * r1 + d[0] * side * r1], d, r: side * r1, len, done });
+            done += len;
+        }
+    }
+    (out, done)
 }
 
 /// Kolor rozgrzanego metalu.
@@ -182,6 +293,24 @@ impl Scene<'_> {
     /// Prostokat z materialem.
     fn slab(&mut self, b: [f32; 4], r: f32, col: Col, mat: [f32; 4]) {
         self.block(b, r, 0.0, 0.0, col, mat, [0.0; 2]);
+    }
+    /// Naczynie wypelnione policzona woda i para; bez symulacji nic nie rysuje.
+    fn fluid(&mut self, id: u32, b: [f32; 4], r: f32) -> bool {
+        let Some((mat, at)) = self.vat(id) else { return false };
+        self.block(b, r, 0.0, 0.0, [1.0; 4], mat, at);
+        true
+    }
+    /// Obraz naczynia: material i piksel, w ktorym sie zaczyna.
+    fn vat(&self, id: u32) -> Option<([f32; 4], V2)> {
+        let f = self.fluid?;
+        let t = f.tanks.get(&(id, 0))?;
+        Some(([FLUID, t.place[0] as f32, t.place[1] as f32, f.cell], self.at(t.at)))
+    }
+    /// Obraz rury od miejsca odleglego o `from` od jej poczatku (z kroccem).
+    fn lane(&self, key: Key, from: impl Fn(&crate::flow::Lane) -> f32) -> Option<[f32; 4]> {
+        let f = self.fluid?;
+        let l = f.lanes.get(&key)?;
+        Some([FLUID, l.strip.place[0] as f32 + from(l) / f.cell, l.strip.place[1] as f32, f.cell])
     }
     /// Lampy gasna, gdy fala zaleje generatory, a w czasie trzesienia ziemi mrugaja.
     fn lit(&self) -> f32 {
@@ -351,10 +480,10 @@ impl Scene<'_> {
         for i in items.iter().filter(|i| i.kind == Lid) {
             self.lid(i);
         }
-        let mut pipes: Vec<_> = self.plan.pipes.iter().map(|p| (self.plan.path(p), self.check.role(p.id), self.check.span(p.id))).collect();
-        pipes.sort_by(|a, b| pipe_width(b.1 .0).total_cmp(&pipe_width(a.1 .0)));
-        for (pts, (role, fwd), span) in pipes {
-            self.pipe(&pts, role, fwd, span);
+        let mut pipes: Vec<_> = self.plan.pipes.iter().map(|p| (p.id, self.plan.path(p), self.check.role(p.id))).collect();
+        pipes.sort_by(|a, b| pipe_width(b.2 .0).total_cmp(&pipe_width(a.2 .0)));
+        for (id, pts, (role, fwd)) in pipes {
+            self.pipe(id, &pts, role, fwd);
         }
         for i in items.iter().filter(|i| i.kind.inline()) {
             self.gear(i, None);
@@ -384,6 +513,13 @@ impl Scene<'_> {
                 mat[3] = 0.0;
                 let first = self.p.shapes.len();
                 self.tube(&pts, w, [0.0; 4], 1.0);
+                let start = (e == p.from) == fwd;
+                if let Some(mat) = self.lane((p.id, 2), |l| if start { 0.0 } else { l.head + l.len }) {
+                    let way = if start { [pts[1], q.at] } else { [q.at, pts[1]] };
+                    self.contents(&way, w, mat, 1.0);
+                    if self.real() { self.aside(first) }
+                    continue;
+                }
                 self.contents(&pts, w, mat, self.steam_in(role));
                 if matches!(role, Role::HotLeg | Role::ColdLeg) && mat[0] == GRADIENT { self.foam(&pts, w, 0.0) }
                 if self.real() { self.aside(first) }
@@ -764,10 +900,7 @@ impl Scene<'_> {
             if self.real() { self.slab(inner, 24.0, [1.0; 4], [HOLLOW, 1.0, 0.0, 0.0]) } else { self.fill(inner, 24.0, hex(0x0E1C39)) }
         }
         if let Some((p, _)) = self.run {
-            // To, co wycieklo, zbiera sie na dnie obudowy: ok. 90 m2 podlogi.
-            let floor = 90.0 * p.spec.primary.map_or(1.0, |l| l.scale.powf(2.0 / 3.0));
-            let rise = ((p.pool_mass - p.spec.sump()) / 1000.0 / floor) as f32 * self.plan.unit;
-            let level = (top - rise).clamp(b[1] + 0.45 * i.size[1], inner[3] - 4.0);
+            let level = crate::flow::pond(i, self.plan, p);
             // Para w obudowie gestnieje razem z cisnieniem.
             let fog = ((p.containment - 1.1) * 0.35).clamp(0.0, 0.6) as f32;
             if fog > 0.0 && self.real() {
@@ -776,7 +909,10 @@ impl Scene<'_> {
                 self.block(inner, 24.0, 0.0, 0.0, [1.0, 1.0, 1.0, fog], [MIST, 0.9, 0.0, self.time * 3.0], [b[1], b[3] * 3.0]);
             }
             let warm = ((p.pool - 25.0) / 90.0).clamp(0.0, 1.0) as f32;
-            self.block(inner, 24.0, 0.0, level, [1.0; 4], [WATER, warm, 0.0, 0.0], [0.0; 2]);
+            if let Some((mat, at)) = self.vat(i.id) {
+                let from = self.fluid.map_or(level, |f| f.tanks[&(i.id, 0)].at[1]);
+                self.block(inner, 24.0, 0.0, from, [1.0; 4], mat, at);
+            } else { self.block(inner, 24.0, 0.0, level, [1.0; 4], [WATER, warm, 0.0, 0.0], [0.0; 2]) }
         } else {
             self.dashed([inner[0], top], [inner[2], top], LINE);
         }
@@ -799,24 +935,6 @@ impl Scene<'_> {
         }
     }
 
-    /// Poziom wody na rysunku.
-    fn surface(&self, i: &Item, p: &Plant) -> f32 {
-        // Wysokosc zbiornika w metrach: rdzen na rysunku ustala skale.
-        let k = p.spec;
-        let Some(core) = self.plan.first(Core) else { return i.at[1] };
-        if k.gas.is_some() { return i.at[1] + i.size[1] }
-        // Tu widac moderator, a woda chlodzaca plynie w rurach.
-        if k.heavy { return i.at[1] + i.size[1] - 11.0 - p.bath.level as f32 * (i.size[1] - 30.0) }
-        if let Some(l) = k.primary {
-            if !p.primary.boiling { return i.at[1] + 8.0 }
-            let down = ((l.bare[0] - p.primary.water) / (l.bare[0] - l.bare[1])) as f32;
-            return (core.at[1] + down * core.size[1]).clamp(i.at[1] + 8.0, i.at[1] + i.size[1] - 14.0);
-        }
-        let unit = core.size[1] as f64 / (k.core[1] - k.core[0]);
-        let foot = (core.at[1] + core.size[1]) as f64 + k.core[0] * unit;
-        ((foot - p.level() * unit) as f32).clamp(i.at[1] + 8.0, i.at[1] + i.size[1])
-    }
-
     fn vessel(&mut self, i: &Item) {
         let b = i.bounds();
         let square = self.plan.first(Core).is_some_and(|c| c.fuel == Fuel::Rbmk);
@@ -833,8 +951,9 @@ impl Scene<'_> {
         self.cavity(b, r);
         // Pusty zbiornik czeka na zawartosc.
         if self.plan.first(Core).is_some() && !self.plan.hot(i) { return }
+        if self.fluid(i.id, inner, r - w) { return }
         if let Some((p, _)) = self.run {
-            let y = self.surface(i, p);
+            let y = surface(self.plan, i, p);
             let dry = p.pressure() < 2.0;
             let warm = warmth(if p.spec.heavy { p.bath.t } else { p.water_t() });
             self.block(inner, r - w, 0.0, 0.0, [1.0; 4], [STEAM, if dry { 0.2 } else { 1.0 }, 0.0, 0.0], [0.0; 2]);
@@ -880,6 +999,7 @@ impl Scene<'_> {
         let inner = [b[0] + w, b[1] + w, b[2] - w, b[3] - w];
         self.cavity(b, r);
         let y = inner[3] - part.clamp(0.0, 1.0) * (inner[3] - inner[1]);
+        if self.fluid(i.id, inner, r - w) { return }
         if self.run.is_some() {
             self.block(inner, r - w, 0.0, 0.0, [1.0; 4], [STEAM, steam, 0.0, 0.0], [0.0; 2]);
             if part > 0.01 { self.block(inner, r - w, 0.0, y, [1.0; 4], [BOIL, boil, warm, 0.0], [y, b[3]]) }
@@ -922,15 +1042,15 @@ impl Scene<'_> {
         self.drum(i, part, steam, boil, warm);
         if self.real() { return self.bundle(i) }
         // Rurki w ksztalcie odwroconego U.
-        let (mut hot, mut cold) = (i.socket(3).at, i.socket(4).at);
-        // Rurki zaczynaja sie na scianie, a nie na rogu prostokata.
-        hot[0] += if i.flip { -1.0 } else { 1.0 } * gap(self.plan, i, &i.socket(3), 0.0);
-        cold[1] -= gap(self.plan, i, &i.socket(4), 0.0);
-        let far = if i.flip { b[0] + b[2] - cold[0] } else { b[0] + i.size[0] * 0.25 };
-        let top = b[1] + i.size[1] * 0.42;
+        let pipe = utube(self.plan, i);
+        let (hot, cold) = (pipe[0], pipe[4]);
         let (t0, t1, m, gas) = self.legs();
+        if let Some(mat) = self.lane((i.id, 1), |_| 0.0) {
+            // Sciana lezy pod rurka tam, gdzie rurka przez nia przechodzi.
+            self.wall(b, i.size[0] * 0.48, 9.0, false);
+            return self.tube(&pipe, 13.0, mat, 1.0);
+        }
         let mat = if gas { [STEAM, 0.8, 0.0, m] } else { [GRADIENT, t0, t1, m] };
-        let pipe = [hot, [far, hot[1]], [far, top], [cold[0], top], cold];
         self.tube(&pipe, 13.0, mat, 1.0);
         if !gas { self.foam(&pipe, 13.0, m) }
         self.wall(b, i.size[0] * 0.48, 9.0, false);
@@ -1003,7 +1123,7 @@ impl Scene<'_> {
         let on = hand.map_or(0.0, |k| k.heating as f32);
         let c = if self.look == Look::Edit { LINE } else { blend(hex(0x4A3A36), hex(0xFFF0A8), on) };
         // Prysznic zimna woda z gory skrapla pare.
-        if let Some(q) = hand.filter(|k| k.spraying > 0.02) {
+        if let Some(q) = hand.filter(|k| k.spraying > 0.02 && self.fluid.is_none()) {
             let top = b[1] + 16.0;
             let low = b[3] - 9.0 - part.clamp(0.0, 1.0) * (i.size[1] - 18.0);
             if low > top + 8.0 { self.block([b[0] + 16.0, top, b[2] - 16.0, low], 0.0, 0.0, 0.0, [1.0; 4], [DROPS, 0.0, 0.25 + 0.35 * q.spraying as f32, self.time * 9.0], [top, low]) }
@@ -1032,10 +1152,11 @@ impl Scene<'_> {
         let inner = [b[0] + w, b[1], b[2] - w, b[3] - w];
         self.cavity(inner, 0.0);
         if let Some((p, _)) = self.run {
-            let y = self.surface(i, p);
+            let y = surface(self.plan, i, p);
             let warm = ((p.vessel.s.t - 30.0) / 110.0).clamp(0.0, 1.0) as f32;
             let boil = (p.void * 0.9).clamp(0.0, 0.7) as f32;
-            if p.level() > 0.001 {
+            if self.fluid(i.id, inner, 0.0) {
+            } else if p.level() > 0.001 {
                 let mat = if boil > 0.02 { [BOIL, boil, 0.0, 0.0] } else { [WATER, warm, 0.0, 0.0] };
                 self.block(inner, 0.0, 0.0, y, [1.0; 4], mat, if boil > 0.02 { [y, b[3]] } else { [0.0; 2] });
                 if !self.real() { self.fill([inner[0], y, inner[2], y + 3.0], 0.0, alpha(hex(0xA9D3FF), 0.7)) }
@@ -1045,17 +1166,19 @@ impl Scene<'_> {
             self.dashed([inner[0], y], [inner[2], y], LINE);
         }
         for q in Plan::walls(b) { self.plank(q.bounds()) }
-        if let Some((p, _)) = self.run { self.faucet(b, if p.level() > 0.001 { self.surface(i, p) } else { b[3] - w }) }
+        if let Some((p, _)) = self.run { self.faucet(b, if p.level() > 0.001 { surface(self.plan, i, p) } else { b[3] - w }) }
     }
 
     /// Kran nad czajnikiem; strumien siega lustra wody.
     fn faucet(&mut self, b: [f32; 4], y: f32) {
-        let (Some(at), Some((p, _))) = (self.plan.tap(), self.run) else { return };
+        let (Some(at), Some((pts, w)), Some((p, _))) = (self.plan.tap(), spout(self.plan), self.run) else { return };
         let (on, k) = (p.tap, (b[2] - b[0]) / 260.0);
-        let (out, w) = (b[0] + 0.14 * (b[2] - b[0]), 14.0 * k);
+        let out = pts[1][0];
         let water = [GRADIENT, 0.0, 0.0, if on { self.time * 6.0 } else { 0.0 }];
-        if on { self.bar([out, at[1]], [out, y], w * 0.7, [1.0; 4], water) }
-        self.tube(&[[at[0] - 90.0 * k, at[1]], [out, at[1]], [out, at[1] + 22.0 * k]], w, if on { water } else { [WATER, 0.0, 0.0, 0.0] }, 1.0);
+        // Dalej spadaja juz policzone krople.
+        if on { self.bar([out, at[1]], [out, if self.fluid.is_some() { b[1] + 2.0 } else { y }], w * 0.7, [1.0; 4], water) }
+        let own = self.plan.first(Pool).and_then(|i| self.lane((i.id, 1), |_| 0.0));
+        self.tube(&pts, w, own.unwrap_or(if on { water } else { [WATER, 0.0, 0.0, 0.0] }), 1.0);
         // Zawor z kurkiem.
         let c = if on { hex(0x57D08C) } else { hex(0xF3C63F) };
         let (h, v) = (20.0 * k, 13.0 * k);
@@ -1101,8 +1224,9 @@ impl Scene<'_> {
         let w = 16.0;
         let inner = [b[0] + w, b[1], b[2] - w, b[3] - w];
         self.cavity(inner, 0.0);
-        if let Some((p, _)) = self.run {
-            let y = self.surface(i, p).max(b[1] + 14.0);
+        if self.fluid(i.id, inner, 0.0) {
+        } else if let Some((p, _)) = self.run {
+            let y = surface(self.plan, i, p).max(b[1] + 14.0);
             let warm = ((p.vessel.s.t - 30.0) / 110.0).clamp(0.0, 1.0) as f32;
             self.block(inner, 0.0, 0.0, y, [1.0; 4], [WATER, warm, 0.0, 0.0], [0.0; 2]);
             if !self.real() { self.fill([inner[0], y, inner[2], y + 3.0], 0.0, alpha(hex(0xA9D3FF), 0.7)) }
@@ -1297,7 +1421,7 @@ impl Scene<'_> {
                 // Swieci cala woda wokol paliwa, coraz slabiej z odlegloscia.
                 let oo = o.bounds();
                 let (w, r) = if o.kind == Pool { (16.0, 0.0) } else if i.fuel == Fuel::Rbmk { (11.0, 19.0) } else { (11.0, o.size[0].min(o.size[1]) * 0.48 - 11.0) };
-                let y = self.run.map_or(oo[1], |r| self.surface(o, r.0)).max(oo[1] + w);
+                let y = self.run.map_or(oo[1], |r| surface(self.plan, o, r.0)).max(oo[1] + w);
                 let (p, q) = (self.at([oo[0] + w, oo[1] + w]), self.at([oo[2] - w, oo[3] - w]));
                 let (e, f) = (self.at([b[0], b[1] + h * bare]), self.at([b[2], b[3]]));
                 let clip = self.at([0.0, y])[1].max(0.01);
@@ -1517,7 +1641,8 @@ impl Scene<'_> {
         };
         let neck = [[end[0], b[1] + 0.7 * i.size[1]], [end[0], end[1] + 1.0]];
         self.tube(&neck, pipe_width(Role::Exhaust), [0.0; 4], 1.0);
-        if self.look != Look::Edit { self.contents(&neck, pipe_width(Role::Exhaust), mat, density) }
+        let out = self.plan.pipes.iter().find(|p| [p.from, p.to].contains(&(i.id, 1))).and_then(|p| self.lane((p.id, 2), |_| 0.0));
+        if let Some(mat) = out { self.contents(&neck, pipe_width(Role::Exhaust), mat, 1.0) } else if self.look != Look::Edit { self.contents(&neck, pipe_width(Role::Exhaust), mat, density) }
         self.aside(first);
         if self.look == Look::Edit {
             self.p.push(shape(self, b, hex(0x2A5DB4), [0.0; 4], 0.0));
@@ -1525,7 +1650,11 @@ impl Scene<'_> {
         } else {
             self.p.push(shape(self, b, self.steel(), [STEEL, 0.0, 0.0, 0.0], 0.0));
             self.p.push(shape(self, inner, self.hollow(), [if self.real() { HOLLOW } else { 0.0 }, 0.0, 0.0, 0.0], 0.0));
-            if live {
+            if let Some(mat) = self.lane((i.id, 1), |_| 0.0) {
+                let mut s = shape(self, inner, [1.0; 4], mat, 0.0);
+                s.alt[..2].copy_from_slice(&s.ab[..2].to_vec());
+                self.p.push(s);
+            } else if live {
                 self.p.push(shape(self, inner, [1.0; 4], [STEAM, if self.real() { 0.35 } else { 0.75 }, 0.0, 0.0], 0.0));
             }
             if self.real() {
@@ -1596,8 +1725,9 @@ impl Scene<'_> {
         let steam = i.kind == Condenser;
         self.cavity(b, 6.0);
         let pts: Vec<V2> = i.sockets().map(|s| s.at).collect();
-        let (hot, cold) = if steam { (pts[2], pts[3]) } else { (pts[2], pts[3]) };
-        if let Some((p, _)) = self.run {
+        let (hot, cold) = (pts[2], pts[3]);
+        if self.fluid(i.id, inner, 0.0) {
+        } else if let Some((p, _)) = self.run {
             if steam {
                 let load = (p.steam / p.spec.steam).clamp(0.0, 1.2) as f32;
                 let dense = (load.sqrt() * 0.75 + (p.condenser.s.p as f32 - 0.1).max(0.0) * 0.6).min(1.0);
@@ -1611,11 +1741,14 @@ impl Scene<'_> {
             }
         }
         // Wezownica od zimnego do goracego przylacza.
-        let far = if i.flip { inner[2] - 24.0 } else { inner[0] + 24.0 };
-        let snake = if (hot[1] - cold[1]).abs() > 1.0 { vec![cold, [far, cold[1]], [far, hot[1]], hot] } else { vec![cold, hot] };
+        let snake = snake(i);
         let (t0, t1, move_) = self.coolant();
         let (t0, t1, move_) = if self.check.top { (t1, t0, -move_) } else { (t0, t1, move_) };
         if self.real() { return self.shell(i, hot, cold, (t0, t1, move_)) }
+        if let Some(mat) = self.lane((i.id, 1), |_| 0.0) {
+            self.wall(b, 6.0, w, false);
+            return self.tube(&snake, 18.0, mat, 1.0);
+        }
         self.tube(&snake, 18.0, [GRADIENT, t0, t1, move_], 1.0);
         self.wall(b, 6.0, w, false);
         // Rurka przechodzi przez sciane.
@@ -1688,9 +1821,9 @@ impl Scene<'_> {
                 s.block([q[0] - w / 2.0, q[1] - w / 2.0, q[0] + w / 2.0, q[1] + w / 2.0], w * 0.3, 0.0, 0.0, c, mat, [0.0; 2]);
             }
         };
-        if self.real() {
+        if self.look != Look::Edit {
             // Cien pod rura: widac, ktora biegnie z przodu.
-            self.ribbon(pts, w, w + 2.0 * wall + 12.0, [0.0, 0.0, 0.0, 0.55], [SHADE, 0.0, 0.0, 0.0]);
+            if self.real() { self.ribbon(pts, w, w + 2.0 * wall + 12.0, [0.0, 0.0, 0.0, 0.55], [SHADE, 0.0, 0.0, 0.0]) }
             self.ribbon(pts, w, w + 2.0 * wall, steel, [stuff, 0.0, 0.0, 0.0]);
             self.ribbon(pts, w, w, self.hollow(), void);
             return self.contents(pts, w, mat, fade);
@@ -1703,67 +1836,27 @@ impl Scene<'_> {
             self.bar(s[0], s[1], w, self.hollow(), void);
         }
         joints(self, w, self.hollow(), void);
-        if self.look == Look::Edit {
-            for s in pts.windows(2) {
-                self.dashed(s[0], s[1], alpha(LINE, 0.45));
-            }
-            return;
+        for s in pts.windows(2) {
+            self.dashed(s[0], s[1], alpha(LINE, 0.45));
         }
-        self.contents(pts, w, mat, fade);
     }
 
     /// Rura o osi `pts` z okraglymi kolankami, rysowana jedna ciagla wstega szerokosci `wide`. `w` to srednica rury.
     fn ribbon(&mut self, pts: &[V2], w: f32, wide: f32, col: Col, mat: [f32; 4]) {
-        let span = |s: &[V2]| (s[0][0] - s[1][0]).abs() + (s[0][1] - s[1][1]).abs();
-        // Zakret o zerowej dlugosci albo na wprost nie jest zakretem.
-        let mut way: Vec<V2> = vec![];
-        for q in pts {
-            if way.last().is_some_and(|l| span(&[*l, *q]) < 0.5) { continue }
-            if let [.., a, b] = way[..] {
-                if (a[0] - b[0]).abs() < 0.1 && (b[0] - q[0]).abs() < 0.1 || (a[1] - b[1]).abs() < 0.1 && (b[1] - q[1]).abs() < 0.1 { way.pop(); }
-            }
-            way.push(*q);
-        }
-        if way.len() < 2 { return }
-        let n = way.len();
-        let turn = |j: usize| {
-            if j == 0 || j == n - 1 { return 0.0 }
-            let room = |k: usize, end: bool| span(&way[k..k + 2]) * if end { 1.0 } else { 0.5 };
-            (w * 0.5 + 9.0).min(room(j - 1, j == 1)).min(room(j, j == n - 2))
-        };
-        const QUARTER: f32 = std::f32::consts::FRAC_PI_2;
-        let total: f32 = (0..n - 1).map(|k| span(&way[k..k + 2]) - turn(k) - turn(k + 1)).sum::<f32>() + (1..n - 1).map(|j| turn(j) * QUARTER).sum::<f32>();
-        let grade = |from: f32, to: f32| {
-            let mut m = mat;
-            if mat[0] == GRADIENT {
-                m[1] = mat[1] + (mat[2] - mat[1]) * from / total.max(1.0);
-                m[2] = mat[1] + (mat[2] - mat[1]) * to / total.max(1.0);
-            }
-            m
-        };
+        let (way, total) = bends(pts, w);
         // Kazda rura ma inny kawalek wzoru.
         let own = (pts[0][0] * 1.7 + pts[0][1] * 3.1) % 900.0;
-        let mut done = 0.0;
-        for k in 0..n - 1 {
-            let (a, b) = (way[k], way[k + 1]);
-            let len = span(&way[k..k + 2]);
-            let d = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
-            let (r0, r1) = (turn(k), turn(k + 1));
-            let straight = len - r0 - r1;
-            if straight > 0.01 {
-                let on = |u: f32| [a[0] + d[0] * u, a[1] + d[1] * u];
-                self.bar(on(r0), on(len - r1), wide, col, grade(done, done + straight));
-                self.p.shapes.last_mut().unwrap().alt = [done, own, 0.0, 1.0];
-                done += straight;
+        for b in way {
+            let (from, to) = (b.done, b.done + b.len);
+            let mut m = mat;
+            if mat[0] == GRADIENT { for (k, u) in [(1, from), (2, to)] { m[k] = mat[1] + (mat[2] - mat[1]) * u / total.max(1.0) } }
+            // Bez wzoru kawalki moga na siebie zachodzic, wiec na laczeniach nie widac kresek.
+            let lap = if mat[0] == 0.0 { 0.8 / self.zoom } else { 0.0 };
+            if b.r == 0.0 { self.bar(b.at(-lap, 0.0), b.at(b.len + lap, 0.0), wide, col, m) } else {
+                let mid = self.at(b.a);
+                self.p.push(Shape { ab: [mid[0], mid[1], b.d[0], b.d[1]], geo: [8.0, wide * self.zoom, 0.0, b.r * self.zoom], col, alt: [0.0; 4], mat: m });
             }
-            if r1 > 0.0 {
-                let c = way[k + 2];
-                let side = if d[0] * (c[1] - b[1]) - d[1] * (c[0] - b[0]) > 0.0 { 1.0 } else { -1.0 };
-                let mid = self.at([b[0] - d[0] * r1 - d[1] * side * r1, b[1] - d[1] * r1 + d[0] * side * r1]);
-                let arc = r1 * QUARTER;
-                self.p.shapes.push(Shape { ab: [mid[0], mid[1], d[0], d[1]], geo: [8.0, wide * self.zoom, 0.0, side * r1 * self.zoom], col, alt: [done, own, 0.0, 1.0], mat: grade(done, done + arc) });
-                done += arc;
-            }
+            self.p.shapes.last_mut().unwrap().alt = [from, own, 0.0, 1.0];
         }
     }
 
@@ -1772,23 +1865,7 @@ impl Scene<'_> {
         if mat[0] == 0.0 {
             return;
         }
-        if self.real() { return self.ribbon(pts, w, w, [1.0, 1.0, 1.0, fade], mat) }
-        let total: f32 = pts.windows(2).map(|s| (s[0][0] - s[1][0]).abs() + (s[0][1] - s[1][1]).abs()).sum();
-        let mut done = 0.0;
-        let last = pts.len() - 2;
-        for (n, s) in pts.windows(2).enumerate() {
-            let len = (s[0][0] - s[1][0]).abs() + (s[0][1] - s[1][1]).abs();
-            let mut m = mat;
-            if mat[0] == GRADIENT {
-                m[1] = mat[1] + (mat[2] - mat[1]) * done / total.max(1.0);
-                m[2] = mat[1] + (mat[2] - mat[1]) * (done + len) / total.max(1.0);
-            }
-            done += len;
-            // Zakladka na zalamaniach, zeby nie bylo dziur w rogach.
-            let d = [(s[1][0] - s[0][0]) / len.max(0.1), (s[1][1] - s[0][1]) / len.max(0.1)];
-            let (a, b) = (if n > 0 { -w / 2.0 } else { 0.0 }, if n < last { w / 2.0 } else { 0.0 });
-            self.bar([s[0][0] + d[0] * a, s[0][1] + d[1] * a], [s[1][0] + d[0] * b, s[1][1] + d[1] * b], w, [1.0, 1.0, 1.0, fade], m);
-        }
+        self.ribbon(pts, w, w, [1.0, 1.0, 1.0, fade], mat);
     }
 
     /// Ile pary jest w rurze (0..1). Za turbina jest tylko ta, ktora wlasnie plynie, a przed nia ta, ktora trzyma cisnienie.
@@ -1843,7 +1920,7 @@ impl Scene<'_> {
         }
     }
 
-    fn pipe(&mut self, pts: &[V2], role: Role, fwd: bool, span: [f32; 2]) {
+    fn pipe(&mut self, id: u32, pts: &[V2], role: Role, fwd: bool) {
         if pts.len() < 2 {
             return;
         }
@@ -1853,11 +1930,12 @@ impl Scene<'_> {
             pts.reverse();
         }
         let steam = self.steam_in(role);
-        let mat = self.stuff(role, span);
+        let mat = self.stuff(role, self.check.span(id));
         let w = pipe_width(role);
         self.tube(&pts, w, [0.0; 4], 1.0);
-        self.contents(&pts, w, mat, steam);
-        if matches!(role, Role::HotLeg | Role::ColdLeg) && mat[0] == GRADIENT { self.foam(&pts, w, mat[3]) }
+        let own = self.lane((id, 2), |l| l.head);
+        self.contents(&pts, w, own.unwrap_or(mat), if own.is_some() { 1.0 } else { steam });
+        if own.is_none() && matches!(role, Role::HotLeg | Role::ColdLeg) && mat[0] == GRADIENT { self.foam(&pts, w, mat[3]) }
         if !self.real() {
             return;
         }
@@ -1948,7 +2026,16 @@ impl Scene<'_> {
             Role::Relief => Some((3, m.relief, true)),
             _ => None,
         };
-        if let Some((k, phase, true)) = live {
+        if self.fluid.is_some() {
+            // Para stoi az do samej zasuwy, a za nia plynie to, co jest w nastepnej rurze.
+            let s = if self.check.gear(i.id).1 { 1.0 } else { -1.0 };
+            for (end, a, b) in [(0, -l, 0.0), (1, 0.0, l)] {
+                let e = (i.id, if s > 0.0 { end } else { 1 - end });
+                let Some(q) = self.plan.pipes.iter().find(|q| q.from == e || q.to == e) else { continue };
+                let Some(mat) = self.lane((q.id, 2), |c| if end == 0 { c.head + c.len - l } else { c.head }) else { continue };
+                self.contents(&[pt(a * s, 0.0), pt(b * s, 0.0)], w, mat, 1.0);
+            }
+        } else if let Some((k, phase, true)) = live {
             if open > 0.02 {
                 let s = if self.check.gear(i.id).1 { 1.0 } else { -1.0 };
                 self.contents(&[pt(-l * s, 0.0), pt(l * s, 0.0)], w, [STEAM, 1.0, (m.speed[k] * self.zoom / 120.0).min(4.0), phase], 1.0);
@@ -2049,14 +2136,18 @@ impl Scene<'_> {
             let c = if self.look == Look::Real { hex(0xB9B7AE) } else { hex(0x7587A8) };
             self.p.push(hyper(self, shell, c, [STONE, 0.0, 0.0, 0.0], 0.0));
             self.p.push(hyper(self, [shell[0] + 9.0, shell[1] - 1.0, shell[2] - 9.0, shell[3]], self.hollow(), [if self.real() { HOLLOW } else { 0.0 }, 0.0, 0.0, 0.0], 0.0));
-            if let (false, Some((p, _))) = (self.real(), self.run) {
+            if let Some((mat, at)) = self.vat(i.id) {
+                let mut s = hyper(self, [shell[0] + 9.0, shell[1] - 1.0, shell[2] - 9.0, shell[3]], [1.0; 4], mat, 0.0);
+                s.alt = [at[0], at[1], 0.0, 0.0];
+                self.p.push(s);
+            } else if let (false, Some((p, _))) = (self.real(), self.run) {
                 // Na schemacie tak samo: para od zraszacza az po wylot.
                 let load = p.plume() as f32;
                 let mut s = hyper(self, [shell[0] + 9.0, shell[1] - 1.0, shell[2] - 9.0, shell[3]], [1.0; 4], [MIST, 0.8 * load.min(1.0), 0.0, self.time * 6.0 * load.max(0.1)], 0.0);
                 s.alt = [shell[1], spray, 0.0, 0.0];
                 self.p.push(s);
             }
-            if let (true, Some((p, _))) = (self.real(), self.run) {
+            if let (true, Some((p, _)), None) = (self.real(), self.run, self.fluid) {
                 // Para wznosi sie z kropel przez cala szerokosc plaszcza.
                 let load = p.plume() as f32;
                 let mut s = hyper(self, [shell[0] + 9.0, shell[1] - 1.0, shell[2] - 9.0, shell[3]], [1.0; 4], [MIST, 0.75 * load, -0.55 * load.sqrt(), 0.0], 0.0);
@@ -2079,7 +2170,8 @@ impl Scene<'_> {
         let w = 9.0;
         let inner = [b[0] + w, edge, b[2] - w, b[3] - w];
         self.cavity(pool, 0.0);
-        if let Some((p, m)) = self.run {
+        if self.fluid(i.id, inner, 0.0) {
+        } else if let Some((p, m)) = self.run {
             let (_, hot, _) = self.coolant();
             let flow = p.cooling as f32;
             let y = inner[1] + 14.0;
@@ -2101,7 +2193,8 @@ impl Scene<'_> {
     fn tank(&mut self, i: &Item) {
         let b = i.bounds();
         self.cavity(b, 14.0);
-        if let Some((p, _)) = self.run {
+        if self.fluid(i.id, [b[0] + 7.0, b[1] + 7.0, b[2] - 7.0, b[3] - 7.0], 8.0) {
+        } else if let Some((p, _)) = self.run {
             // Pod azotem widac, ile wody zostalo; wtrysk bierze ja z basenu, wiec jest pelny.
             let left = if i.kind == Accumulator { p.backup.units.iter().find(|u| u.id == i.id).map_or(1.0, |u| u.left as f32) } else { 1.0 };
             let top = if i.kind == Accumulator { 0.35 + 0.6 * (1.0 - left) } else { 0.2 };

@@ -1,5 +1,6 @@
 //! Czastki tylko do ogladania: para, woda z dziury, ogien, odlamki. Fizyki elektrowni nie zmieniaja.
 
+use crate::fluid::CELL;
 use crate::paint::{alpha, hex, Col, Paint, V2};
 use crate::real::Emit;
 
@@ -213,17 +214,21 @@ impl Fx {
             let t = b.age / b.life;
             let fade = (1.0 - t).min(b.age * 8.0).clamp(0.0, 1.0);
             let col: Col = match b.kind {
-                Puff::Steam => alpha(hex(0xE6EDF2), 0.55 * fade),
+                Puff::Steam => alpha(hex(0xE6EDF2), 0.75 * fade),
                 Puff::Water => alpha(hex(0x3F97EC), 0.95),
                 Puff::Fire => alpha(if t < 0.25 { hex(0xFFF3C4) } else if t < 0.55 { hex(0xFFB02E) } else { hex(0xE2481F) }, fade),
                 Puff::Smoke => alpha(hex(0x55627A), 0.6 * fade),
                 Puff::Debris => if b.age < 1.2 { hex(0xFF9A3C) } else { hex(0x6B7688) },
                 Puff::Spark => alpha(hex(0xFFE08A), fade),
             };
-            // Klocki stoja na siatce.
-            let c = [(b.p[0] / 10.0).floor() * 10.0, (b.p[1] / 10.0).floor() * 10.0];
-            let w = 10.0 * zoom - 1.0;
-            out.rect(org[0] + c[0] * zoom, org[1] + c[1] * zoom, w, w, 0.0, col);
+            // Kazda czastka to kilka pikseli tej samej wielkosci co piksele wody w rurach; para i dym z czasem rzedna.
+            let n = match b.kind { Puff::Steam => 7, Puff::Fire | Puff::Smoke => 6, Puff::Debris => 5, _ => 2 };
+            let r = b.size * match b.kind { Puff::Steam | Puff::Smoke => 0.7 + 1.5 * t, Puff::Fire => 0.7, _ => 0.4 };
+            for k in 0..if self.bits.len() > 5000 { n / 3 + 1 } else { n } {
+                let (a, d) = (b.life * 977.0 + k as f32 * 2.4, ((b.size * 531.0 + k as f32 * 0.618).fract()).sqrt() * r);
+                let c = [b.p[0] + a.cos() * d, b.p[1] + a.sin() * d].map(|v| (v / CELL).floor() * CELL);
+                out.rect(org[0] + c[0] * zoom, org[1] + c[1] * zoom, CELL * zoom, CELL * zoom, 0.0, col);
+            }
         }
     }
 }

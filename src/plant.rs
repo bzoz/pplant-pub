@@ -779,6 +779,8 @@ pub struct Plant {
     /// Pompy z rysunku; gdy lista jest pusta, kazdy obieg ma pelna wydajnosc.
     pub pumps: Vec<Pump>,
     pub basin_on: bool,
+    /// Ktoras wlaczona pompa nie siega wody.
+    gasps: bool,
     /// Reguly automatu i to, jak mocno kazda teraz dziala (0..1).
     pub rules: Vec<Rule>,
     pub acts: Vec<f64>,
@@ -942,6 +944,9 @@ pub struct Pump {
     pub on: bool,
     /// Wbudowana w reaktor: na rysunku jest tylko jej numer na zbiorniku.
     pub inside: bool,
+    /// Ile wody musi byc w naczyniu, z ktorego ciagnie, zeby lustro siegalo pompy: w basenie metry, a w skraplaczu
+    /// czesc zwyklego zapasu. Nieskonczonosc: pompa zawsze stoi nad woda.
+    pub need: f64,
 }
 
 /// Zalane rozpalone koszulki utleniaja sie wolniej niz suche, bo jednoczesnie stygna.
@@ -1280,6 +1285,7 @@ impl Plant {
             around: 0.0,
             pumps: vec![],
             basin_on: true,
+            gasps: false,
             rules: defaults(&k),
             acts: vec![],
             boron_auto: true,
@@ -1662,6 +1668,15 @@ impl Plant {
             Circle::Recirc => self.recirc_on,
         }
     }
+    /// Woda w skraplaczu wzgledem zwyklego zapasu.
+    pub fn hotwell(&self) -> f64 {
+        self.condenser.water() / (0.19 * self.spec.steam)
+    }
+    /// Czy pompa siega wody. Stojaca wyzej niz lustro zasysa tylko powietrze.
+    pub fn primed(&self, n: usize) -> bool {
+        let p = &self.pumps[n];
+        p.need <= match p.of { Circle::Feed => self.hotwell(), Circle::Basin => self.level(), _ => 0.0 }
+    }
     pub fn running(&self, n: usize) -> bool {
         self.pumps[n].on && self.live(self.pumps[n].of)
     }
@@ -1698,7 +1713,7 @@ impl Plant {
     fn share(&self, c: Circle) -> f64 {
         let of = || self.pumps.iter().filter(|p| p.of == c);
         if of().next().is_none() { return 1.0 }
-        let on: f64 = of().filter(|p| p.on).map(|p| p.power).sum();
+        let on: f64 = self.pumps.iter().enumerate().filter(|(n, p)| p.of == c && p.on && self.primed(*n)).map(|(_, p)| p.power).sum();
         // Przeplyw chlodzenia przy wszystkich pompach jest juz w danych elektrowni.
         let all = if c == Circle::Cool { of().map(|p| p.power).sum() } else { 1.0 };
         if all > 0.0 { (on / all).clamp(0.0, 1.0) } else { 0.0 }
@@ -1796,6 +1811,9 @@ impl Plant {
                 _ => {}
             }
         }
+        let gasps = (0..self.pumps.len()).any(|n| self.running(n) && !self.primed(n));
+        if gasps && !self.gasps { self.log("Pompa stoi nad wodą i zasysa powietrze") }
+        self.gasps = gasps;
         let (cool, recirc, feed) = (self.share(Circle::Cool), self.share(Circle::Recirc), self.share(Circle::Feed));
         let toward = |x: &mut f64, goal: f64, rate: f64| *x += (goal - *x).clamp(-rate * dt, rate * dt);
         toward(&mut self.cooling, if self.cooling_ok { self.cooling_set * cool * (1.0 - self.worn) } else { 0.0 }, 0.12);
@@ -3083,7 +3101,7 @@ mod tests {
         assert!(p.bypass == 0.0 && p.scram.is_some() && p.relief > 0.0, "{:?}", p.events);
 
         let mut p = Plant::new(POOL);
-        p.pumps = vec![Pump { id: 1, number: 1, of: Circle::Cool, power: 1.0, on: true, inside: false }];
+        p.pumps = vec![Pump { id: 1, number: 1, of: Circle::Cool, power: 1.0, on: true, inside: false, need: 0.0 }];
         p.cooling_set = 0.0;
         p.rules.push(Rule::new(Sensor::Water, true, 45.0, Act::Start(Circle::Cool)));
         p.run(60.0);

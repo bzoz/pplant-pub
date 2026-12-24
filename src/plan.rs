@@ -480,7 +480,8 @@ impl Check {
     pub fn plant(&self) -> Option<Plant> {
         let mut p = Plant::new(self.spec.filter(|_| self.ready())?);
         p.cooling = self.cooling;
-        p.cooling_set = self.cooling;
+        // Pompa stojaca nad woda tez sie kreci, tyle ze w powietrzu.
+        p.cooling_set = if self.pumps.iter().any(|p| p.of == Circle::Cool && p.need > 1.0) { 1.0 } else { self.cooling };
         p.feed_on = self.feed;
         p.relief_ok = self.relief;
         p.bypass_stuck = !self.bypass;
@@ -1124,6 +1125,21 @@ impl Plan {
         ] {
             if self.items.iter().filter(|i| i.kind == kind).count() > 1 { notes.push((Warn, text)) }
         }
+        let mut dry = vec![];
+        // Wody musi siegac pierwsza pompa w obiegu: nastepne dostaja ja juz pod cisnieniem.
+        let need = |id: u32, of: Circle| {
+            let way: &[Role] = match of { Circle::Feed => &[Role::Feed], Circle::Cool => &[Role::Cold, Role::Hot], Circle::Basin => &[Role::PoolOut, Role::PoolIn], Circle::Recirc => &[] };
+            let line: Vec<&Item> = way.iter().flat_map(|r| c.chains.iter().filter(move |x| x.role == *r)).flat_map(|x| &x.gear).filter_map(|g| self.item(g.0)).filter(|i| i.kind == Pump).collect();
+            let n = line.iter().position(|i| i.id == id).map_or(0, |n| n + 1);
+            line[..n].iter().map(|i| self.suction(i.center()[1], of, &k)).fold(f64::INFINITY, f64::min)
+        };
+        let needs: Vec<(u32, f64)> = self.items.iter().filter(|i| i.kind == Pump).filter_map(|i| Some((i.id, match c.gear(i.id).0 {
+            Role::Feed => need(i.id, Circle::Feed),
+            Role::Hot | Role::Cold => need(i.id, Circle::Cool),
+            Role::PoolOut | Role::PoolIn => need(i.id, Circle::Basin),
+            Role::HotLeg | Role::ColdLeg => 0.0,
+            _ => return None,
+        }))).collect();
         for i in self.items.iter().filter(|i| i.kind == Pump) {
             let (role, fwd) = c.gear(i.id);
             let of = match role {
@@ -1134,11 +1150,23 @@ impl Plan {
                 _ => continue,
             };
             let power = if fwd != i.flip { i.power } else { -i.power } as f64;
-            c.pumps.push(Motor { id: i.id, number: self.number(i.id), of, power, on: true, inside: false });
+            let need = needs.iter().find(|n| n.0 == i.id).map_or(0.0, |n| n.1);
+            if need > if of == Circle::Basin { k.level } else { 1.0 } {
+                dry.push(of);
+                notes.push((Warn, match of {
+                    Circle::Cool => "Pompa chłodząca stoi wyżej niż lustro wody w chłodni, więc zassie powietrze. Przesuń ją niżej",
+                    Circle::Feed => "Pompa zasilająca stoi wyżej niż lustro wody w skraplaczu, więc zassie powietrze. Przesuń ją niżej",
+                    _ => "Pompa basenu stoi wyżej niż lustro wody, więc zassie powietrze. Przesuń ją niżej",
+                }));
+            }
+            c.pumps.push(Motor { id: i.id, number: self.number(i.id), of, power, on: true, inside: false, need });
         }
+        if c.pumps.iter().any(|p| p.of == Circle::Cool) && c.pumps.iter().filter(|p| p.of == Circle::Cool).all(|p| p.need > 1.0) { c.cooling = 0.0 }
+        // Obieg jest zamkniety, ale nic w nim nie poplynie.
+        notes.retain(|(l, s)| *l != Good || !(dry.contains(&Circle::Cool) && *s == "Obieg chłodzenia jest zamknięty" || dry.contains(&Circle::Feed) && *s == "Obieg pary i wody jest zamknięty"));
         if k.natural < 0.9 && k.primary.is_none() {
             let number = self.items.iter().filter(|i| i.kind == Pump).count() + 1;
-            c.pumps.push(Motor { id: home.id, number, of: Circle::Recirc, power: 1.0, on: true, inside: true });
+            c.pumps.push(Motor { id: home.id, number, of: Circle::Recirc, power: 1.0, on: true, inside: true, need: 0.0 });
         }
         c.pumps.sort_by_key(|p| p.number);
         c.notes.extend(notes.into_iter().map(|(l, s)| (l, s.to_string())));
@@ -1160,7 +1188,7 @@ impl Plan {
             let (role, fwd) = c.gear(i.id);
             if !matches!(role, Role::HotLeg | Role::ColdLeg) { continue }
             let power = if fwd != i.flip { i.power } else { -i.power } as f64;
-            c.pumps.push(Motor { id: i.id, number: self.number(i.id), of: Circle::Recirc, power, on: true, inside: false });
+            c.pumps.push(Motor { id: i.id, number: self.number(i.id), of: Circle::Recirc, power, on: true, inside: false, need: 0.0 });
         }
         let push: f64 = c.pumps.iter().map(|p| p.power).sum();
         let (l, s) = if self.first(Boiler).is_none() { (Level::Bad, "Brak wytwornicy pary") }
@@ -1170,6 +1198,25 @@ impl Plan {
             else { (Level::Bad, "W obiegu pierwotnym brakuje pompy") };
         c.notes.push((l, s.to_string()));
         c
+    }
+
+    /// Ile wody trzeba w naczyniu, zeby pompa na wysokosci `y` jej siegala. Miara jak w `Pump::need`.
+    fn suction(&self, y: f32, of: Circle, k: &Spec) -> f64 {
+        match of {
+            Circle::Cool => if !k.sea && self.first(Tower).is_some_and(|t| y < crate::flow::basin(t)) { f64::INFINITY } else { 0.0 },
+            Circle::Feed => self.first(Condenser).map_or(0.0, |c| {
+                let part = ((c.at[1] + c.size[1] - 9.0 - y) / (c.size[1] - 18.0)) as f64;
+                // Wyzej niz do szesciu dziesiatych wysokosci woda w skraplaczu nie siega.
+                if part > 0.6 { f64::INFINITY } else { (part / 0.24).max(0.0) }
+            }),
+            Circle::Basin => self.first(Core).map_or(0.0, |c| {
+                let unit = c.size[1] as f64 / (k.core[1] - k.core[0]);
+                // Woda musi tez siegac przylacza, z ktorego wychodzi rura.
+                let y = self.first(Pool).map_or(y, |b| y.min(b.socket(0).at[1]));
+                (((c.at[1] + c.size[1] - y) as f64 + k.core[0] * unit) / unit).max(0.0)
+            }),
+            Circle::Recirc => 0.0,
+        }
     }
 
     /// Numer pompy w kolejnosci stawiania, od 1.
@@ -1344,7 +1391,8 @@ fn machines(p: &mut Plan, x: f32, y: f32) -> (u32, u32) {
     p.join((t, 1), (c, 0), &[]);
     p.join((c, 2), (w, 0), &[]);
     let cold = p.join((w, 1), (c, 3), &[[x + 380.0, y + 400.0]]);
-    p.gear(Pump, x + 380.0, y + 410.0, cold);
+    // Nizej niz lustro wody w basenie chlodni.
+    p.gear(Pump, x + 425.0, y + 500.0, cold);
     (t, c)
 }
 
@@ -1488,7 +1536,7 @@ fn pool() -> Plan {
     p.join((x, 1), (b, 1), &[]);
     p.join((x, 2), (w, 0), &[]);
     let cold = p.join((w, 1), (x, 3), &[[740.0, 420.0]]);
-    p.gear(Pump, 740.0, 430.0, cold);
+    p.gear(Pump, 795.0, 480.0, cold);
     for i in &mut p.items {
         if i.kind == Core { i.fuel = Fuel::Pool }
     }
@@ -1666,6 +1714,34 @@ mod tests {
         assert!((m.cooling - 0.5).abs() < 0.01, "{} {:?}", m.cooling, m.pumps);
     }
 
+    /// Pompa nad lustrem wody zasysa powietrze: uwaga w projekcie, a w pracy zero przeplywu.
+    #[test]
+    fn pompa_nad_woda_nie_ciagnie() {
+        for f in Fuel::ALL { assert!(Plan::preset(f).check().notes.iter().all(|n| !n.1.contains("zassie powietrze")), "{f:?}") }
+        let lift = |role: Role, up: f32| {
+            let mut p = Plan::preset(Fuel::Bwr);
+            let c = p.check();
+            let id = p.items.iter().find(|i| i.kind == Pump && c.gear(i.id).0 == role).unwrap().id;
+            p.item_mut(id).unwrap().at[1] -= up;
+            p.check()
+        };
+        let c = lift(Role::Cold, 60.0);
+        assert!(c.ready() && c.notes.iter().any(|n| n.1.starts_with("Pompa chłodząca stoi wyżej")));
+        let mut m = c.plant().unwrap();
+        m.run(30.0);
+        assert!(m.cooling < 1.0e-6 && m.events.iter().any(|e| e.1.starts_with("Pompa stoi nad wodą")), "{} {:?}", m.cooling, m.events);
+        // Bez pompy zasilajacej woda zostaje w skraplaczu i jej lustro sie podnosi.
+        let c = lift(Role::Feed, 110.0);
+        let mut m = c.plant().unwrap();
+        let n = m.pumps.iter().position(|p| p.of == Circle::Feed).unwrap();
+        assert!(m.pumps[n].need > 1.0 && m.pumps[n].need.is_finite() && !m.primed(n), "{:?}", m.pumps[n]);
+        let was = m.feed;
+        let mut low = was;
+        let full = m.hotwell();
+        for _ in 0..1000 { m.step(); low = low.min(m.feed) }
+        assert!(low < 0.5 * was && m.hotwell() > full, "{} {low} {was}", m.hotwell());
+    }
+
     /// Zawor obejscia przejety od automatu robi tylko to, co mu kazano.
     #[test]
     fn obejscie_slucha_gracza() {
@@ -1703,6 +1779,8 @@ mod tests {
             if i.kind == Core { i.at = [i.at[0] - i.size[0] * (w - 1.0) / 2.0, i.at[1] - i.size[1] * (h - 1.0)] }
             i.size = [i.size[0] * x, i.size[1] * y];
             if i.kind == Pump { i.power *= r * r }
+            // Skraplacz rosnie w gore, zeby pompa zostala pod lustrem wody.
+            if i.kind == Condenser { i.at[1] -= i.size[1] * (1.0 - 1.0 / y) }
         }
         p
     }

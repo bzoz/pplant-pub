@@ -284,6 +284,7 @@ fn clock(t: f64) -> String {
 
 pub struct App {
     paint: Option<Paint>,
+    fluid: crate::flow::Fluid,
     pub plan: Plan,
     pub check: Check,
     pub run: Option<Run>,
@@ -368,6 +369,7 @@ impl App {
         let plan = Plan::preset(Fuel::Bwr);
         App {
             paint: Some(Paint::new()),
+            fluid: Default::default(),
             check: plan.check(),
             plan,
             run: None,
@@ -425,6 +427,13 @@ impl App {
         }
     }
 
+    /// Woda i para na rysunku. Osobno od `frame`, bo testy sterowania ich nie potrzebuja.
+    pub fn flow(&mut self, dt: f32) {
+        let paint = self.paint.as_mut().expect("pioro");
+        let Some(r) = self.run.as_ref().filter(|r| r.hall.as_ref().is_none_or(|h| !h.inside)) else { return self.fluid.clear() };
+        let sight = crate::flow::Sight { plan: &self.plan, check: &self.check, p: &r.plant, m: r.motion };
+        paint.rows = self.fluid.run(&sight, self.launched, if r.paused { 0.0 } else { dt }, &mut paint.sheet);
+    }
     pub fn paint(&mut self) -> &mut Paint {
         self.paint.as_mut().expect("pioro")
     }
@@ -981,7 +990,8 @@ impl App {
             paint.world = None;
         } else {
             let run = self.run.as_ref().map(|r| (&r.plant, r.motion));
-            let mut s = Scene { p: &mut paint, plan: &self.plan, check: &self.check, run, look, org, zoom: self.zoom, ui: self.scale * if self.small { 0.76 } else { 1.0 }, time: self.time };
+            let fluid = Some(&self.fluid).filter(|f| run.is_some() && !f.tanks.is_empty());
+            let mut s = Scene { p: &mut paint, plan: &self.plan, check: &self.check, run, fluid, look, org, zoom: self.zoom, ui: self.scale * if self.small { 0.76 } else { 1.0 }, time: self.time };
             if let (Look::Real, Some(r)) = (look, &self.run) {
                 // Elektrownia w pikselach sceny; karta doda gaz, swiatlo i tlo, a na wierzchu zostaja podpisy.
                 let e = self.plan.extent();
@@ -1614,7 +1624,7 @@ impl App {
         let Some(kind) = trial.stuff(i.id, f) else { return };
         let made = Plan { unit: self.plan.unit, items: trial.item(i.id).into_iter().cloned().collect(), ..Default::default() };
         let check = made.check();
-        Scene { p: k.p, plan: &made, check: &check, run: None, look: Look::Edit, org: to([0.0, 0.0]), zoom: self.zoom, ui: s, time: 0.0 }.draw_items();
+        Scene { p: k.p, plan: &made, check: &check, run: None, fluid: None, look: Look::Edit, org: to([0.0, 0.0]), zoom: self.zoom, ui: s, time: 0.0 }.draw_items();
         self.tip(k, tr(kind.name()), tr("Tym stanie się ten zbiornik. Kliknij, aby włożyć."), false);
         if k.i.drop() {
             self.mark();
@@ -1652,7 +1662,7 @@ impl App {
             let id = trial.insert(kind, snapped, pipe, seg);
             let i = trial.item(id).unwrap().clone();
             let check = trial.check();
-            let mut sc = Scene { p: k.p, plan: &trial, check: &check, run: None, look: Look::Edit, org: to([0.0, 0.0]), zoom: z, ui: s, time: 0.0 };
+            let mut sc = Scene { p: k.p, plan: &trial, check: &check, run: None, fluid: None, look: Look::Edit, org: to([0.0, 0.0]), zoom: z, ui: s, time: 0.0 };
             sc.gear(&i, Some(ACCENT));
             let b = i.bounds();
             let (p, q) = (to([b[0], b[1]]), to([b[2], b[3]]));
@@ -1728,7 +1738,7 @@ impl App {
         let clash = clash && !aimed;
         let col = if clash { RED } else { ACCENT };
         let check = trial.check();
-        Scene { p: k.p, plan: &trial, check: &check, run: None, look: Look::Edit, org: to([0.0, 0.0]), zoom: z, ui: s, time: 0.0 }.draw_items();
+        Scene { p: k.p, plan: &trial, check: &check, run: None, fluid: None, look: Look::Edit, org: to([0.0, 0.0]), zoom: z, ui: s, time: 0.0 }.draw_items();
         let (p, q) = (to([b[0], b[1]]), to([b[2], b[3]]));
         k.p.rect(p[0], p[1], q[0] - p[0], q[1] - p[1], 3.0, alpha(col, 0.12));
         k.p.frame(p[0] - 4.0, p[1] - 4.0, q[0] - p[0] + 8.0, q[1] - p[1] + 8.0, 3.0, 2.0 * s, col);
@@ -1961,7 +1971,7 @@ impl App {
         let z = (r[2] - 20.0 * s) / (e[2] - e[0]);
         let org = [r[0] + 10.0 * s - e[0] * z, r[1] + 4.0 * s - e[1] * z];
         let look = if self.run.is_some() { Look::Blocks } else { Look::Edit };
-        Scene { p: k.p, plan: &self.plan, check: &self.check, run: None, look, org, zoom: z, ui: 0.4 * s, time: 0.0 }.hull();
+        Scene { p: k.p, plan: &self.plan, check: &self.check, run: None, fluid: None, look, org, zoom: z, ui: 0.4 * s, time: 0.0 }.hull();
         // Silownia na zolto, zeby bylo wiadomo, gdzie jest reaktor.
         if let Some(h) = self.plan.hull { k.p.rect(org[0] + h[0] * z, org[1] + h[1] * z, (h[2] - h[0]) * z, (h[3] - h[1]) * z, 2.0 * s, alpha(ACCENT, 0.75)) }
         let half = [seen[0] / 2.0 / self.zoom, seen[1] / 2.0 / self.zoom];
@@ -2047,7 +2057,9 @@ impl App {
         let s = self.scale * if self.small { 0.72 } else { 1.0 };
         let mut list = vec![];
         if let Some(b) = self.plan.first(Kind::Containment).filter(|_| p.spec.contained) {
-            list.push(([b.at[0] + if p.spec.primary.is_some() { 0.42 } else { 0.2 } * b.size[0], b.at[1] + 58.0], p.dose.inside, p.dose.alarm[0]));
+            // Na telefonie w srodku PWR nie ma miejsca miedzy podpisami, wiec miernik wisi na rogu obudowy.
+            let at = match p.spec.primary { Some(_) if self.small => [0.12 * b.size[0], -20.0], Some(_) => [0.465 * b.size[0], 58.0], None => [0.2 * b.size[0], 58.0] };
+            list.push(([b.at[0] + at[0], b.at[1] + at[1]], p.dose.inside, p.dose.alarm[0]));
         }
         let e = self.plan.extent();
         list.push(([e[0] + if self.plan.hull.is_some() { 150.0 } else { 80.0 }, if self.plan.hull.is_some() { e[3] } else { e[3] + 52.0 }], p.dose.outside, p.dose.alarm[1]));
@@ -3473,7 +3485,7 @@ impl App {
             let e = plan.whole().unwrap_or(plan.extent());
             let z = ((cw - if plan.hull.is_some() { 24.0 } else { 50.0 } * s) / (e[2] - e[0])).min(150.0 * s / (e[3] - e[1]));
             let org = [x + cw / 2.0 - (e[0] + e[2]) / 2.0 * z, y0 + 100.0 * s - (e[1] + e[3]) / 2.0 * z];
-            let mut view = Scene { p: k.p, plan: &plan, check: &check, run: None, look: Look::Edit, org, zoom: z, ui: 0.55 * s, time: 0.0 };
+            let mut view = Scene { p: k.p, plan: &plan, check: &check, run: None, fluid: None, look: Look::Edit, org, zoom: z, ui: 0.55 * s, time: 0.0 };
             view.hull();
             view.draw_items();
             // Na waskiej karcie dluga nazwa jest mniejsza.
