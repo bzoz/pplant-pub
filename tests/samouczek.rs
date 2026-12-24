@@ -100,6 +100,16 @@ fn clear(b: &Bot, what: &str) {
         let (p, q) = (place(b, [e[0], e[1]]), place(b, [e[2], e[3]]));
         assert!((q[0] - p[0]).max(q[1] - p[1]) > 250.0, "{what}: rysunek {p:?} {q:?} jest za maly");
     }
+    // Karta stabilizatora lezy obok karty lekcji i nie zaslania stabilizatora.
+    if let Some(d) = b.held {
+        let over = |r: [f32; 4]| d[0] < r[0] + r[2] && r[0] < d[0] + d[2] && d[1] < r[1] + r[3] && r[1] < d[1] + d[3];
+        let i = b.plan.first(Kind::Pressurizer).unwrap().bounds();
+        let (p, q) = (place(b, [i[0], i[1]]), place(b, [i[2], i[3]]));
+        let z = [p[0], p[1], q[0] - p[0], q[1] - p[1]];
+        assert!(d[0] >= 0.0 && d[1] >= 0.0 && d[0] + d[2] <= b.w && d[1] + d[3] <= b.h - bar, "{what}: panel {d:?} poza ekranem");
+        assert!(!over(c) && !over(z), "{what}: panel {d:?} zaslania karte {c:?} albo stabilizator {z:?}");
+        assert!(p[1] >= c[1] + c[3] || q[0] <= c[0] && p[1] >= 0.0, "{what}: karta {c:?} zaslania stabilizator {z:?}");
+    }
     let mut spots: Vec<[f32; 2]> = vec![];
     match &l.step().unwrap().goal {
         Goal::Place(k) | Goal::Shell(k) => { let i = l.model.first(*k).unwrap().bounds(); spots.extend([[i[0], i[1]], [i[2], i[3]]]) }
@@ -2048,6 +2058,182 @@ fn lekcje_o_ratunku_wybaczaja_pomylki() {
             mend(&mut b);
             assert_eq!(title(&b), "Wyłącz wtrysk");
             finish(&mut b, "suche-rury2");
+        });
+    });
+}
+
+const TANKS: [&str; 2] = ["Stabilizator ciśnienia", "Wytwornica i zapas wody"];
+
+/// Krotkie czekanie w lekcjach o skladaniu elementow.
+#[test]
+fn w_lekcjach_o_skladaniu_nie_czeka_sie_dlugo() {
+    std::thread::scope(|t| for name in TANKS { t.spawn(move || clocked(name)); });
+}
+
+/// Liczby i obietnice z lekcji o skladaniu elementow.
+#[test]
+fn lekcje_o_skladaniu_mowia_prawde() {
+    use elektrownia::plan::Fuel;
+    use elektrownia::plant::{Break, Plant};
+    let says = |n: usize, t: &str| { let c = &COURSES[called(TANKS[n])]; assert!(c.end.contains(t) || c.steps.iter().any(|s| s.text.contains(t) || s.title.contains(t)), "{}: nie ma {t}", c.name) };
+    let ready = || { let mut p = Plant::new(Fuel::Pwr.spec()); p.run(60.0); p.keeper.auto = false; p };
+    let p = ready();
+    println!("PWR: {:.1} bar, woda {:.3}", p.primary.p, p.primary.level);
+    assert!((p.primary.p - 150.0).abs() < 1.0 && (p.primary.level - 0.6).abs() < 0.01);
+    says(0, "150 barów, a wodę na 60%");
+
+    // Bez automatu i bez ruszania niczego nic sie nie zmienia.
+    let mut q = p.clone();
+    q.run(1800.0);
+    assert!((q.primary.p - p.primary.p).abs() < 1.0 && (q.primary.level - p.primary.level).abs() < 0.01);
+
+    let mut hot = p.clone();
+    hot.keeper.heat = true;
+    hot.run(60.0);
+    let up = hot.primary.p - p.primary.p;
+    while hot.relief < 0.5 { hot.run(1.0); assert!(hot.time < 1200.0) }
+    says(0, "Powyżej 155 barów");
+    assert!((155.0..156.5).contains(&hot.primary.p), "{}", hot.primary.p);
+
+    let mut wet = p.clone();
+    wet.keeper.spray = true;
+    wet.run(60.0);
+    let down = p.primary.p - wet.primary.p;
+    println!("na minute: grzalki +{up:.1} bar, prysznic -{down:.1} bar");
+    says(0, "cztery razy szybciej");
+    assert!((3.3..4.7).contains(&(down / up)));
+    let mut low = wet.primary.p;
+    while wet.scram.is_none() { low = wet.primary.p; wet.run(1.0); assert!(wet.time < 1200.0) }
+    says(0, "poniżej 131 barów");
+    assert!((130.0..132.5).contains(&low), "{low}");
+
+    // Upust obniza naraz poziom i cisnienie, a doplyw oba podnosi.
+    let mut out = p.clone();
+    out.keeper.drain = true;
+    while out.primary.level > 0.5 { out.run(1.0); assert!(out.time < 600.0 && out.scram.is_none()) }
+    assert!(out.primary.p < p.primary.p - 5.0);
+    (out.keeper.drain, out.keeper.fill) = (false, true);
+    let was = out.primary.p;
+    while out.primary.level < 0.6 { out.run(1.0); assert!(out.time < 1200.0) }
+    assert!(out.primary.p > was + 4.0);
+
+    // Bez zapasu wody i bez wtrysku.
+    let mut bare = ready();
+    (bare.keeper.auto, bare.injection_ok, bare.hole) = (true, false, Some(Break::Loop(0.01 * bare.spec.steam / 2122.0)));
+    let from = bare.time;
+    while bare.melted() == 0.0 { bare.run(5.0); assert!(bare.time < 7200.0) }
+    println!("bez zbiornika topi sie po {:.0} min", (bare.time - from) / 60.0);
+    says(1, "ok. 50 minut");
+    assert!((45.0..55.0).contains(&((bare.time - from) / 60.0)));
+
+    // Ten sam wyciek w elektrowni zlozonej w lekcji.
+    let mut b = typ(TANKS[1], "zapas", 0);
+    until(&mut b, "Sprawdź wytwornicę");
+    assert!((plant(&mut b).electric / 964.0 - 1.0).abs() < 0.03, "{}", plant(&mut b).electric);
+    until(&mut b, "Poczekaj, aż woda ruszy");
+    let p = &mut plant(&mut b).clone();
+    let (from, tank) = (p.time, elektrownia::plant::Source::Tank);
+    let mut above = p.primary.p;
+    while p.backup.left(tank) > 0.999 { above = p.primary.p; p.run(1.0); assert!(p.time - from < 3600.0) }
+    println!("azot rusza przy {above:.1} bar po {:.0} min", (p.time - from) / 60.0);
+    says(1, "45 barów");
+    says(1, "ok. 20 minut");
+    assert!((above - 45.0).abs() < 1.0 && (18.0..23.0).contains(&((p.time - from) / 60.0)));
+    while p.backup.left(tank) > 0.2 { p.run(1.0) }
+    assert!(p.bare() == 0.0 && p.melted() == 0.0);
+}
+
+/// Pomylki w lekcjach o skladaniu elementow.
+#[test]
+fn lekcje_o_skladaniu_wybaczaja_pomylki() {
+    use elektrownia::plant::{Keeper, Source, Trip};
+    std::thread::scope(|t| {
+        t.spawn(|| for s in &SCREENS[..3] {
+            let mut b = app(called(TANKS[0]), &format!("stabilizator-{}", s.0), *s);
+            until(&mut b, "Włóż grzałkę");
+            // Zbiornik przesuniety gdzie indziej: karta mowi, zeby go odstawic.
+            let id = b.plan.items.iter().find(|i| b.plan.hollow(i)).unwrap().id;
+            let was = b.plan.item(id).unwrap().at;
+            b.plan.item_mut(id).unwrap().at = [was[0] + 250.0, was[1] + 20.0];
+            b.check = b.plan.check();
+            frames(&mut b, 3);
+            assert!(title(&b) == "Postaw pusty zbiornik" && slip(&b));
+            b.plan.item_mut(id).unwrap().at = was;
+            b.check = b.plan.check();
+            frames(&mut b, 3);
+            assert_eq!(title(&b), "Włóż grzałkę");
+            until(&mut b, "Uruchom elektrownię");
+            let id = b.plan.first(Kind::Pressurizer).unwrap().id;
+            b.plan.remove(id);
+            b.check = b.plan.check();
+            frames(&mut b, 3);
+            assert_eq!(title(&b), "Postaw pusty zbiornik");
+
+            until(&mut b, "Poczekaj, aż ciśnienie wzrośnie");
+            plant(&mut b).keeper.spray = true;
+            frames(&mut b, 3);
+            mend(&mut b);
+            assert!(!plant(&mut b).keeper.spray);
+            plant(&mut b).keeper.heat = false;
+            frames(&mut b, 3);
+            assert_eq!(title(&b), "Włącz grzałki");
+            until(&mut b, "Poczekaj, aż ciśnienie wzrośnie");
+            plant(&mut b).keeper = Keeper { auto: true, ..Keeper::AUTO };
+            frames(&mut b, 3);
+            assert_eq!(title(&b), "Wyłącz automat stabilizatora");
+
+            // Prysznic zostawiony az do SCRAM.
+            until(&mut b, "Wyłącz prysznic");
+            b.run.as_mut().unwrap().speed = 10.0;
+            wait(&mut b, "SCRAM", slip);
+            assert!(plant(&mut b).scram.is_some());
+            mend(&mut b);
+            assert_eq!(title(&b), "Wyłącz automat stabilizatora");
+
+            // Tak samo upust, ale lekcja wraca juz tylko do poziomu wody.
+            until(&mut b, "Zamknij upust");
+            b.run.as_mut().unwrap().speed = 10.0;
+            wait(&mut b, "SCRAM", slip);
+            mend(&mut b);
+            assert_eq!(title(&b), "Upuść trochę wody");
+
+            // Zadanie: gracz robi na opak, a podpowiedz go z tego wyprowadza.
+            until(&mut b, "Ustaw 150 barów i 60% wody");
+            let k = &mut plant(&mut b).keeper;
+            (k.spray, k.drain) = (true, true);
+            frames(&mut b, 120);
+            until(&mut b, "Oddaj stabilizator automatowi");
+            let p = plant(&mut b);
+            assert!((148.0..=152.0).contains(&p.primary.p) && (0.57..=0.63).contains(&p.primary.level), "{} {}", p.primary.p, p.primary.level);
+            plant(&mut b).trip(Trip::Manual);
+            frames(&mut b, 3);
+            mend(&mut b);
+            assert!(plant(&mut b).scram.is_none());
+            finish(&mut b, s.0);
+            assert!(plant(&mut b).keeper.auto);
+        });
+        t.spawn(|| for s in &SCREENS[..3] {
+            let mut b = app(called(TANKS[1]), &format!("zapas-{}", s.0), *s);
+            until(&mut b, "Postaw mniejszy zbiornik");
+            let id = b.plan.first(Kind::Boiler).unwrap().id;
+            b.plan.remove(id);
+            b.check = b.plan.check();
+            frames(&mut b, 3);
+            assert_eq!(title(&b), "Postaw wysoki zbiornik");
+            until(&mut b, "Poczekaj, aż woda ruszy");
+            plant(&mut b).injection_ok = true;
+            frames(&mut b, 3);
+            assert_eq!(title(&b), "Wyłącz wtrysk");
+            until(&mut b, "Poczekaj, aż woda ruszy");
+            for step in ["Poczekaj, aż woda ruszy", "Patrz, jak wody przybywa"] {
+                until(&mut b, step);
+                plant(&mut b).backup.on[Source::Tank as usize] = false;
+                frames(&mut b, 3);
+                mend(&mut b);
+                assert!(plant(&mut b).backup.on[Source::Tank as usize]);
+            }
+            finish(&mut b, s.0);
+            assert!(plant(&mut b).melted() == 0.0);
         });
     });
 }

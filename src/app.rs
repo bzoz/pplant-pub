@@ -360,7 +360,7 @@ pub struct App {
     led: &'static str,
     /// Karta stabilizatora na rysunku: czy otwarta i gdzie lezy.
     keeper: bool,
-    held: Option<R>,
+    pub held: Option<R>,
 }
 
 impl App {
@@ -657,7 +657,7 @@ impl App {
             }
             ("Dalej", _) => return None,
             (n, _) if HAND.contains(&n) && !self.keeper => return Some(tr(if small { "Stuknij stabilizator na rysunku." } else { "Kliknij stabilizator na rysunku." }).to_string()),
-            (n, _) if HAND.contains(&n) => if small { "Stuknij na rysunku:" } else { "Kliknij na rysunku:" },
+            (n, _) if HAND.contains(&n) => "Naciśnij w panelu:",
             _ if self.target().is_some() => match (self.again_there(), small) {
                 (false, true) => "Stuknij w hali:",
                 (false, false) => "Kliknij w hali:",
@@ -836,7 +836,11 @@ impl App {
         match self.console(w, h) {
             Some(c) if c[1] > f[1] => [f[0], f[1], f[2], (c[1] - f[1]).max(60.0 * self.scale)],
             Some(c) => [c[0] + c[2], f[1], (f[2] - c[2]).max(60.0 * self.scale), f[3]],
-            None => f,
+            None => match self.keeper_box(w, h).filter(|_| self.small) {
+                Some(c) if self.upright(w) => [f[0], f[1], f[2], (c[1] - f[1]).max(60.0 * self.scale)],
+                Some(c) => [c[0] + c[2], f[1], (f[2] - c[0] - c[2]).max(60.0 * self.scale), f[3]],
+                None => f,
+            },
         }
     }
     fn origin(&self, w: f32, h: f32) -> V2 {
@@ -906,10 +910,14 @@ impl App {
                 let m = l.model.extent();
                 e = if self.plan.items.is_empty() { m } else { [e[0].min(m[0]), e[1].min(m[1]), e[2].max(m[2]), e[3].max(m[3])] };
             }
-            let room = match &self.run { Some(r) if r.bench.is_some() => 40.0, Some(r) if r.steps.is_some() || r.shift.is_some() => 280.0, Some(_) => 150.0, None => 60.0 } * self.scale * if self.small { 0.5 } else { 1.0 };
+            // Obok otwartej karty stabilizatora widac z bliska to, na co ona dziala.
+            let close = self.keeper_box(w, h).filter(|_| self.small).and_then(|_| self.plan.first(Kind::Containment).or(self.plan.first(Kind::Pressurizer))).map(|i| i.bounds());
+            if let Some(b) = close { e = b }
+            let room = match &self.run { _ if close.is_some() => 20.0, Some(r) if r.bench.is_some() => 40.0, Some(r) if r.steps.is_some() || r.shift.is_some() => 280.0, Some(_) => 150.0, None => 60.0 } * self.scale * if self.small { 0.5 } else { 1.0 };
             let pad = if self.small { 30.0 } else { 70.0 };
             // Nad chlodnia zostaje miejsce na pare, a na pokrywe miejsce na lot. Z okretu nic nie leci w gore.
             let mut head = if self.small { if self.plan.hull.is_some() { 10.0 } else if self.rig() == Some(crate::plant::bench::Rig::Core) { 0.0 } else if self.run.is_some() && self.rig().is_none_or(|r| r == crate::plant::bench::Rig::Power) { 110.0 } else { 60.0 } } else if self.run.is_some() && self.map || self.lesson.is_some() { 250.0 } else if self.run.is_some() { 170.0 } else { 40.0 };
+            if close.is_some() { head = 60.0 }
             let (ww, hh) = (e[2] - e[0] + 2.0 * pad, e[3] - e[1] + pad + head);
             let c = self.clear(w, h);
             self.zoom = (c[2] / ww).min((c[3] - room) / hh).max(0.05);
@@ -1358,8 +1366,8 @@ impl App {
                 let Some(q) = self.aim().map(|t| to(t.0)) else { return };
                 k.p.ring(q[0], q[1], (26.0 + 5.0 * pulse) * s, 3.0 * s, c);
             }
-            Goal::Fit(..) => {
-                let Some(b) = self.plan.items.iter().find(|i| self.plan.hollow(i)).map(|i| i.center()) else { return };
+            Goal::Fit(_, kind) => {
+                let Some(b) = l.shell(&self.plan, *kind).map(|i| i.center()) else { return };
                 let q = to(b);
                 k.p.ring(q[0], q[1], (34.0 + 5.0 * pulse) * s, 3.0 * s, c);
             }
@@ -1583,7 +1591,9 @@ impl App {
     fn fit_in(&mut self, k: &mut Ink, f: Fill, m: V2, to: &dyn Fn(V2) -> V2) {
         if !self.allowed(fitting(f)) { return }
         let s = self.scale;
-        let empty: Vec<Item> = self.plan.items.iter().filter(|i| self.plan.hollow(i)).cloned().collect();
+        // Lekcja mowi, do ktorego zbiornika.
+        let only = self.lesson.as_ref().and_then(|l| match l.step()?.goal { Goal::Fit(_, k) => l.shell(&self.plan, k).map(|i| i.id), _ => None });
+        let empty: Vec<Item> = self.plan.items.iter().filter(|i| self.plan.hollow(i) && only.is_none_or(|id| i.id == id)).cloned().collect();
         for i in &empty {
             let b = i.bounds();
             let (p, q) = (to([b[0], b[1]]), to([b[2], b[3]]));
@@ -2097,7 +2107,8 @@ impl App {
         }
         if gear.is_none() && self.plan.first(Kind::Pressurizer).is_some_and(|i| i.holds(m)) && self.run.as_ref().is_some_and(|r| r.plant.spec.primary.is_some() && r.plant.spec.gas.is_none()) {
             if click {
-                self.keeper = !self.keeper;
+                // Na telefonie karta zabiera pol ekranu, wiec widok przesuwa sie obok niej.
+                (self.keeper, self.fit) = (!self.keeper, self.fit || self.small);
                 self.sounds.push((Snd::Click, 0.5, 1.0));
             }
             if !self.keeper { self.tip(k, tr("Stabilizator ciśnienia"), tr("Kliknij, aby sterować ciśnieniem."), false) }
@@ -2138,17 +2149,13 @@ impl App {
     /// Karta obok stabilizatora: automat albo cztery reczne ruchy.
     fn keeper_card(&mut self, k: &mut Ink, w: f32, h: f32) {
         self.held = None;
-        let Some(i) = self.plan.first(Kind::Pressurizer).filter(|_| self.keeper && !self.menu && !self.rules && self.drawer.is_none()) else { return };
+        let Some(r) = self.keeper_box(w, h).filter(|_| !self.menu && !self.rules && self.drawer.is_none()) else { return };
+        let Some(i) = self.plan.first(Kind::Pressurizer) else { return };
         let b = i.bounds();
         let (p, q) = (self.screen([b[0], b[1]], w, h), self.screen([b[2], b[3]], w, h));
         k.p.frame(p[0] - 5.0, p[1] - 5.0, q[0] - p[0] + 10.0, q[1] - p[1] + 10.0, 8.0, 2.0 * self.scale, ACCENT);
-        let f = self.field(w, h);
-        let s = self.scale * if self.small { 1.0 } else { 1.15 };
-        let (wide, tall) = (300.0 * s, 262.0 * s);
-        // Nad rysunkiem, obok mapy rdzenia, a na telefonie pod nim: elektrownia ma byc caly czas widoczna.
-        let x = if self.small { f[0] + 10.0 * s } else { f[0] + if self.map { 364.0 } else { 12.0 } * self.scale };
-        let y = if self.small { f[1] + f[3] - tall - 52.0 * s } else { f[1] + 10.0 * s };
-        let r = [x, y, wide, tall];
+        let [x, y, wide, tall] = r;
+        let s = wide / 300.0;
         self.held = Some(r);
         let Some(run) = &mut self.run else { return };
         let plant = &mut run.plant;
@@ -2166,7 +2173,7 @@ impl App {
         }
         let half = (wide - 32.0 * s) / 2.0;
         for (n, name) in ["Grzałki", "Prysznic", "Dopływ wody", "Upust wody"].into_iter().enumerate() {
-            let on = if hand.auto { [hand.heating > 0.05, hand.spraying > 0.05, hand.flow > 0.02, hand.flow < -0.02][n] } else { [hand.heat, hand.spray, hand.fill, hand.drain][n] };
+            let on = if hand.auto { [hand.heating > 0.05, hand.spraying > 0.05, hand.flow > 0.1, hand.flow < -0.1][n] } else { [hand.heat, hand.spray, hand.fill, hand.drain][n] };
             let r = [x + 12.0 * s + (n % 2) as f32 * (half + 8.0 * s), y + 134.0 * s + (n / 2) as f32 * 58.0 * s, half, 50.0 * s];
             k.mark(r, tr(name));
             if k.button(r, tr(name), on) {
@@ -2181,7 +2188,18 @@ impl App {
             }
         }
         k.s = was;
-        if shut { self.keeper = false }
+        if shut { (self.keeper, self.fit) = (false, self.fit || self.small) }
+    }
+    /// Gdzie lezy karta stabilizatora, gdy jest otwarta.
+    fn keeper_box(&self, w: f32, h: f32) -> Option<R> {
+        if !self.keeper || self.run.is_none() || self.plan.first(Kind::Pressurizer).is_none() { return None }
+        let f = self.field(w, h);
+        let s = self.scale * if self.small { 1.0 } else { 1.15 };
+        let (wide, tall) = (300.0 * s, 262.0 * s);
+        // Nad rysunkiem, obok mapy rdzenia, a na telefonie pod nim: elektrownia ma byc caly czas widoczna.
+        let x = if self.small { f[0] + 10.0 * s } else { f[0] + if self.map { 364.0 } else { 12.0 } * self.scale };
+        let y = if self.small { f[1] + f[3] - tall - 52.0 * s } else { f[1] + 10.0 * s };
+        Some([x, y, wide, tall])
     }
 
     fn rupture(&mut self, k: &mut Ink, w: f32, h: f32) {
@@ -3368,7 +3386,7 @@ impl App {
         let learned = self.learned();
         let next = crate::lesson::order().find(|n| !learned.contains(n));
         let open = self.chapter.unwrap_or_else(|| CHAPTERS.iter().position(|c| c.1.iter().any(|&n| next == Some(n))).unwrap_or(0));
-        // Zakladki rozdzialow: na komputerze obok tytulu, na telefonie pod nim po dwie w rzedzie.
+        // Zakladki rozdzialow: na komputerze obok tytulu, na telefonie pod nim po dwie w rzedzie, a na lezacym po cztery.
         let mut shown: Vec<usize> = (0..CHAPTERS.len()).filter(|&c| !CHAPTERS[c].1.is_empty()).collect();
         // Zlecenia sa ostatnia zakladka.
         shown.push(CHAPTERS.len());
@@ -3377,7 +3395,10 @@ impl App {
         let (tx, ty, tw, per) = if wide {
             let from = title + 40.0 * s;
             (from, 134.0 * s, (x0 + all - from + 12.0 * s) / shown.len() as f32, shown.len())
-        } else { (x0, 190.0 * s, (all + 12.0 * s) / 2.0, 2) };
+        } else {
+            let per = if self.upright(w) { 2 } else { 4 };
+            (x0, 190.0 * s, (all + 12.0 * s) / per as f32, per)
+        };
         for (at, &c) in shown.iter().enumerate() {
             let (name, done, all) = match CHAPTERS.get(c) {
                 Some((name, list)) => (*name, list.iter().filter(|n| learned.contains(n)).count(), list.len()),

@@ -23,6 +23,8 @@ mod rescue;
 mod uranium;
 #[path = "lesson_hall.rs"]
 mod crane;
+#[path = "lesson_tanks.rs"]
+mod tanks;
 
 /// Przylacze w projekcie: rodzaj elementu i numer przylacza.
 pub type Spot = (Kind, usize);
@@ -159,6 +161,8 @@ enum Given {
     All,
     /// Gotowa elektrownia, a w czasie pracy cwiczebny dyzur.
     Shift,
+    /// Gotowa elektrownia bez tych elementow i ich rur; wzorem jest cala.
+    Less(fn() -> Plan, &'static [Kind]),
     /// Gotowa elektrownia do poprawienia; wzorem jest poprawiona.
     Fix(fn() -> Plan),
     /// Warsztat: jeden element, a reszta magiczna.
@@ -254,10 +258,11 @@ fn dial<const N: usize>(r: &Run) -> f64 {
 
 /// Rozdzialy na liscie i ich lekcje po kolei. Na komputerze miesci sie dziewiec lekcji w rozdziale.
 /// Numery lekcji sa zapisane u graczy, wiec nowe dochodza na koncu tablicy.
-pub const CHAPTERS: [(&str, &[usize]); 5] = [
+pub const CHAPTERS: [(&str, &[usize]); 6] = [
     ("Od czajnika do prądu", &[6, 7, 9, 10, 0, 8, 1, 2, 3]),
-    ("Części elektrowni", &[24, 25, 26, 27, 30, 31, 32, 33, 28]),
-    ("Rodzaje reaktorów", &[14, 5, 15, 11, 12, 16, 13, 17]),
+    ("Części elektrowni", &[24, 25, 26, 27, 28]),
+    ("Rodzaje reaktorów", &[14, 37, 38, 5, 15, 16, 13, 17]),
+    ("Paliwo", &[11, 12, 30, 31, 32, 33]),
     ("Awarie", &[4, 18, 19, 34, 35, 36, 23]),
     ("Wielkie wypadki", &[20, 21, 29, 22]),
 ];
@@ -266,7 +271,7 @@ pub fn order() -> impl Iterator<Item = usize> {
     CHAPTERS.iter().flat_map(|c| c.1.iter().copied())
 }
 
-pub static COURSES: [Course; 37] = [
+pub static COURSES: [Course; 39] = [
     Course {
         name: "Zbuduj pierwszy reaktor",
         about: "Od pustej kartki do działającego reaktora w basenie.",
@@ -628,6 +633,8 @@ pub static COURSES: [Course; 37] = [
     rescue::HEAVY_TUBE,
     rescue::BIG_LEAK,
     rescue::DRY_PIPES,
+    tanks::KEEPER,
+    tanks::TANKS,
 ];
 
 pub struct Lesson {
@@ -654,7 +661,7 @@ impl Lesson {
         let model = match COURSES[n].given {
             Given::Kettle => Plan::kettle(),
             Given::Bench(rig) => Plan::workshop(rig),
-            Given::Fix(better) => better(),
+            Given::Fix(make) | Given::Less(make, _) => make(),
             _ => Plan::preset(COURSES[n].fuel),
         };
         Lesson { n, at: 0, launched: 0, model, card: [0.0; 4], back: 0, asked: false, waited: 0.0 }
@@ -672,15 +679,21 @@ impl Lesson {
     pub fn wall(&self, n: usize) -> Option<Item> {
         self.model.first(Kind::Pool).map(|p| Plan::walls(p.bounds())[n].clone())
     }
+    /// Pusty zbiornik, ktory stoi tam, gdzie we wzorze ten element.
+    pub fn shell<'a>(&self, plan: &'a Plan, k: Kind) -> Option<&'a Item> {
+        let c = self.model.first(k)?.center();
+        plan.items.iter().find(|i| plan.hollow(i) && i.holds(c))
+    }
     /// Biezacy krok albo nic, gdy lekcja jest skonczona.
     pub fn step(&self) -> Option<&'static Step> {
         COURSES[self.n].steps.get(self.at)
     }
     /// Po postawieniu wytwornicy albo stabilizatora wracaja ich rury, ktorych ta lekcja nie uczy.
     pub fn wire(&self, plan: &mut Plan) {
-        if !matches!(self.course().given, Given::Loop) { return }
+        if !matches!(self.course().given, Given::Loop | Given::Less(..)) { return }
         let c = self.model.check();
-        for p in self.model.pipes.iter().filter(|p| !LOOP.contains(&c.role(p.id).0)) {
+        let taught = |r: Role| self.course().steps.iter().any(|s| matches!(s.goal, Join(q, ..) if q == r));
+        for p in self.model.pipes.iter().filter(|p| !taught(c.role(p.id).0)) {
             let end = |e: End| plan.item(e.0).or_else(|| plan.first(self.model.item(e.0)?.kind).filter(|i| matches!(i.kind, Kind::Boiler | Kind::Pressurizer))).map(|i| (i.id, e.1));
             let (Some(a), Some(b)) = (end(p.from), end(p.to)) else { continue };
             if !plan.pipes.iter().any(|q| q.from == a && q.to == b) { plan.join(a, b, &p.via); }
@@ -726,6 +739,11 @@ impl Lesson {
                 let c = p.check();
                 let gear = |id: u32| c.chains.iter().any(|x| LOOP.contains(&x.role) && x.gear.iter().any(|g| g.0 == id));
                 p.items.retain(|i| !matches!(i.kind, Kind::Boiler | Kind::Pressurizer) && !gear(i.id));
+                let stays = |e: End| p.items.iter().any(|i| i.id == e.0);
+                p.pipes.retain(|q| stays(q.from) && stays(q.to));
+            }
+            Given::Less(_, gone) => {
+                p.items.retain(|i| !gone.contains(&i.kind));
                 let stays = |e: End| p.items.iter().any(|i| i.id == e.0);
                 p.pipes.retain(|q| stays(q.from) && stays(q.to));
             }
@@ -799,6 +817,7 @@ impl Goal {
             Read => false,
             Pick(k, _, good) => a.plan.first(*k).is_some_and(good),
             Wall(n) => a.plan.first(Kind::Pool).is_some() || a.lesson.as_ref().and_then(|l| l.wall(*n)).is_some_and(|w| a.plan.items.iter().any(|i| i.kind == Kind::Wall && like(i, &w))),
+            Shell(k) => a.plan.first(*k).is_some() || a.lesson.as_ref().is_some_and(|l| l.shell(&a.plan, *k).is_some()),
             _ => self.built(&a.plan, &a.check),
         }
     }
@@ -807,7 +826,6 @@ impl Goal {
             Place(Kind::Core) => check.spec.is_some() && !check.notes.iter().any(|n| n.1 == "Rdzeń wystaje nad wodę"),
             Place(Kind::Vessel) => plan.first(Kind::Vessel).is_some_and(|v| plan.first(Kind::Containment).is_none_or(|b| b.holds(v.center()))),
             Place(k) | Fit(_, k) => plan.first(*k).is_some(),
-            Shell(k) => plan.first(*k).is_some() || plan.items.iter().any(|i| plan.hollow(i)),
             Join(r, ..) => check.chains.iter().any(|c| c.role == *r),
             Gear(k, r) => gears(plan, check, *k, *r).any(|good| good),
             Lift(k) => plan.first(*k).is_some_and(|i| plan.dry(i)),
@@ -833,6 +851,7 @@ impl Goal {
             _ if (self.build() || matches!(self, Pick(..))) && a.run.is_some() => ("Budowa nie jest jeszcze skończona.", "Projekt"),
             Pick(k, ..) if a.plan.first(*k).is_none() => ("Tego elementu już nie ma. Cofnij ostatnią zmianę.", if a.small() { "Cofnij" } else { "" }),
             Pick(k, ..) if a.lesson.as_ref().is_some_and(|l| a.plan.first(*k).is_some_and(|i| i.fuel != l.course().fuel)) => ("W rdzeniu jest teraz inny rodzaj paliwa.", a.lesson.as_ref().map_or("", |l| l.course().fuel.name())),
+            Shell(_) if a.plan.items.iter().any(|i| a.plan.hollow(i)) => ("Element stoi w złym miejscu. Przeciągnij go w zaznaczone.", ""),
             Place(k) if a.plan.first(*k).is_some() => ("Element stoi w złym miejscu. Przeciągnij go w zaznaczone.", ""),
             Gear(k, r) if gears(&a.plan, &a.check, *k, *r).next().is_some() => (if a.small() { "Pompa tłoczy w złą stronę. Stuknij ją, otwórz Właściwości i zmień stronę tłoczenia." } else { "Pompa tłoczy w złą stronę. Kliknij ją i naciśnij F." }, ""),
             Start if !a.check.ready() => ("Rysunek jest niepełny. Czego brakuje, mówi Sprawdzenie projektu.", ""),

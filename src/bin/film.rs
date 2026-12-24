@@ -311,6 +311,13 @@ fn main() {
                     input.left = c[0] == "down";
                     input.released = c[0] == "click";
                 }
+                // Klikniecie w to, co podswietla samouczek.
+                "lit" => {
+                    let r = app.spot.expect("nic nie jest podswietlone");
+                    input.mouse = [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
+                    (input.pressed, input.released) = (true, true);
+                }
+                "ask" => app.lesson.as_mut().unwrap().asked = true,
                 "up" => (input.left, input.released) = (false, true),
                 "press" => input.pressed = true,
                 "wheel" => input.wheel = num(1),

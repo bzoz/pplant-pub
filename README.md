@@ -26,11 +26,12 @@ cargo run --release
 
 ## Od czego zacząć
 
-Najlepiej od **samouczka** na ekranie startowym. Trzydzieści siedem krótkich lekcji podświetla, co kliknąć, i od razu pokazuje skutek. Są w pięciu rozdziałach:
+Najlepiej od **samouczka** na ekranie startowym. Trzydzieści dziewięć krótkich lekcji podświetla, co kliknąć, i od razu pokazuje skutek. Są w sześciu rozdziałach:
 
 - **Od czajnika do prądu**: zaczynasz od magicznego źródła ciepła, a kończysz na całej elektrowni i rozruchu od zera.
-- **Części elektrowni**: zawory, zasilanie awaryjne, próby awarii, własne reguły automatyki, koszulki i wzbogacenie paliwa, wymiana paliwa w hali, basen i wypadek krytyczny oraz powiększanie elektrowni.
-- **Rodzaje reaktorów**: PWR, CANDU, okręt podwodny, reaktor z kulami i reaktor testowy, a do tego bor, ksenon i zużycie paliwa.
+- **Części elektrowni**: zawory, zasilanie awaryjne, próby awarii, własne reguły automatyki i powiększanie elektrowni.
+- **Rodzaje reaktorów**: PWR i jego stabilizator ciśnienia, wytwornica i zapas wody złożone z pustych zbiorników, a do tego bor, CANDU, okręt podwodny, reaktor z kulami i reaktor testowy.
+- **Paliwo**: ksenon, zużycie paliwa, koszulki i wzbogacenie, wymiana paliwa w hali, basen i wypadek krytyczny.
 - **Awarie**: po czym poznać awarię i co zrobić po kolei. Pęknięta rura i rurka, duży wyciek, CANDU bez wody w rurach i ćwiczenia przed dyżurem.
 - **Wielkie wypadki**: Three Mile Island, Fukushima, wybuch wodoru i Czarnobyl.
 
@@ -92,7 +93,7 @@ Awarię wywołasz przyciskiem po lewej albo klikając rurę. W czasie awarii pan
 
 ## Stabilizator ciśnienia
 
-W reaktorach PWR, CANDU i na okręcie kliknij stabilizator na rysunku. Zwykle pilnuje go automat. Możesz też przejąć go sam: grzałki podnoszą ciśnienie, prysznic je obniża, a dwa zawory dopuszczają albo upuszczają wodę.
+W reaktorach PWR, CANDU i na okręcie kliknij stabilizator na rysunku. Zwykle pilnuje go automat. Możesz też przejąć go sam: grzałki podnoszą ciśnienie, prysznic je obniża, a dwa zawory dopuszczają albo upuszczają wodę. Najłatwiej nauczyć się tego w lekcji **Stabilizator ciśnienia**.
 
 ## Budowanie z części
 
