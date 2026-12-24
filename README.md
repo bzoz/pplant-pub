@@ -85,6 +85,10 @@ Do projektu możesz dołożyć **zabezpieczenia**: generator awaryjny, akumulato
 
 Gotowy BWR zdaje dwie próby z pięciu, bo jego jedyny generator stoi w piwnicy, jak w Fukushimie. Da się zdać wszystkie i zmieścić w budżecie.
 
+## Gdy coś się zepsuje
+
+Awarię wywołasz przyciskiem po lewej albo klikając rurę. W czasie awarii panel **Co zrobić** podaje następny ruch, na przykład kiedy wcisnąć SCRAM, a kiedy wyłączyć wtrysk. Podpowiedzi nie ma na dyżurze ani w scenariuszu Fukushima: tam radzisz sobie sam.
+
 ## Okręt podwodny
 
 To okręt z rakietami balistycznymi, wzorowany na amerykańskim typie Ohio: 170 metrów i 24 wyrzutnie. Cały nie mieści się na ekranie. Kliknij miejsce na małym rysunku nad kadłubem, żeby je obejrzeć.

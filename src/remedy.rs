@@ -1,0 +1,145 @@
+//! Co zrobic podczas awarii: jeden nastepny ruch, tak jak podpowiedzialby go doswiadczony operator.
+//! Test `posluszny_operator` wykonuje te ruchy i sprawdza, ze naprawde ratuja rdzen.
+
+use crate::plant::{Circle, Plant, Source};
+
+/// Ruch, ktory da sie wykonac na panelu.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Move {
+    Scram,
+    Dump,
+    /// Zawor na rurze parowej.
+    Isolate,
+    /// Zaciety zawor na stabilizatorze.
+    Relief,
+    Inject(bool),
+    Pumps,
+    Cool,
+    Diesel,
+    /// Nic nie trzeba robic, ale warto wiedziec, na co patrzec.
+    Watch,
+    Lost,
+}
+
+/// Czy awaria trwa i co teraz zrobic. `None` w zwyklej pracy.
+pub fn remedy(p: &Plant) -> Option<(Move, &'static str)> {
+    use Move::*;
+    let k = p.spec;
+    if k.magic || p.outage || p.starting { return None }
+    if !p.whole() && (p.shattered || p.lid[0] > 0.0 || p.fallen) {
+        return Some((Lost, "Tego rdzenia nie da się już uratować. Naciśnij Od nowa i spróbuj zareagować wcześniej."));
+    }
+    let broken = p.tube || p.hole.is_some() || p.stuck && p.relief > 0.02 || p.lost;
+    let wild = p.power() > 1.5 * k.rated || p.core.pulled.is_some();
+    let on = p.neutrons > 0.1;
+    if k.heavy && p.bath.jammed && !p.bath.open && p.scram.is_some() && on {
+        return Some((Dump, "Pręty nie wpadły. Naciśnij Wylej moderator, a reakcja zgaśnie bez nich."));
+    }
+    if (broken || wild) && p.scram.is_none() {
+        return Some((Scram, if p.tube { "Naciśnij SCRAM. Wyłączony reaktor potrzebuje dużo mniej wody, a dziury i tak nie zatkasz." } else { "Naciśnij SCRAM. Najpierw trzeba zatrzymać reakcję, a potem zadbać o wodę." }));
+    }
+    if k.gas.is_some() {
+        return (p.leak > 0.05 || p.recirc < 0.05).then_some((Watch, "Nic nie musisz robić. Kule same oddadzą ciepło przez ścianę. Przyspiesz czas i patrz na najgorętszą kulę."));
+    }
+    if !broken && p.bare() < 0.02 { return None }
+    if k.open {
+        return p.hole.is_some().then_some((Watch, "Rdzeń zostanie pod wodą, bo rura jest przyłączona powyżej niego. Reaktor ma tylko pozostać wyłączony."));
+    }
+    // Najpierw to, przez co ucieka woda.
+    if p.stuck && p.relief > 0.02 && p.relief_ok && k.primary.is_some() {
+        return Some((Relief, "Wyłącz Zawór bezpieczeństwa. Zaciął się otwarty i to nim ucieka woda."));
+    }
+    if p.guards && p.main_valve && !p.isolate && p.hole.is_some() {
+        return Some((Isolate, "Kliknij na rysunku zawór na rurze parowej. Dziura jest za nim, więc zamknięty zawór ją odetnie."));
+    }
+    let off = !p.injection_ok && !(p.backup.spare && p.backup.spare_ok);
+    if let Some(l) = k.primary {
+        let c = &p.primary;
+        let short = p.bare() > 0.02 || c.void > 0.3 || c.water < 0.8 * l.volume;
+        // Sama rurka: wtrysk trzyma wysokie cisnienie i pcha przez nia wode.
+        if p.tube && p.hole.is_none() && !(p.stuck && p.relief > 0.02) && !p.lost {
+            if short && off { return Some((Inject(true), "Włącz Wtrysk awaryjny. W reaktorze jest już za mało wody.")) }
+            if short { return Some((Watch, "Poczekaj, aż wtrysk uzupełni wodę w reaktorze.")) }
+            if !off && c.p > p.vessel.s.p + 3.0 {
+                return Some((Inject(false), "Wyłącz Wtrysk awaryjny. Rdzeń ma dość wody, a wtrysk trzyma wysokie ciśnienie i pcha ją przez pękniętą rurkę."));
+            }
+            if c.p > p.vessel.s.p + 3.0 { return Some((Watch, "Dobrze. Teraz poczekaj, najlepiej przy 60×. Ciśnienie w reaktorze spada, a gdy zrówna się z ciśnieniem w wytwornicy, wyciek prawie ustanie.")) }
+            return Some((Watch, "Opanowane: po obu stronach rurki jest prawie to samo ciśnienie. Pilnuj tylko, żeby pompa dawała wodę do wytwornicy. Gdy woda w reaktorze zacznie znikać, włącz wtrysk."));
+        }
+    }
+    if off { return Some((Inject(true), "Włącz Wtrysk awaryjny. Paliwo grzeje jeszcze długo po wyłączeniu i cały czas trzeba mu dolewać wody.")) }
+    if p.lost {
+        if p.dark && p.backup.has(Source::Diesel) && !p.backup.on[Source::Diesel as usize] { return Some((Diesel, "Włącz Diesle. Bez prądu nie ruszy żadna pompa.")) }
+        if p.dark && p.backup.ready(Source::Diesel) { return Some((Watch, "Poczekaj chwilę. Diesle właśnie ruszają i zaraz dadzą prąd pompom wtrysku.")) }
+        if p.dark && p.dc() { return Some((Watch, "Akumulatory wystarczą na kilka godzin. Przywróć sieć przyciskiem Brak prądu, zanim się rozładują.")) }
+        if p.dark { return Some((Watch, "Nie ma czym dolać wody. Przywróć sieć przyciskiem Brak prądu, zanim odsłoni się rdzeń.")) }
+        return Some((Watch, "Diesle zasilają wtrysk, więc rdzeń ma chłodzenie. Sprawdź, czy poziom wody się trzyma."));
+    }
+    // Wytwornica odbiera cieplo tylko wtedy, gdy ma wode.
+    let still = |of: Circle| (0..p.pumps.len()).any(|n| p.pumps[n].of == of && !p.running(n));
+    if still(Circle::Feed) && !matches!(p.hole, Some(crate::plant::Break::Water(_))) && k.primary.is_some() {
+        return Some((Pumps, "Włącz pompę zasilającą. Wytwornica bez wody nie odbierze ciepła z reaktora."));
+    }
+    if p.cooling_ok && still(Circle::Cool) { return Some((Cool, "Włącz pompę chłodzącą, żeby skraplacz mógł odbierać parę.")) }
+    if p.bare() > 0.02 {
+        return Some((Watch, if p.injection > 0.0 { "Wtrysk dolewa wodę, a rdzeń jeszcze wystaje. Nie wyłączaj wtrysku, dopóki poziom nie wróci." } else { "Rdzeń wystaje z wody, a wtrysk nie płynie. Sprawdź, czy ma prąd." }));
+    }
+    Some((Watch, if p.injection > 0.0 { "Wtrysk uzupełnia to, co ucieka. Zostaw go włączony i pilnuj, żeby rdzeń był pod wodą." } else { "Rdzeń ma wodę. Zostaw wtrysk gotowy: ruszy sam, gdy zacznie jej brakować." }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plan::{Fuel, Plan};
+    use crate::plant::{Break, Trip};
+
+    fn obey(p: &mut Plant, m: Move) {
+        match m {
+            Move::Scram => p.trip(Trip::Manual),
+            Move::Dump => p.dump(),
+            Move::Isolate => p.isolate = true,
+            Move::Relief => p.relief_ok = false,
+            Move::Inject(on) => { p.injection_ok = on; if !on { p.backup.spare_ok = false } }
+            Move::Pumps | Move::Cool => {
+                let of = if m == Move::Pumps { Circle::Feed } else { Circle::Cool };
+                if let Some(n) = (0..p.pumps.len()).find(|&n| p.pumps[n].of == of && !p.running(n)) { p.press(n) }
+            }
+            Move::Diesel => p.backup.on[Source::Diesel as usize] = true,
+            Move::Watch | Move::Lost => {}
+        }
+    }
+
+    /// Kazda awaria w kazdym reaktorze, a do tego wylaczony wtrysk: kto slucha podpowiedzi, ratuje rdzen.
+    #[test]
+    fn posluszny_operator() {
+        const TWO: [Fuel; 3] = [Fuel::Pwr, Fuel::Heavy, Fuel::Sub];
+        const ALL: [Fuel; 5] = [Fuel::Bwr, Fuel::Rbmk, Fuel::Pwr, Fuel::Heavy, Fuel::Sub];
+        let faults: [(&str, &[Fuel], fn(&mut Plant, f64)); 7] = [
+            ("rurka", &TWO, |p, _| p.tube = true),
+            ("rura obiegu", &TWO, |p, b| p.hole = Some(Break::Loop(0.010 * b.max(0.05)))),
+            ("rura parowa", &ALL, |p, b| p.hole = Some(Break::Steam(0.08 * b))),
+            ("rura zasilajaca", &ALL, |p, b| { p.hole = Some(Break::Water(0.06 * b)); p.feed_on = false }),
+            ("zawor", &TWO, |p, _| { p.stuck = true; p.relief = 1.0 }),
+            ("zaciete prety", &[Fuel::Heavy], |p, _| { p.jam(); p.trip(Trip::Manual) }),
+            ("brak pradu", &ALL, |p, _| p.blackout()),
+        ];
+        std::thread::scope(|t| for (name, list, fault) in faults { for &f in list { t.spawn(move || {
+            for off in [false, true] {
+                let mut p = Plan::preset(f).check().plant().unwrap();
+                p.run(60.0);
+                assert!(remedy(&p).is_none(), "{f:?}: podpowiedz w zwyklej pracy {:?}", remedy(&p));
+                let big = p.spec.steam.max(1.0) / 2122.0;
+                fault(&mut p, big);
+                if off { p.injection_ok = false }
+                let mut said = vec![];
+                for _ in 0..if name == "rurka" { 120 } else { 60 } {
+                    p.run(30.0);
+                    if let Some((m, _)) = remedy(&p) { if said.last() != Some(&m) { said.push(m) } obey(&mut p, m) }
+                }
+                println!("{f:?} {name} wtrysk {}: {said:?} paliwo {:.0}, odkryte {:.2}, ucieklo {:.0} t", !off, p.dry, p.bare(), p.primary.lost / 1000.0);
+                assert!(p.melted() == 0.0 && p.bare() < 0.3 && p.dry < 1200.0, "{f:?} {name} {off}: {said:?} {:.0} {:.2} {:?}", p.dry, p.bare(), p.events);
+                assert!(!said.is_empty() && said.len() < 5, "{f:?} {name}: podpowiedz sie waha {said:?}");
+            }
+        }); } });
+    }
+}

@@ -14,6 +14,7 @@ pub mod order;
 pub mod plan;
 pub mod plant;
 pub mod real;
+pub mod remedy;
 pub mod steam;
 pub mod run;
 pub mod store;

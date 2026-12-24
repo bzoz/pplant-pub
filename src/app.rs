@@ -2405,6 +2405,7 @@ impl App {
         if hall && !self.menu { self.hall_pocket(k, w, h) } else if bench && !self.menu { self.bench_pocket(k, w, h) } else if on && !self.menu && !self.rules {
             self.core_map(k, h);
             self.latest(k, w, h);
+            if self.drawer.is_none() { self.rescue(k, w, h) }
             // Na lezacym telefonie karta lekcji siega az tutaj, a mowi to samo.
             if self.lesson.is_none() || self.upright(w) { self.mission(k, w, h) }
             self.demand(k, w, h);
@@ -2572,6 +2573,25 @@ impl App {
     }
 
     /// Ostatnie zdarzenie, zamiast calej osi czasu.
+    /// Co zrobic w czasie awarii. Lekcja, dyzur i Fukushima maja wlasne zadania.
+    fn lifeline(&self) -> Option<&'static str> {
+        let r = self.run.as_ref().filter(|r| self.lesson.is_none() && r.shift.is_none() && !r.fuku)?;
+        crate::remedy::remedy(&r.plant).map(|t| t.1)
+    }
+    /// Na telefonie pomiary sa schowane, wiec rada lezy na rysunku, nad ostatnim zdarzeniem.
+    fn rescue(&self, k: &mut Ink, w: f32, h: f32) {
+        if self.map { return }
+        let Some(t) = self.lifeline() else { return };
+        let s = self.scale;
+        let wide = (w - 20.0 * s).min(430.0 * s);
+        // Najpierw poza ekranem, zeby poznac wysokosc.
+        let tall = k.p.wrap(0.0, -1.0e5, wide - 24.0 * s, tr(t), 16.5 * s, LINE) + 1.0e5 + 34.0 * s;
+        let (x, y) = (10.0 * s, h - self.bars(w).1 - 42.0 * s - tall);
+        k.p.rect(x, y, wide, tall, 9.0 * s, alpha(INK, 0.94));
+        k.p.frame(x, y, wide, tall, 9.0 * s, 1.5 * s, alpha(GREEN, 0.7));
+        k.text(x + 12.0 * s, y + 24.0 * s, tr("Co zrobić"), 17.0, Bold, GREEN);
+        k.p.wrap(x + 12.0 * s, y + 47.0 * s, wide - 24.0 * s, tr(t), 16.5 * s, LINE);
+    }
     fn latest(&self, k: &mut Ink, w: f32, h: f32) {
         let s = self.scale;
         let Some((t, name)) = self.run.as_ref().filter(|r| r.steps.is_none() && r.shift.is_none()).and_then(|r| r.plant.events.last().copied()) else { return };
@@ -2945,6 +2965,11 @@ impl App {
         let quiz = self.lesson.as_ref().is_some_and(|l| !l.asked && l.step().is_some_and(|q| q.hint.is_some()));
         k.text(x, y, tr("Co się dzieje"), 21.0, Bold, l.text);
         y = k.p.wrap(x, y + 32.0 * s, wide, tr(if quiz { "Coś się tu nie zgadza. Porównaj wskaźniki ze sobą i z rysunkiem." } else { story(p) }), 18.0 * s, hex(0xC9D5EA)) + 20.0 * s;
+        // Lekcja sama prowadzi, a na dyzurze i w Fukushimie trzeba zgadnac samemu.
+        if let Some(t) = self.lifeline() {
+            k.text(x, y, tr("Co zrobić"), 21.0, Bold, GREEN);
+            y = k.p.wrap(x, y + 32.0 * s, wide, tr(t), 18.0 * s, l.text) + 20.0 * s;
+        }
         k.text(x, y, tr("Skąd ta liczba?"), 19.0, Bold, ACCENT);
         let (law, with) = source(p, self.topic);
         y = k.p.wrap(x, y + 30.0 * s, wide, tr(law), 17.5 * s, l.text);

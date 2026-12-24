@@ -130,6 +130,7 @@ fn main() {
                     app.check = app.plan.check();
                 }
                 "pick" => app.chosen = Some(app.plan.first(kind(&c[1])).unwrap().id),
+                "tube" => app.run.as_mut().unwrap().plant.tube = true,
                 "blackout" => app.run.as_mut().unwrap().plant.blackout(),
                 "wave" => app.run.as_mut().unwrap().plant.drown(),
                 "month" => { app.run.as_mut().unwrap().month(); }
