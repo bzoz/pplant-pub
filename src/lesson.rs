@@ -17,6 +17,8 @@ mod parts;
 mod types;
 #[path = "lesson_accidents.rs"]
 mod accidents;
+#[path = "lesson_rescue.rs"]
+mod rescue;
 #[path = "lesson_fuel.rs"]
 mod uranium;
 #[path = "lesson_hall.rs"]
@@ -63,6 +65,11 @@ pub enum To {
     Slip(&'static str, &'static str),
 }
 
+/// Co musi dzialac w tym kroku: kiedy jest zle, co o tym napisac i ktora kontrolka to naprawi.
+type Need = (fn(&Plant) -> bool, &'static str, &'static str);
+/// Nastepny ruch w zadaniu z kilkoma ruchami: kontrolka i tekst.
+type Guide = fn(&Run) -> (&'static str, &'static str);
+
 /// Wskazniki na karcie lekcji: na telefonie panel z pomiarami jest schowany.
 type Show = fn(&Run) -> Vec<(&'static str, String)>;
 
@@ -83,6 +90,9 @@ pub struct Step {
     pub hint: Option<(&'static str, &'static str)>,
     /// Co na poczatku kroku zrobila za gracza zaloga.
     pub crew: Option<fn(&mut Run)>,
+    /// Podpowiedz, ktora zmienia sie z kazdym ruchem.
+    guide: Option<Guide>,
+    needs: &'static [Need],
 }
 
 pub struct Course {
@@ -148,7 +158,7 @@ enum Given {
 }
 
 const fn s(title: &'static str, text: &'static str, goal: Goal) -> Step {
-    Step { title, text, goal, hold: 0, calm: false, show: None, halt: false, fresh: false, hint: None, crew: None }
+    Step { title, text, goal, hold: 0, calm: false, show: None, halt: false, fresh: false, hint: None, crew: None, guide: None, needs: &[] }
 }
 impl Step {
     const fn hold(self, hold: usize) -> Step {
@@ -168,6 +178,20 @@ impl Step {
     }
     const fn hint(self, name: &'static str, text: &'static str) -> Step {
         Step { hint: Some((name, text)), ..self }
+    }
+    const fn guide(self, f: Guide) -> Step {
+        Step { guide: Some(f), ..self }
+    }
+    const fn needs(self, needs: &'static [Need]) -> Step {
+        Step { needs, ..self }
+    }
+    /// Czy to zadanie z podpowiedzia.
+    pub fn quiz(&self) -> bool {
+        self.hint.is_some() || self.guide.is_some()
+    }
+    /// Podpowiedz na teraz.
+    pub fn tip(&self, a: &App) -> Option<(&'static str, &'static str)> {
+        self.hint.or_else(|| Some(self.guide?(a.run.as_ref()?)))
     }
 }
 
@@ -222,18 +246,19 @@ fn dial<const N: usize>(r: &Run) -> f64 {
 
 /// Rozdzialy na liscie i ich lekcje po kolei. Na komputerze miesci sie dziewiec lekcji w rozdziale.
 /// Numery lekcji sa zapisane u graczy, wiec nowe dochodza na koncu tablicy.
-pub const CHAPTERS: [(&str, &[usize]); 4] = [
+pub const CHAPTERS: [(&str, &[usize]); 5] = [
     ("Od czajnika do prądu", &[6, 7, 9, 10, 0, 8, 1, 2, 3]),
     ("Części elektrowni", &[24, 25, 26, 27, 30, 31, 32, 33, 28]),
     ("Rodzaje reaktorów", &[14, 5, 15, 11, 12, 16, 13, 17]),
-    ("Awarie", &[4, 18, 19, 20, 21, 29, 22, 23]),
+    ("Awarie", &[4, 18, 19, 34, 35, 36, 23]),
+    ("Wielkie wypadki", &[20, 21, 29, 22]),
 ];
 /// Wszystkie lekcje w kolejnosci z listy.
 pub fn order() -> impl Iterator<Item = usize> {
     CHAPTERS.iter().flat_map(|c| c.1.iter().copied())
 }
 
-pub static COURSES: [Course; 34] = [
+pub static COURSES: [Course; 37] = [
     Course {
         name: "Zbuduj pierwszy reaktor",
         about: "Od pustej kartki do działającego reaktora w basenie.",
@@ -591,6 +616,9 @@ pub static COURSES: [Course; 34] = [
     uranium::ENRICHMENT,
     crane::REFUEL,
     crane::CRITICAL,
+    rescue::HEAVY_TUBE,
+    rescue::BIG_LEAK,
+    rescue::DRY_PIPES,
 ];
 
 pub struct Lesson {
@@ -823,6 +851,7 @@ impl Goal {
             Try(_) if design && a.lesson.as_ref().is_some_and(|l| l.course().guards()) && crate::trial::cost(&a.plan) > crate::trial::BUDGET => ("Zabezpieczenia kosztują za dużo. Da się taniej.", ""),
             Try(_) if design && paused => ("Czas stoi.", "60×"),
             Do(..) | Set(..) | Try(_) if spoiled(a) => ("Coś się zepsuło i tak tej lekcji nie skończysz. Spróbuj jeszcze raz.", again),
+            _ if need(a).is_some() => return need(a),
             Set("Moc zadana", ..) | Do("1×" | "10×" | "60×" | "600×", _) if !bench(a, |_, _| true) && a.lesson.as_ref().is_some_and(|l| !l.course().uses("Automat")) && plant(a, |p| !p.auto && !p.spec.magic && p.spec.gas.is_none()) => ("Mocy pilnuje automat, a teraz jest wyłączony.", "Automat"),
             Do(..) | Set(..) if off && plant(a, |p| p.spec.magic && p.spec.open) => ("Źródło jest wyłączone.", "Włącz źródło"),
             Set("Pręty wsunięte", ..) | Do("1×" | "Wyrwany pręt", _) if off && a.lesson.as_ref().is_some_and(|l| l.course().steps.iter().any(|s| matches!(s.goal, Set("Pręty wsunięte", ..)))) => ("Reaktor jest wyłączony, więc pręty się nie ruszą.", "Skasuj SCRAM"),
@@ -849,6 +878,12 @@ impl Goal {
 fn outside(a: &App, name: &'static str) -> &'static str {
     if a.in_hall() { "Wróć do elektrowni" } else { name }
 }
+
+/// Czego brakuje temu krokowi.
+fn need(a: &App) -> Option<(&'static str, &'static str)> {
+    let needs = a.lesson.as_ref()?.step()?.needs;
+    needs.iter().find(|n| plant(a, n.0)).map(|n| (n.1, n.2))
+}
 /// Przycisk, od ktorego zaczyna sie ten kawalek lekcji.
 fn last(a: &App) -> &'static str {
     a.lesson.as_ref().map_or("", |l| match l.working().map(|k| &l.course().steps[k].goal) { Some(Do(b, _)) => b, _ => "Od nowa" })
@@ -865,7 +900,15 @@ fn gears<'a>(plan: &'a Plan, check: &'a Check, k: Kind, r: Role) -> impl Iterato
 
 /// Rura parowa za zaworem, juz poza obudowa, albo przed nim: jej srodek i numer. Tu lekcja kaze ja rozerwac.
 pub fn tail(plan: &Plan, check: &Check, behind: bool) -> Option<(V2, u32)> {
-    let pipe = plan.pipes.iter().find(|p| check.role(p.id).0 == Role::Main && check.behind(plan, p.id, Kind::Valve) == behind)?;
+    middle(plan, |id| check.role(id).0 == Role::Main && check.behind(plan, id, Kind::Valve) == behind)
+}
+/// Rura, ktora lekcja kaze rozerwac, gdy nie mowi, ktora: powrotna w obiegu pierwotnym albo parowa za zaworem.
+pub fn weak(plan: &Plan, check: &Check) -> Option<(V2, u32)> {
+    middle(plan, |id| check.role(id).0 == Role::ColdLeg).or_else(|| tail(plan, check, true))
+}
+/// Srodek najdluzszego odcinka rury.
+fn middle(plan: &Plan, good: impl Fn(u32) -> bool) -> Option<(V2, u32)> {
+    let pipe = plan.pipes.iter().find(|p| good(p.id))?;
     let far = |g: &[V2]| (g[1][0] - g[0][0]).hypot(g[1][1] - g[0][1]);
     let g = plan.path(pipe);
     let g = g.windows(2).max_by(|a, b| far(a).total_cmp(&far(b)))?;

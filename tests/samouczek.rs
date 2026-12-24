@@ -1,6 +1,6 @@
 //! Robot przechodzi wszystkie lekcje, klikajac tylko to, co samouczek podswietla.
 use elektrownia::app::{App, Input, Tool};
-use elektrownia::lesson::{find, tail, Goal, CHAPTERS, COURSES};
+use elektrownia::lesson::{find, weak, Goal, CHAPTERS, COURSES};
 use elektrownia::plan::{Kind, Role};
 use elektrownia::plant::bench::{BOIL, COLD, FLOW, HOT, PRESS, PUMP, RODS, SIZE, VOID, WATER, WIDE};
 use elektrownia::tr::{english, table};
@@ -108,7 +108,7 @@ fn clear(b: &Bot, what: &str) {
         Goal::Gear(k, r) => spots.extend(l.gear(*k, *r)),
         Goal::Lift(k) => for i in [&l.model, &b.plan].map(|p| p.first(*k).unwrap().bounds()) { spots.extend([[i[0], i[1]], [i[2], i[3]]]) }
         Goal::Tune(k, ..) => spots.push(b.plan.first(*k).unwrap().center()),
-        Goal::Do("Pęknięcie rury", _) => spots.push(tail(&b.plan, &b.check, true).unwrap().0),
+        Goal::Do("Pęknięcie rury", _) => spots.push(weak(&b.plan, &b.check).unwrap().0),
         _ => {}
     }
     for p in spots {
@@ -170,11 +170,12 @@ fn act(a: &mut Bot) {
             click(a, [r[0] + if k > 0.95 || k < 0.05 { k } else { k + 0.015 } * r[2], r[1] + r[3] / 2.0]);
         }
         // Zadanie z podpowiedzia: robot od razu o nia prosi.
-        Goal::Try(_) if step.hint.is_some() => {
+        Goal::Try(_) if step.quiz() => {
             a.lesson.as_mut().unwrap().asked = true;
             frames(a, 2);
             clear(a, name);
-            spot(a, name);
+            // W zadaniu z kilkoma ruchami bywa, ze trzeba juz tylko poczekac.
+            if a.spot.is_some() { spot(a, name) }
         }
         Goal::Lift(k) => {
             let (from, to) = (a.plan.first(*k).unwrap().center(), model.first(*k).unwrap().center());
@@ -208,7 +209,7 @@ fn act(a: &mut Bot) {
             if !a.breaking { spot(a, name) }
             // Lekcja o peknietej rurze miejsce pokazuje dopiero w nastepnym kroku.
             if title(a) == name {
-                let p = place(a, tail(&a.plan, &a.check, true).unwrap().0);
+                let p = place(a, weak(&a.plan, &a.check).unwrap().0);
                 click(a, p);
             }
         }
@@ -243,7 +244,7 @@ fn act(a: &mut Bot) {
         }
         Goal::Set(..) => {
             // Suwak ma sam doskoczyc do celu, wiec wystarczy trafic obok.
-            let k = match name { "Wysuń pręty" => 0.39, "Dodaj boru" => 0.355, "Nastaw 90 °C" => 0.37, "Nastaw 120 °C" => 0.53, "Nastaw 2 kW" => 0.70, "Zmniejsz moc" => 0.29, "Ustaw moc dla miasta" => 0.81, "Zamknij obejście" => 0.02, _ => panic!("{name}") };
+            let k = match name { "Wysuń pręty" => 0.39, "Dodaj boru" => 0.355, "Nastaw 90 °C" => 0.37, "Nastaw 120 °C" => 0.53, "Nastaw 2 kW" => 0.70, "Zmniejsz moc" => 0.29, "Ustaw moc dla miasta" => 0.81, "Zamknij obejście" => 0.02, "Otwórz obejście" => 0.9, _ => panic!("{name}") };
             let r = lit(a, name);
             if r[2] > 0.0 { click(a, [r[0] + k * r[2], r[1] + r[3] / 2.0]) }
         }
@@ -1844,4 +1845,193 @@ fn lekcje_w_hali_mowia_prawde() {
     let now = plant(&mut b).left();
     println!("paliwo na {was:.0} -> {now:.0} dni, wymienione {}", hall(&mut b).changed);
     assert!(now > was + 60.0 && hall(&mut b).changed == 4 && hall(&mut b).accidents == 0);
+}
+
+/// Krotkie czekanie w lekcjach o ratowaniu elektrowni.
+#[test]
+fn w_lekcjach_o_ratunku_nie_czeka_sie_dlugo() {
+    std::thread::scope(|t| for name in RESCUE { t.spawn(move || clocked(name)); });
+}
+const RESCUE: [&str; 3] = ["Pęknięta rurka w CANDU", "Duży wyciek", "CANDU: rury bez wody"];
+
+/// Liczby i obietnice z lekcji o ratowaniu elektrowni.
+#[test]
+fn lekcje_o_ratunku_mowia_prawde() {
+    use elektrownia::plan::Fuel;
+    use elektrownia::plant::{Break, Plant, Trip};
+    let says = |n: &str, t: &str| { let c = &COURSES[called(n)]; assert!(c.about.contains(t) || c.end.contains(t) || c.steps.iter().any(|s| s.text.contains(t)), "{n}: nie ma {t}") };
+    let ready = |f: Fuel| { let mut p = Plant::new(f.spec()); p.run(60.0); p };
+    let full = |p: &Plant| !p.primary.boiling && p.primary.void < 0.01 && p.bare() == 0.0;
+    // Cztery ruchy z lekcji; zwraca, ile wody ucieklo do ich konca [t].
+    let save = |p: &mut Plant| {
+        p.tube = true;
+        p.run(150.0);
+        p.trip(Trip::Manual);
+        (p.bypass_auto, p.bypass_set) = (false, 1.0);
+        let mut t = 0;
+        while !full(p) || p.primary.p > 20.0 || t < 60 { p.run(1.0); t += 1; assert!(t < 1200, "{} bar, para {}", p.primary.p, p.primary.void) }
+        p.injection_ok = false;
+        p.primary.lost / 1000.0
+    };
+    std::thread::scope(|t| {
+        t.spawn(|| {
+            let n = "Pęknięta rurka w CANDU";
+            let mut p = ready(Fuel::Heavy);
+            says(n, &format!("{:.0} barów, a w wytwornicy {:.0}", p.primary.p, p.vessel.s.p));
+            let was = p.dose.inside;
+            p.tube = true;
+            while p.scram.is_none() { p.run(1.0); if p.time < 300.0 { assert!((p.dose.inside / was - 1.0).abs() < 0.05) } }
+            let (m, lost) = (p.scram.unwrap().1 / 60.0 - 1.0, p.primary.lost / 1000.0);
+            p.run(4.0 * 3600.0 - m * 60.0);
+            println!("CANDU, rurka: SCRAM po {m:.1} min, uciekło {lost:.1} t, po 4 h {:.0} t", p.primary.lost / 1000.0);
+            says(n, "po kwadransie");
+            says(n, "kilkanaście ton");
+            says(n, "ok. 160 ton");
+            assert!((13.0..17.0).contains(&m) && (11.0..19.0).contains(&lost) && (150.0..170.0).contains(&(p.primary.lost / 1000.0)));
+        });
+        for f in [Fuel::Heavy, Fuel::Pwr] {
+            t.spawn(move || {
+                let mut p = ready(f);
+                let lost = save(&mut p);
+                let end = p.time;
+                p.run(4.0 * 3600.0);
+                println!("{f:?}, cztery ruchy: {end:.0} s, {lost:.1} t, po 4 h {:.1} t, {:.1}/{:.1} bar, woda {:.0}", p.primary.lost / 1000.0, p.primary.p, p.vessel.s.p, p.primary.water);
+                // Lekcja mowi o kilku tonach i o tym, ze rurka dalej troche przecieka.
+                assert!((2.0..8.0).contains(&lost) && p.bare() == 0.0 && p.primary.lost < 12_000.0 && p.dose.outside < 0.2);
+            });
+        }
+        t.spawn(|| {
+            let n = "Duży wyciek";
+            for (f, lead) in [(Fuel::Pwr, 140.0), (Fuel::Pwr, 1.0e9), (Fuel::Heavy, 140.0)] {
+                let mut p = ready(f);
+                let (water, was, big) = (p.primary.water, p.dose.outside, f.spec().steam / 2122.0);
+                p.hole = Some(Break::Loop(0.01 * big));
+                let start = p.time;
+                let (mut half, mut low, mut first, mut best) = (None, water, None, 0.0f64);
+                while !full(&p) || p.time - start < 200.0 {
+                    p.run(1.0);
+                    let t = p.time - start;
+                    if t >= lead { (p.bypass_auto, p.bypass_set) = (false, 1.0) }
+                    if t > 120.0 && first.is_none() { first = Some((p.leak, p.injection)) }
+                    if p.primary.p < 15.0 { best = best.max(p.injection) }
+                    if p.primary.water < 0.5 * water && half.is_none() { half = Some(t) }
+                    low = low.min(p.primary.water);
+                    assert!(t < 4000.0);
+                }
+                println!("{f:?}, wyciek, obejście po {lead:.0} s: {water:.0} -> {low:.0} m3, połowa po {half:?} s, pełny po {:.0} s, wyciek i wtrysk {first:?}, potem {best:.0}", p.time - start);
+                assert!(p.dose.outside < 1.1 * was && p.dose.inside > 5.0 * was);
+                if f == Fuel::Pwr {
+                    assert!((water - 315.0).abs() < 1.0);
+                    let (leak, pump) = first.unwrap();
+                    says(n, "trzy razy szybciej");
+                    says(n, "ponad pięć razy więcej");
+                    assert!((2.7..3.4).contains(&(leak / pump)) && best > 5.0 * pump);
+                    assert_eq!(half.is_some(), lead > 1.0e6);
+                }
+            }
+        });
+        t.spawn(|| {
+            let n = "CANDU: rury bez wody";
+            let mut p = ready(Fuel::Heavy);
+            p.injection_ok = false;
+            p.hole = Some(Break::Loop(0.01 * p.spec.steam / 2122.0));
+            while p.bare() < 0.95 { p.run(10.0) }
+            says(n, "ponad godzinę");
+            println!("CANDU, suche rury po {:.0} min", p.time / 60.0);
+            assert!((60.0..100.0).contains(&(p.time / 60.0)));
+            let mut dump = p.clone();
+            dump.dump();
+            let start = p.time;
+            while dump.melted() < 0.01 { dump.run(10.0); assert!(dump.time - start < 4.0 * 3600.0) }
+            says(n, "po kilkunastu minutach");
+            assert!((10.0..20.0).contains(&((dump.time - start) / 60.0)));
+            println!("po wylaniu moderatora topi sie po {:.0} min", (dump.time - start) / 60.0);
+            // Z pradem moderator dalej jest chlodny i pelny, a bez pradu wrze i opada.
+            let mut dark = p.clone();
+            p.run(8.0 * 3600.0);
+            assert!(p.melted() == 0.0 && p.bath.t < 45.0 && p.bath.level > 0.99);
+            dark.blackout();
+            dark.backup.on[0] = false;
+            dark.run(8.0 * 3600.0);
+            println!("po 8 h: z pradem {:.0} C, bez pradu {:.0} C, moderator {:.0} C, {:.2}", p.dry, dark.dry, dark.bath.t, dark.bath.level);
+            assert!(dark.bath.t > 100.0 && dark.bath.level < 0.75 && dark.dry > p.dry + 50.0);
+        });
+    });
+}
+
+/// Pomylki w lekcjach o ratunku: kazda da sie naprawic tym, co podswietla karta.
+#[test]
+fn lekcje_o_ratunku_wybaczaja_pomylki() {
+    use elektrownia::plant::Trip;
+    std::thread::scope(|t| {
+        t.spawn(|| for s in &SCREENS[..2] {
+            let mut b = app(called(RESCUE[0]), &format!("rurka-candu-{}", s.0), *s);
+            until(&mut b, "Patrz na trzy mierniki");
+            // SCRAM za wczesnie: lekcja idzie dalej.
+            plant(&mut b).trip(Trip::Manual);
+            until(&mut b, "Poczekaj, aż zniknie para");
+            plant(&mut b).injection_ok = false;
+            frames(&mut b, 3);
+            mend(&mut b);
+            assert!(plant(&mut b).injection_ok);
+            plant(&mut b).bypass_auto = true;
+            frames(&mut b, 3);
+            assert_eq!(title(&b), "Zabierz obejście automatowi");
+            // Zadanie zaczete od konca: podpowiedz prowadzi przez to, czego brakuje.
+            until(&mut b, "Uratuj ciężką wodę");
+            plant(&mut b).injection_ok = false;
+            finish(&mut b, s.0);
+            assert!(plant(&mut b).bare() == 0.0);
+        });
+        t.spawn(|| for s in &SCREENS[1..3] {
+            let mut b = app(called(RESCUE[1]), &format!("wyciek-{}", s.0), *s);
+            until(&mut b, "Porównaj wyciek z wtryskiem");
+            plant(&mut b).injection_ok = false;
+            frames(&mut b, 3);
+            mend(&mut b);
+            until(&mut b, "Patrz, jak wtrysk wygrywa");
+            plant(&mut b).bypass_set = 0.0;
+            frames(&mut b, 3);
+            assert_eq!(title(&b), "Otwórz obejście");
+            // W zadaniu nikt nic nie robi: automat sam nie zdazy, wiec trzeba zaczac od nowa.
+            until(&mut b, "Wygraj wyścig z wyciekiem");
+            b.run.as_mut().unwrap().speed = 60.0;
+            wait(&mut b, "polowa wody", slip);
+            assert!(title(&b) == "Wygraj wyścig z wyciekiem" && plant(&mut b).melted() == 0.0);
+            mend(&mut b);
+            assert_eq!(title(&b), "Rozerwij tę samą rurę");
+            finish(&mut b, s.0);
+        });
+        t.spawn(|| {
+            let mut b = app(called(RESCUE[2]), "suche-rury", SCREENS[0]);
+            until(&mut b, "Patrz, jak rury wysychają");
+            plant(&mut b).injection_ok = true;
+            frames(&mut b, 3);
+            assert_eq!(title(&b), "Wyłącz wtrysk");
+            until(&mut b, "Patrz, jak moderator wrze");
+            plant(&mut b).dump();
+            frames(&mut b, 3);
+            mend(&mut b);
+            assert!(!plant(&mut b).bath.open);
+            plant(&mut b).injection_ok = true;
+            frames(&mut b, 3);
+            mend(&mut b);
+            plant(&mut b).backup.on[0] = true;
+            frames(&mut b, 3);
+            assert_eq!(title(&b), "Wyłącz diesle");
+            finish(&mut b, "suche-rury");
+        });
+        t.spawn(|| {
+            // Moderator wylany w zadaniu: rdzen sie topi i trzeba zaczac od nowa.
+            let mut b = app(called(RESCUE[2]), "suche-rury2", SCREENS[1]);
+            until(&mut b, "Uratuj rdzeń");
+            plant(&mut b).dump();
+            b.run.as_mut().unwrap().speed = 60.0;
+            wait(&mut b, "topienie", |b| b.run.as_ref().unwrap().plant.melted() > 0.011);
+            frames(&mut b, 3);
+            mend(&mut b);
+            assert_eq!(title(&b), "Wyłącz wtrysk");
+            finish(&mut b, "suche-rury2");
+        });
+    });
 }

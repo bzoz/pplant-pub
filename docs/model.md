@@ -9,7 +9,7 @@ Krok czasu wynosi 0,01 s.
 - **Rdzeń**: siatka, której rozmiar zależy od wielkości rdzenia. Każda komórka ma własną moc, temperaturę paliwa, udział pary, ksenon i utlenienie koszulek. Szczegóły niżej.
 - **Wysokość mocy**: kinetyka z sześcioma grupami neutronów opóźnionych, wspólna dla całego rdzenia.
 - **Bor (PWR)**: ilość boru w obiegu liczona z bilansu. Rozcieńcza go czysta woda, dodaje stężony roztwór albo wtrysk awaryjny. Przy pełnej mocy jest go 800 ppm, a 1 ppm zabiera 10 pcm.
-- **Obieg pierwotny PWR**: woda w pętli, poduszka pary w stabilizatorze i wymiana ciepła w wytwornicy. Gdy ciśnienie spadnie do punktu wrzenia, cały obieg jest liczony jako mieszanina wody i pary.
+- **Obieg pierwotny PWR**: woda w pętli, poduszka pary w stabilizatorze i wymiana ciepła w wytwornicy. Gdy ciśnienie spadnie do punktu wrzenia, cały obieg jest liczony jako mieszanina wody i pary. Poniżej 20 barów, czyli w wychłodzonym obiegu, grzałki stabilizatora są odłączone, żeby nie podnosiły ciśnienia z powrotem.
 - **Jod i ksenon**: jod-135 rozpada się w ksenon-135, a ten pochłania neutrony, aż się wypali albo rozpadnie. Szczyt wypada 7–11 godzin po wyłączeniu.
 - **Rozruch**: reaktor od poziomu źródła neutronów, grzanie najwyżej 55 °C/h, upust puchnącej wody, rozpędzanie turbiny przez 10 minut i synchronizacja z siecią.
 - **Ciepło powyłączeniowe**: cztery składniki o różnym czasie zaniku.

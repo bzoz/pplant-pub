@@ -1029,8 +1029,9 @@ impl Plant {
             c.loop_.u -= surge * sat.hf;
             c.cushion.m += surge - relief * dt;
             c.cushion.u += surge * sat.hf - relief * hr * dt;
-            // Grzalki podnosza cisnienie, prysznic z zimnej nitki je obniza.
-            let heater = 1.8 * l.scale * ((l.pressure - c.p) / 1.0).clamp(0.0, 1.0) * if c.level > 0.1 { 1.0 } else { 0.0 };
+            // Grzalki podnosza cisnienie, prysznic z zimnej nitki je obniza. W wychlodzonym obiegu grzalki sa odlaczone, tak jak uzupelnianie wody.
+            let heats = c.level > 0.1 && (self.starting || c.p > 20.0);
+            let heater = 1.8 * l.scale * ((l.pressure - c.p) / 1.0).clamp(0.0, 1.0) * heats as u8 as f64;
             let spray = 12.0 * l.scale * ((c.p - l.pressure - 1.0) / 3.0).clamp(0.0, 1.0) * self.recirc;
             c.cushion.u += (heater * 1000.0 - spray * (sat.hf - liquid)) * dt;
             c.loop_.u += spray * (sat.hf - liquid) * dt;

@@ -81,7 +81,7 @@ pub const VALVES: Course = Course {
         s("Patrz na wyciek", "Automat zauważył uciekającą parę i zamyka zawór.", Do("1×", |a| plant(a, |p| p.hole.is_some() && p.closed > 0.95)))
             .show(|r| vec![("Wyciek pary z rury", format!("{} kg/s", num(r.plant.leak, 0))), ("Ciśnienie pary", bar(r.plant.vessel.s.p))]),
     ],
-    end: "Obejście oszczędza reaktorowi nagłych postojów, zawór bezpieczeństwa broni zbiornika, a zawór na rurze zatrzymuje parę w środku. Zawór też może zawieść. Zobaczysz to w rozdziale Awarie.",
+    end: "Obejście oszczędza reaktorowi nagłych postojów, zawór bezpieczeństwa broni zbiornika, a zawór na rurze zatrzymuje parę w środku. Zawór też może zawieść. Zobaczysz to w rozdziale Wielkie wypadki.",
 };
 
 pub const POWER: Course = Course {
@@ -108,7 +108,7 @@ pub const POWER: Course = Course {
         s("Porównaj oba wyniki", "Minęły cztery godziny zamiast jednej, a rdzeń jest dalej pod wodą. Akumulatory nie usuwają awarii, tylko dają czas na naprawę.", Read).show(dark),
         s("Przywróć prąd", "Przez te cztery godziny ekipa naprawiła linię.", Do("Brak prądu", |a| plant(a, |p| !p.lost))).show(dark),
     ],
-    end: "Prąd wrócił na czas i rdzeń jest cały. W Fukushimie woda zalała diesle i prąd nie wrócił na czas. Ten dzień ma własną lekcję w rozdziale Awarie.",
+    end: "Prąd wrócił na czas i rdzeń jest cały. W Fukushimie woda zalała diesle i prąd nie wrócił na czas. Ten dzień ma własną lekcję w rozdziale Wielkie wypadki.",
 };
 
 pub const TRIALS: Course = Course {

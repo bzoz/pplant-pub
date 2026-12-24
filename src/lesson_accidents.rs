@@ -118,7 +118,7 @@ pub const TUBE: Course = Course {
         s("Sprawdź, czy rdzeń ma wodę", "Wyciek prawie ustał, a rdzeń jest cały przykryty. Prawdziwa załoga najpierw schładza reaktor, a wtrysk zatrzymuje dopiero po sprawdzeniu, że to bezpieczne.", Read)
             .show(|r| vec![("Rdzeń pod wodą", percent(1.0 - r.plant.bare())), ("Dawka na zewnątrz", sievert(r.plant.dose.outside))]),
     ],
-    end: "Obudowa nie zatrzyma tego, co wychodzi rurą parową. Zapamiętaj też wtrysk: tutaj jego wyłączenie pomogło. W Three Mile Island ten sam ruch doprowadził do stopienia części rdzenia. Zobaczysz to w następnej lekcji.",
+    end: "Obudowa nie zatrzyma tego, co wychodzi rurą parową. Zapamiętaj też wtrysk: tutaj jego wyłączenie pomogło. W Three Mile Island ten sam ruch doprowadził do stopienia części rdzenia. Zobaczysz to w rozdziale Wielkie wypadki.",
 };
 
 pub const TMI: Course = Course {

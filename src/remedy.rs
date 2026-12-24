@@ -1,7 +1,7 @@
 //! Co zrobic podczas awarii: jeden nastepny ruch, tak jak podpowiedzialby go doswiadczony operator.
 //! Test `posluszny_operator` wykonuje te ruchy i sprawdza, ze naprawde ratuja rdzen.
 
-use crate::plant::{Circle, Plant, Source};
+use crate::plant::{Break, Circle, Plant, Source};
 
 /// Ruch, ktory da sie wykonac na panelu.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -13,6 +13,8 @@ pub enum Move {
     /// Zaciety zawor na stabilizatorze.
     Relief,
     Inject(bool),
+    /// Obejscie turbiny otwarte recznie: chlodzi reaktor i zrzuca w nim cisnienie.
+    Bypass,
     Pumps,
     Cool,
     Diesel,
@@ -55,13 +57,24 @@ pub fn remedy(p: &Plant) -> Option<(Move, &'static str)> {
     let off = !p.injection_ok && !(p.backup.spare && p.backup.spare_ok);
     if let Some(l) = k.primary {
         let c = &p.primary;
-        let short = p.bare() > 0.02 || c.void > 0.3 || c.water < 0.8 * l.volume;
+        // Mniejsze cisnienie to mniejszy wyciek i mocniejszy wtrysk. Automat otwiera obejscie tylko tyle, zeby cisnienie trzymac.
+        let leaky = p.tube || matches!(p.hole, Some(Break::Loop(_)));
+        let steam = leaky && !p.lost && !p.bypass_stuck && p.back() < 0.6;
+        // Schlodzonemu reaktorowi wystarczy woda w rurach. Dolewanie do pelnego stabilizatora trzyma w nim cisnienie i wyciek.
+        let short = p.bare() > 0.02 || c.void > 0.3 || c.water < 0.8 * l.volume && !(p.tube && steam);
+        if steam && !(short && off) {
+            if p.bypass_auto { return Some((Bypass, "Kliknij Obejście turbiny, żeby zabrać je automatowi, i otwórz je suwakiem do końca. Para zabierze ciepło, ciśnienie w reaktorze spadnie i wyciek osłabnie.")) }
+            if p.bypass_set < 0.4 { return Some((Bypass, "Przesuń suwak Otwarcie obejścia do końca. Para zabierze ciepło, ciśnienie w reaktorze spadnie i wyciek osłabnie.")) }
+        }
         // Sama rurka: wtrysk trzyma wysokie cisnienie i pcha przez nia wode.
         if p.tube && p.hole.is_none() && !(p.stuck && p.relief > 0.02) && !p.lost {
             if short && off { return Some((Inject(true), "Włącz Wtrysk awaryjny. W reaktorze jest już za mało wody.")) }
             if short { return Some((Watch, "Poczekaj, aż wtrysk uzupełni wodę w reaktorze.")) }
-            if !off && c.p > p.vessel.s.p + 3.0 {
-                return Some((Inject(false), "Wyłącz Wtrysk awaryjny. Rdzeń ma dość wody, a wtrysk trzyma wysokie ciśnienie i pcha ją przez pękniętą rurkę."));
+            if steam && !off && (c.p > 20.0 || c.boiling || c.void > 0.01) {
+                return Some((Watch, "Dobrze. Teraz poczekaj, najlepiej przy 60×. Reaktor stygnie, a wtrysk go napełnia. Nie wyłączaj wtrysku, dopóki w reaktorze jest para."));
+            }
+            if !off && (steam || c.p > p.vessel.s.p + 3.0) {
+                return Some((Inject(false), "Wyłącz Wtrysk awaryjny. Reaktor jest pełny, a wtrysk już tylko pcha wodę przez pękniętą rurkę."));
             }
             if c.p > p.vessel.s.p + 3.0 { return Some((Watch, "Dobrze. Teraz poczekaj, najlepiej przy 60×. Ciśnienie w reaktorze spada, a gdy zrówna się z ciśnieniem w wytwornicy, wyciek prawie ustanie.")) }
             return Some((Watch, "Opanowane: po obu stronach rurki jest prawie to samo ciśnienie. Pilnuj tylko, żeby pompa dawała wodę do wytwornicy. Gdy woda w reaktorze zacznie znikać, włącz wtrysk."));
@@ -77,7 +90,7 @@ pub fn remedy(p: &Plant) -> Option<(Move, &'static str)> {
     }
     // Wytwornica odbiera cieplo tylko wtedy, gdy ma wode.
     let still = |of: Circle| (0..p.pumps.len()).any(|n| p.pumps[n].of == of && !p.running(n));
-    if still(Circle::Feed) && !matches!(p.hole, Some(crate::plant::Break::Water(_))) && k.primary.is_some() {
+    if still(Circle::Feed) && !matches!(p.hole, Some(Break::Water(_))) && k.primary.is_some() {
         return Some((Pumps, "Włącz pompę zasilającą. Wytwornica bez wody nie odbierze ciepła z reaktora."));
     }
     if p.cooling_ok && still(Circle::Cool) { return Some((Cool, "Włącz pompę chłodzącą, żeby skraplacz mógł odbierać parę.")) }
@@ -91,7 +104,7 @@ pub fn remedy(p: &Plant) -> Option<(Move, &'static str)> {
 mod tests {
     use super::*;
     use crate::plan::{Fuel, Plan};
-    use crate::plant::{Break, Trip};
+    use crate::plant::Trip;
 
     fn obey(p: &mut Plant, m: Move) {
         match m {
@@ -99,6 +112,7 @@ mod tests {
             Move::Dump => p.dump(),
             Move::Isolate => p.isolate = true,
             Move::Relief => p.relief_ok = false,
+            Move::Bypass => (p.bypass_auto, p.bypass_set) = (false, 1.0),
             Move::Inject(on) => { p.injection_ok = on; if !on { p.backup.spare_ok = false } }
             Move::Pumps | Move::Cool => {
                 let of = if m == Move::Pumps { Circle::Feed } else { Circle::Cool };
@@ -138,7 +152,11 @@ mod tests {
                 }
                 println!("{f:?} {name} wtrysk {}: {said:?} paliwo {:.0}, odkryte {:.2}, ucieklo {:.0} t", !off, p.dry, p.bare(), p.primary.lost / 1000.0);
                 assert!(p.melted() == 0.0 && p.bare() < 0.3 && p.dry < 1200.0, "{f:?} {name} {off}: {said:?} {:.0} {:.2} {:?}", p.dry, p.bare(), p.events);
-                assert!(!said.is_empty() && said.len() < 5, "{f:?} {name}: podpowiedz sie waha {said:?}");
+                // Kazdy ruch najwyzej raz, a miedzy nimi czekanie.
+                let once = said.iter().enumerate().all(|(n, m)| *m == Move::Watch || !said[..n].contains(m));
+                assert!(!said.is_empty() && once, "{f:?} {name}: podpowiedz sie waha {said:?}");
+                // Bez obejscia z CANDU ucieka przez godzine 9 t zamiast 3 t.
+                if name == "rurka" { assert!(said.contains(&Move::Bypass) && p.primary.lost < 0.05 * p.primary.water * 1000.0, "{f:?}: {:.0} kg", p.primary.lost) }
             }
         }); } });
     }

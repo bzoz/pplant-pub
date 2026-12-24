@@ -217,6 +217,10 @@ fn main() {
                 "alone" => if let Some(r) = &mut app.run { r.leave_alone() },
                 "jam" => app.run.as_mut().unwrap().plant.jam(),
                 "dump" => app.run.as_mut().unwrap().plant.dump(),
+                "bypass" => {
+                    let p = &mut app.run.as_mut().unwrap().plant;
+                    (p.bypass_auto, p.bypass_set) = (false, num(1) as f64);
+                }
                 "dry" => {
                     let p = &mut app.run.as_mut().unwrap().plant;
                     (p.injection_ok, p.feed_on, p.recirc_on) = (false, false, false);
@@ -274,6 +278,7 @@ fn main() {
                         "exhaust" => Role::Exhaust,
                         "pool" => Role::PoolOut,
                         "hot" => Role::HotLeg,
+                        "loop" => Role::ColdLeg,
                         x => panic!("{x}"),
                     };
                     let p = app.plan.pipes.iter().find(|p| app.check.role(p.id).0 == role).expect("rura");

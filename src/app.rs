@@ -4,7 +4,7 @@
 use crate::audio::{Snd, LOOPS};
 use crate::paint::{alpha, hex, Col, Frame, Paint, Weight, V2};
 use crate::paint::blend;
-use crate::lesson::{find, like, tail, Goal, Lesson, To, CHAPTERS, COURSES};
+use crate::lesson::{find, like, tail, weak, Goal, Lesson, To, CHAPTERS, COURSES};
 use crate::order::ORDERS;
 use crate::plan::{dist, route, Check, End, Fuel, Item, Kind, Level, Plan, Role, Socket, SNAP, WALL};
 use crate::plant::{Circle, Plant, Source, Spec, Trip};
@@ -607,7 +607,7 @@ impl App {
             Goal::Do(b, _) if step.goal.pace().is_none_or(|v| self.run.as_ref().is_some_and(|r| r.speed < v)) => b,
             Goal::Set(b, ..) | Goal::Pick(_, b, _) => b,
             Goal::Crane(..) => match self.next() { To::Press(b) => b, _ => self.target_name() },
-            Goal::Try(_) if l.asked => step.hint.map_or("", |h| h.0),
+            Goal::Try(_) if l.asked => step.tip(self).map_or("", |h| h.0),
             _ => "",
         }
     }
@@ -628,7 +628,8 @@ impl App {
                     Goal::Join(..) if self.trace.is_some() => "Teraz wybierz drugie zielone kółko.",
                     Goal::Join(..) if small => "Stuknij jedno z zielonych kółek.",
                     Goal::Join(..) => "Kliknij jedno z zielonych kółek.",
-                    Goal::Try(_) if step.hint.is_some() => "Gdy nie wiesz, co dalej, naciśnij Podpowiedź.",
+                    Goal::Try(_) if step.quiz() && self.lesson.as_ref().is_some_and(|l| l.asked) => "Teraz wystarczy poczekać.",
+                    Goal::Try(_) if step.quiz() => "Gdy nie wiesz, co dalej, naciśnij Podpowiedź.",
                     Goal::Lift(_) if !small => "Przeciągnij element w zaznaczone miejsce.",
                     Goal::Lift(k) if self.chosen == self.plan.first(*k).map(|i| i.id) => "Przeciągnij go palcem w zaznaczone miejsce.",
                     Goal::Lift(_) => "Stuknij generator awaryjny, żeby go zaznaczyć.",
@@ -678,6 +679,7 @@ impl App {
                 (false, true) => "Otwórz Sterowanie i przesuń w lewo suwak:",
                 (false, false) => "W panelu po lewej przesuń w lewo suwak:",
             },
+            ("Otwarcie obejścia", _) => if small { "Otwórz Sterowanie i przesuń w prawo suwak:" } else { "W panelu po lewej przesuń w prawo suwak:" },
             _ => if small { "Otwórz Sterowanie i naciśnij:" } else { "Naciśnij po lewej:" },
         };
         Some(format!("{} {}", tr(at), tr(name)))
@@ -692,7 +694,7 @@ impl App {
                 let c = self.check.chains.iter().find(|c| c.role == Role::Main)?;
                 c.gear.iter().filter_map(|g| self.plan.item(g.0)).find(|i| i.kind == Kind::Valve).map(|i| (i.center(), i.id))
             }
-            _ if self.breaking && self.lesson.as_ref().and_then(|l| l.step()).is_some_and(|s| s.goal.asks("Pęknięcie rury")) => past(true),
+            _ if self.breaking && self.lesson.as_ref().and_then(|l| l.step()).is_some_and(|s| s.goal.asks("Pęknięcie rury")) => weak(&self.plan, &self.check),
             _ => None,
         }
     }
@@ -1400,7 +1402,7 @@ impl App {
         let (title, text) = seen.map_or(("Lekcja skończona", course.end), |s| (s.title, s.text));
         k.text(x, y0 + 80.0 * s, tr(title), 23.0, Bold, LINE);
         // Podpowiedz zastepuje polecenie, bo na lezacym telefonie nie ma miejsca na jedno i drugie.
-        let hint = l.step().filter(|_| gone == 0).and_then(|s| s.hint);
+        let hint = l.step().filter(|_| gone == 0).and_then(|s| s.tip(self));
         let (text, ink) = hint.filter(|_| l.asked).map_or((text, hex(0xC9D5EA)), |h| (h.1, ACCENT));
         let mut y = k.p.wrap(x, y0 + 110.0 * s, inner, tr(text), 18.0 * s, ink);
         if gone > 0 { y = k.p.wrap(x, y + 6.0 * s, inner, tr("To już było. Lekcja czeka na dalszy ciąg."), 18.0 * s, GREEN) }
@@ -2974,7 +2976,7 @@ impl App {
         y += 14.0 * s;
         if self.topic == 13 && !p.spec.magic { return escaped(k, p, x, y, wide, s) }
         // Opis nie moze zdradzic rozwiazania zadania.
-        let quiz = self.lesson.as_ref().is_some_and(|l| !l.asked && l.step().is_some_and(|q| q.hint.is_some()));
+        let quiz = self.lesson.as_ref().is_some_and(|l| !l.asked && l.step().is_some_and(|q| q.quiz()));
         k.text(x, y, tr("Co się dzieje"), 21.0, Bold, l.text);
         y = k.p.wrap(x, y + 32.0 * s, wide, tr(if quiz { "Coś się tu nie zgadza. Porównaj wskaźniki ze sobą i z rysunkiem." } else { story(p) }), 18.0 * s, hex(0xC9D5EA)) + 20.0 * s;
         // Lekcja sama prowadzi, a na dyzurze i w Fukushimie trzeba zgadnac samemu.
