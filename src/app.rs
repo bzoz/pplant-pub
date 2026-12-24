@@ -4,7 +4,7 @@
 use crate::audio::{Snd, LOOPS};
 use crate::paint::{alpha, hex, Col, Frame, Paint, Weight, V2};
 use crate::paint::blend;
-use crate::lesson::{find, like, tail, weak, Goal, Lesson, To, CHAPTERS, COURSES};
+use crate::lesson::{crack, find, like, weak, Goal, Lesson, To, CHAPTERS, COURSES};
 use crate::order::ORDERS;
 use crate::plan::{dist, route, Check, End, Fill, Fuel, Item, Kind, Level, Plan, Role, Socket, SNAP, WALL};
 use crate::plant::{Circle, Plant, Source, Spec, Trip};
@@ -547,7 +547,7 @@ impl App {
         let l = self.lesson.as_mut().unwrap();
         (l.at, l.back, l.asked, l.waited) = (at, 0, false, 0.0);
         let steps = COURSES[n].steps;
-        if self.small && at > was && matches!(steps[was].goal, Goal::Do("Poziom wody" | "Bor w wodzie" | "Ksenon w paliwie" | "Najgorętsza kula" | "Ciśnienie w reaktorze" | "Woda w stabilizatorze" | "Prędkość okrętu" | "Moderator" | "Dawka na zewnątrz", _)) {
+        if self.small && at > was && matches!(steps[was].goal, Goal::Do("Poziom wody" | "Bor w wodzie" | "Ksenon w paliwie" | "Najgorętsza kula" | "Ciśnienie w reaktorze" | "Woda w stabilizatorze" | "Prędkość okrętu" | "Moderator" | "Dawka na zewnątrz" | "Próżnia w skraplaczu", _)) {
             // Wzor, o ktory chodzi, jest na dole tego panelu.
             self.scroll[1] = f32::MAX;
         } else {
@@ -693,9 +693,9 @@ impl App {
             (n, Goal::Set(b, now, [lo, ..])) if n == *b && small && self.rig().is_some() => if self.run.as_ref().is_some_and(|r| now(r) < *lo) { "Przesuń w prawo suwak:" } else { "Przesuń w lewo suwak:" },
             ("RBMK", _) if small => "Naciśnij przycisk:",
             ("Rdzeń", _) => "Naciśnij u góry:",
-            ("Rura za zaworem" | "Rura przed zaworem" | "Zawór na rurze parowej", _) => if small { "Stuknij na rysunku:" } else { "Kliknij na rysunku:" },
+            ("Rura za zaworem" | "Rura przed zaworem" | "Rura przed pompą" | "Rura za pompą" | "Zawór na rurze parowej", _) => if small { "Stuknij na rysunku:" } else { "Kliknij na rysunku:" },
             ("Zużycie" | "Miesiąc pracy" | "Najciemniejsza kolumna", _) => if small { "Stuknij na mapie rdzenia:" } else { "Kliknij na mapie rdzenia:" },
-            ("Poziom wody" | "Bor w wodzie" | "Ksenon w paliwie" | "Najgorętsza kula" | "Ciśnienie w reaktorze" | "Woda w stabilizatorze" | "Prędkość okrętu" | "Moderator" | "Dawka na zewnątrz", _) => if small { "Otwórz Pomiary i wybierz:" } else { "Kliknij po prawej:" },
+            ("Poziom wody" | "Bor w wodzie" | "Ksenon w paliwie" | "Najgorętsza kula" | "Ciśnienie w reaktorze" | "Woda w stabilizatorze" | "Prędkość okrętu" | "Moderator" | "Dawka na zewnątrz" | "Próżnia w skraplaczu", _) => if small { "Otwórz Pomiary i wybierz:" } else { "Kliknij po prawej:" },
             (n, Goal::Set(b, now, [lo, ..])) if n == *b => match (self.run.as_ref().is_some_and(|r| now(r) < *lo), small) {
                 (true, true) => "Otwórz Sterowanie i przesuń w prawo suwak:",
                 (true, false) => "W panelu po lewej przesuń w prawo suwak:",
@@ -709,10 +709,8 @@ impl App {
     }
     /// Miejsce na rysunku pracujacej elektrowni, w ktore lekcja kaze kliknac, i rura, ktora tam jest.
     fn aim(&self) -> Option<(V2, u32)> {
-        let past = |b| tail(&self.plan, &self.check, b);
         match self.point() {
-            "Rura za zaworem" => past(true),
-            "Rura przed zaworem" => past(false),
+            n if n.starts_with("Rura ") => crack(&self.plan, &self.check, n),
             n if HAND.contains(&n) && !self.keeper => self.plan.first(Kind::Pressurizer).map(|i| (i.center(), i.id)),
             "Zawór na rurze parowej" => {
                 let c = self.check.chains.iter().find(|c| c.role == Role::Main)?;
@@ -772,8 +770,8 @@ impl App {
             self.sounds.push((Snd::Click, 0.6, 1.0));
             self.topic = if self.check.spec.is_some_and(|k| k.open) { 1 } else { 0 };
         }
-        if let Some(r) = self.run.as_mut().filter(|_| self.lesson.as_ref().is_some_and(|l| l.course().duty())) {
-            r.shift = Some(crate::shift::Shift::drill(r.plant.electric));
+        if let Some((r, fault)) = self.run.as_mut().zip(self.lesson.as_ref().and_then(|l| l.course().duty())) {
+            r.shift = Some(crate::shift::Shift::drill(r.plant.electric, fault));
         }
     }
     fn file(&self) -> std::path::PathBuf {
@@ -941,7 +939,7 @@ impl App {
             self.cam = [(e[0] + e[2]) / 2.0 + off[0], (e[1] - head + e[3] + pad) / 2.0 + room / 2.0 / self.zoom + off[1]];
         }
         let map = self.ship_map(w, h).filter(|_| !self.in_hall());
-        let inside = !map.is_some_and(|r| i.mouse[0] > r[0] && i.mouse[1] > r[1] && i.mouse[0] < r[0] + r[2] && i.mouse[1] < r[1] + r[3]) && i.mouse[0] > f[0] && i.mouse[0] < f[0] + f[2] && i.mouse[1] > f[1] && i.mouse[1] < f[1] + f[3] && self.drawer.is_none() && !self.console(w, h).is_some_and(|c| i.mouse[0] > c[0] && i.mouse[1] > c[1] && i.mouse[0] < c[0] + c[2] && i.mouse[1] < c[1] + c[3]) && !self.held.is_some_and(|c| i.mouse[0] > c[0] && i.mouse[1] > c[1] && i.mouse[0] < c[0] + c[2] && i.mouse[1] < c[1] + c[3]) && !self.rules && !self.judged() && !self.tried() && !self.lesson.as_ref().is_some_and(|l| {
+        let inside = !map.is_some_and(|r| i.mouse[0] > r[0] && i.mouse[1] > r[1] && i.mouse[0] < r[0] + r[2] && i.mouse[1] < r[1] + r[3]) && i.mouse[0] > f[0] && i.mouse[0] < f[0] + f[2] && i.mouse[1] > f[1] && i.mouse[1] < f[1] + f[3] && self.drawer.is_none() && !self.console(w, h).is_some_and(|c| i.mouse[0] > c[0] && i.mouse[1] > c[1] && i.mouse[0] < c[0] + c[2] && i.mouse[1] < c[1] + c[3]) && !self.held.is_some_and(|c| i.mouse[0] > c[0] && i.mouse[1] > c[1] && i.mouse[0] < c[0] + c[2] && i.mouse[1] < c[1] + c[3]) && !self.map_card(h).is_some_and(|c| i.mouse[0] > c[0] && i.mouse[1] > c[1] && i.mouse[0] < c[0] + c[2] && i.mouse[1] < c[1] + c[3]) && !self.rules && !self.judged() && !self.tried() && !self.lesson.as_ref().is_some_and(|l| {
             let c = l.card;
             i.mouse[0] > c[0] && i.mouse[0] < c[0] + c[2] && i.mouse[1] > c[1] && i.mouse[1] < c[1] + c[3]
         });
@@ -1390,10 +1388,10 @@ impl App {
                     k.p.dash(a, e, 2.5 * s, 16.0 * s, c);
                 }
             }
-            Goal::Join(_, a, b, via) => {
+            Goal::Join(role, a, b, via) => {
                 let ends = [a, b].map(|e| find(&self.plan, *e).and_then(|e| self.plan.end(e)));
                 let [Some(a), Some(b)] = ends else { return };
-                for g in route(&a, &b, via).windows(2) {
+                for g in route(&a, &b, &l.bends(*role, via)).windows(2) {
                     k.p.dash(to(g[0]), to(g[1]), 3.0 * s, 16.0 * s, c);
                 }
                 for e in [a, b] {
@@ -1871,12 +1869,12 @@ impl App {
         let mut near: (f32, Option<End>) = (if touch { 36.0 } else { 24.0 } * s, None);
         let start = self.trace.as_ref().map(|t| t.0);
         // W lekcji licza sie tylko dwa zaznaczone przylacza.
-        let aim = self.lesson.as_ref().and_then(|l| l.step()).and_then(|q| if let Goal::Join(_, p, q, bends) = &q.goal { Some((find(&self.plan, *p)?, find(&self.plan, *q)?, *bends)) } else { None });
+        let aim = self.lesson.as_ref().and_then(|l| if let Goal::Join(role, p, q, bends) = &l.step()?.goal { Some((find(&self.plan, *p)?, find(&self.plan, *q)?, l.bends(*role, bends))) } else { None });
         for i in &self.plan.items {
             for (n, q) in i.sockets().enumerate() {
                 let e = (i.id, n);
                 let at = to(q.at);
-                let ok = start.is_none_or(|a| self.plan.fits(a, e)) && aim.is_none_or(|(p, q, _)| e == p || e == q);
+                let ok = start.is_none_or(|a| self.plan.fits(a, e)) && aim.as_ref().is_none_or(|(p, q, _)| e == *p || e == *q);
                 let busy = used(e) && !(q.port == crate::plan::Port::In && i.kind == Kind::Condenser) && q.port != crate::plan::Port::Relief && !matches!(q.port, crate::plan::Port::Feed);
                 let c = if start == Some(e) { ACCENT } else if busy { alpha(LINE, 0.25) } else if ok { if start.is_some() { GREEN } else { LINE } } else { alpha(LINE, 0.25) };
                 k.p.disc(at[0], at[1], 7.5 * s, FIELD);
@@ -1920,7 +1918,7 @@ impl App {
                         let mut via = via;
                         let (mut a, mut e) = (a, e);
                         // Rura z samouczka idzie droga z podgladu i zgodnie z woda, zeby pompa wstawila sie we wlasciwa strone.
-                        if let Some((p, q, bends)) = aim { (a, e, via) = (p, q, bends.to_vec()) }
+                        if let Some((p, q, bends)) = aim { (a, e, via) = (p, q, bends) }
                         self.chosen = Some(self.plan.join(a, e, &via));
                         self.trace = None;
                         self.tool = Tool::Select;
@@ -2859,6 +2857,8 @@ impl App {
         let rescue = r.fuku;
         let mut shift = r.shift.take();
         let duty = shift.is_some();
+        // Pompa i miejsce dla ekipy nazywaja sie tak samo: lekcja podswietla ekipe tylko w zadaniu.
+        let send = duty && step.is_some_and(|q| q.quiz());
         let p = &mut r.plant;
         let mut y = 104.0 * s;
         k.text(28.0 * s, y + 10.0 * s, tr("Sterowanie"), 17.0, Medium, k.l.sub);
@@ -2886,7 +2886,7 @@ impl App {
             };
             let r = [14.0 * s, at.get(), 272.0 * s, 56.0 * s];
             let hit = sw(k, &format!("P{}  {}", x.number, tr(pump_name(x.of, &p.spec))), t, on);
-            k.mark(r, tr(pump_name(x.of, &p.spec)));
+            if !send { k.mark(r, tr(pump_name(x.of, &p.spec))) }
             if k.over(r) { hover = Some(x.id) }
             if hit { p.press(n) }
         }
@@ -3009,7 +3009,7 @@ impl App {
         y += 92.0 * s;
         if !(magic && open) { k.text(28.0 * s, y, tr(if duty { "Wyślij ekipę" } else if rescue { "Ratunek" } else { "Wywołaj awarię" }), 17.0, Medium, k.l.sub); }
         y += 14.0 * s;
-        if let Some(d) = &mut shift { y = Self::crew(k, s, y, d, p.time) }
+        if let Some(d) = &mut shift { y = Self::crew(k, s, y, d, p.time, send) }
         let mut act = |k: &mut Ink, t: &str, on: bool| {
             let hit = k.button([14.0 * s, y, 272.0 * s, 42.0 * s], tr(t), on);
             y += 48.0 * s;
@@ -3172,22 +3172,30 @@ impl App {
         y
     }
 
+    /// Przyciski paliwa sa tylko w zwyklej pracy: lekcja, dyzur i scenariusz maja wlasny bieg.
+    fn refuels(&self) -> bool {
+        self.layer == 4 && self.run.as_ref().is_some_and(|r| r.calm()) && self.lesson.as_ref().is_none_or(|l| l.course().steps.iter().any(|s| matches!(s.goal, Goal::Do("Miesiąc pracy", _))))
+    }
+    /// Karta mapy rdzenia. Klikniecie w nia nie trafia w pompe pod spodem.
+    fn map_card(&self, h: f32) -> Option<R> {
+        let r = self.run.as_ref().filter(|r| self.map && !self.rules && !self.in_hall() && !r.plant.spec.magic)?;
+        let (s, more) = (self.scale, if self.refuels() { 52.0 } else { 0.0 });
+        let [x, y] = if self.small { [10.0 * s, h - (if r.steps.is_some() { 520.0 } else { 390.0 } + more) * s] } else { [316.0 * s, 88.0 * s] };
+        Some([x, y, 332.0 * s, (272.0 + more) * s])
+    }
     /// Przekroj rdzenia: kazda komorka siatki osobno.
     fn core_map(&mut self, k: &mut Ink, h: f32) {
-        if !self.map { return }
         enum Do { Month, Hall, Swap(usize) }
         let mut act = None;
         let Some(r) = self.run.as_ref().filter(|r| !r.plant.spec.magic) else { return };
         let (p, r0) = (&r.plant, r);
         let s = self.scale;
         let (nx, nz) = (p.core.nx, p.core.nz);
-        // Przyciski paliwa sa tylko w zwyklej pracy: lekcja, dyzur i scenariusz maja wlasny bieg.
-        let fuel = self.layer == 4 && r.calm() && self.lesson.as_ref().is_none_or(|l| l.course().steps.iter().any(|s| matches!(s.goal, Goal::Do("Miesiąc pracy", _))));
-        let more = if fuel { 52.0 * s } else { 0.0 };
-        let (mut x0, mut y0, wide, tall) = (316.0 * s, 88.0 * s, 300.0 * s, 160.0 * s);
-        if self.small { (x0, y0) = (10.0 * s, h - if r.steps.is_some() { 520.0 } else { 390.0 } * s - more) }
+        let fuel = self.refuels();
+        let (wide, tall) = (300.0 * s, 160.0 * s);
+        let Some(card) = self.map_card(h) else { return };
+        let (x0, y0) = (card[0], card[1]);
         let (cw, ch) = (wide / nx as f32, tall / nz as f32);
-        let card = [x0, y0, wide + 32.0 * s, tall + 112.0 * s + more];
         k.p.rect(card[0], card[1], card[2], card[3], 10.0 * s, alpha(WORK.panel, 0.94));
         let names = ["Moc", "Paliwo", "Para", "Ksenon", "Zużycie"];
         // Szerokosc idzie za napisem, a wszystkie napisy maja te sama wielkosc.

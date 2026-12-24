@@ -106,8 +106,10 @@ impl Shift {
     }
 
     /// Dyzur na niby: stale zapotrzebowanie, najpierw nieszczelne obejscie, potem klamiacy czujnik.
-    pub fn drill(full: f64) -> Self {
-        Shift { load: vec![0.8; 25], fault: Place::Bypass, from: 300.0, drill: true, then: Some((Place::Gauge, 300.0)), ..Self::new(0, full) }
+    /// Pompa chlodzaca slabnie bardzo powoli, wiec w cwiczeniu psuje sie juz od poltorej godziny.
+    pub fn drill(full: f64, fault: Place) -> Self {
+        let (from, then) = if fault == Place::Cooling { (-5400.0, None) } else { (300.0, Some((Place::Gauge, 300.0))) };
+        Shift { load: vec![0.8; 25], fault, from, drill: true, then, ..Self::new(0, full) }
     }
 
     /// Ile pradu chce miasto po `t` sekundach dyzuru [MW].

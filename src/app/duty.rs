@@ -30,9 +30,10 @@ impl App {
         self.run.as_ref().and_then(|r| r.shift.as_ref()).is_some_and(|s| s.done)
     }
 
-    /// Przyciski ekipy w lewym panelu. Zwraca, gdzie sie skonczyly.
-    pub(super) fn crew(k: &mut Ink, s: f32, y: f32, shift: &mut Shift, now: f64) -> f32 {
-        let mut y = y;
+    /// Przyciski ekipy w lewym panelu. `lit`: czy lekcja moze je podswietlic. Zwraca, gdzie sie skonczyly.
+    pub(super) fn crew(k: &mut Ink, s: f32, y: f32, shift: &mut Shift, now: f64, lit: bool) -> f32 {
+        let (mut y, point) = (y, k.point);
+        if !lit { k.point = "" }
         for to in Place::ALL {
             let busy = shift.team.filter(|t| t.0 == to);
             let left = busy.map(|t| (100.0 * (1.0 - (t.1 - now) / CHECK)).clamp(0.0, 100.0));
@@ -42,6 +43,7 @@ impl App {
             k.mark(r, tr(to.name()));
             y += 48.0 * s;
         }
+        k.point = point;
         y
     }
 

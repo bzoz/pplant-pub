@@ -200,7 +200,7 @@ pub const DRILL: Course = Course {
     name: "Ćwiczenia przed dyżurem",
     about: "Prąd dla miasta i dwie usterki, o których nikt nie powie.",
     fuel: Fuel::Bwr,
-    given: Given::Shift,
+    given: Given::Shift(Spot::Bypass),
     calm: true,
     rough: false,
     steps: &[

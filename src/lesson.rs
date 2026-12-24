@@ -25,9 +25,17 @@ mod uranium;
 mod crane;
 #[path = "lesson_tanks.rs"]
 mod tanks;
+#[path = "lesson_units.rs"]
+mod units;
+#[path = "lesson_build.rs"]
+mod build;
+#[path = "lesson_faults.rs"]
+mod faults;
 
 /// Przylacze w projekcie: rodzaj elementu i numer przylacza.
 pub type Spot = (Kind, usize);
+/// Zamiast zalaman rury: ma isc tak jak we wzorze.
+const TRACK: &[V2] = &[[f32::INFINITY; 2]];
 
 pub enum Goal {
     /// Postaw element.
@@ -136,9 +144,9 @@ impl Course {
     pub fn crane(&self) -> bool {
         self.steps.iter().any(|s| matches!(s.goal, Crane(..)))
     }
-    /// Lekcja na niby-dyzurze.
-    pub fn duty(&self) -> bool {
-        matches!(self.given, Given::Shift)
+    /// Pierwsza usterka na niby-dyzurze, jezeli to lekcja o dyzurze.
+    pub fn duty(&self) -> Option<crate::shift::Place> {
+        match self.given { Given::Shift(p) => Some(p), _ => None }
     }
 }
 
@@ -159,9 +167,9 @@ enum Given {
     /// Reaktor i maszynownia, bez obiegu miedzy nimi.
     Loop,
     All,
-    /// Gotowa elektrownia, a w czasie pracy cwiczebny dyzur.
-    Shift,
-    /// Gotowa elektrownia bez tych elementow i ich rur; wzorem jest cala.
+    /// Gotowa elektrownia, a w czasie pracy cwiczebny dyzur z ta usterka.
+    Shift(crate::shift::Place),
+    /// Gotowa elektrownia bez tych elementow i ich rur, a takze bez rur, ktore gracz ma polozyc sam; wzorem jest cala.
     Less(fn() -> Plan, &'static [Kind]),
     /// Gotowa elektrownia do poprawienia; wzorem jest poprawiona.
     Fix(fn() -> Plan),
@@ -258,12 +266,13 @@ fn dial<const N: usize>(r: &Run) -> f64 {
 
 /// Rozdzialy na liscie i ich lekcje po kolei. Na komputerze miesci sie dziewiec lekcji w rozdziale.
 /// Numery lekcji sa zapisane u graczy, wiec nowe dochodza na koncu tablicy.
-pub const CHAPTERS: [(&str, &[usize]); 6] = [
+pub const CHAPTERS: [(&str, &[usize]); 7] = [
     ("Od czajnika do prądu", &[6, 7, 9, 10, 0, 8, 1, 2, 3]),
-    ("Części elektrowni", &[24, 25, 26, 27, 28]),
-    ("Rodzaje reaktorów", &[14, 37, 38, 5, 15, 16, 13, 17]),
+    ("Części elektrowni", &[39, 24, 40, 25, 47, 26, 27, 28]),
+    ("Rodzaje reaktorów", &[14, 5, 15, 16, 13, 48, 17]),
+    ("Budowa reaktorów", &[37, 38, 43, 41, 42, 44]),
     ("Paliwo", &[11, 12, 30, 31, 32, 33]),
-    ("Awarie", &[4, 18, 19, 34, 35, 36, 23]),
+    ("Awarie", &[4, 18, 45, 19, 34, 35, 36, 23, 46]),
     ("Wielkie wypadki", &[20, 21, 29, 22]),
 ];
 /// Wszystkie lekcje w kolejnosci z listy.
@@ -271,7 +280,7 @@ pub fn order() -> impl Iterator<Item = usize> {
     CHAPTERS.iter().flat_map(|c| c.1.iter().copied())
 }
 
-pub static COURSES: [Course; 39] = [
+pub static COURSES: [Course; 49] = [
     Course {
         name: "Zbuduj pierwszy reaktor",
         about: "Od pustej kartki do działającego reaktora w basenie.",
@@ -635,6 +644,16 @@ pub static COURSES: [Course; 39] = [
     rescue::DRY_PIPES,
     tanks::KEEPER,
     tanks::TANKS,
+    units::HOUSE,
+    units::GRID,
+    build::SHIP,
+    build::PEBBLES,
+    build::CANDU,
+    build::GRAPHITE,
+    faults::FEED,
+    faults::PUMP,
+    faults::DARK,
+    faults::ROD,
 ];
 
 pub struct Lesson {
@@ -688,13 +707,29 @@ impl Lesson {
     pub fn step(&self) -> Option<&'static Step> {
         COURSES[self.n].steps.get(self.at)
     }
-    /// Po postawieniu wytwornicy albo stabilizatora wracaja ich rury, ktorych ta lekcja nie uczy.
-    pub fn wire(&self, plan: &mut Plan) {
-        if !matches!(self.course().given, Given::Loop | Given::Less(..)) { return }
+    /// Czy gracz sam prowadzi te rure.
+    fn taught(&self, r: Role) -> bool {
+        self.course().steps.iter().any(|s| matches!(s.goal, Join(q, ..) if q == r))
+    }
+    /// Zalamania rury z kroku lekcji albo ze wzoru.
+    pub fn bends(&self, role: Role, given: &[V2]) -> Vec<V2> {
+        if !given.first().is_some_and(|p| p[0].is_infinite()) { return given.to_vec() }
         let c = self.model.check();
-        let taught = |r: Role| self.course().steps.iter().any(|s| matches!(s.goal, Join(q, ..) if q == r));
-        for p in self.model.pipes.iter().filter(|p| !taught(c.role(p.id).0)) {
-            let end = |e: End| plan.item(e.0).or_else(|| plan.first(self.model.item(e.0)?.kind).filter(|i| matches!(i.kind, Kind::Boiler | Kind::Pressurizer))).map(|i| (i.id, e.1));
+        c.chains.iter().filter(|c| c.role == role).flat_map(|c| &c.pipes).flat_map(|&(id, fwd)| {
+            let mut v = self.model.pipes.iter().find(|p| p.id == id).map_or(vec![], |p| p.via.clone());
+            if !fwd { v.reverse() }
+            v
+        }).collect()
+    }
+    /// Po postawieniu elementu, ktorego brakowalo, wracaja jego rury, ktorych ta lekcja nie uczy.
+    pub fn wire(&self, plan: &mut Plan) {
+        let gone: &[Kind] = match self.course().given { Given::Loop => &[], Given::Less(_, gone) => gone, _ => return };
+        let c = self.model.check();
+        for p in self.model.pipes.iter().filter(|p| !self.taught(c.role(p.id).0)) {
+            let end = |e: End| {
+                let kind = self.model.item(e.0)?.kind;
+                plan.item(e.0).filter(|i| i.kind == kind).or_else(|| plan.first(kind).filter(|_| gone.contains(&kind) || matches!(kind, Kind::Boiler | Kind::Pressurizer))).map(|i| (i.id, e.1))
+            };
             let (Some(a), Some(b)) = (end(p.from), end(p.to)) else { continue };
             if !plan.pipes.iter().any(|q| q.from == a && q.to == b) { plan.join(a, b, &p.via); }
         }
@@ -723,7 +758,7 @@ impl Lesson {
     pub fn sheet(&self) -> Plan {
         let mut p = self.model.clone();
         match self.course().given {
-            Given::All | Given::Shift | Given::Bench(Rig::Power) => return p,
+            Given::All | Given::Shift(_) | Given::Bench(Rig::Power) => return p,
             Given::Fix(_) => return Plan::preset(self.course().fuel),
             Given::Bench(rig) => {
                 p.items.retain(|i| i.kind == Kind::Vessel || rig == Rig::Steam && i.kind == Kind::Core);
@@ -743,6 +778,10 @@ impl Lesson {
                 p.pipes.retain(|q| stays(q.from) && stays(q.to));
             }
             Given::Less(_, gone) => {
+                for c in p.check().chains.iter().filter(|c| self.taught(c.role)) {
+                    p.pipes.retain(|q| c.pipes.iter().all(|x| x.0 != q.id));
+                    p.items.retain(|i| c.gear.iter().all(|x| x.0 != i.id));
+                }
                 p.items.retain(|i| !gone.contains(&i.kind));
                 let stays = |e: End| p.items.iter().any(|i| i.id == e.0);
                 p.pipes.retain(|q| stays(q.from) && stays(q.to));
@@ -865,7 +904,7 @@ impl Goal {
             // Reaktor testowy wylaczony albo zniszczony inaczej, niz prosi krok: za wczesnie albo z ruszonymi pretami.
             Do("Wyrwany pręt" | "Automat", _) if plant(a, |p| p.spec.lid.is_some_and(|l| l.bolts > 0.0) && (p.slag > 0.0 || p.lid[0] > 0.0 || p.scram.is_some_and(|s| p.time - s.1 > 1.0))) => ("Ta próba poszła inaczej, niż trzeba. Zacznij od nowa i ruszaj tylko to, co podświetlone.", "Od nowa"),
             Do("Zacięte pręty", _) if plant(a, |p| p.rods > 0.9 && !p.bath.jammed) => ("Pręty zdążyły już wjechać do rdzenia. Zacznij od nowa.", "Od nowa"),
-            Set("Moc zadana", ..) | Do("10×", _) if plant(a, |p| p.spec.ship && !p.grid) => ("Reaktor nie kręci już śrubą. Zacznij ten kawałek od nowa.", "Od nowa"),
+            Set("Moc zadana", ..) | Do("10×", _) if plant(a, |p| p.spec.ship && !p.grid) && !a.lesson.as_ref().is_some_and(|l| l.course().uses("Wał śruby")) => ("Reaktor nie kręci już śrubą. Zacznij ten kawałek od nowa.", "Od nowa"),
             Set("Moc zadana", ..) | Do("10×", _) if plant(a, |p| p.spec.ship && !p.auto) => ("Mocy pilnuje automat, a teraz jest wyłączony.", "Automat"),
             // Wodor: upust i zawory otwarte za wczesnie zmieniaja przebieg, a wybuch konczy probe, w ktorej mialo go nie byc.
             Do("60×" | "600×", _) if plant(a, |p| p.hatch) && early(a, VENT) => ("Upust jest otwarty. Najpierw zobaczmy, co się stanie bez niego, więc go zamknij.", VENT),
@@ -930,6 +969,17 @@ fn gears<'a>(plan: &'a Plan, check: &'a Check, k: Kind, r: Role) -> impl Iterato
 /// Rura parowa za zaworem, juz poza obudowa, albo przed nim: jej srodek i numer. Tu lekcja kaze ja rozerwac.
 pub fn tail(plan: &Plan, check: &Check, behind: bool) -> Option<(V2, u32)> {
     middle(plan, |id| check.role(id).0 == Role::Main && check.behind(plan, id, Kind::Valve) == behind)
+}
+/// Rura, ktora lekcja kaze rozerwac, po nazwie z karty.
+pub fn crack(plan: &Plan, check: &Check, name: &str) -> Option<(V2, u32)> {
+    let feed = |behind| middle(plan, |id| check.role(id).0 == Role::Feed && check.behind(plan, id, Kind::Pump) == behind);
+    match name {
+        "Rura za zaworem" => tail(plan, check, true),
+        "Rura przed zaworem" => tail(plan, check, false),
+        "Rura przed pompą" => feed(false),
+        "Rura za pompą" => feed(true),
+        _ => None,
+    }
 }
 /// Rura, ktora lekcja kaze rozerwac, gdy nie mowi, ktora: powrotna w obiegu pierwotnym albo parowa za zaworem.
 pub fn weak(plan: &Plan, check: &Check) -> Option<(V2, u32)> {

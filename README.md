@@ -26,13 +26,14 @@ cargo run --release
 
 ## Od czego zacząć
 
-Najlepiej od **samouczka** na ekranie startowym. Trzydzieści dziewięć krótkich lekcji podświetla, co kliknąć, i od razu pokazuje skutek. Są w sześciu rozdziałach:
+Najlepiej od **samouczka** na ekranie startowym. Czterdzieści dziewięć krótkich lekcji podświetla, co kliknąć, i od razu pokazuje skutek. Są w siedmiu rozdziałach:
 
 - **Od czajnika do prądu**: zaczynasz od magicznego źródła ciepła, a kończysz na całej elektrowni i rozruchu od zera.
-- **Części elektrowni**: zawory, zasilanie awaryjne, próby awarii, własne reguły automatyki i powiększanie elektrowni.
-- **Rodzaje reaktorów**: PWR i jego stabilizator ciśnienia, wytwornica i zapas wody złożone z pustych zbiorników, a do tego bor, CANDU, okręt podwodny, reaktor z kulami i reaktor testowy.
+- **Części elektrowni**: obudowa bezpieczeństwa, generator i sieć, zawory, zasilanie awaryjne, PWR bez prądu, próby awarii, własne reguły automatyki i powiększanie elektrowni.
+- **Rodzaje reaktorów**: PWR i bor, CANDU, okręt podwodny, reaktor z kulami, reaktor testowy i wyrwany pręt.
+- **Budowa reaktorów**: stabilizator ciśnienia, wytwornica i zapas wody złożone z pustych zbiorników, a potem CANDU, okręt podwodny, reaktor z kul i RBMK.
 - **Paliwo**: ksenon, zużycie paliwa, koszulki i wzbogacenie, wymiana paliwa w hali, basen i wypadek krytyczny.
-- **Awarie**: po czym poznać awarię i co zrobić po kolei. Pęknięta rura i rurka, duży wyciek, CANDU bez wody w rurach i ćwiczenia przed dyżurem.
+- **Awarie**: po czym poznać awarię i co zrobić po kolei. Pęknięta rura parowa, zasilająca i rurka wytwornicy, duży wyciek, CANDU bez wody w rurach, skraplacz bez próżni i ćwiczenia przed dyżurem.
 - **Wielkie wypadki**: Three Mile Island, Fukushima, wybuch wodoru i Czarnobyl.
 
 Trzy lekcje to **warsztaty**: budujesz tylko jeden element, a resztą zajmuje się magia. W warsztacie rdzenia widać, ile neutronów dodają i zabierają pręty, para, temperatura wody, wielkość rdzenia i paliwo. W warsztacie wytwornicy sprawdzasz, ile ciepła przejdzie przez wymiennik. W warsztacie sprawności wyciskasz z tego samego ciepła jak najwięcej prądu. Liczby dają te same wzory, co w całej grze.
