@@ -46,11 +46,18 @@ impl App {
     pub(super) fn rules_page(&mut self, k: &mut Ink, area: R) {
         let s = self.scale;
         k.p.rect(area[0], area[1], area[2], area[3], 0.0, INK);
+        // Lekcja ustawia wlasna regule gracza, czyli ostatnia, wiec nie zgubi sie ona wsrod fabrycznych.
+        if matches!(k.point, "Ciśnienie w skraplaczu" | "Próg" | "Włącz pompy chłodzące") { self.rule = self.book().len().checked_sub(1) }
         self.pull(k, 3, area);
         let off = [0.0, (area[1] - self.scroll[3]).round()];
         let held = matches!(self.drag, Drag::Slider(_));
         let (end, spot) = k.shifted(area, off, true, held, |k| self.rules_body(k, area[0], area[2]));
-        if spot.is_some() { k.spot = spot }
+        if self.led != k.point {
+            self.led = k.point;
+            if let Some(r) = spot.filter(|r| r[1] < area[1] || r[1] + r[3] > area[1] + area[3]) { self.scroll[3] += r[1] + r[3] / 2.0 - area[1] - area[3] / 2.0 }
+        } else if let Some(r) = spot.filter(|r| r[1] >= area[1] && r[1] + r[3] <= area[1] + area[3]) {
+            k.spot = Some(r);
+        }
         self.tall[3] = end + 24.0 * s;
     }
 

@@ -14,8 +14,8 @@ fn dyzur_od_karty_do_oceny() {
     let _ = std::fs::remove_dir_all(&a.folder);
     let idle = Input { mouse: [-1.0e6; 2], ..Default::default() };
     a.frame(&idle, 1600.0, 900.0, 1.0 / 60.0);
-    // Dyzur jest ostatnia karta w siatce lekcji.
-    click(&mut a, [1332.0, 321.0]);
+    // Dyzur jest dziesiata karta, w kazdym rozdziale w tym samym miejscu.
+    click(&mut a, [1341.0, 243.0]);
     let r = a.run.as_ref().expect("karta uruchamia elektrownie");
     assert!(r.shift.is_some() && !a.menu);
 

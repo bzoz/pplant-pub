@@ -3,8 +3,8 @@
 use super::*;
 use crate::trial::{cost, Trial, BUDGET};
 
-/// Tyle czasu klatki wolno zajac liczeniem prob [ms].
-const SLICE: u128 = 10;
+/// Tyle czasu klatki wolno zajac liczeniem prob [ms]. W przegladarce liczy jeden rdzen, wiec dostaje wiecej.
+const SLICE: u128 = if cfg!(target_arch = "wasm32") { 24 } else { 10 };
 
 impl App {
     pub fn try_out(&mut self) {
@@ -12,6 +12,7 @@ impl App {
         self.drawer = None;
         self.trace = None;
         self.tool = Tool::Select;
+        self.scroll[3] = 0.0;
     }
     pub(super) fn tried(&self) -> bool {
         self.trials.is_some() && self.run.is_none()
@@ -32,12 +33,18 @@ impl App {
     }
 
     pub(super) fn trial_panel(&mut self, k: &mut Ink, w: f32, h: f32) {
-        let Some(all) = self.trials.as_ref().filter(|_| self.run.is_none()) else { return };
+        if !self.tried() { return }
         let s = self.scale;
-        let f = self.field(w, h);
-        k.p.rect(f[0], f[1], f[2], f[3], 0.0, alpha(INK, 0.72));
+        let f = self.aside(w, h);
+        // Na telefonie wyniki sa dluzsze niz ekran, wiec przewijaja sie nad przyciskiem.
+        let foot = if self.small { 66.0 * s } else { 0.0 };
+        let list = [f[0], f[1], f[2], f[3] - foot];
+        if self.small && !self.menu { self.pull(k, 3, list) }
+        let Some(all) = &self.trials else { return };
+        let whole = self.field(w, h);
+        k.p.rect(whole[0], whole[1], whole[2], whole[3], 0.0, alpha(INK, 0.72));
         let wide = (720.0 * s).min(f[2] - 20.0 * s);
-        let (x0, y0) = (f[0] + (f[2] - wide) / 2.0, f[1] + if self.small { 10.0 } else { 60.0 } * s);
+        let (x0, y0) = (f[0] + (f[2] - wide) / 2.0, f[1] + if self.small { 10.0 * s - self.scroll[3] } else { 60.0 * s });
         let (x, inner) = (x0 + 28.0 * s, wide - 56.0 * s);
         let back = k.p.shapes.len();
         let paid = cost(&self.plan);
@@ -87,10 +94,15 @@ impl App {
         y = k.p.wrap(x, y, inner, tr(end), 17.5 * s, hex(0xC9D5EA)) + 6.0 * s;
         let old = k.l;
         k.l = &WORK;
+        let tall = if self.small { y + 6.0 * s } else { y + 70.0 * s } - y0;
+        if self.small {
+            k.p.rect(f[0], list[1] + list[3], f[2], foot, 0.0, WORK.panel);
+            y = list[1] + list[3] + 10.0 * s;
+        }
         let leave = k.button([x, y, inner, 46.0 * s], tr("Zamknij"), over) && !self.menu;
         k.l = old;
-        let tall = y + 70.0 * s - y0;
         for q in &mut k.p.shapes[back..back + 2] { q.ab[3] = y0 + tall }
+        if self.small { self.tall[3] = tall + 20.0 * s }
         if leave { self.trials = None }
     }
 }

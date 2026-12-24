@@ -157,6 +157,20 @@ fn main() {
                     let l = app.lesson.as_mut().unwrap();
                     (l.at, l.launched) = (num(1) as usize, 1);
                 }
+                // Krok lekcji w projekcie, bez uruchamiania.
+                "edit" => {
+                    if num(1) > 0.0 { app.plan = app.lesson.as_ref().unwrap().model.clone() }
+                    app.check = app.plan.check();
+                    app.lesson.as_mut().unwrap().at = num(1) as usize;
+                }
+                "size" => {
+                    let i = app.plan.first(kind(&c[1])).unwrap().id;
+                    let i = app.plan.item_mut(i).unwrap();
+                    let n = num(2) as usize;
+                    (i.at[n], i.size[n]) = (i.at[n] - (num(3) - i.size[n]) / 2.0, num(3));
+                    app.check = app.plan.check();
+                    app.fit = true;
+                }
                 // Suwak warsztatu; magia nadaza za nim bez rysowania.
                 "dial" => {
                     let r = app.run.as_mut().unwrap();
@@ -180,6 +194,7 @@ fn main() {
                 "full" => app.full = Some(false),
                 "drawer" => input.touch = true,
                 "menu" => app.menu = true,
+                "chapter" => app.chapter = Some(num(1) as usize),
                 "close" => app.menu = false,
                 "en" => elektrownia::tr::set_english(true),
                 "speed" => app.run.as_mut().unwrap().speed = num(1),

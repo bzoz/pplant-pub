@@ -60,6 +60,9 @@ pub struct Shift {
     pub full: f64,
     pub fault: Place,
     pub from: f64,
+    /// Cwiczenia z samouczka: bez oceny i bez konca. Po naprawie przychodzi druga usterka.
+    drill: bool,
+    then: Option<(Place, f64)>,
     pub fixed: Option<f64>,
     /// Ekipa w drodze: dokad i kiedy skonczy.
     pub team: Option<(Place, f64)>,
@@ -94,12 +97,17 @@ impl Shift {
         let fault = Place::FAULTS[(roll(s) * 3.0) as usize];
         let from = 3600.0 * (3.0 + 11.0 * roll(s));
         Shift {
-            load, full, fault, from,
+            load, full, fault, from, drill: false, then: None,
             fixed: None, team: None, wrong: 0,
             need: 0.0, short: 0.0, over: 0.0,
             scrams: 0, down: false, bare: false,
             trace: vec![], wreck: None, done: false,
         }
+    }
+
+    /// Dyzur na niby: stale zapotrzebowanie, najpierw nieszczelne obejscie, potem klamiacy czujnik.
+    pub fn drill(full: f64) -> Self {
+        Shift { load: vec![0.8; 25], fault: Place::Bypass, from: 300.0, drill: true, then: Some((Place::Gauge, 300.0)), ..Self::new(0, full) }
     }
 
     /// Ile pradu chce miasto po `t` sekundach dyzuru [MW].
@@ -139,6 +147,10 @@ impl Shift {
                 if to == self.fault && end - CHECK >= self.from && self.fixed.is_none() {
                     self.fixed = Some(p.time);
                     p.events.push((p.time, "Ekipa znalazła usterkę i ją naprawiła"));
+                    if let Some((next, wait)) = self.then.take() {
+                        (p.drift, p.seep, p.worn) = (0.0, 0.0, 0.0);
+                        (self.fault, self.from, self.fixed) = (next, p.time + wait, None);
+                    }
                 } else {
                     self.wrong += 1;
                     p.events.push((p.time, "Ekipa sprawdziła: tu wszystko działa"));
@@ -158,13 +170,13 @@ impl Shift {
         }
         if p.time >= self.trace.len() as f64 * EVERY { self.trace.push((p.electric / self.full) as f32) }
         if self.wreck.is_none() && (p.melted() > 0.0 || p.ruptured || p.exploded || p.shattered) { self.wreck = Some(0.0) }
-        if p.time >= DAY { self.done = true }
+        if p.time >= DAY && !self.drill { self.done = true }
     }
     /// Po zniszczeniu reaktora jest chwila, zeby zobaczyc, co sie stalo.
     pub fn watch(&mut self, dt: f32) {
         if let Some(t) = &mut self.wreck {
             *t += dt;
-            if *t > 8.0 { self.done = true }
+            if *t > 8.0 && !self.drill { self.done = true }
         }
     }
 

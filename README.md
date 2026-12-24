@@ -26,16 +26,21 @@ cargo run --release
 
 ## Od czego zacząć
 
-Najlepiej od **samouczka** na ekranie startowym. Czternaście krótkich lekcji podświetla, co kliknąć, i od razu pokazuje skutek. Zaczynają się od czajnika z magicznym źródłem ciepła, z którego powstaje elektrownia.
+Najlepiej od **samouczka** na ekranie startowym. Dwadzieścia dziewięć krótkich lekcji podświetla, co kliknąć, i od razu pokazuje skutek. Są w czterech rozdziałach:
+
+- **Od czajnika do prądu**: zaczynasz od magicznego źródła ciepła, a kończysz na całej elektrowni i rozruchu od zera.
+- **Części elektrowni**: zawory, zasilanie awaryjne, próby awarii, własne reguły automatyki i powiększanie elektrowni.
+- **Rodzaje reaktorów**: PWR, CANDU, okręt podwodny, reaktor z kulami i reaktor testowy, a do tego bor, ksenon i zużycie paliwa.
+- **Awarie**: pęknięta rura i rurka, Three Mile Island, Fukushima, Czarnobyl i ćwiczenia przed dyżurem.
 
 Trzy lekcje to **warsztaty**: budujesz tylko jeden element, a resztą zajmuje się magia. W warsztacie rdzenia widać, ile neutronów dodają i zabierają pręty, para, temperatura wody, wielkość rdzenia i paliwo. W warsztacie wytwornicy sprawdzasz, ile ciepła przejdzie przez wymiennik. W warsztacie sprawności wyciskasz z tego samego ciepła jak najwięcej prądu. Liczby dają te same wzory, co w całej grze.
 
-Dalej jest reaktor w basenie, sterowanie prętami, budowa całego BWR, rozruch od zera, ratowanie rdzenia bez wody i bor. Na końcu ksenon, zużycie paliwa i reaktor z kulami, który sam stygnie. Przycisk Wstecz pozwala przeczytać jeszcze raz poprzednie kroki. Potem weź pustą kartkę albo gotowy projekt:
+Przycisk Wstecz pozwala przeczytać jeszcze raz poprzednie kroki. Potem weź pustą kartkę albo gotowy projekt:
 
 | Projekt | Co pokazuje |
 |---|---|
 | Reaktor szkolny w basenie | Skok mocy gaśnie sam, bo gorące paliwo hamuje reakcję. |
-| Reaktor testowy z pokrywą | Wyrwany pręt podrywa pokrywę, jak w SL-1 w 1961 roku. |
+| Reaktor testowy z pokrywą | Przy wyłączonym automacie wyrwany pręt podrywa pokrywę, jak w SL-1 w 1961 roku. |
 | BWR | Elektrownia o mocy 1385 MW: para, turbina, skraplacz i chłodnia. Można powtórzyć awarię z Fukushimy i spróbować uratować rdzeń po tsunami. |
 | PWR | Najczęstszy typ na świecie. Woda w reaktorze nie wrze, a parę robi wytwornica. Można powtórzyć awarię z Three Mile Island i spróbować ją zatrzymać. |
 | RBMK | Dlaczego przycisk awaryjny w Czarnobylu wywołał wybuch. |

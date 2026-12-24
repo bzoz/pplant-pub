@@ -429,6 +429,8 @@ pub struct Check {
     pub generator: bool,
     /// Zwykly zawor na rurze parowej.
     pub valve: bool,
+    /// Jaka czesc ciepla rdzenia odbiora turbina, skraplacz i pompa chlodzaca (1 = cale, tak jak w gotowym projekcie).
+    pub room: [f64; 3],
     /// Pompy, ktorymi da sie sterowac.
     pub pumps: Vec<Motor>,
     /// Zasilanie awaryjne, zbiorniki pod azotem i filtry; czy jest drugi wtrysk.
@@ -778,7 +780,7 @@ impl Plan {
     /// Sprawdza polaczenia i przelicza wymiary z rysunku na liczby dla modelu.
     pub fn check(&self) -> Check {
         let chains = self.chains();
-        let mut c = Check { chains, notes: vec![], spec: None, cooling: 0.0, top: false, feed: false, relief: false, bypass: false, injection: false, generator: false, valve: false, pumps: vec![], units: vec![], spare: false, rules: None };
+        let mut c = Check { chains, notes: vec![], spec: None, cooling: 0.0, top: false, feed: false, relief: false, bypass: false, injection: false, generator: false, valve: false, room: [1.0; 3], pumps: vec![], units: vec![], spare: false, rules: None };
         let mut say = |l: Level, s: &str| c.notes.push((l, s.to_string()));
         use Level::*;
         if self.first(Wall).is_some() { say(Warn, "Ściany nie trzymają jeszcze wody: potrzebne jest dno i dwa boki, które się stykają") }
@@ -917,6 +919,8 @@ impl Plan {
             if let Some(t) = self.first(Turbine) {
                 let r = ratio(t, 0) * ratio(t, 1);
                 k.steam *= r;
+                let film = self.first(Condenser).map_or(1.0, |x| ratio(x, 0) * ratio(x, 1));
+                if !magic { c.room = [r, film, push.abs()].map(|v| v / rc) }
                 if rc / r > 1.35 {
                     notes.push((Warn, "Turbina za mała dla tego rdzenia"));
                 }

@@ -9,6 +9,14 @@ use crate::run::Run;
 use crate::tr::tr;
 use Goal::*;
 
+// Nowe lekcje, po jednym pliku na rozdzial. Kazda jest stala typu `Course`, wpisana na koniec `COURSES` i do `CHAPTERS`.
+#[path = "lesson_parts.rs"]
+mod parts;
+#[path = "lesson_types.rs"]
+mod types;
+#[path = "lesson_accidents.rs"]
+mod accidents;
+
 /// Przylacze w projekcie: rodzaj elementu i numer przylacza.
 pub type Spot = (Kind, usize);
 
@@ -28,8 +36,12 @@ pub enum Goal {
     Set(&'static str, fn(&Run) -> f64, [f64; 3]),
     /// Do przeczytania: idzie dalej po kliknieciu.
     Read,
-    /// Zadanie w warsztacie: dowolna droga do celu.
+    /// Zadanie w warsztacie albo w projekcie: dowolna droga do celu.
     Try(fn(&App) -> bool),
+    /// Przesun element w zaznaczone miejsce, nad fale.
+    Lift(Kind),
+    /// Zmien wymiar elementu suwakiem: element, suwak i zakres [m]. Srodkowa liczba to cel, do ktorego suwak doskakuje.
+    Tune(Kind, &'static str, [f32; 3]),
 }
 
 /// Wskazniki na karcie lekcji: na telefonie panel z pomiarami jest schowany.
@@ -41,7 +53,15 @@ pub struct Step {
     pub goal: Goal,
     /// Ile poprzednich krokow musi byc dalej spelnionych. Gdy gracz ktorys cofnie, lekcja do niego wraca.
     hold: usize,
+    /// Wylaczenie reaktora psuje ten krok.
+    calm: bool,
     pub show: Option<Show>,
+    /// Krok zaczyna sie z zatrzymanym czasem.
+    pub halt: bool,
+    /// Krok uruchamia elektrownie od nowa i do niego wraca lekcja, gdy dalej cos sie zepsuje.
+    fresh: bool,
+    /// Podpowiedz do zadania: kontrolka do podswietlenia i tekst.
+    pub hint: Option<(&'static str, &'static str)>,
 }
 
 pub struct Course {
@@ -52,9 +72,33 @@ pub struct Course {
     given: Given,
     /// Wylaczenie reaktora psuje te lekcje.
     calm: bool,
+    /// Zniszczenie reaktora jest czescia tej lekcji.
+    pub rough: bool,
     pub steps: &'static [Step],
     pub end: &'static str,
 }
+
+impl Course {
+    /// Czy lekcja uczy zabezpieczen: wtedy sa na liscie elementow, a obok sprawdzenia projektu jest przycisk prob.
+    pub fn guards(&self) -> bool {
+        self.steps.iter().any(|s| matches!(s.goal, Place(Kind::Diesel | Kind::Battery | Kind::Accumulator | Kind::Filter) | Do("Próby awarii", _)))
+    }
+    /// Czy lekcja prosi gdzies o ten przycisk.
+    pub fn uses(&self, name: &str) -> bool {
+        self.steps.iter().any(|s| s.goal.asks(name))
+    }
+    /// Czy zadania tej lekcji rozwiazuje sie w projekcie, a nie w pracujacej elektrowni.
+    pub fn design(&self) -> bool {
+        self.guards() || self.uses("Projekt")
+    }
+    /// Lekcja na niby-dyzurze.
+    pub fn duty(&self) -> bool {
+        matches!(self.given, Given::Shift)
+    }
+}
+
+/// Rury obiegu pierwotnego, ktore gracz prowadzi sam.
+const LOOP: [Role; 3] = [Role::HotLeg, Role::ColdLeg, Role::Surge];
 
 enum Given {
     Nothing,
@@ -64,20 +108,38 @@ enum Given {
     Turbine,
     /// Maszynownia i obudowa, bez reaktora.
     Machines,
+    /// Reaktor i maszynownia, bez obiegu miedzy nimi.
+    Loop,
     All,
+    /// Gotowa elektrownia, a w czasie pracy cwiczebny dyzur.
+    Shift,
+    /// Gotowa elektrownia do poprawienia; wzorem jest poprawiona.
+    Fix(fn() -> Plan),
     /// Warsztat: jeden element, a reszta magiczna.
     Bench(Rig),
 }
 
 const fn s(title: &'static str, text: &'static str, goal: Goal) -> Step {
-    Step { title, text, goal, hold: 0, show: None }
+    Step { title, text, goal, hold: 0, calm: false, show: None, halt: false, fresh: false, hint: None }
 }
 impl Step {
     const fn hold(self, hold: usize) -> Step {
         Step { hold, ..self }
     }
+    const fn calm(self) -> Step {
+        Step { calm: true, ..self }
+    }
     const fn show(self, f: Show) -> Step {
         Step { show: Some(f), ..self }
+    }
+    const fn halt(self) -> Step {
+        Step { halt: true, ..self }
+    }
+    const fn fresh(self) -> Step {
+        Step { fresh: true, ..self }
+    }
+    const fn hint(self, name: &'static str, text: &'static str) -> Step {
+        Step { hint: Some((name, text)), ..self }
     }
 }
 
@@ -130,17 +192,27 @@ fn dial<const N: usize>(r: &Run) -> f64 {
     r.bench.as_ref().map_or(f64::NAN, |b| b.dial(N))
 }
 
-/// Kolejnosc na liscie: od ciepla, przez rdzen, po cale elektrownie i to, co dzieje sie w nich miesiacami.
+/// Rozdzialy na liscie i ich lekcje po kolei. Na komputerze miesci sie dziewiec lekcji w rozdziale.
 /// Numery lekcji sa zapisane u graczy, wiec nowe dochodza na koncu tablicy.
-pub const ORDER: [usize; 14] = [6, 7, 9, 10, 0, 8, 1, 2, 3, 4, 5, 11, 12, 13];
+pub const CHAPTERS: [(&str, &[usize]); 4] = [
+    ("Od czajnika do prądu", &[6, 7, 9, 10, 0, 8, 1, 2, 3]),
+    ("Części elektrowni", &[24, 25, 26, 27, 28]),
+    ("Rodzaje reaktorów", &[14, 5, 15, 11, 12, 16, 13, 17]),
+    ("Awarie", &[4, 18, 19, 20, 21, 22, 23]),
+];
+/// Wszystkie lekcje w kolejnosci z listy.
+pub fn order() -> impl Iterator<Item = usize> {
+    CHAPTERS.iter().flat_map(|c| c.1.iter().copied())
+}
 
-pub const COURSES: [Course; 14] = [
+pub static COURSES: [Course; 29] = [
     Course {
         name: "Zbuduj pierwszy reaktor",
         about: "Od pustej kartki do działającego reaktora w basenie.",
         fuel: Fuel::Pool,
         given: Given::Nothing,
         calm: true,
+        rough: false,
         steps: &[
             s("Postaw basen", "Zaczynamy od najbezpieczniejszego reaktora: rdzenia pod wodą. Najpierw sam basen.", Place(Kind::Pool)),
             s("Wstaw rdzeń", "W rdzeniu pękają atomy uranu i powstaje ciepło. Kilka metrów wody nad nim zatrzyma promieniowanie.", Place(Kind::Core)),
@@ -166,6 +238,7 @@ pub const COURSES: [Course; 14] = [
         fuel: Fuel::Pool,
         given: Given::All,
         calm: false,
+        rough: false,
         steps: &[
             s("Uruchom reaktor", "To ten sam reaktor w basenie, już gotowy.", Start),
             s("Sprawdź, skąd są liczby", "Każdy wskaźnik umie pokazać, jak go policzono. Zacznij od poziomu wody.", Do("Poziom wody", |a| a.topic == 3)),
@@ -190,6 +263,7 @@ pub const COURSES: [Course; 14] = [
         fuel: Fuel::Bwr,
         given: Given::Machines,
         calm: false,
+        rough: false,
         steps: &[
             s("Postaw zbiornik ciśnieniowy", "Turbina, skraplacz i chłodnia już stoją. Brakuje reaktora. Zbiornik musi stać w obudowie bezpieczeństwa, która zatrzyma wyciek.", Place(Kind::Vessel)),
             s("Wstaw rdzeń", "Rdzeń musi być głęboko pod wodą. W tym reaktorze woda ma wrzeć: para zbierze się nad nią.", Place(Kind::Core)),
@@ -215,6 +289,7 @@ pub const COURSES: [Course; 14] = [
         fuel: Fuel::Bwr,
         given: Given::All,
         calm: true,
+        rough: false,
         steps: &[
             s("Uruchom elektrownię", "Gra zaczyna od razu od pełnej mocy. Za chwilę cofniemy się do prawdziwego początku.", Start),
             s("Zacznij od zimnego reaktora", "Teraz wszystkie pręty będą wsunięte, a woda chłodna.", Do("Rozruch", |a| a.run.as_ref().is_some_and(|r| r.steps.is_some()))),
@@ -237,16 +312,17 @@ pub const COURSES: [Course; 14] = [
         fuel: Fuel::Bwr,
         given: Given::All,
         calm: false,
+        rough: false,
         steps: &[
             s("Uruchom elektrownię", "Zepsujemy ją celowo, żeby zobaczyć, co naprawdę grozi reaktorowi.", Start),
             s("Wyłącz wtrysk awaryjny", "Sam dolałby wody i uratował reaktor za ciebie.", Do("Wtrysk awaryjny", |a| plant(a, |p| !p.injection_ok))),
             s("Zatrzymaj pompę zasilającą", "Para dalej będzie odpływać do turbiny, a woda przestanie wracać.", Do("Pompa zasilająca", |a| plant(a, |p| !p.feed_on))).hold(1).show(depth),
             s("Obserwuj poziom wody", "Przy niskim poziomie reaktor sam zrobi SCRAM. Reakcja ustanie, ale paliwo dalej będzie gotować wodę.", Do("10×", |a| plant(a, |p| p.scram.is_some() && p.level() < 0.665 * p.spec.level))).hold(2).show(depth),
-            s("Dolej wody!", "Zatrzymaliśmy czas. Gdyby płynął, za niecałe trzy minuty rdzeń zacząłby wystawać z wody.", Do("Pompa zasilająca", |a| plant(a, |p| p.feed_on))).show(depth),
+            s("Dolej wody!", "Zatrzymaliśmy czas. Gdyby płynął, za niecałe trzy minuty rdzeń zacząłby wystawać z wody.", Do("Pompa zasilająca", |a| plant(a, |p| p.feed_on))).halt().show(depth),
             s("Włącz też wtrysk", "Zabezpieczenia mają być zawsze gotowe.", Do("Wtrysk awaryjny", |a| plant(a, |p| p.injection_ok))).hold(1).show(depth),
             s("Poczekaj, aż woda wróci", "Puść czas i zobacz, jak zimna woda znów przykrywa rdzeń z zapasem.", Do("10×", |a| plant(a, |p| p.level() > 0.8 * p.spec.level))).hold(2).show(depth),
         ],
-        end: "Rdzeń jest cały. W Three Mile Island i w Fukushimie zabrakło właśnie wody po wyłączeniu reaktora. Oba wypadki możesz powtórzyć: pierwszy w PWR, drugi w BWR.",
+        end: "Rdzeń jest cały. W Three Mile Island i w Fukushimie zabrakło właśnie wody po wyłączeniu reaktora. Oba wypadki mają tu własne lekcje.",
     },
     Course {
         name: "Bor, hamulec w wodzie",
@@ -254,6 +330,7 @@ pub const COURSES: [Course; 14] = [
         fuel: Fuel::Pwr,
         given: Given::All,
         calm: true,
+        rough: false,
         steps: &[
             s("Uruchom elektrownię", "To PWR, najczęstszy typ reaktora. Moc hamują w nim dwie rzeczy: pręty i bor rozpuszczony w wodzie.", Start),
             s("Sprawdź, ile jest boru", "Bor to pierwiastek, który łapie neutrony, tak jak pręty.", Do("Bor w wodzie", |a| a.topic == 8)),
@@ -275,6 +352,7 @@ pub const COURSES: [Course; 14] = [
         fuel: Fuel::Magic,
         given: Given::Kettle,
         calm: false,
+        rough: false,
         steps: &[
             s("Narysuj dno czajnika", "Każda elektrownia cieplna to wielki czajnik. Zbudujmy mały, ze ścian.", Wall(0)),
             s("Dorysuj lewy bok", "Woda rozlałaby się po samym dnie.", Wall(1)),
@@ -304,6 +382,7 @@ pub const COURSES: [Course; 14] = [
         fuel: Fuel::Magic,
         given: Given::Turbine,
         calm: false,
+        rough: false,
         steps: &[
             s("Postaw szczelny zbiornik", "Z czajnika para ucieka. W zamkniętym zbiorniku zostaje i ciśnienie rośnie do 70 barów, czyli 70 razy więcej niż wokół nas. Woda wrze wtedy dopiero w 286 °C.", Place(Kind::Vessel)),
             s("Wstaw źródło ciepła", "To samo magiczne źródło, tylko dwa miliony razy mocniejsze. Musi być głęboko pod wodą.", Place(Kind::Core)),
@@ -333,6 +412,7 @@ pub const COURSES: [Course; 14] = [
         fuel: Fuel::Bwr,
         given: Given::Bench(Rig::Core),
         calm: false,
+        rough: false,
         steps: &[
             s("Wstaw rdzeń", "Budujemy tylko rdzeń. Chłodzenie jest magiczne: woda ma zawsze taką temperaturę i tyle pary, ile nastawisz, choćby rdzeń grzał bez umiaru.", Place(Kind::Core)),
             s("Uruchom warsztat", "Zobaczysz jedną liczbę, od której zależy wszystko: ile neutronów przybywa, a ile ubywa.", Start),
@@ -360,6 +440,7 @@ pub const COURSES: [Course; 14] = [
         fuel: Fuel::Pwr,
         given: Given::Bench(Rig::Steam),
         calm: false,
+        rough: false,
         steps: &[
             s("Postaw wytwornicę pary", "Po lewej magiczne źródło grzeje wodę. Ta woda nie może trafić do turbiny, bo w prawdziwym reaktorze dotyka paliwa. Wytwornica weźmie od niej samo ciepło.", Place(Kind::Boiler)),
             s("Doprowadź gorącą wodę", "Gorąca woda wejdzie w cienkie rurki. Dookoła nich będzie druga, czysta woda i to ona zamieni się w parę.", Join(Role::HotLeg, (Kind::Vessel, 1), (Kind::Boiler, 3), &[])),
@@ -386,6 +467,7 @@ pub const COURSES: [Course; 14] = [
         fuel: Fuel::Magic,
         given: Given::Bench(Rig::Power),
         calm: false,
+        rough: false,
         steps: &[
             s("Uruchom warsztat", "Magiczne źródło daje cały czas tyle samo ciepła. Od ciebie zależy, ile z niego będzie prądu.", Start),
             s("Przeczytaj sprawność", "To część ciepła, która stała się prądem. Granica fizyki to najwięcej, ile dałaby idealna maszyna. Zależy tylko od temperatury pary przed turbiną i za nią.", Read),
@@ -407,6 +489,7 @@ pub const COURSES: [Course; 14] = [
         fuel: Fuel::Rbmk,
         given: Given::All,
         calm: false,
+        rough: false,
         steps: &[
             s("Uruchom elektrownię", "To RBMK, taki jak w Czarnobylu. Najłatwiej w nim zobaczyć ksenon.", Start),
             s("Znajdź ksenon", "Z rozbitych atomów uranu powstaje między innymi ksenon. Łapie neutrony tak chętnie jak pręt, tylko nie da się go wyciągnąć.", Do("Ksenon w paliwie", |a| a.topic == 6)),
@@ -426,6 +509,7 @@ pub const COURSES: [Course; 14] = [
         fuel: Fuel::Rbmk,
         given: Given::All,
         calm: true,
+        rough: false,
         steps: &[
             s("Uruchom elektrownię", "RBMK potrafi coś, czego nie umie większość reaktorów: wymienia paliwo w czasie pracy.", Start),
             s("Otwórz mapę rdzenia", "To przekrój rdzenia. Każdy kwadrat pokazuje kawałek paliwa, a pionowe kreski to pręty.", Do("Rdzeń", |a| a.map)),
@@ -446,6 +530,7 @@ pub const COURSES: [Course; 14] = [
         fuel: Fuel::Pebble,
         given: Given::All,
         calm: false,
+        rough: false,
         steps: &[
             s("Uruchom elektrownię", "To HTR. Zamiast prętów z uranem ma setki tysięcy grafitowych kul z paliwem w środku. Ciepło zabiera z nich hel, a nie woda.", Start),
             s("Znajdź najgorętszą kulę", "Od niej zależy, czy reaktor jest bezpieczny.", Do("Najgorętsza kula", |a| a.topic == 15)),
@@ -458,6 +543,21 @@ pub const COURSES: [Course; 14] = [
         ],
         end: "Udało się, bo reaktor jest mały i wąski: ciepło ma blisko do ściany. Dlatego daje kilkanaście razy mniej mocy niż BWR. Bezpieczeństwo też ma cenę.",
     },
+    types::TWO_LOOPS,
+    types::SUBMARINE,
+    types::HEAVY_WATER,
+    types::NO_BRAKE,
+    accidents::PIPE,
+    accidents::TUBE,
+    accidents::TMI,
+    accidents::WAVE,
+    accidents::BUTTON,
+    accidents::DRILL,
+    parts::VALVES,
+    parts::POWER,
+    parts::TRIALS,
+    parts::RULES,
+    parts::GROW,
 ];
 
 pub struct Lesson {
@@ -471,16 +571,23 @@ pub struct Lesson {
     pub card: [f32; 4],
     /// O ile krokow gracz cofnal sie w czytaniu.
     pub back: usize,
+    /// Gracz poprosil o podpowiedz do zadania.
+    pub asked: bool,
+    /// Ile sekund przed ekranem trwa juz czekanie w tym kroku, liczone we wlasciwym tempie.
+    pub waited: f32,
 }
+/// Zaden krok nie kaze czekac nawet tyle, wiec cos poszlo inaczej niz w lekcji [s].
+const LONG: f32 = 90.0;
 
 impl Lesson {
     pub fn new(n: usize) -> Self {
         let model = match COURSES[n].given {
             Given::Kettle => Plan::kettle(),
             Given::Bench(rig) => Plan::workshop(rig),
+            Given::Fix(better) => better(),
             _ => Plan::preset(COURSES[n].fuel),
         };
-        Lesson { n, at: 0, launched: 0, model, card: [0.0; 4], back: 0 }
+        Lesson { n, at: 0, launched: 0, model, card: [0.0; 4], back: 0, asked: false, waited: 0.0 }
     }
     pub fn course(&self) -> &'static Course {
         &COURSES[self.n]
@@ -499,9 +606,30 @@ impl Lesson {
     pub fn step(&self) -> Option<&'static Step> {
         COURSES[self.n].steps.get(self.at)
     }
-    /// Pierwszy krok w dzialajacej elektrowni.
-    pub fn working(&self) -> usize {
-        self.course().steps.iter().position(|s| matches!(s.goal, Start)).map_or(0, |k| k + 1)
+    /// Po postawieniu wytwornicy albo stabilizatora wracaja ich rury, ktorych ta lekcja nie uczy.
+    pub fn wire(&self, plan: &mut Plan) {
+        if !matches!(self.course().given, Given::Loop) { return }
+        let c = self.model.check();
+        for p in self.model.pipes.iter().filter(|p| !LOOP.contains(&c.role(p.id).0)) {
+            let end = |e: End| plan.item(e.0).or_else(|| plan.first(self.model.item(e.0)?.kind).filter(|i| matches!(i.kind, Kind::Boiler | Kind::Pressurizer))).map(|i| (i.id, e.1));
+            let (Some(a), Some(b)) = (end(p.from), end(p.to)) else { continue };
+            if !plan.pipes.iter().any(|q| q.from == a && q.to == b) { plan.join(a, b, &p.via); }
+        }
+    }
+    /// Uruchomienie, na ktorym stoi krok `at`. Nic, gdy lekcja jest jeszcze albo znowu w projekcie.
+    pub fn base(&self, at: usize) -> Option<usize> {
+        let steps = &self.course().steps[..at];
+        steps.iter().rposition(|s| matches!(s.goal, Start | Do("Projekt", _))).filter(|&k| matches!(steps[k].goal, Start))
+    }
+    /// Krok, od ktorego lekcja idzie dalej po ponownym uruchomieniu elektrowni.
+    pub fn working(&self) -> Option<usize> {
+        let steps = self.course().steps;
+        let first = self.base(self.at)? + 1;
+        Some((first..steps.len().min(self.at + 1)).rev().find(|&k| steps[k].fresh).unwrap_or(first))
+    }
+    /// Czy lekcja doszla juz do kroku z tym przyciskiem: wtedy jego skutek niczego nie psuje.
+    fn reached(&self, name: &str) -> bool {
+        self.course().steps.iter().take(self.at + 1).any(|s| s.goal.asks(name))
     }
     /// Krok, do ktorego trzeba wrocic, bo gracz cofnal to, na czym stoi biezacy.
     pub fn undone(&self, a: &App) -> Option<usize> {
@@ -512,7 +640,8 @@ impl Lesson {
     pub fn sheet(&self) -> Plan {
         let mut p = self.model.clone();
         match self.course().given {
-            Given::All | Given::Bench(Rig::Power) => return p,
+            Given::All | Given::Shift | Given::Bench(Rig::Power) => return p,
+            Given::Fix(_) => return Plan::preset(self.course().fuel),
             Given::Bench(rig) => {
                 p.items.retain(|i| i.kind == Kind::Vessel || rig == Rig::Steam && i.kind == Kind::Core);
                 p.pipes.clear();
@@ -522,6 +651,13 @@ impl Lesson {
             Given::Turbine => {
                 p.items.retain(|i| matches!(i.kind, Kind::Turbine | Kind::Generator));
                 p.pipes.clear();
+            }
+            Given::Loop => {
+                let c = p.check();
+                let gear = |id: u32| c.chains.iter().any(|x| LOOP.contains(&x.role) && x.gear.iter().any(|g| g.0 == id));
+                p.items.retain(|i| !matches!(i.kind, Kind::Boiler | Kind::Pressurizer) && !gear(i.id));
+                let stays = |e: End| p.items.iter().any(|i| i.id == e.0);
+                p.pipes.retain(|q| stays(q.from) && stays(q.to));
             }
             Given::Machines => {
                 let keep = [Role::Exhaust, Role::Hot, Role::Cold];
@@ -554,14 +690,29 @@ pub fn find(plan: &Plan, s: Spot) -> Option<End> {
 /// Czy tego przebiegu nie da sie juz doprowadzic do konca lekcji.
 fn spoiled(a: &App) -> bool {
     if a.run.as_ref().is_some_and(|r| r.bench.is_some()) { return false }
-    let calm = a.lesson.as_ref().is_some_and(|l| l.course().calm);
-    plant(a, |p| calm && p.scram.is_some() || p.hole.is_some() || p.ruptured || p.shattered || p.exploded || p.lost && p.spec.gas.is_none() || !p.spec.magic && p.melted() > 0.01)
+    let Some(l) = a.lesson.as_ref() else { return false };
+    let c = l.course();
+    let calm = c.calm || l.step().is_some_and(|s| s.calm);
+    // Wielka awaria wlaczona w lekcji o czyms innym.
+    if a.run.as_ref().is_some_and(|r| r.fuku && !c.uses("Fukushima")) || plant(a, |p| p.stuck) && !c.uses("Three Mile Island") { return true }
+    let dark = c.uses("Fukushima") || l.reached("Brak prądu");
+    plant(a, |p| {
+        let wreck = p.ruptured || p.shattered || p.exploded || !p.spec.magic && p.melted() > 0.01;
+        calm && p.scram.is_some() || !c.rough && (wreck || p.hole.is_some() && !l.reached("Pęknięcie rury") || p.lost && p.spec.gas.is_none() && !dark)
+    })
+}
+/// Czy elektrownia stoi i sama juz pradu nie da.
+fn dead(a: &App) -> bool {
+    a.run.as_ref().is_some_and(|r| r.bench.is_none() && (r.plant.scram.is_some() || !r.plant.turbine_on))
 }
 
 impl Goal {
     /// Czy to budowanie: takie kroki sprawdzamy stale, bo element mozna usunac.
     pub fn build(&self) -> bool {
-        matches!(self, Place(_) | Wall(_) | Join(..) | Gear(..))
+        matches!(self, Place(_) | Wall(_) | Join(..) | Gear(..) | Lift(_) | Tune(..))
+    }
+    pub fn asks(&self, name: &str) -> bool {
+        matches!(self, Do(n, _) if *n == name)
     }
     /// Tempo, przy ktorym krok wystarczy przeczekac.
     pub fn pace(&self) -> Option<f32> {
@@ -587,6 +738,8 @@ impl Goal {
             Place(k) => plan.first(*k).is_some(),
             Join(r, ..) => check.chains.iter().any(|c| c.role == *r),
             Gear(k, r) => gears(plan, check, *k, *r).any(|good| good),
+            Lift(k) => plan.first(*k).is_some_and(|i| plan.dry(i)),
+            Tune(k, name, [lo, _, hi]) => plan.first(*k).is_some_and(|i| (*lo..=*hi).contains(&(i.size[(*name == "Wysokość") as usize] / plan.unit))),
             _ => true,
         }
     }
@@ -594,6 +747,7 @@ impl Goal {
     pub fn snug(&self, name: &str, v: f64) -> f64 {
         match self {
             Set(n, _, [lo, aim, hi]) if *n == name && (*lo..=*hi).contains(&v) => *aim,
+            Tune(_, n, [lo, aim, hi]) if *n == name && (*lo as f64..=*hi as f64).contains(&v) => *aim as f64,
             _ => v,
         }
     }
@@ -601,19 +755,40 @@ impl Goal {
     pub fn trouble(&self, a: &App) -> Option<(&'static str, &'static str)> {
         let paused = a.run.as_ref().is_some_and(|r| r.paused);
         let off = plant(a, |p| p.scram.is_some());
+        let again = if a.run.as_ref().is_some_and(|r| r.steps.is_some()) { "Rozruch" } else { "Od nowa" };
+        let design = !bench(a, |_, _| true) && a.lesson.as_ref().is_some_and(|l| l.course().design());
         Some(match self {
             _ if self.build() && a.run.is_some() => ("Budowa nie jest jeszcze skończona.", "Projekt"),
             Place(k) if a.plan.first(*k).is_some() => ("Element stoi w złym miejscu. Przeciągnij go w zaznaczone.", ""),
             Gear(k, r) if gears(&a.plan, &a.check, *k, *r).next().is_some() => (if a.small() { "Pompa tłoczy w złą stronę. Stuknij ją, otwórz Właściwości i zmień stronę tłoczenia." } else { "Pompa tłoczy w złą stronę. Kliknij ją i naciśnij F." }, ""),
             Start if !a.check.ready() => ("Rysunek jest niepełny. Czego brakuje, mówi Sprawdzenie projektu.", ""),
-            Do(..) | Set(..) if spoiled(a) => ("Coś się zepsuło i tak tej lekcji nie skończysz. Spróbuj jeszcze raz.", if a.run.as_ref().is_some_and(|r| r.steps.is_some()) { "Rozruch" } else { "Od nowa" }),
+            // Reaktor testowy wylaczony albo zniszczony inaczej, niz prosi krok: za wczesnie albo z ruszonymi pretami.
+            Do("Wyrwany pręt" | "Automat", _) if plant(a, |p| p.spec.lid.is_some_and(|l| l.bolts > 0.0) && (p.slag > 0.0 || p.lid[0] > 0.0 || p.scram.is_some_and(|s| p.time - s.1 > 1.0))) => ("Ta próba poszła inaczej, niż trzeba. Zacznij od nowa i ruszaj tylko to, co podświetlone.", "Od nowa"),
+            Do("Zacięte pręty", _) if plant(a, |p| p.rods > 0.9 && !p.bath.jammed) => ("Pręty zdążyły już wjechać do rdzenia. Zacznij od nowa.", "Od nowa"),
+            Set("Moc zadana", ..) | Do("10×", _) if plant(a, |p| p.spec.ship && !p.grid) => ("Reaktor nie kręci już śrubą. Zacznij ten kawałek od nowa.", "Od nowa"),
+            Set("Moc zadana", ..) | Do("10×", _) if plant(a, |p| p.spec.ship && !p.auto) => ("Mocy pilnuje automat, a teraz jest wyłączony.", "Automat"),
+            // Reaktor wybuchl, zanim gracz zdazyl zrobic swoje. W testowym pilnuje tego galaz wyzej.
+            Do(b, _) if a.lesson.as_ref().is_some_and(|l| l.course().rough) && plant(a, |p| p.spec.lid.is_none_or(|l| l.bolts == 0.0) && (p.shattered || p.exploded)) && last(a) != *b => ("Reaktor już wybuchł. Zacznij jeszcze raz od tej samej chwili.", last(a)),
+            // Zadanie w projekcie: gdy elektrownia stanela albo nie wystarcza, trzeba ja poprawic, a nie uruchomic od nowa.
+            Try(_) if design && dead(a) => ("Elektrownia stanęła. Wróć do projektu i popraw ją.", "Projekt"),
+            Try(_) if design && plant(a, |p| p.time > 600.0) && !self.met(a) => ("To jeszcze nie wystarcza. Wróć do projektu i popraw go.", "Projekt"),
+            Try(_) if design && a.lesson.as_ref().is_some_and(|l| l.course().guards()) && a.run.is_some() => ("Próby robi się w projekcie.", "Projekt"),
+            Try(_) if design && a.lesson.as_ref().is_some_and(|l| l.course().guards()) && crate::trial::cost(&a.plan) > crate::trial::BUDGET => ("Zabezpieczenia kosztują za dużo. Da się taniej.", ""),
+            Try(_) if design && paused => ("Czas stoi.", "60×"),
+            Do(..) | Set(..) | Try(_) if spoiled(a) => ("Coś się zepsuło i tak tej lekcji nie skończysz. Spróbuj jeszcze raz.", again),
+            Set("Moc zadana", ..) | Do("1×" | "10×" | "60×" | "600×", _) if !bench(a, |_, _| true) && a.lesson.as_ref().is_some_and(|l| !l.course().uses("Automat")) && plant(a, |p| !p.auto && !p.spec.magic && p.spec.gas.is_none()) => ("Mocy pilnuje automat, a teraz jest wyłączony.", "Automat"),
             Do(..) | Set(..) if off && plant(a, |p| p.spec.magic && p.spec.open) => ("Źródło jest wyłączone.", "Włącz źródło"),
-            Set("Pręty wsunięte", ..) | Do("1×" | "Wyrwany pręt", _) if off => ("Reaktor jest wyłączony, więc pręty się nie ruszą.", "Skasuj SCRAM"),
+            Set("Pręty wsunięte", ..) | Do("1×" | "Wyrwany pręt", _) if off && a.lesson.as_ref().is_some_and(|l| l.course().steps.iter().any(|s| matches!(s.goal, Set("Pręty wsunięte", ..)))) => ("Reaktor jest wyłączony, więc pręty się nie ruszą.", "Skasuj SCRAM"),
             Set("Temperatura źródła", ..) if plant(a, |p| p.by_power) => ("Teraz nastawiasz moc, a potrzebna jest temperatura.", "Temperatura"),
             Do(b, _) if self.pace().is_some() && paused => ("Czas stoi.", b),
+            // Fukushima: zawory otwarte, zanim lekcja o nie poprosi, albo zamkniete, gdy wozy juz pompuja.
+            Do("60×" | "600×", _) if plant(a, |p| p.blow) && early(a, "Otwórz zawory") => ("Zawory są już otwarte. Tym razem miało być widać, co się stanie bez nich. Zacznij jeszcze raz.", "Od nowa"),
+            Do("600×", _) if plant(a, |p| p.trucks && !p.blow && p.pressure() > 9.0) => ("Ciśnienie znów jest za wysokie i wozy nie wtłoczą wody.", "Otwórz zawory"),
+            Try(_) if a.run.as_ref().and_then(|r| r.shift.as_ref()).is_some_and(|d| d.team.is_some()) => ("Ekipa sprawdza inne miejsce. Przyspiesz czas, a gdy wróci, wyślij ją gdzie indziej.", if a.run.as_ref().is_some_and(|r| r.speed < 60.0 || r.paused) { "60×" } else { "" }),
             // Moc stoi nie tam, gdzie trzeba, bo gracz ruszyl tez cos innego.
             Do("10×", _) if bench(a, |b, p| b.still(p)) => ("Moc już stoi, bo trzymają ją inne suwaki. Zacznij od nowa i ustaw tylko ten z polecenia.", "Od nowa"),
             Do("Skasuj SCRAM" | "Wyrwany pręt", _) if paused => ("Czas stoi.", "1×"),
+            _ if a.lesson.as_ref().is_some_and(|l| l.waited > LONG) => ("To trwa za długo, więc coś poszło inaczej niż w lekcji. Zacznij ten kawałek od nowa.", again),
             _ => return None,
         })
     }
@@ -623,7 +798,25 @@ impl Goal {
     }
 }
 
+/// Przycisk, od ktorego zaczyna sie ten kawalek lekcji.
+fn last(a: &App) -> &'static str {
+    a.lesson.as_ref().map_or("", |l| match l.working().map(|k| &l.course().steps[k].goal) { Some(Do(b, _)) => b, _ => "Od nowa" })
+}
+/// Czy lekcja poprosi o ten przycisk dopiero pozniej.
+fn early(a: &App, name: &str) -> bool {
+    a.lesson.as_ref().is_some_and(|l| l.course().uses(name) && !l.course().steps[..l.at].iter().any(|s| s.goal.asks(name)))
+}
+
 /// Armatura danego rodzaju w ciagu rur i czy dziala we wlasciwa strone.
 fn gears<'a>(plan: &'a Plan, check: &'a Check, k: Kind, r: Role) -> impl Iterator<Item = bool> + 'a {
     check.chains.iter().filter(move |c| c.role == r).flat_map(|c| &c.gear).filter_map(move |&(id, fwd)| plan.item(id).filter(|i| i.kind == k).map(|i| k != Kind::Pump || fwd != i.flip))
+}
+
+/// Rura parowa za zaworem, juz poza obudowa, albo przed nim: jej srodek i numer. Tu lekcja kaze ja rozerwac.
+pub fn tail(plan: &Plan, check: &Check, behind: bool) -> Option<(V2, u32)> {
+    let pipe = plan.pipes.iter().find(|p| check.role(p.id).0 == Role::Main && check.behind(plan, p.id, Kind::Valve) == behind)?;
+    let far = |g: &[V2]| (g[1][0] - g[0][0]).hypot(g[1][1] - g[0][1]);
+    let g = plan.path(pipe);
+    let g = g.windows(2).max_by(|a, b| far(a).total_cmp(&far(b)))?;
+    Some(([(g[0][0] + g[1][0]) / 2.0, (g[0][1] + g[1][1]) / 2.0], pipe.id))
 }

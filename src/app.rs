@@ -4,7 +4,7 @@
 use crate::audio::{Snd, LOOPS};
 use crate::paint::{alpha, hex, Col, Frame, Paint, Weight, V2};
 use crate::paint::blend;
-use crate::lesson::{find, like, Goal, Lesson, COURSES, ORDER};
+use crate::lesson::{find, like, tail, Goal, Lesson, CHAPTERS, COURSES};
 use crate::plan::{dist, route, Check, End, Fuel, Item, Kind, Level, Plan, Role, Socket, SNAP, WALL};
 use crate::plant::{Circle, Plant, Source, Spec, Trip};
 use crate::run::Run;
@@ -325,6 +325,8 @@ pub struct App {
     pub folder: std::path::PathBuf,
     /// Trwajaca lekcja samouczka i podswietlona kontrolka.
     pub lesson: Option<Lesson>,
+    /// Rozdzial samouczka wybrany w menu; bez wyboru ten, w ktorym czeka nastepna lekcja.
+    pub chapter: Option<usize>,
     pub spot: Option<R>,
     /// Pikseli ekranu na jednostke systemu; telefony maja okolo trzech.
     pub dpi: f32,
@@ -388,6 +390,7 @@ impl App {
             scale: 1.0,
             folder: "projekty".into(),
             lesson: None,
+            chapter: None,
             spot: None,
             dpi: 1.0,
             touched: false,
@@ -468,38 +471,48 @@ impl App {
         store::read(&self.diary()).unwrap_or_default().split_whitespace().filter_map(|w| w.parse().ok()).collect()
     }
     /// Przechodzi do nastepnego kroku lekcji albo cofa sie, gdy ktos cos rozebral.
-    fn teach(&mut self) {
+    fn teach(&mut self, dt: f32) {
         let Some(l) = &self.lesson else { return };
         // Puszczenie suwaka trafiloby w to, co odslania zamkniety panel.
         if matches!(self.drag, Drag::Slider(_)) { return }
         let (n, was, steps) = (l.n, l.at, l.course().steps);
         let mut at = was;
-        if self.run.is_none() {
-            // Zatrzymana elektrownia wraca do kroku z uruchomieniem.
-            let start = steps.iter().position(|s| matches!(s.goal, Goal::Start)).unwrap_or(0);
-            if at < steps.len() { at = at.min(start) }
-            if let Some(k) = steps[..at.min(start)].iter().position(|s| s.goal.build() && !s.goal.met(self)) {
-                if at < steps.len() && self.drag == Drag::None { at = k }
-            }
-        }
-        if self.run.is_some() && at < steps.len() {
-            if l.launched != self.launched {
+        if at < steps.len() {
+            let edit = |k: usize| matches!(steps[k].goal, Goal::Do("Projekt", _));
+            if self.run.is_none() {
+                // Kto wrocil do projektu, zanim przeczytal do konca, i tak mial tam wrocic.
+                if matches!(steps[at].goal, Goal::Read) && at + 1 < steps.len() && edit(at + 1) { at += 1 }
+                // Zatrzymana elektrownia wraca do kroku z uruchomieniem.
+                if let Some(k) = l.base(at).filter(|_| !edit(at)) { at = k }
+                // W zadaniu gracz moze zmienic takze to, co ustawil w lekcji.
+                let free = matches!(steps[at].goal, Goal::Try(_));
+                if let Some(k) = steps[..at].iter().position(|s| s.goal.build() && !(free && matches!(s.goal, Goal::Tune(..))) && !s.goal.met(self)) {
+                    if self.drag == Drag::None { at = k }
+                }
+            } else if l.launched != self.launched {
                 // Elektrownia ruszyla od nowa, wiec to, co w niej zrobiono, przepadlo.
-                at = at.min(l.working());
-            } else if let Some(k) = l.undone(self) {
-                at = k;
+                if let Some(k) = l.working() { at = k }
+            }
+            if at == was {
+                if let Some(k) = l.undone(self) { at = k }
             }
         }
         while steps.get(at).is_some_and(|s| s.goal.met(self)) { at += 1 }
-        self.lesson.as_mut().unwrap().launched = self.launched;
+        let l = self.lesson.as_mut().unwrap();
+        let anew = l.launched != self.launched;
+        l.launched = self.launched;
+        if anew { l.waited = 0.0 }
+        if let Some((r, pace)) = self.run.as_ref().filter(|r| !r.paused).zip(steps.get(at).and_then(|s| s.goal.pace())) { l.waited += dt * (r.speed / pace).min(1.0) }
         self.advance(n, was, at);
+        // Nowy rozruch moze wrocic do tego samego kroku.
+        if let Some(r) = self.run.as_mut().filter(|_| anew && steps.get(at).is_some_and(|s| s.halt)) { r.paused = true }
     }
     fn advance(&mut self, n: usize, was: usize, at: usize) {
         if at == was { return }
         let l = self.lesson.as_mut().unwrap();
-        (l.at, l.back) = (at, 0);
+        (l.at, l.back, l.asked, l.waited) = (at, 0, false, 0.0);
         let steps = COURSES[n].steps;
-        if self.small && at > was && matches!(steps[was].goal, Goal::Do("Poziom wody" | "Bor w wodzie" | "Ksenon w paliwie" | "Najgorętsza kula", _)) {
+        if self.small && at > was && matches!(steps[was].goal, Goal::Do("Poziom wody" | "Bor w wodzie" | "Ksenon w paliwie" | "Najgorętsza kula" | "Ciśnienie w reaktorze" | "Woda w stabilizatorze" | "Prędkość okrętu" | "Moderator" | "Dawka na zewnątrz", _)) {
             // Wzor, o ktory chodzi, jest na dole tego panelu.
             self.scroll[1] = f32::MAX;
         } else {
@@ -516,12 +529,11 @@ impl App {
             // Zaznaczony element zaslania rysunek i zajmuje panel, a widok ma objac nastepne miejsce.
             self.chosen = None;
             if self.run.is_none() { self.fit = true }
-            // Na ratunek ma byc czas do namyslu.
-            if steps.get(at).is_some_and(|s| s.title == "Dolej wody!") {
-                if let Some(r) = &mut self.run { r.paused = true }
-            }
+            if steps.get(at).is_some_and(|s| s.goal.build()) { self.trials = None }
         }
+        if let Some(r) = self.run.as_mut().filter(|_| steps.get(at).is_some_and(|s| s.halt)) { r.paused = true }
         if at == steps.len() {
+            self.chapter = None;
             let mut done = self.learned();
             if !done.contains(&n) {
                 done.push(n);
@@ -551,7 +563,14 @@ impl App {
         if let Some((_, fix)) = step.goal.trouble(self) {
             return fix;
         }
+        let done = self.trials.as_ref().map(|t| t.iter().all(|t| t.done.is_some()));
         match step.goal {
+            Goal::Tune(k, name, _) if self.chosen.is_some() && self.chosen == self.plan.first(k).map(|i| i.id) => name,
+            // Proby licza sie chwile, a potem ich tabela zaslania rysunek.
+            Goal::Do("Próby awarii", _) if done.is_some() => "",
+            Goal::Try(_) if l.course().guards() => match done { None => "Próby awarii", Some(true) => "Zamknij", Some(false) => "" },
+            Goal::Try(_) if l.course().design() && self.run.as_ref().is_some_and(|r| r.bench.is_none() && r.speed < 60.0) => "60×",
+            Goal::Do("Pęknięcie rury", _) if self.breaking => "",
             Goal::Place(k) if self.tool != Tool::Place(k) => self.called(k).0,
             Goal::Wall(_) if self.tool != Tool::Place(Kind::Wall) => Kind::Wall.name(),
             Goal::Gear(k, ..) if self.tool != Tool::Place(k) => k.name(),
@@ -561,6 +580,7 @@ impl App {
             // Tempo juz wybrane, zostaje czekac.
             Goal::Do(b, _) if step.goal.pace().is_none_or(|v| self.run.as_ref().is_some_and(|r| r.speed < v)) => b,
             Goal::Set(b, ..) => b,
+            Goal::Try(_) if l.asked => step.hint.map_or("", |h| h.0),
             _ => "",
         }
     }
@@ -581,6 +601,16 @@ impl App {
                     Goal::Join(..) if self.trace.is_some() => "Teraz wybierz drugie zielone kółko.",
                     Goal::Join(..) if small => "Stuknij jedno z zielonych kółek.",
                     Goal::Join(..) => "Kliknij jedno z zielonych kółek.",
+                    Goal::Try(_) if step.hint.is_some() => "Gdy nie wiesz, co dalej, naciśnij Podpowiedź.",
+                    Goal::Lift(_) if !small => "Przeciągnij element w zaznaczone miejsce.",
+                    Goal::Lift(k) if self.chosen == self.plan.first(*k).map(|i| i.id) => "Przeciągnij go palcem w zaznaczone miejsce.",
+                    Goal::Lift(_) => "Stuknij generator awaryjny, żeby go zaznaczyć.",
+                    Goal::Tune(..) if small => "Stuknij element w zielonym kółku.",
+                    Goal::Tune(..) => "Kliknij element w zielonym kółku.",
+                    Goal::Do("Pęknięcie rury", _) if small => "Stuknij rurę w zielonym kółku.",
+                    Goal::Do("Pęknięcie rury", _) => "Kliknij rurę w zielonym kółku.",
+                    Goal::Try(_) if self.lesson.as_ref().is_some_and(|l| l.course().design()) && self.run.is_none() && self.trials.is_none() => "Zmień projekt i uruchom elektrownię.",
+                    Goal::Try(_) if self.lesson.as_ref().is_some_and(|l| l.course().design()) => "Teraz wystarczy poczekać.",
                     Goal::Try(_) => "Użyj dowolnych suwaków.",
                     _ => "Teraz wystarczy poczekać.",
                 }).to_string());
@@ -589,14 +619,21 @@ impl App {
             ("Projekt" | "Realistyczny" | "1×" | "10×" | "60×" | "600×", _) => "Naciśnij u góry:",
             ("Uruchom" | "SCRAM" | "Skasuj SCRAM" | "Włącz źródło", _) if small => "Naciśnij na dole:",
             ("Uruchom", _) => "Naciśnij po prawej na dole:",
+            ("Próby awarii", _) => if small { "Otwórz Sprawdź i naciśnij:" } else { "Naciśnij po prawej:" },
+            ("Zamknij", _) if self.trials.is_some() => "Przeczytaj wyniki i naciśnij:",
+            ("Automatyka", _) if self.run.is_none() => if small { "Otwórz Elementy i naciśnij:" } else { "Naciśnij po lewej na dole:" },
+            ("Próg", _) => "Przesuń suwak:",
+            ("Szerokość" | "Wysokość", _) => if small { "Otwórz Właściwości i przesuń suwak:" } else { "W panelu po prawej przesuń suwak:" },
+            _ if self.rules => if small { "Stuknij:" } else { "Kliknij:" },
             ("Od nowa", _) if self.rig().is_some() => if small { "Naciśnij przycisk:" } else { "Naciśnij po lewej:" },
             ("Od nowa" | "Rozruch", _) if !small => "Naciśnij po lewej na dole:",
             (_, g) if g.build() => if small { "Otwórz Elementy i wybierz:" } else { "Wybierz z listy po lewej:" },
             (n, Goal::Set(b, now, [lo, ..])) if n == *b && small && self.rig().is_some() => if self.run.as_ref().is_some_and(|r| now(r) < *lo) { "Przesuń w prawo suwak:" } else { "Przesuń w lewo suwak:" },
             ("RBMK", _) if small => "Naciśnij przycisk:",
             ("Rdzeń", _) => "Naciśnij u góry:",
+            ("Rura za zaworem" | "Rura przed zaworem" | "Zawór na rurze parowej", _) => if small { "Stuknij na rysunku:" } else { "Kliknij na rysunku:" },
             ("Zużycie" | "Miesiąc pracy" | "Najciemniejsza kolumna", _) => if small { "Stuknij na mapie rdzenia:" } else { "Kliknij na mapie rdzenia:" },
-            ("Poziom wody" | "Bor w wodzie" | "Ksenon w paliwie" | "Najgorętsza kula", _) => if small { "Otwórz Pomiary i wybierz:" } else { "Kliknij po prawej:" },
+            ("Poziom wody" | "Bor w wodzie" | "Ksenon w paliwie" | "Najgorętsza kula" | "Ciśnienie w reaktorze" | "Woda w stabilizatorze" | "Prędkość okrętu" | "Moderator" | "Dawka na zewnątrz", _) => if small { "Otwórz Pomiary i wybierz:" } else { "Kliknij po prawej:" },
             (n, Goal::Set(b, now, [lo, ..])) if n == *b => match (self.run.as_ref().is_some_and(|r| now(r) < *lo), small) {
                 (true, true) => "Otwórz Sterowanie i przesuń w prawo suwak:",
                 (true, false) => "W panelu po lewej przesuń w prawo suwak:",
@@ -606,6 +643,20 @@ impl App {
             _ => if small { "Otwórz Sterowanie i naciśnij:" } else { "Naciśnij po lewej:" },
         };
         Some(format!("{} {}", tr(at), tr(name)))
+    }
+    /// Miejsce na rysunku pracujacej elektrowni, w ktore lekcja kaze kliknac, i rura, ktora tam jest.
+    fn aim(&self) -> Option<(V2, u32)> {
+        let past = |b| tail(&self.plan, &self.check, b);
+        match self.point() {
+            "Rura za zaworem" => past(true),
+            "Rura przed zaworem" => past(false),
+            "Zawór na rurze parowej" => {
+                let c = self.check.chains.iter().find(|c| c.role == Role::Main)?;
+                c.gear.iter().filter_map(|g| self.plan.item(g.0)).find(|i| i.kind == Kind::Valve).map(|i| (i.center(), i.id))
+            }
+            _ if self.breaking && self.lesson.as_ref().and_then(|l| l.step()).is_some_and(|s| s.goal.asks("Pęknięcie rury")) => past(true),
+            _ => None,
+        }
     }
     /// Czy w lekcji wolno teraz uzyc tego narzedzia na rysunku; inne czekaja, az przyjdzie ich krok.
     fn allowed(&self, t: Tool) -> bool {
@@ -653,6 +704,9 @@ impl App {
         } else {
             self.sounds.push((Snd::Click, 0.6, 1.0));
             self.topic = if self.check.spec.is_some_and(|k| k.open) { 1 } else { 0 };
+        }
+        if let Some(r) = self.run.as_mut().filter(|_| self.lesson.as_ref().is_some_and(|l| l.course().duty())) {
+            r.shift = Some(crate::shift::Shift::drill(r.plant.electric));
         }
     }
     fn file(&self) -> std::path::PathBuf {
@@ -706,6 +760,18 @@ impl App {
             _ => self.beside(f, w, h),
         }
     }
+    /// Miejsce na cala strone albo tabele obok karty lekcji.
+    fn aside(&self, w: f32, h: f32) -> R {
+        let f = self.field(w, h);
+        match &self.lesson {
+            Some(_) if self.small => {
+                let c = self.clear(w, h);
+                [c[0], c[1], c[2] - if self.upright(w) { 0.0 } else { 10.0 * self.scale }, c[3]]
+            }
+            Some(l) if l.card[2] > 0.0 => [f[0], f[1], l.card[0] - 12.0 * self.scale - f[0], f[3]],
+            _ => f,
+        }
+    }
     /// Co zostaje obok wynikow i suwakow warsztatu, gdy sa na rysunku.
     fn beside(&self, f: R, w: f32, h: f32) -> R {
         match self.console(w, h) {
@@ -745,7 +811,7 @@ impl App {
             if m.1 <= 0.0 { self.message = None }
         }
         self.keys(i);
-        self.teach();
+        self.teach(dt);
         let judged = self.judged();
         if let Some(r) = &mut self.run {
             r.step(dt, &self.plan);
@@ -753,7 +819,8 @@ impl App {
                 r.speed = 1.0;
             }
             // Przy najszybszym tempie zdarzenie minieloby, zanim ktokolwiek je zobaczy.
-            if r.news && r.speed > 60.0 {
+            let asked = self.lesson.as_ref().and_then(|l| l.step()).is_some_and(|s| s.goal.pace() == Some(600.0));
+            if r.news && r.speed > 60.0 && !asked {
                 r.speed = 10.0;
             }
             self.sounds.append(&mut r.sounds);
@@ -886,12 +953,20 @@ impl App {
                 self.tags(&mut ink, org);
                 self.counters(&mut ink, org);
             }
-            let probe = !remote && !self.menu && !self.rules && !self.breaking && self.sensors(&mut ink, org, inside);
+            // Miejsce wskazane przez lekcje jest wazniejsze od czujnika, ktory lezy obok.
+            let aim = self.aim().map(|a| ([org[0] + a.0[0] * self.zoom, org[1] + a.0[1] * self.zoom], (30.0 * self.zoom).max(18.0 * self.scale)));
+            let near = aim.is_some_and(|(q, d)| (i.mouse[0] - q[0]).abs().max((i.mouse[1] - q[1]).abs()) < d);
+            let probe = !remote && !self.menu && !self.rules && !self.breaking && self.sensors(&mut ink, org, inside && !near);
             if probe {
-            } else if inside && self.breaking && !self.menu {
-                self.rupture(&mut ink, w, h);
+            } else if self.breaking && !self.menu {
+                self.hints(&mut ink, w, h);
+                if inside { self.rupture(&mut ink, w, h) }
             } else if inside && !self.menu {
                 self.touch(&mut ink, w, h);
+            }
+            if let Some((q, d)) = aim {
+                let name = tr(ink.point);
+                ink.mark([q[0] - d, q[1] - d, 2.0 * d, 2.0 * d], name);
             }
         } else if !self.menu {
             self.hints(&mut ink, w, h);
@@ -908,11 +983,19 @@ impl App {
             self.pocket(&mut ink, w, h);
         } else {
             self.drawer = None;
-            if self.rules && !self.menu { self.rules_page(&mut ink, f) }
+            let point = ink.point;
+            if self.rules && !self.menu {
+                let area = self.aside(w, h);
+                ink.p.rect(f[0], f[1], f[2], f[3], 0.0, INK);
+                self.rules_page(&mut ink, area);
+                // Te same nazwy sa tez na panelach obok.
+                if ink.spot.is_some() { ink.point = "" }
+            }
             self.panels(&mut ink, w, h);
-            if !self.rules { self.card(&mut ink, w) }
+            ink.point = point;
+            if !self.rules && self.trials.is_some() { self.trial_panel(&mut ink, w, h) }
+            if !self.rules || self.lesson.is_some() { self.card(&mut ink, w) }
             self.verdict(&mut ink, w, h);
-            if !self.rules { self.trial_panel(&mut ink, w, h) }
             if self.menu {
                 self.projects(&mut ink, w, h);
             }
@@ -1128,7 +1211,9 @@ impl App {
                     if let Some(i) = self.plan.item(id).filter(|i| !i.kind.inline()) {
                         let b = i.bounds();
                         let corners = [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]];
-                        if let Some(n) = corners.iter().position(|c| {
+                        // Srodek malego elementu sluzy do przesuwania, chociaz palec siega z niego do rogow.
+                        let middle = [0, 1].iter().all(|&a| (m[a] - (b[a] + b[a + 2]) / 2.0).abs() < 0.3 * (b[a + 2] - b[a]));
+                        if let Some(n) = corners.iter().position(|c| !middle && {
                             let q = to(*c);
                             (q[0] - k.i.mouse[0]).abs().max((q[1] - k.i.mouse[1]).abs()) < if touch { 20.0 } else { 11.0 } * s
                         }) {
@@ -1185,8 +1270,16 @@ impl App {
         let pulse = 0.5 + 0.5 * (self.time * 4.5).sin();
         let c = alpha(GREEN, 0.95 - 0.4 * pulse);
         match &step.goal {
-            Goal::Place(_) | Goal::Wall(_) => {
-                let model = match &step.goal { Goal::Wall(n) => l.wall(*n), Goal::Place(kind) => l.model.first(*kind).cloned(), _ => None };
+            Goal::Tune(kind, ..) if self.chosen.is_none() || self.chosen != self.plan.first(*kind).map(|i| i.id) => {
+                let Some(q) = self.plan.first(*kind).map(|i| to(i.center())) else { return };
+                k.p.ring(q[0], q[1], (34.0 + 5.0 * pulse) * s, 3.0 * s, c);
+            }
+            Goal::Do("Pęknięcie rury", _) if self.breaking => {
+                let Some(q) = self.aim().map(|t| to(t.0)) else { return };
+                k.p.ring(q[0], q[1], (26.0 + 5.0 * pulse) * s, 3.0 * s, c);
+            }
+            Goal::Place(_) | Goal::Lift(_) | Goal::Wall(_) => {
+                let model = match &step.goal { Goal::Wall(n) => l.wall(*n), Goal::Place(kind) | Goal::Lift(kind) => l.model.first(*kind).cloned(), _ => None };
                 let Some(b) = model.map(|i| i.bounds()) else { return };
                 let (p, q) = (to([b[0], b[1]]), to([b[2], b[3]]));
                 k.p.rect(p[0], p[1], q[0] - p[0], q[1] - p[1], 4.0 * s, alpha(GREEN, 0.10));
@@ -1240,7 +1333,7 @@ impl App {
         let (x, inner) = (x0 + 22.0 * s, wide - 44.0 * s);
         // Wysokosc zalezy od tekstu, wiec tlo poprawiamy na koncu.
         let back = k.p.shapes.len();
-        k.p.rect(x0, y0, wide, 100.0, 10.0 * s, alpha(INK, 0.96));
+        k.p.rect(x0, y0, wide, 100.0, 10.0 * s, INK);
         k.p.frame(x0, y0, wide, 100.0, 10.0 * s, 1.5 * s, alpha(GREEN, 0.7));
         k.text(x, y0 + 32.0 * s, tr(course.name), 16.5, Medium, GREEN);
         // Gracz moze wrocic do tego, co juz przeczytal; lekcja czeka wtedy w swoim miejscu.
@@ -1253,7 +1346,10 @@ impl App {
         let seen = course.steps.get(at - gone);
         let (title, text) = seen.map_or(("Lekcja skończona", course.end), |s| (s.title, s.text));
         k.text(x, y0 + 80.0 * s, tr(title), 23.0, Bold, LINE);
-        let mut y = k.p.wrap(x, y0 + 110.0 * s, inner, tr(text), 18.0 * s, hex(0xC9D5EA));
+        // Podpowiedz zastepuje polecenie, bo na lezacym telefonie nie ma miejsca na jedno i drugie.
+        let hint = l.step().filter(|_| gone == 0).and_then(|s| s.hint);
+        let (text, ink) = hint.filter(|_| l.asked).map_or((text, hex(0xC9D5EA)), |h| (h.1, ACCENT));
+        let mut y = k.p.wrap(x, y0 + 110.0 * s, inner, tr(text), 18.0 * s, ink);
         if gone > 0 { y = k.p.wrap(x, y + 6.0 * s, inner, tr("To już było. Lekcja czeka na dalszy ciąg."), 18.0 * s, GREEN) }
         if let Some((f, r)) = l.step().filter(|_| gone == 0).and_then(|s| s.show).zip(self.run.as_ref()) {
             y += 2.0 * s;
@@ -1279,7 +1375,8 @@ impl App {
         let earlier = at > gone && k.button([x + one + 8.0 * s, y, two, 38.0 * s], tr("Wstecz"), false) && !self.menu;
         let resume = gone > 0 && k.button(next, tr("Wróć do lekcji"), true) && !self.menu;
         let more = gone == 0 && read && k.button(next, tr("Dalej"), true) && !self.menu;
-        let after = ORDER.iter().position(|&o| o == n).and_then(|p| ORDER.get(p + 1).copied());
+        let help = hint.is_some() && !l.asked && k.button(next, tr("Podpowiedź"), false) && !self.menu;
+        let after = crate::lesson::order().skip_while(|&o| o != n).nth(1);
         let other = gone == 0 && done && after.is_some() && k.button(next, tr("Następna lekcja"), true) && !self.menu;
         (k.l, k.s) = (old, ui);
         let tall = y + 58.0 * s - y0;
@@ -1287,6 +1384,7 @@ impl App {
         let l = self.lesson.as_mut().unwrap();
         l.card = [x0, y0, wide, tall];
         l.back = if resume { 0 } else { gone + earlier as usize };
+        l.asked |= help;
         if leave {
             self.lesson = None;
             if done { self.menu = true }
@@ -1548,6 +1646,7 @@ impl App {
             let i = self.plan.item_mut(id).unwrap();
             i.size = size;
             i.fuel = fuel;
+            if let Some(l) = &self.lesson { l.wire(&mut self.plan) }
             self.chosen = Some(id);
             self.tool = Tool::Select;
             self.fit = false;
@@ -1897,6 +1996,13 @@ impl App {
             self.tip(k, tr("Pęknięcie rury"), tr("Najedź na rurę, która ma pęknąć."), true);
             return;
         };
+        // Lekcja o peknietej rurze sama wybiera miejsce.
+        let aim = self.aim();
+        let strict = self.lesson.as_ref().is_some_and(|l| l.course().uses("Pęknięcie rury"));
+        if strict && aim.is_none_or(|a| a.1 != id) {
+            self.tip(k, tr("Pęknięcie rury"), tr("W tej lekcji pęka rura w zaznaczonym miejscu."), true);
+            return;
+        }
         let pts = self.plan.path(self.plan.pipes.iter().find(|p| p.id == id).unwrap());
         let (a, b) = (pts[seg], pts[seg + 1]);
         for g in pts.windows(2) {
@@ -1906,7 +2012,7 @@ impl App {
         if k.i.drop() {
             let flat = (a[1] - b[1]).abs() < 0.5;
             let at = if flat { [m[0].clamp(a[0].min(b[0]), a[0].max(b[0])), a[1]] } else { [a[0], m[1].clamp(a[1].min(b[1]), a[1].max(b[1]))] };
-            let dir = if flat { [0.0, -1.0] } else { [1.0, 0.0] };
+            let (at, dir) = match aim.filter(|_| strict) { Some((at, _)) => (at, [0.0, -1.0]), None => (at, if flat { [0.0, -1.0] } else { [1.0, 0.0] }) };
             let role = self.check.role(id).0;
             // Basen oproznia sie tylko do wysokosci przylacza.
             let height = self.plan.first(Kind::Pool).map_or(0.0, |b| {
@@ -1997,8 +2103,8 @@ impl App {
         ];
         let mut about = None;
         for (n, (name, tools)) in groups.into_iter().enumerate() {
-            // Lekcje i magiczne zrodlo obywaja sie bez zasilania awaryjnego.
-            if n == 4 && (self.magic() || self.lesson.is_some()) { continue }
+            // Magiczne zrodlo i wiekszosc lekcji obywaja sie bez zasilania awaryjnego.
+            if n == 4 && (self.magic() || self.lesson.as_ref().is_some_and(|l| !l.course().guards())) { continue }
             k.text(28.0 * s, y + 14.0 * s, tr(name), 17.0, Medium, k.l.sub);
             y += 28.0 * s;
             for &t in tools {
@@ -2149,8 +2255,9 @@ impl App {
                     let (lo, hi) = (if i.kind == Kind::Lid { 20.0 } else { 40.0f32.min(std * 0.5) }, std * 2.2);
                     if let Some(v) = k.slider(10 + n as u32, &mut self.drag, x, y, wide, tr(name), &length(i.size[n] / u), (i.size[n] - lo) / (hi - lo)) {
                         let v = ((lo + v * (hi - lo)) / SNAP).round() * SNAP;
-                        // Rosnie od dolu i od srodka, zeby nie uciekal z miejsca.
-                        new.at[n] -= if n == 1 { v - i.size[1] } else { ((v - i.size[0]) / 2.0 / SNAP).round() * SNAP };
+                        let v = self.lesson.as_ref().and_then(|l| l.step()).map_or(v, |q| q.goal.snug(name, (v / u) as f64) as f32 * u);
+                        // Rosnie od dolu i od srodka, zeby nie uciekal z miejsca. Turbina musi zostac na wale generatora.
+                        new.at[n] -= if n == 1 && i.kind != Kind::Turbine { v - i.size[1] } else { ((v - i.size[n]) / 2.0 / SNAP).round() * SNAP };
                         new.size[n] = v;
                     }
                     y += 62.0 * s;
@@ -2186,6 +2293,16 @@ impl App {
             k.text(x, y, &format!("{} {v} {u}", tr(if self.magic() { "Moc źródła:" } else { "Moc cieplna rdzenia:" })), 17.5, Regular, l.sub);
             y += 34.0 * s;
         }
+        if self.check.room.iter().any(|v| (v - 1.0).abs() > 0.05) {
+            // Najmniejsza z tych liczb mowi, ile mocy rdzenia zamieni sie w prad.
+            k.text(x, y, tr("Ile ciepła rdzenia odbiorą:"), 17.5, Regular, l.sub);
+            for (v, name) in self.check.room.into_iter().zip(["Turbina", "Skraplacz", "Pompa chłodząca"]) {
+                y += 28.0 * s;
+                k.text(x + 26.0 * s, y, tr(name), 17.5, Medium, l.text);
+                k.p.right(x + wide, y, &format!("{}%", num(100.0 * v, 0)), 18.5 * s, Bold, if v < 0.95 { ACCENT } else { l.text });
+            }
+            y += 38.0 * s;
+        }
         // Gdy na monitorze brakuje miejsca nad przyciskiem, zostaja same uwagi, bez pochwal.
         let tight = !self.small && y + (self.check.notes.len() as f32 * 46.0 + 80.0) * s > h - 110.0 * s;
         for (lev, t) in self.check.notes.clone() {
@@ -2196,7 +2313,7 @@ impl App {
             y = k.p.wrap(x + 26.0 * s, y, wide - 26.0 * s, tr(&t), 17.5 * s, l.text) + 9.0 * s;
         }
         let ready = self.check.ready();
-        if ready && self.lesson.is_none() && self.plan.bench.is_none() && self.check.spec.is_some_and(|q| !q.open && !q.magic && !q.ship) {
+        if ready && self.lesson.as_ref().is_none_or(|l| l.course().guards()) && self.plan.bench.is_none() && self.check.spec.is_some_and(|q| !q.open && !q.magic && !q.ship) {
             y += 20.0 * s;
             let paid = crate::trial::cost(&self.plan);
             k.text(x, y, tr("Zabezpieczenia"), 17.5, Medium, l.sub);
@@ -2231,6 +2348,12 @@ impl App {
         }
         if !self.menu && !self.rules { self.trial_panel(k, w, h) }
         if self.drawer.is_none() && !self.menu && !self.rules { self.card(k, w) }
+        if self.rules && !self.menu {
+            let area = self.aside(w, h);
+            k.p.rect(0.0, top, w, h - top - low, 0.0, INK);
+            self.rules_page(k, area);
+            self.card(k, w);
+        }
         // Podswietlona kontrolka moze byc w zamknietej szufladzie: wtedy swieci jej przycisk.
         let mut inner = [None; 2];
         for side in [Side::Left, Side::Right] {
@@ -2245,7 +2368,6 @@ impl App {
             let off = [0.0, (top - 130.0 * s - self.scroll[2]).round()];
             k.shifted(area, off, true, false, |k| self.projects(k, w, h));
         }
-        if self.rules && !self.menu { self.rules_page(k, [0.0, top, w, h - top - low]) }
         k.p.rect(0.0, 0.0, w, top, 0.0, l.panel);
         // --- pasek gorny ---
         let (y, tall) = (15.0 * s, 42.0 * s);
@@ -2443,11 +2565,15 @@ impl App {
         // Suwak doskakuje do liczby, o ktora prosi lekcja.
         let step = self.lesson.as_ref().and_then(|l| l.step());
         let snug = |name: &str, v: f64| step.map_or(v, |q| q.goal.snug(name, v));
+        let asks = |name: &str| step.is_some_and(|q| q.goal.asks(name));
+        // Przycisk z lekcji o Czarnobylu zostaje, odkad byl pierwszy raz potrzebny.
+        let blunt = self.lesson.as_ref().is_some_and(|l| l.course().steps.iter().take(l.at + 1).any(|q| q.goal.asks("Bez grafitu")));
         let Some(r) = &mut self.run else { return 0.0 };
         let open = r.plant.spec.open;
         let bypass = self.check.bypass;
         let mut hover = None;
         let (mut night, mut tmi, mut fuku, mut alone) = (false, false, false, false);
+        let mut dull = false;
         let rescue = r.fuku;
         let mut shift = r.shift.take();
         let duty = shift.is_some();
@@ -2566,7 +2692,7 @@ impl App {
             }
         } else if p.auto && p.scram.is_none() {
             if let Some(v) = k.slider(20, &mut self.drag, x, y, wide, tr("Moc zadana"), &format!("{}%", num(p.target * 100.0, 0)), p.target as f32) {
-                p.target = (v as f64).max(0.05);
+                p.target = snug("Moc zadana", (v as f64).max(0.05));
             }
         } else if let Some(v) = k.slider(21, &mut self.drag, x, y, wide, tr("Pręty wsunięte"), &format!("{}%", num(p.rods * 100.0, 0)), r.rods_goal as f32) {
             r.rods_goal = snug("Pręty wsunięte", v as f64);
@@ -2575,7 +2701,7 @@ impl App {
             y += 58.0 * s;
             let p = &mut r.plant;
             if let Some(v) = k.slider(23, &mut self.drag, x, y, wide, tr("Otwarcie obejścia"), &format!("{}%", num(p.bypass_set * 100.0, 0)), p.bypass_set as f32) {
-                p.bypass_set = v as f64;
+                p.bypass_set = snug("Otwarcie obejścia", v as f64);
             }
         }
         if r.plant.spec.primary.is_some_and(|l| l.boron > 0.0) {
@@ -2615,7 +2741,11 @@ impl App {
             if act(k, "Wozy strażackie", p.trucks) { p.trucks = !p.trucks }
             if act(k, "Upust gazu z obudowy", p.hatch) { p.hatch = !p.hatch }
         }
-        if !duty && !rescue && !(magic && open) && act(k, "Pęknięcie rury", self.breaking) { self.breaking = !self.breaking }
+        if !duty && !rescue && !(magic && open) && act(k, "Pęknięcie rury", self.breaking) {
+            self.breaking = !self.breaking;
+            // Rura jest na rysunku pod szuflada.
+            self.drawer = None;
+        }
         if !duty && !rescue && !magic && act(k, "Wyrwany pręt", false) {
             p.eject(match p.spec.name { "PWR" => 0.0070, "BWR" => 0.0085, "RBMK" => 0.010, "SUB" => 0.005, "HTR" => 0.004, "CANDU" => 0.005, "Reaktor basenowy" => 0.013, _ => 0.020 });
         }
@@ -2638,11 +2768,12 @@ impl App {
             }
             if !p.spec.ship && !p.spec.heavy && act(k, "Three Mile Island", false) { tmi = true }
         }
-        if p.spec.name == "BWR" && relief && injection && !rescue && !duty && act(k, "Fukushima", false) { fuku = true }
+        if p.spec.name == "BWR" && relief && injection && (!rescue || asks("Fukushima")) && !duty && act(k, "Fukushima", false) { fuku = true }
         if p.spec.tips > 0.0 && act(k, "Noc w Czarnobylu", false) {
             night = true;
             self.message = Some((tr("Tak wyglądał reaktor chwilę przed katastrofą. Naciśnij SCRAM.").into(), 9.0));
         }
+        if blunt && act(k, "Bez grafitu", false) { (night, dull) = (true, true) }
         if alone { r.leave_alone() }
         r.shift = shift;
         self.hover = hover;
@@ -2652,8 +2783,12 @@ impl App {
         }
         let end = y;
         let again = k.button([14.0 * s, h - 66.0 * s, 132.0 * s, 44.0 * s], tr("Od nowa"), false);
-        let cold = !magic && !duty && k.button([154.0 * s, h - 66.0 * s, 132.0 * s, 44.0 * s], tr("Rozruch"), false);
-        if again && duty {
+        let cold = !magic && !duty && self.lesson.as_ref().is_none_or(|l| l.course().uses("Rozruch")) && k.button([154.0 * s, h - 66.0 * s, 132.0 * s, 44.0 * s], tr("Rozruch"), false);
+        if dull {
+            for i in self.plan.items.iter_mut().filter(|i| i.kind == Kind::Core) { i.blunt = true }
+            self.changed();
+        }
+        if again && duty && self.lesson.is_none() {
             self.new_duty();
         } else if night || again || tmi || fuku {
             self.start();
@@ -2666,6 +2801,8 @@ impl App {
                 self.message = Some((tr("Jest 4 rano, 28 marca 1979. Znajdź, którędy ucieka woda, zanim odsłoni się rdzeń.").into(), 9.0));
             }
             if let Some(r) = self.run.as_mut().filter(|_| night) { r.night() }
+            // W lekcji to samo mowi karta, tylko po kolei.
+            if self.lesson.is_some() { self.message = None }
         } else if cold {
             self.start_cold();
         }
@@ -2733,8 +2870,10 @@ impl App {
         }
         y += 14.0 * s;
         if self.topic == 13 && !p.spec.magic { return escaped(k, p, x, y, wide, s) }
+        // Opis nie moze zdradzic rozwiazania zadania.
+        let quiz = self.lesson.as_ref().is_some_and(|l| !l.asked && l.step().is_some_and(|q| q.hint.is_some()));
         k.text(x, y, tr("Co się dzieje"), 21.0, Bold, l.text);
-        y = k.p.wrap(x, y + 32.0 * s, wide, tr(story(p)), 18.0 * s, hex(0xC9D5EA)) + 20.0 * s;
+        y = k.p.wrap(x, y + 32.0 * s, wide, tr(if quiz { "Coś się tu nie zgadza. Porównaj wskaźniki ze sobą i z rysunkiem." } else { story(p) }), 18.0 * s, hex(0xC9D5EA)) + 20.0 * s;
         k.text(x, y, tr("Skąd ta liczba?"), 19.0, Bold, ACCENT);
         let (law, with) = source(p, self.topic);
         y = k.p.wrap(x, y + 30.0 * s, wide, tr(law), 17.5 * s, l.text);
@@ -2946,7 +3085,7 @@ impl App {
         if !self.small { k.p.rect(0.0, 72.0 * s, w, h, 0.0, alpha(INK, 0.94)) }
         let cards: [(Fuel, &str, &str); 8] = [
             (Fuel::Pool, "Reaktor szkolny w basenie", "Rdzeń stoi pod siedmioma metrami wody. Wyrwij pręt: moc skoczy i sama zgaśnie, bo gorące paliwo hamuje reakcję."),
-            (Fuel::Test, "Reaktor testowy z pokrywą", "Mały, zamknięty i bez hamulca w paliwie. Jeden wyrwany pręt podrywa pokrywę, tak jak w SL-1 w 1961 roku."),
+            (Fuel::Test, "Reaktor testowy z pokrywą", "Mały, zamknięty i bez hamulca w paliwie. Wyłącz automat i wyrwij pręt: para podrywa pokrywę, tak jak w SL-1 w 1961 roku."),
             (Fuel::Bwr, "BWR, wodny wrzący", "Prawdziwa elektrownia, 1385 MW. Woda wrze w reaktorze, a para idzie prosto na turbinę."),
             (Fuel::Pwr, "PWR, wodny ciśnieniowy", "Najczęstszy typ na świecie. Woda w reaktorze nie wrze, a parę robi wytwornica. Możesz powtórzyć awarię z Three Mile Island."),
             (Fuel::Heavy, "CANDU, ciężka woda", "Pracuje na uranie prosto z kopalni i nie staje do wymiany paliwa. Zatnij pręty i zgaś go, wylewając ciężką wodę."),
@@ -2966,12 +3105,30 @@ impl App {
         // Na komputerze dyzur jest ostatnia karta w tej samej siatce, wiec wszystko miesci sie bez przewijania.
         let wide = cols == 5;
         let low = if wide { 16.0 * s } else { gap };
-        let cell = |n: usize| [x0 + (n % cols) as f32 * (cw + gap), 192.0 * s + (n / cols) as f32 * (116.0 * s + low)];
-        k.text(x0, 168.0 * s, tr(if wide { "Samouczek i dyżur" } else { "Samouczek" }), 38.0, Bold, LINE);
+        let title = k.text(x0, 168.0 * s, tr(if wide { "Samouczek i dyżur" } else { "Samouczek" }), 38.0, Bold, LINE);
         let learned = self.learned();
-        let next = ORDER.into_iter().find(|n| !learned.contains(n));
+        let next = crate::lesson::order().find(|n| !learned.contains(n));
+        let open = self.chapter.unwrap_or_else(|| CHAPTERS.iter().position(|c| c.1.iter().any(|&n| next == Some(n))).unwrap_or(0));
+        // Zakladki rozdzialow: na komputerze obok tytulu, na telefonie pod nim po dwie w rzedzie.
+        let shown: Vec<usize> = (0..CHAPTERS.len()).filter(|&c| !CHAPTERS[c].1.is_empty()).collect();
+        let all = cols as f32 * (cw + gap) - gap;
+        let (tx, ty, tw, per) = if wide {
+            let from = title + 40.0 * s;
+            (from, 134.0 * s, (x0 + all - from + 12.0 * s) / shown.len() as f32, shown.len())
+        } else { (x0, 190.0 * s, (all + 12.0 * s) / 2.0, 2) };
+        for (at, &c) in shown.iter().enumerate() {
+            let list = CHAPTERS[c].1;
+            let done = list.iter().filter(|n| learned.contains(n)).count();
+            let r = [tx + (at % per) as f32 * tw, ty + (at / per) as f32 * 56.0 * s, tw - 12.0 * s, 46.0 * s];
+            if k.button(r, &format!("{}  {done}/{}", tr(CHAPTERS[c].0), list.len()), open == c) { self.chapter = Some(c) }
+        }
+        let top = if wide { 200.0 * s } else { ty + shown.len().div_ceil(per) as f32 * 56.0 * s + 8.0 * s };
+        let cell = |n: usize| [x0 + (n % cols) as f32 * (cw + gap), top + (n / cols) as f32 * (116.0 * s + low)];
+        let list = CHAPTERS[open].1;
+        // Dyzur ma stale miejsce na koncu drugiego rzedu.
+        let slots = (list.len() + 1).div_ceil(cols).max(2) * cols;
         let mut lesson = None;
-        for (place, n) in ORDER.into_iter().enumerate() {
+        for (place, &n) in list.iter().enumerate() {
             let c = &COURSES[n];
             let at = cell(place);
             let r = [at[0], at[1], cw, 116.0 * s];
@@ -2993,8 +3150,8 @@ impl App {
             if k.hit(r) { lesson = Some(n) }
         }
         // --- dyzur ---
-        let end = cell(COURSES.len());
-        let y0 = 248.0 * s + cell(COURSES.len() - 1)[1];
+        let end = cell(slots - 1);
+        let y0 = 248.0 * s + cell(list.len() - 1)[1];
         if !wide { k.text(x0, y0 - 62.0 * s, tr("Dyżur"), 38.0, Bold, LINE); }
         let r = if wide { [end[0], end[1], cw, 116.0 * s] } else { [x0, y0 - 38.0 * s, if cols > 1 { 2.0 * cw + gap } else { cw }, if cols > 1 { 116.0 } else { 140.0 } * s] };
         let over = k.over(r);
@@ -3576,7 +3733,7 @@ fn escaped(k: &mut Ink, p: &Plant, x: f32, mut y: f32, wide: f32, s: f32) -> f32
 }
 
 /// Moc dawki z jednostka: od tla po wnetrze zniszczonego bloku. Wejscie w uSv/h.
-fn sievert(v: f64) -> String {
+pub(crate) fn sievert(v: f64) -> String {
     let (v, u) = if v < 1000.0 { (v, "µSv/h") } else if v < 1.0e6 { (v / 1000.0, "mSv/h") } else { (v / 1.0e6, "Sv/h") };
     format!("{} {u}", num(v, if v < 1.0 { 2 } else if v < 10.0 { 1 } else { 0 }))
 }
