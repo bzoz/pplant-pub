@@ -1,7 +1,6 @@
 //! Lekcje o paliwie: wodor z rozgrzanych koszulek, ich material i wzbogacenie uranu.
 
 use super::*;
-use crate::app::sievert;
 use crate::clad::Clad;
 use crate::plant::Source;
 

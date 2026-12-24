@@ -4,7 +4,7 @@
 use crate::audio::{Snd, LOOPS};
 use crate::paint::{alpha, hex, Col, Frame, Paint, Weight, V2};
 use crate::paint::blend;
-use crate::lesson::{find, like, tail, Goal, Lesson, CHAPTERS, COURSES};
+use crate::lesson::{find, like, tail, Goal, Lesson, To, CHAPTERS, COURSES};
 use crate::order::ORDERS;
 use crate::plan::{dist, route, Check, End, Fuel, Item, Kind, Level, Plan, Role, Socket, SNAP, WALL};
 use crate::plant::{Circle, Plant, Source, Spec, Trip};
@@ -550,6 +550,7 @@ impl App {
             if steps.get(at).is_some_and(|s| s.goal.build()) { self.trials = None }
         }
         if let Some(r) = self.run.as_mut().filter(|_| steps.get(at).is_some_and(|s| s.halt)) { r.paused = true }
+        if let Some((r, crew)) = self.run.as_mut().zip(steps.get(at).and_then(|s| s.crew)) { crew(r) }
         if at == steps.len() {
             self.chapter = None;
             let mut done = self.learned();
@@ -605,6 +606,7 @@ impl App {
             // Tempo juz wybrane, zostaje czekac.
             Goal::Do(b, _) if step.goal.pace().is_none_or(|v| self.run.as_ref().is_some_and(|r| r.speed < v)) => b,
             Goal::Set(b, ..) | Goal::Pick(_, b, _) => b,
+            Goal::Crane(..) => match self.next() { To::Press(b) => b, _ => self.target_name() },
             Goal::Try(_) if l.asked => step.hint.map_or("", |h| h.0),
             _ => "",
         }
@@ -641,6 +643,15 @@ impl App {
                 }).to_string());
             }
             ("Dalej", _) => return None,
+            _ if self.target().is_some() => match (self.again_there(), small) {
+                (false, true) => "Stuknij w hali:",
+                (false, false) => "Kliknij w hali:",
+                (true, true) => "Stuknij jeszcze raz:",
+                (true, false) => "Kliknij jeszcze raz:",
+            },
+            ("Wróć do elektrowni", _) if small => "Naciśnij na dole:",
+            ("Hala paliwa", _) if !small => "Naciśnij po lewej na dole:",
+            _ if self.in_hall() && !matches!(name, "1×") => if small { "Naciśnij przycisk:" } else { "Naciśnij po lewej:" },
             ("Projekt" | "Realistyczny" | "1×" | "10×" | "60×" | "600×", _) => "Naciśnij u góry:",
             ("Uruchom" | "SCRAM" | "Skasuj SCRAM" | "Włącz źródło", _) if small => "Naciśnij na dole:",
             ("Uruchom", _) => "Naciśnij po prawej na dole:",
@@ -1040,7 +1051,8 @@ impl App {
             let s = self.scale;
             let wide = ink.p.width(&t, 19.0 * s, Medium) + 40.0 * s;
             // W hali u gory jezdzi suwnica, wiec napis schodzi na dol.
-            let y = f[1] + if self.in_hall() && !self.small { f[3] - 70.0 * s } else { 24.0 * s };
+            let f = if self.in_hall() { self.stage(w, h).0 } else { f };
+            let y = f[1] + if self.in_hall() { f[3] - (44.0 + 26.0 * (wide / (f[2] - 60.0 * s)).ceil()) * s } else { 24.0 * s };
             let x = f[0] + (f[2] - wide) / 2.0;
             let k = left.min(1.0);
             if wide > f[2] - 20.0 * s {
@@ -2866,7 +2878,7 @@ impl App {
             if k.button([14.0 * s, y + 10.0 * s, 272.0 * s, 44.0 * s], tr("Automatyka"), false) { self.automation(true) }
             y += 64.0 * s;
         }
-        let (door, busy) = self.run.as_ref().map_or((false, false), |r| (r.hall.is_some() && r.calm() && self.lesson.is_none(), r.plant.outage));
+        let (door, busy) = self.run.as_ref().map_or((false, false), |r| (r.hall.is_some() && r.calm() && self.lesson.as_ref().is_none_or(|l| l.course().crane()), r.plant.outage));
         if self.small && door { y += 50.0 * s }
         let end = y;
         if door && k.button([14.0 * s, h - 116.0 * s, 272.0 * s, 44.0 * s], tr("Hala paliwa"), busy) {

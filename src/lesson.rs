@@ -1,7 +1,8 @@
 //! Samouczek: lekcje krok po kroku. Tu jest tresc i warunki zaliczenia, a rysuje to `app`.
 
-use crate::app::{num, watts, App};
+use crate::app::{num, sievert, watts, App};
 use crate::paint::V2;
+use crate::hall::Hall;
 use crate::plan::{Check, End, Fuel, Item, Kind, Plan, Role};
 use crate::plant::bench::{Bench, Rig, BOIL, COLD, FLOW, HOT, PRESS, PUMP, RODS, SIZE, VOID, WATER, WIDE};
 use crate::plant::Plant;
@@ -18,6 +19,8 @@ mod types;
 mod accidents;
 #[path = "lesson_fuel.rs"]
 mod uranium;
+#[path = "lesson_hall.rs"]
+mod crane;
 
 /// Przylacze w projekcie: rodzaj elementu i numer przylacza.
 pub type Spot = (Kind, usize);
@@ -46,6 +49,18 @@ pub enum Goal {
     Tune(Kind, &'static str, [f32; 3]),
     /// Ustaw cos w panelu elementu: element, kontrolka i warunek. W przeciwienstwie do budowy nastepny taki krok moze to zmienic.
     Pick(Kind, &'static str, fn(&Item) -> bool),
+    /// Praca w hali paliwa: warunek i to, co z tego stanu hali trzeba zrobic dalej.
+    Crane(fn(&App) -> bool, fn(&Hall, &Plant) -> To),
+}
+
+/// Nastepny ruch w hali paliwa.
+pub enum To {
+    Spot(crate::hall::Spot),
+    Press(&'static str),
+    /// Hak pracuje albo cos sie dzieje samo.
+    Wait,
+    /// Cos poszlo inaczej: wyjasnienie i przycisk, ktory to naprawi (pusty, gdy wystarczy poczekac).
+    Slip(&'static str, &'static str),
 }
 
 /// Wskazniki na karcie lekcji: na telefonie panel z pomiarami jest schowany.
@@ -66,6 +81,8 @@ pub struct Step {
     fresh: bool,
     /// Podpowiedz do zadania: kontrolka do podswietlenia i tekst.
     pub hint: Option<(&'static str, &'static str)>,
+    /// Co na poczatku kroku zrobila za gracza zaloga.
+    pub crew: Option<fn(&mut Run)>,
 }
 
 pub struct Course {
@@ -94,6 +111,10 @@ impl Course {
     /// Czy zadania tej lekcji rozwiazuje sie w projekcie, a nie w pracujacej elektrowni.
     pub fn design(&self) -> bool {
         self.guards() || self.uses("Projekt")
+    }
+    /// Lekcja w hali paliwa: tylko w niej jest wejscie do hali.
+    pub fn crane(&self) -> bool {
+        self.steps.iter().any(|s| matches!(s.goal, Crane(..)))
     }
     /// Lekcja na niby-dyzurze.
     pub fn duty(&self) -> bool {
@@ -127,7 +148,7 @@ enum Given {
 }
 
 const fn s(title: &'static str, text: &'static str, goal: Goal) -> Step {
-    Step { title, text, goal, hold: 0, calm: false, show: None, halt: false, fresh: false, hint: None }
+    Step { title, text, goal, hold: 0, calm: false, show: None, halt: false, fresh: false, hint: None, crew: None }
 }
 impl Step {
     const fn hold(self, hold: usize) -> Step {
@@ -203,7 +224,7 @@ fn dial<const N: usize>(r: &Run) -> f64 {
 /// Numery lekcji sa zapisane u graczy, wiec nowe dochodza na koncu tablicy.
 pub const CHAPTERS: [(&str, &[usize]); 4] = [
     ("Od czajnika do prądu", &[6, 7, 9, 10, 0, 8, 1, 2, 3]),
-    ("Części elektrowni", &[24, 25, 26, 27, 30, 31, 28]),
+    ("Części elektrowni", &[24, 25, 26, 27, 30, 31, 32, 33, 28]),
     ("Rodzaje reaktorów", &[14, 5, 15, 11, 12, 16, 13, 17]),
     ("Awarie", &[4, 18, 19, 20, 21, 29, 22, 23]),
 ];
@@ -212,7 +233,7 @@ pub fn order() -> impl Iterator<Item = usize> {
     CHAPTERS.iter().flat_map(|c| c.1.iter().copied())
 }
 
-pub static COURSES: [Course; 32] = [
+pub static COURSES: [Course; 34] = [
     Course {
         name: "Zbuduj pierwszy reaktor",
         about: "Od pustej kartki do działającego reaktora w basenie.",
@@ -568,6 +589,8 @@ pub static COURSES: [Course; 32] = [
     uranium::HYDROGEN,
     uranium::CLADDING,
     uranium::ENRICHMENT,
+    crane::REFUEL,
+    crane::CRITICAL,
 ];
 
 pub struct Lesson {
@@ -734,7 +757,7 @@ impl Goal {
     pub fn met(&self, a: &App) -> bool {
         match self {
             Start => a.run.is_some(),
-            Do(_, done) | Try(done) => done(a),
+            Do(_, done) | Try(done) | Crane(done, _) => done(a),
             Set(_, now, [lo, _, hi]) => a.run.as_ref().is_some_and(|r| (*lo..=*hi).contains(&now(r))),
             Read => false,
             Pick(k, _, good) => a.plan.first(*k).is_some_and(good),
@@ -775,6 +798,13 @@ impl Goal {
             Place(k) if a.plan.first(*k).is_some() => ("Element stoi w złym miejscu. Przeciągnij go w zaznaczone.", ""),
             Gear(k, r) if gears(&a.plan, &a.check, *k, *r).next().is_some() => (if a.small() { "Pompa tłoczy w złą stronę. Stuknij ją, otwórz Właściwości i zmień stronę tłoczenia." } else { "Pompa tłoczy w złą stronę. Kliknij ją i naciśnij F." }, ""),
             Start if !a.check.ready() => ("Rysunek jest niepełny. Czego brakuje, mówi Sprawdzenie projektu.", ""),
+            Read if a.in_hall() && a.run.as_ref().is_some_and(|r| r.hall.as_ref().is_some_and(|h| h.live)) => ("Świeże kasety stanęły za blisko siebie i ruszyła reakcja. Wlej bor.", "Wlej bor do basenu"),
+            // Hala: przyciski "Od nowa" i "Hala paliwa" sa w panelu elektrowni.
+            Crane(..) if spoiled(a) => ("Coś się zepsuło i tak tej lekcji nie skończysz. Spróbuj jeszcze raz.", outside(a, "Od nowa")),
+            Crane(..) if matches!(a.next(), To::Slip(_, "Od nowa")) => match a.next() { To::Slip(t, b) => (t, outside(a, b)), _ => return None },
+            Crane(..) if !a.in_hall() => ("Ten krok robi się w hali paliwa.", "Hala paliwa"),
+            Crane(..) if paused && matches!(a.next(), To::Wait | To::Slip(_, "")) => ("Czas stoi.", "1×"),
+            Crane(..) if matches!(a.next(), To::Slip(..)) => match a.next() { To::Slip(t, b) => (t, b), _ => return None },
             // Reaktor testowy wylaczony albo zniszczony inaczej, niz prosi krok: za wczesnie albo z ruszonymi pretami.
             Do("Wyrwany pręt" | "Automat", _) if plant(a, |p| p.spec.lid.is_some_and(|l| l.bolts > 0.0) && (p.slag > 0.0 || p.lid[0] > 0.0 || p.scram.is_some_and(|s| p.time - s.1 > 1.0))) => ("Ta próba poszła inaczej, niż trzeba. Zacznij od nowa i ruszaj tylko to, co podświetlone.", "Od nowa"),
             Do("Zacięte pręty", _) if plant(a, |p| p.rods > 0.9 && !p.bath.jammed) => ("Pręty zdążyły już wjechać do rdzenia. Zacznij od nowa.", "Od nowa"),
@@ -815,6 +845,10 @@ impl Goal {
     }
 }
 
+/// Przycisk z panelu elektrowni; z hali trzeba najpierw wyjsc.
+fn outside(a: &App, name: &'static str) -> &'static str {
+    if a.in_hall() { "Wróć do elektrowni" } else { name }
+}
 /// Przycisk, od ktorego zaczyna sie ten kawalek lekcji.
 fn last(a: &App) -> &'static str {
     a.lesson.as_ref().map_or("", |l| match l.working().map(|k| &l.course().steps[k].goal) { Some(Do(b, _)) => b, _ => "Od nowa" })

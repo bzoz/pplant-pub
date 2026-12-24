@@ -49,6 +49,8 @@ pub const LOAD: usize = 4;
 /// Najwiecej ciepla, z jakim wolno zamknac pojemnik [kW na tone uranu], i granica mnozenia, ktorej pilnuja przepisy.
 pub const COOL: f64 = 4.0;
 pub const LIMIT: f64 = 0.95;
+/// Ponizej tego filtry moga wylapac caly bor i reakcja nie ruszy.
+pub const HOLD: f64 = 0.98;
 
 /// Mnozenie jednej swiezej kasety w wodzie i ile dokladaja sobie dwie stojace obok siebie.
 /// Dobrane tak, zeby dwie obok siebie byly jeszcze bezpieczne, a trzy juz nie.
@@ -603,6 +605,7 @@ impl Hall {
             (Spot::Core(n), None) if !p.whole() || !(p.outage || self.online) => { let _ = n; Some("Reaktor musi być wyłączony i otwarty") }
             (Spot::Stack, None) if !p.outage => Some("Najpierw wyłącz i otwórz reaktor"),
             (Spot::Core(_), None) if self.online && (self.gaps() > 0 || p.mixing()) => Some("Maszyna otwiera po jednym kanale. Poczekaj, aż reaktor przyzwyczai się do nowego paliwa."),
+            (Spot::Truck(_), None) if self.stored() == RACKS => Some("W basenie nie ma wolnego miejsca na tę kasetę. Najpierw przełóż stare do pojemnika."),
             (Spot::Core(_), None) if self.heart.live() => None,
             (Spot::Rest(_), None) if self.gaps() > 0 => Some("W rdzeniu jest puste miejsce. Najpierw włóż tam kasetę."),
             (Spot::Rest(_), None) if p.rho > crate::plant::MARGIN => Some("Rdzeń ma za dużo świeżego paliwa. Pręty nie utrzymałyby go wyłączonego, więc nie wolno go zamknąć."),
@@ -674,8 +677,11 @@ impl Hall {
         self.boron = 1.0;
     }
 
-    /// Mnozenie neutronow w calym basenie razem z kaseta na haku.
     fn reach(&self) -> f64 {
+        self.raw() * (1.0 - (1.0 - DOSED) * self.boron)
+    }
+    /// Mnozenie neutronow w calym basenie razem z kaseta na haku, bez boru wlanego do wody.
+    pub fn raw(&self) -> f64 {
         let m = |r: &Rod| self.rich * (1.0 - 0.2 * (r.burn / self.span).min(1.3));
         let mut list: Vec<(f32, f32, f64, bool)> = vec![];
         for (n, r) in self.racks.iter().enumerate() {
@@ -693,11 +699,11 @@ impl Hall {
                 list.push((self.at[0], part, m(r), lined));
             }
         }
-        multiply(&list) * (1.0 - (1.0 - DOSED) * self.boron)
+        multiply(&list)
     }
 
     fn neutrons(&mut self, dt: f64, p: &Plant) {
-        self.boron = (self.boron - if self.pool.k < LIMIT && !self.live { dt / 90.0 } else { 0.0 }).max(0.0);
+        self.boron = (self.boron - if (self.pool.k < LIMIT || self.raw() < HOLD) && !self.live { dt / 40.0 } else { 0.0 }).max(0.0);
         self.pool.k = self.reach();
         self.pool.step(dt);
         // Rdzen pracujacego reaktora liczy model elektrowni; tu wazny jest tylko otwarty.

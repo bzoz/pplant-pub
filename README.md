@@ -26,10 +26,10 @@ cargo run --release
 
 ## Od czego zacząć
 
-Najlepiej od **samouczka** na ekranie startowym. Trzydzieści dwie krótkie lekcje podświetlają, co kliknąć, i od razu pokazują skutek. Są w czterech rozdziałach:
+Najlepiej od **samouczka** na ekranie startowym. Trzydzieści cztery krótkie lekcje podświetlają, co kliknąć, i od razu pokazują skutek. Są w czterech rozdziałach:
 
 - **Od czajnika do prądu**: zaczynasz od magicznego źródła ciepła, a kończysz na całej elektrowni i rozruchu od zera.
-- **Części elektrowni**: zawory, zasilanie awaryjne, próby awarii, własne reguły automatyki, koszulki i wzbogacenie paliwa oraz powiększanie elektrowni.
+- **Części elektrowni**: zawory, zasilanie awaryjne, próby awarii, własne reguły automatyki, koszulki i wzbogacenie paliwa, wymiana paliwa w hali, basen i wypadek krytyczny oraz powiększanie elektrowni.
 - **Rodzaje reaktorów**: PWR, CANDU, okręt podwodny, reaktor z kulami i reaktor testowy, a do tego bor, ksenon i zużycie paliwa.
 - **Awarie**: pęknięta rura i rurka, Three Mile Island, Fukushima, wybuch wodoru, Czarnobyl i ćwiczenia przed dyżurem.
 

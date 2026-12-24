@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::hall::*;
+use crate::lesson::To;
 
 const STEEL: Col = hex(0x9FB0CC);
 const DARK: Col = hex(0x4A5878);
@@ -169,6 +170,44 @@ impl App {
         self.message = None;
     }
 
+    /// Nastepny ruch, o ktory prosi lekcja.
+    pub(crate) fn next(&self) -> To {
+        let Some(Goal::Crane(_, to)) = self.lesson.as_ref().and_then(|l| l.step()).map(|s| &s.goal) else { return To::Wait };
+        let Some((h, p)) = self.run.as_ref().and_then(|r| Some((r.hall.as_ref()?, &r.plant))) else { return To::Wait };
+        match to(h, p) {
+            // Hak juz jedzie i na koncu sam zrobi swoje.
+            To::Spot(s) if h.busy.is_some() || h.then && h.goal.is_some_and(|g| g.0 == Some(s)) => To::Wait,
+            To::Press(_) if h.busy.is_some() => To::Wait,
+            t => t,
+        }
+    }
+    /// Miejsce, ktore lekcja teraz podswietla.
+    pub fn target(&self) -> Option<Spot> {
+        if self.menu || !self.in_hall() || self.lesson.as_ref()?.step()?.goal.trouble(self).is_some() { return None }
+        match self.next() { To::Spot(s) => Some(s), _ => None }
+    }
+    /// Czy hak juz tam jedzie, wiec nastepne klikniecie chwyci albo pusci.
+    pub(super) fn again_there(&self) -> bool {
+        self.target().is_some_and(|s| self.run.as_ref().and_then(|r| r.hall.as_ref()?.goal).is_some_and(|g| g.0 == Some(s)))
+    }
+    pub(super) fn target_name(&self) -> &'static str {
+        let (Some(q), Some(h)) = (self.target(), self.run.as_ref().and_then(|r| r.hall.as_ref())) else { return "" };
+        let carry = h.load.is_some();
+        match q {
+            Spot::Stack if carry => "Reaktor",
+            Spot::Stack => h.part().map_or("Reaktor", |p| p.name()),
+            Spot::Rest(_) if carry => "Miejsce na odłożone części",
+            Spot::Rest(n) => h.parts[n].name(),
+            Spot::Core(_) => if carry { "Puste miejsce w rdzeniu" } else { "Kaseta w rdzeniu" },
+            Spot::Rack(n) if carry => if n < SAFE { "Stojak z borem" } else { "Gęsty stojak" },
+            Spot::Rack(n) => if h.racks[n].is_some_and(|r| r.fresh()) { "Świeża kaseta" } else { "Zużyta kaseta" },
+            Spot::Truck(_) => "Świeża kaseta",
+            Spot::Cell(_) => if carry { "Miejsce w pojemniku" } else { "Zużyta kaseta" },
+            Spot::Pit => "Pojemnik",
+            Spot::Pad(_) => "Miejsce na placu",
+        }
+    }
+
     /// Wiadomosci z hali: odmowa dzwigu, blysk, zalanie szybu.
     pub(super) fn bulletin(&mut self) {
         let Some(r) = &mut self.run else { return };
@@ -189,13 +228,15 @@ impl App {
                 News::Arrived => "Przyjechały cztery świeże kasety",
                 News::Took | News::Put => continue,
             };
+            // W lekcji przebieg opisuje karta, a zostaja tylko odmowy.
+            if self.lesson.is_some() && !matches!(n, News::Refused(_)) { continue }
             self.message = Some((tr(t).into(), if matches!(n, News::Refused(_) | News::Flash) { 7.0 } else { 4.0 }));
         }
     }
 
     /// Srodek miejsca w hali na ekranie, jesli jest w kadrze.
     pub fn hall_at(&self, q: Spot, w: f32, h: f32) -> Option<V2> {
-        let (hall, e, a) = (self.run.as_ref()?.hall.as_ref()?, self.eye?, self.stage(w, h).0);
+        let (hall, e, a) = (self.run.as_ref()?.hall.as_ref()?, self.eye?, self.clean(w, h));
         let b = hall.bounds(q);
         let q = [a[0] + a[2] / 2.0 + ((b[0] + b[2]) / 2.0 - e[0]) * e[2], a[1] + a[3] / 2.0 + ((b[1] + b[3]) / 2.0 - e[1]) * e[2]];
         (q[0] > a[0] && q[0] < a[0] + a[2] && q[1] > a[1] && q[1] < a[1] + a[3]).then_some(q)
@@ -218,7 +259,7 @@ impl App {
     }
 
     /// Gdzie jest przekroj, a gdzie na malym ekranie przyciski.
-    fn stage(&self, w: f32, h: f32) -> (R, R) {
+    pub(super) fn stage(&self, w: f32, h: f32) -> (R, R) {
         let s = self.scale;
         let f = self.field(w, h);
         if !self.small { return ([f[0], f[1], f[2], f[3]], [0.0; 4]) }
@@ -232,15 +273,24 @@ impl App {
         ([side, f[1], (right - side).max(60.0 * s), f[3]], [0.0, f[1], side, f[3]])
     }
 
+    /// Czesc przekroju, ktorej nie zaslania karta lekcji. Na telefonie przekroj sam ja omija.
+    fn clean(&self, w: f32, h: f32) -> R {
+        let a = self.stage(w, h).0;
+        match &self.lesson { Some(l) if !self.small && l.card[2] > 0.0 => [a[0], a[1], l.card[0] - 12.0 * self.scale - a[0], a[3]], _ => a }
+    }
     /// Przekroj hali i obsluga klikniec w nim.
     pub(super) fn hall_scene(&mut self, k: &mut Ink, w: f32, h: f32) {
         let (area, _) = self.stage(w, h);
+        let (clean, field) = (self.clean(w, h), self.field(w, h));
+        let (target, taught) = (self.target(), self.lesson.is_some());
         let s = self.scale;
         let time = self.time;
         let Some(r) = &mut self.run else { return };
         let (plant, Some(hall)) = (&r.plant, &mut r.hall) else { return };
         // --- widok: cala hala albo jej czesc ---
-        let wide = area[2] * 37.4 / area[3].max(1.0);
+        let wide = clean[2] * 37.4 / clean[3].max(1.0);
+        let aim = target.map(|q| hall.bounds(q));
+        let fits = |q: &[f32; 2]| aim.is_none_or(|b| b[0] > q[0] && b[2] < q[1]);
         let part = match (self.bay, &hall.load) {
             (1, _) => [DECK - 0.5, END + 0.5],
             (2, _) | (0, Some(Load::Part(_))) => [DECK, POOL + 1.0],
@@ -249,17 +299,23 @@ impl App {
             _ if hall.load.is_none() && plant.outage && (hall.gone < hall.parts.len() && hall.changed == 0 || hall.gone > 0 && hall.changed > 0 && !hall.spare()) && hall.at[0] < POOL => [DECK, POOL + 1.0],
             _ => [WELL - 7.5, EDGE + 7.0],
         };
+        // Miejsce z lekcji musi byc w kadrze, takze gdy gracz wybral inny widok.
+        let part = if fits(&part) { part } else { [[DECK, POOL + 1.0], [WELL - 7.5, EDGE + 7.0], [PIT - 4.0, END]].into_iter().find(fits).unwrap_or([DECK - 0.5, END + 0.5]) };
         let (tall, top) = (37.4, -15.2);
-        let z = (area[2] / (part[1] - part[0])).min(area[3] / tall);
+        let z = (clean[2] / (part[1] - part[0])).min(clean[3] / tall);
         let mid = (part[0] + part[1]) / 2.0;
         // Waski ekran nie pomiesci calej czesci w dobrej skali, wiec widok jedzie za hakiem.
-        let zoom = if self.bay == 1 { z } else if wide >= part[1] - part[0] { area[3] / tall } else { z.max((area[3] / tall).min(17.0 * s)) };
-        let half = area[2] / zoom / 2.0;
+        let zoom = if self.bay == 1 { z } else if wide >= part[1] - part[0] { clean[3] / tall } else { z.max((clean[3] / tall).min(17.0 * s)) };
+        let half = clean[2] / zoom / 2.0;
         let x = if half * 2.0 >= part[1] - part[0] { mid.clamp((DECK + half).min(mid), (END + 1.0 - half).max(mid)) } else { hall.at[0].clamp(part[0] + half, part[1] - half) };
+        let x = aim.map_or(x, |b| {
+            let (lo, hi) = (b[2] + 1.0 - half, b[0] - 1.0 + half);
+            if lo < hi { x.clamp(lo, hi) } else { (b[0] + b[2]) / 2.0 }
+        });
         let goal = [x, top + tall / 2.0, zoom];
         let now = self.eye.get_or_insert(goal);
         for n in 0..3 { now[n] += (goal[n] - now[n]) * 0.12 }
-        let e = Eye { z: now[2], o: [area[0] + area[2] / 2.0 - now[0] * now[2], area[1] + area[3] / 2.0 - now[1] * now[2]] };
+        let e = Eye { z: now[2], o: [clean[0] + clean[2] / 2.0 - now[0] * now[2], clean[1] + clean[3] / 2.0 - now[1] * now[2]] };
 
         // --- co jest pod mysza ---
         let m = k.i.mouse;
@@ -272,17 +328,20 @@ impl App {
             let d = [(b[0] - at[0]).max(at[0] - b[2]).max(0.0), (b[1] - at[1]).max(at[1] - b[3]).max(0.0)];
             // Caly pojemnik chwyta sie za brzeg, bo srodek zajmuja kasety.
             let whole = if matches!(q, Spot::Pit) && hall.load.is_none() { 0.02 } else { 0.0 };
+            // Palec jest szerszy od kasety, wiec blisko celu z lekcji wygrywa cel.
+            let whole = whole - if k.i.touch && target == Some(q) { 0.4 * reach } else { 0.0 };
             let c = (b[0] + b[2]) / 2.0;
             (d[0].hypot(d[1]) <= reach).then_some((q, d[0].hypot(d[1]) + whole + 0.001 * (c - at[0]).abs()))
         }).min_by(|a, b| a.1.total_cmp(&b.1)).map(|q| q.0);
         if free && k.i.click() {
             // Klikniecie w ladunek na haku tez go puszcza.
             hall.aim(under, at);
+            if taught { r.paused = false }
         }
 
         // --- tlo ---
         let p = &mut *k.p;
-        p.rect(area[0], area[1], area[2], area[3], 0.0, hex(0x0B1730));
+        p.rect(field[0], field[1], field[2], field[3], 0.0, hex(0x0B1730));
         for n in 0..6 { e.fill(p, [DOOR, -30.0 + n as f32 * 5.0, END + 60.0, -25.0 + n as f32 * 5.0], 0.0, blend(hex(0x0B1730), hex(0x244A86), n as f32 / 6.0)) }
         e.fill(p, [DECK - 60.0, -14.4, DOOR, 0.0], 0.0, hex(0x14264A));
         for n in 0..10 {
@@ -448,7 +507,8 @@ impl App {
         }
 
         // --- podpisy i wskazania ---
-        let px = (14.5 * s).max(11.0);
+        // Przy malej skali podpisy zachodzilyby na siebie.
+        let px = (14.5 * s).min(1.9 * e.z).max(11.0);
         let label = |p: &mut Paint, x: f32, y: f32, t: &str, c: Col| {
             let q = e.at(x, y);
             if q[0] > area[0] + 30.0 * s && q[0] < area[0] + area[2] - 30.0 * s { p.center(q[0], q[1], t, px, Medium, c) }
@@ -464,7 +524,7 @@ impl App {
         let pulse = 0.5 + 0.5 * (time * 4.5).sin();
         if carry {
             // Dokad mozna to odlozyc.
-            for q in &spots { e.edge(p, hall.bounds(*q), 0.08, 1.5 * s, alpha(GREEN, 0.25 + 0.25 * pulse)) }
+            for q in &spots { e.edge(p, hall.bounds(*q), 0.08, 1.5 * s, alpha(GREEN, if aim.is_some() { 0.18 } else { 0.25 + 0.25 * pulse })) }
         }
         if let Some(q) = under { e.edge(p, hall.bounds(q), 0.08, 2.5 * s, ACCENT) }
         if let Some((spot, to)) = hall.goal {
@@ -484,13 +544,14 @@ impl App {
         if let Some(t) = under.map(|q| describe(hall, plant, q)).filter(|_| !k.i.touch) {
             tag(p, [m[0] - 16.0 * s, m[1] + 34.0 * s], &t, s, LINE, area);
         }
-        // Lekcja wskazuje miejsca w hali po nazwie.
-        for q in &spots {
-            let name = match q { Spot::Stack => "Reaktor", Spot::Rest(_) => "Odłożona część", Spot::Truck(_) => "Świeża kaseta", Spot::Pit => "Pojemnik", Spot::Pad(_) => "Plac", _ => continue };
-            if k.point.is_empty() || k.point != name || k.spot.is_some() { continue }
-            let b = hall.bounds(*q);
+        if let Some(b) = aim {
             let (a, c) = (e.at(b[0], b[1]), e.at(b[2], b[3]));
-            k.mark([a[0], a[1], c[0] - a[0], c[1] - a[1]], tr(name));
+            // Kaseta na telefonie ma kilka pikseli, wiec obwodka jest cienka, a nad miejscem skacze strzalka.
+            let d = (1.0 + 2.0 * pulse) * s;
+            k.p.frame(a[0] - d, a[1] - d, c[0] - a[0] + 2.0 * d, c[1] - a[1] + 2.0 * d, 3.0 * s, 3.0 * s, GREEN);
+            let (x, y) = ((a[0] + c[0]) / 2.0, a[1] - (8.0 + 7.0 * pulse) * s);
+            k.p.tri([x - 12.0 * s, y - 17.0 * s], [x + 12.0 * s, y - 17.0 * s], [x, y], 0.0, GREEN);
+            k.spot = Some([a[0], a[1], c[0] - a[0], c[1] - a[1]]);
         }
     }
     /// Srodek najgoretszej kupki: tam, gdzie swieze kasety stoja najblizej siebie.
@@ -516,8 +577,10 @@ impl App {
         v
     }
     fn carry_out(&mut self, act: Do) {
+        let taught = self.lesson.is_some();
         let Some(r) = &mut self.run else { return };
         let Some(h) = &mut r.hall else { return };
+        if taught && matches!(act, Do::Grab | Do::Boron | Do::Cask) { r.paused = false }
         let said = match act {
             Do::Leave => return self.enter(false),
             Do::View(n) => { self.bay = n; return }
@@ -545,6 +608,9 @@ impl App {
             Do::Later if !r.plant.steady() => "Miesiąc można przeskoczyć tylko przy spokojnej pracy z automatem",
             Do::Later => if r.month() { "Minął miesiąc pracy" } else { "Paliwo się kończy: pręty są już wysunięte" },
         };
+        // Lekcja sama mowi, co dalej, wiec zostaja tylko odmowy.
+        let done = self.run.as_ref().is_some_and(|r| match act { Do::Open => r.plant.outage, Do::Close => !r.plant.outage, Do::Boron => true, _ => false });
+        if taught && done { return }
         self.message = Some((tr(said).into(), 5.0));
     }
 

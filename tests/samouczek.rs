@@ -247,8 +247,33 @@ fn act(a: &mut Bot) {
             let r = lit(a, name);
             if r[2] > 0.0 { click(a, [r[0] + k * r[2], r[1] + r[3] / 2.0]) }
         }
+        Goal::Crane(..) => {
+            // Kamera dojezdza do miejsca, a hak bywa jeszcze w drodze.
+            let to = a.target();
+            frames(a, 45);
+            if title(a) != name || a.spot.is_none() || a.target() != to { return }
+            if to.is_some() { framed(a, name) }
+            spot(a, name);
+            // Pierwsze klikniecie musi trafic w to miejsce, a nie w sasiednie.
+            if let (Some(q), true) = (to, title(a) == name) {
+                let h = hall(a);
+                assert!(h.busy.is_some() || h.then || h.goal.is_none() || h.goal.unwrap().0 == Some(q), "{name}: klikniecie w {q:?} poslalo hak do {:?}", h.goal);
+            }
+        }
         _ => if a.spot.is_some() { spot(a, name) },
     }
+}
+fn hall(b: &mut Bot) -> &mut elektrownia::hall::Hall {
+    b.a.run.as_mut().unwrap().hall.as_mut().unwrap()
+}
+/// Miejsce w hali, o ktore prosi lekcja, jest cale na ekranie i nic go nie zaslania.
+fn framed(b: &Bot, what: &str) {
+    let (r, c) = (b.spot.unwrap(), b.lesson.as_ref().unwrap().card);
+    let s = b.dpi * 0.75;
+    // Pole przekroju: miedzy panelami na komputerze, a na telefonie obok paska albo nad paskiem przyciskow.
+    let f = if !b.touch { let k = (b.w / 2560.0).max(0.5); [300.0 * k, 72.0 * k, b.w - 370.0 * k, b.h] } else if b.w < b.h { [0.0, c[1] + c[3], b.w, b.h - (72.0 + 118.0 + 138.0) * s] } else { [330.0 * s, 72.0 * s, c[0], b.h - 72.0 * s] };
+    assert!(r[0] >= f[0] && r[1] >= f[1] && r[0] + r[2] <= f[2] && r[1] + r[3] <= f[3], "{what}: {:?} {r:?} poza kadrem {f:?}", b.target());
+    assert!(r[0] + r[2] <= c[0] || r[0] >= c[0] + c[2] || r[1] + r[3] <= c[1] || r[1] >= c[1] + c[3], "{what}: karta {c:?} zaslania {r:?}");
 }
 
 #[test]
@@ -268,7 +293,7 @@ fn kazda_lekcje_da_sie_przejsc() {
                     for _ in 0..300 {
                         if a.lesson.as_ref().unwrap_or_else(|| panic!("{} {}: {}: lekcja zamknieta", on.0, COURSES[n].name, step.title)).at != k { break }
                         frames(&mut a, 60);
-                        if matches!(step.goal, Goal::Do(..) | Goal::Set(..) | Goal::Read | Goal::Try(_)) && a.spot.is_some() && a.lesson.as_ref().unwrap().at == k { act(&mut a) }
+                        if matches!(step.goal, Goal::Do(..) | Goal::Set(..) | Goal::Read | Goal::Try(_) | Goal::Crane(..)) && a.spot.is_some() && a.lesson.as_ref().unwrap().at == k { act(&mut a) }
                     }
                     let p = a.run.as_ref().map(|r| (r.plant.time, r.plant.power(), r.plant.level(), r.plant.events.clone()));
                     assert_eq!(a.lesson.as_ref().unwrap().at, k + 1, "{} {}: {} {p:?} {:?}", on.0, COURSES[n].name, step.title, a.check.notes);
@@ -544,7 +569,8 @@ fn finish(b: &mut Bot, what: &str) {
         act(b);
         frames(b, 60);
     }
-    panic!("{what}: lekcja stoi na {}", title(b));
+    let hall = b.run.as_ref().and_then(|r| r.hall.as_ref()).filter(|_| b.in_hall()).map(|h| format!("{:?} na haku {:?}, basen {:?}, bor {:.2}, k {:.3}", b.target(), h.load, h.racks.map(|r| r.map_or('.', |r| if r.fresh() { 'S' } else { 'z' })).iter().collect::<String>(), h.boron, h.pool.k));
+    panic!("{what}: lekcja stoi na {}, {hall:?}", title(b));
 }
 
 /// Pomylki w warsztatach: cofniety suwak, ruszony nie ten suwak, zly rdzen, powrot do projektu.
@@ -1363,20 +1389,19 @@ fn psoty_nie_blokuja_lekcji() {
 fn clocked(name: &str) {
     let mut b = app(called(name), "zegar", SCREENS[0]);
     for (k, s) in COURSES[called(name)].steps.iter().enumerate() {
-        let mut n = 0;
+        let from = b.time;
         while b.lesson.as_ref().unwrap().at == k {
             act(&mut b);
             frames(&mut b, 6);
-            n += 1;
-            assert!(n < 400, "{name}: {}: ponad 40 s", s.title);
+            assert!(b.time - from < 40.0, "{name}: {}: ponad 40 s", s.title);
         }
-        println!("{name}: {}: {} s", s.title, n as f64 / 10.0);
+        println!("{name}: {}: {:.0} s", s.title, b.time - from);
     }
 }
 /// Krotkie czekanie w lekcjach o paliwie.
 #[test]
 fn w_lekcjach_o_paliwie_nie_czeka_sie_dlugo() {
-    std::thread::scope(|t| for name in ["Wodór pod dachem", "Koszulki paliwa", "Wzbogacanie uranu"] { t.spawn(move || clocked(name)); });
+    std::thread::scope(|t| for name in ["Wodór pod dachem", "Koszulki paliwa", "Wzbogacanie uranu", "Wymiana paliwa", "Basen i błysk"] { t.spawn(move || clocked(name)); });
 }
 
 /// Pomylki w lekcji o wodorze: ratunek za wczesnie, wybuch mimo upustu, wylaczony filtr.
@@ -1695,4 +1720,128 @@ fn lekcje_o_paliwie_mowia_prawde() {
     assert!((2.7..3.0).contains(&(b.left() / 365.0)) && a.left() < 730.0);
     says(n, "Pręty siedzą głębiej");
     assert!(b.rods > a.rods + 0.05 && a.rods > 0.1 && (a.power() / b.power() - 1.0).abs() < 0.01 && (a.power() / a.spec.rated - 1.0).abs() < 0.02);
+}
+
+/// Jeden ruch dzwigu bez patrzenia na lekcje: hak jedzie i chwyta albo puszcza, jezeli mu wolno.
+fn haul(b: &mut Bot, q: elektrownia::hall::Spot) {
+    let h = hall(b);
+    if h.busy.is_some() || !h.spots().contains(&q) { return }
+    h.aim(Some(q), [0.0; 2]);
+    h.then = true;
+    let was = h.load.is_some();
+    for _ in 0..200 {
+        frames(b, 5);
+        if hall(b).load.is_some() != was || hall(b).goal.is_none() || b.run.as_ref().unwrap().paused { return }
+    }
+}
+
+/// Gracz przestawia w hali, co chce, wychodzi, zamawia, wlewa bor i zamyka reaktor. Lekcja zawsze da sie dokonczyc.
+#[test]
+fn lekcje_w_hali_wybaczaja_pomylki() {
+    std::thread::scope(|t| {
+        for name in ["Wymiana paliwa", "Basen i błysk"] {
+            for k in 2..COURSES[called(name)].steps.len() {
+                for seed in 0..6u64 {
+                    t.spawn(move || {
+                        let mut b = app(called(name), &format!("hala-{seed}-{k}"), SCREENS[seed as usize % 4]);
+                        let step = COURSES[called(name)].steps[k].title;
+                        until(&mut b, step);
+                        let mut z = 7919 * (k as u64 + 31 * seed) + 12345;
+                        let mut roll = |n: usize| { z = z.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (z >> 33) as usize % n };
+                        for _ in 0..6 + 3 * seed {
+                            let r = b.a.run.as_mut().unwrap();
+                            match roll(14) {
+                                0 => { let on = b.in_hall(); b.enter(!on) }
+                                1 => { hall(&mut b).order(); }
+                                2 => hall(&mut b).dose_boron(),
+                                3 => r.paused = !r.paused,
+                                4 => if r.plant.outage && r.hall.as_ref().unwrap().blocked(&r.plant).is_none() { r.close_up(); b.enter(false) },
+                                5 => if !r.plant.outage { r.plant.trip(elektrownia::plant::Trip::Manual); r.plant.run(60.0); r.open_up(); },
+                                6 => b.bay = roll(4),
+                                _ => { let list = hall(&mut b).spots(); if let Some(q) = (!list.is_empty()).then(|| list[roll(list.len())]) { haul(&mut b, q) } }
+                            }
+                            frames(&mut b, 10);
+                            if b.lesson.as_ref().unwrap().step().is_none() { return }
+                        }
+                        finish(&mut b, &format!("{name}, {step}, los {seed}"));
+                    });
+                }
+            }
+        }
+    });
+}
+
+/// Trzy klopoty z zadania: wypadek za wczesnie, brak swiezych kaset i zuzyta kaseta wstawiona z powrotem.
+#[test]
+fn lekcje_w_hali_naprawiaja_klopoty() {
+    use elektrownia::hall::Spot;
+    let mut b = typ("Basen i błysk", "wczesny", 0);
+    until(&mut b, "Postaw świeżą kasetę w basenie");
+    for n in 0..3 { haul(&mut b, Spot::Truck(n)); haul(&mut b, Spot::Rack(2 + n)) }
+    frames(&mut b, 120);
+    assert!(hall(&mut b).live && slip(&b), "{}", title(&b));
+    fix(&mut b);
+    wait(&mut b, "zgaszona", |b| !b.a.run.as_ref().unwrap().hall.as_ref().unwrap().live);
+    until(&mut b, "Zgaś reakcję!");
+    assert!(b.run.as_ref().unwrap().paused);
+    // Tym razem bor zamiast dzwigu.
+    hall(&mut b).dose_boron();
+    b.run.as_mut().unwrap().paused = false;
+    finish(&mut b, "wypadek za wcześnie");
+
+    let mut b = typ("Wymiana paliwa", "bez-swiezych", 1);
+    until(&mut b, "Wyjmij najciemniejszą kasetę");
+    let h = hall(&mut b);
+    h.truck = None;
+    for r in h.racks.iter_mut().filter(|r| r.is_some_and(|r| r.fresh())) { r.as_mut().unwrap().broken = true }
+    until(&mut b, "Odłóż ją do basenu");
+    let gap = hall(&mut b).core.iter().position(|c| !c).unwrap();
+    haul(&mut b, Spot::Core(gap));
+    frames(&mut b, 3);
+    assert_eq!(title(&b), "Wyjmij najciemniejszą kasetę");
+    finish(&mut b, "brak świeżych");
+
+    // Wyjscie z hali i awaria elektrowni: najpierw droga powrotna, a potem przycisk od nowa.
+    let mut b = typ("Basen i błysk", "awaria", 2);
+    until(&mut b, "Dostaw trzecią");
+    b.enter(false);
+    frames(&mut b, 3);
+    mend(&mut b);
+    assert!(b.in_hall());
+    b.a.run.as_mut().unwrap().plant.blackout();
+    frames(&mut b, 3);
+    mend(&mut b);
+    assert!(b.a.run.as_ref().unwrap().plant.scram.is_none());
+    finish(&mut b, "awaria w czasie lekcji");
+}
+
+/// Liczby i zdania w lekcjach o hali zgadzaja sie z modelem.
+#[test]
+fn lekcje_w_hali_mowia_prawde() {
+    use elektrownia::hall::{multiply, Rod, COOL, LIMIT, STEP};
+    let says = |name: &str, t: &str| assert!(COURSES[called(name)].steps.iter().any(|s| s.text.contains(t)), "{name}: nie ma {t}");
+    let row = |n: usize| multiply(&(0..n).map(|n| (n as f32 * STEP, 1.0, 1.0, false)).collect::<Vec<_>>());
+    let two = |v: f64| format!("{v:.2}").replace('.', ",");
+    says("Basen i błysk", &format!("Jedna kaseta w wodzie ma {}", two(row(1))));
+    says("Basen i błysk", &format!("mają już {}", two(row(2))));
+    says("Basen i błysk", &format!("poniżej {}", two(LIMIT)));
+    says("Basen i błysk", &format!("mniej niż {COOL:.0} kW"));
+    assert!(row(2) < LIMIT && row(3) > 1.0);
+    let old = |years: f64| Rod { burn: 45.0, age: 365.0 * years, broken: false, checked: true }.heat(45.0);
+    assert!((4.5..5.5).contains(&(old(1.0) / old(5.0))), "{}", old(1.0) / old(5.0));
+
+    // Zgaszenie od razu po zatrzymaniu czasu ratuje paliwo, a zaloga przedluza prace o miesiace.
+    let mut b = typ("Basen i błysk", "prawda", 0);
+    until(&mut b, "Zgaś reakcję!");
+    let h = hall(&mut b);
+    assert!(h.pool.k > 1.0 && h.dose > 50.0, "{} {}", h.pool.k, h.dose);
+    finish(&mut b, "zgaszenie");
+    let h = hall(&mut b);
+    assert!(h.accidents == 1 && h.racks.iter().flatten().all(|r| !r.broken) && h.casks() == 1, "{}", h.accidents);
+    let mut b = typ("Wymiana paliwa", "prawda", 0);
+    let was = { frames(&mut b, 1); until(&mut b, "Wejdź do hali paliwa"); plant(&mut b).left() };
+    until(&mut b, "Zobacz, co zrobiła załoga");
+    let now = plant(&mut b).left();
+    println!("paliwo na {was:.0} -> {now:.0} dni, wymienione {}", hall(&mut b).changed);
+    assert!(now > was + 60.0 && hall(&mut b).changed == 4 && hall(&mut b).accidents == 0);
 }
