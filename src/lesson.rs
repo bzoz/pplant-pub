@@ -16,6 +16,8 @@ mod parts;
 mod types;
 #[path = "lesson_accidents.rs"]
 mod accidents;
+#[path = "lesson_fuel.rs"]
+mod uranium;
 
 /// Przylacze w projekcie: rodzaj elementu i numer przylacza.
 pub type Spot = (Kind, usize);
@@ -42,6 +44,8 @@ pub enum Goal {
     Lift(Kind),
     /// Zmien wymiar elementu suwakiem: element, suwak i zakres [m]. Srodkowa liczba to cel, do ktorego suwak doskakuje.
     Tune(Kind, &'static str, [f32; 3]),
+    /// Ustaw cos w panelu elementu: element, kontrolka i warunek. W przeciwienstwie do budowy nastepny taki krok moze to zmienic.
+    Pick(Kind, &'static str, fn(&Item) -> bool),
 }
 
 /// Wskazniki na karcie lekcji: na telefonie panel z pomiarami jest schowany.
@@ -96,6 +100,9 @@ impl Course {
         matches!(self.given, Given::Shift)
     }
 }
+
+/// Przycisk, ktory wypuszcza gaz z obudowy.
+const VENT: &str = "Upust gazu z obudowy";
 
 /// Rury obiegu pierwotnego, ktore gracz prowadzi sam.
 const LOOP: [Role; 3] = [Role::HotLeg, Role::ColdLeg, Role::Surge];
@@ -196,16 +203,16 @@ fn dial<const N: usize>(r: &Run) -> f64 {
 /// Numery lekcji sa zapisane u graczy, wiec nowe dochodza na koncu tablicy.
 pub const CHAPTERS: [(&str, &[usize]); 4] = [
     ("Od czajnika do prądu", &[6, 7, 9, 10, 0, 8, 1, 2, 3]),
-    ("Części elektrowni", &[24, 25, 26, 27, 28]),
+    ("Części elektrowni", &[24, 25, 26, 27, 30, 31, 28]),
     ("Rodzaje reaktorów", &[14, 5, 15, 11, 12, 16, 13, 17]),
-    ("Awarie", &[4, 18, 19, 20, 21, 22, 23]),
+    ("Awarie", &[4, 18, 19, 20, 21, 29, 22, 23]),
 ];
 /// Wszystkie lekcje w kolejnosci z listy.
 pub fn order() -> impl Iterator<Item = usize> {
     CHAPTERS.iter().flat_map(|c| c.1.iter().copied())
 }
 
-pub static COURSES: [Course; 29] = [
+pub static COURSES: [Course; 32] = [
     Course {
         name: "Zbuduj pierwszy reaktor",
         about: "Od pustej kartki do działającego reaktora w basenie.",
@@ -558,6 +565,9 @@ pub static COURSES: [Course; 29] = [
     parts::TRIALS,
     parts::RULES,
     parts::GROW,
+    uranium::HYDROGEN,
+    uranium::CLADDING,
+    uranium::ENRICHMENT,
 ];
 
 pub struct Lesson {
@@ -727,6 +737,7 @@ impl Goal {
             Do(_, done) | Try(done) => done(a),
             Set(_, now, [lo, _, hi]) => a.run.as_ref().is_some_and(|r| (*lo..=*hi).contains(&now(r))),
             Read => false,
+            Pick(k, _, good) => a.plan.first(*k).is_some_and(good),
             Wall(n) => a.plan.first(Kind::Pool).is_some() || a.lesson.as_ref().and_then(|l| l.wall(*n)).is_some_and(|w| a.plan.items.iter().any(|i| i.kind == Kind::Wall && like(i, &w))),
             _ => self.built(&a.plan, &a.check),
         }
@@ -758,7 +769,9 @@ impl Goal {
         let again = if a.run.as_ref().is_some_and(|r| r.steps.is_some()) { "Rozruch" } else { "Od nowa" };
         let design = !bench(a, |_, _| true) && a.lesson.as_ref().is_some_and(|l| l.course().design());
         Some(match self {
-            _ if self.build() && a.run.is_some() => ("Budowa nie jest jeszcze skończona.", "Projekt"),
+            _ if (self.build() || matches!(self, Pick(..))) && a.run.is_some() => ("Budowa nie jest jeszcze skończona.", "Projekt"),
+            Pick(k, ..) if a.plan.first(*k).is_none() => ("Tego elementu już nie ma. Cofnij ostatnią zmianę.", if a.small() { "Cofnij" } else { "" }),
+            Pick(k, ..) if a.lesson.as_ref().is_some_and(|l| a.plan.first(*k).is_some_and(|i| i.fuel != l.course().fuel)) => ("W rdzeniu jest teraz inny rodzaj paliwa.", a.lesson.as_ref().map_or("", |l| l.course().fuel.name())),
             Place(k) if a.plan.first(*k).is_some() => ("Element stoi w złym miejscu. Przeciągnij go w zaznaczone.", ""),
             Gear(k, r) if gears(&a.plan, &a.check, *k, *r).next().is_some() => (if a.small() { "Pompa tłoczy w złą stronę. Stuknij ją, otwórz Właściwości i zmień stronę tłoczenia." } else { "Pompa tłoczy w złą stronę. Kliknij ją i naciśnij F." }, ""),
             Start if !a.check.ready() => ("Rysunek jest niepełny. Czego brakuje, mówi Sprawdzenie projektu.", ""),
@@ -767,8 +780,12 @@ impl Goal {
             Do("Zacięte pręty", _) if plant(a, |p| p.rods > 0.9 && !p.bath.jammed) => ("Pręty zdążyły już wjechać do rdzenia. Zacznij od nowa.", "Od nowa"),
             Set("Moc zadana", ..) | Do("10×", _) if plant(a, |p| p.spec.ship && !p.grid) => ("Reaktor nie kręci już śrubą. Zacznij ten kawałek od nowa.", "Od nowa"),
             Set("Moc zadana", ..) | Do("10×", _) if plant(a, |p| p.spec.ship && !p.auto) => ("Mocy pilnuje automat, a teraz jest wyłączony.", "Automat"),
-            // Reaktor wybuchl, zanim gracz zdazyl zrobic swoje. W testowym pilnuje tego galaz wyzej.
-            Do(b, _) if a.lesson.as_ref().is_some_and(|l| l.course().rough) && plant(a, |p| p.spec.lid.is_none_or(|l| l.bolts == 0.0) && (p.shattered || p.exploded)) && last(a) != *b => ("Reaktor już wybuchł. Zacznij jeszcze raz od tej samej chwili.", last(a)),
+            // Wodor: upust i zawory otwarte za wczesnie zmieniaja przebieg, a wybuch konczy probe, w ktorej mialo go nie byc.
+            Do("60×" | "600×", _) if plant(a, |p| p.hatch) && early(a, VENT) => ("Upust jest otwarty. Najpierw zobaczmy, co się stanie bez niego, więc go zamknij.", VENT),
+            Do("600×", _) if plant(a, |p| p.blow && p.dry < 1200.0) && a.lesson.as_ref().is_some_and(|l| l.course().uses(VENT)) => ("Zawory są otwarte i wody ubywa inaczej, niż trzeba. Zacznij ten dzień od nowa.", "Od nowa"),
+            Do(b, _) if !matches!(*b, "Projekt" | "Fukushima") && a.lesson.as_ref().is_some_and(|l| l.course().rough && l.course().fuel == Fuel::Bwr && (l.reached(VENT) || !l.course().uses(VENT))) && plant(a, |p| p.exploded) => ("Wodór już wybuchł. Zacznij ten kawałek od nowa.", "Od nowa"),
+            // Reaktor wybuchl, zanim gracz zdazyl zrobic swoje. W testowym i przy wodorze pilnuja tego galezie wyzej.
+            Do(b, _) if a.lesson.as_ref().is_some_and(|l| l.course().rough && l.course().fuel != Fuel::Bwr) && plant(a, |p| p.spec.lid.is_none_or(|l| l.bolts == 0.0) && (p.shattered || p.exploded)) && last(a) != *b => ("Reaktor już wybuchł. Zacznij jeszcze raz od tej samej chwili.", last(a)),
             // Zadanie w projekcie: gdy elektrownia stanela albo nie wystarcza, trzeba ja poprawic, a nie uruchomic od nowa.
             Try(_) if design && dead(a) => ("Elektrownia stanęła. Wróć do projektu i popraw ją.", "Projekt"),
             Try(_) if design && plant(a, |p| p.time > 600.0) && !self.met(a) => ("To jeszcze nie wystarcza. Wróć do projektu i popraw go.", "Projekt"),

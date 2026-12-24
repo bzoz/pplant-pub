@@ -192,6 +192,14 @@ fn act(a: &mut Bot) {
             let r = lit(a, name);
             click(a, [r[0] + (aim * u - lo) / (hi - lo) * r[2], r[1] + r[3] / 2.0]);
         }
+        Goal::Pick(k, n, _) => {
+            let p = place(a, a.plan.first(*k).unwrap().center());
+            click(a, p);
+            // Suwak ma czternascie wartosci, od uranu naturalnego po okretowy.
+            let at = match (*n, name) { ("Wzbogacenie paliwa", "Włóż uran z kopalni") => 0.0, ("Wzbogacenie paliwa", "Wzbogać uran") => 6.0 / 13.0, ("Wzbogacenie paliwa", _) => 7.0 / 13.0, _ => 0.5 };
+            let r = lit(a, name);
+            click(a, [r[0] + at * r[2], r[1] + r[3] / 2.0]);
+        }
         Goal::Do("Próg", _) => {
             let r = a.spot.unwrap_or_else(|| panic!("{name}: nie widac suwaka"));
             click(a, [r[0] + 0.2 * r[2], r[1] + r[3] / 2.0]);
@@ -1349,4 +1357,342 @@ fn psoty_nie_blokuja_lekcji() {
             });
         }
     });
+}
+
+/// Ile sekund przed ekranem trwa kazdy krok lekcji, gdy ktos robi od razu to, co podswietlone.
+fn clocked(name: &str) {
+    let mut b = app(called(name), "zegar", SCREENS[0]);
+    for (k, s) in COURSES[called(name)].steps.iter().enumerate() {
+        let mut n = 0;
+        while b.lesson.as_ref().unwrap().at == k {
+            act(&mut b);
+            frames(&mut b, 6);
+            n += 1;
+            assert!(n < 400, "{name}: {}: ponad 40 s", s.title);
+        }
+        println!("{name}: {}: {} s", s.title, n as f64 / 10.0);
+    }
+}
+/// Krotkie czekanie w lekcjach o paliwie.
+#[test]
+fn w_lekcjach_o_paliwie_nie_czeka_sie_dlugo() {
+    std::thread::scope(|t| for name in ["Wodór pod dachem", "Koszulki paliwa", "Wzbogacanie uranu"] { t.spawn(move || clocked(name)); });
+}
+
+/// Pomylki w lekcji o wodorze: ratunek za wczesnie, wybuch mimo upustu, wylaczony filtr.
+#[test]
+fn lekcja_o_wodorze_wybacza_pomylki() {
+    use elektrownia::plant::Source;
+    const NAME: &str = "Wodór pod dachem";
+    fn hurry(b: &mut Bot) {
+        let r = b.run.as_mut().unwrap();
+        (r.paused, r.speed) = (false, 600.0);
+    }
+    std::thread::scope(|t| {
+        t.spawn(|| {
+            let mut b = app(called(NAME), "wodor-1", SCREENS[0]);
+            until(&mut b, "Poczekaj, aż rdzeń wyschnie");
+            // Upust otwarty, zanim lekcja o niego poprosi.
+            plant(&mut b).hatch = true;
+            frames(&mut b, 3);
+            fix(&mut b);
+            assert!(!plant(&mut b).hatch);
+            // Zawory i wozy ratuja rdzen, wiec wodoru by nie bylo.
+            (plant(&mut b).blow, plant(&mut b).trucks) = (true, true);
+            frames(&mut b, 3);
+            fix(&mut b);
+            assert_eq!(title(&b), "Cofnij się do 11 marca 2011");
+            until(&mut b, "Zgadnij, gdzie wybuchnie");
+            plant(&mut b).hatch = true;
+            frames(&mut b, 3);
+            fix(&mut b);
+            assert!(!plant(&mut b).hatch);
+            finish(&mut b, "wodor-1");
+        });
+        t.spawn(|| {
+            let mut b = app(called(NAME), "wodor-2", SCREENS[1]);
+            until(&mut b, "Otwórz upust");
+            assert!(b.run.as_ref().unwrap().paused);
+            // Gracz puszcza czas i czeka, az budynek wybuchnie.
+            hurry(&mut b);
+            wait(&mut b, "wybuch", slip);
+            assert!(plant(&mut b).exploded);
+            fix(&mut b);
+            assert_eq!(title(&b), "Zacznij ten dzień jeszcze raz");
+            until(&mut b, "Patrz na ciśnienie");
+            plant(&mut b).hatch = false;
+            frames(&mut b, 3);
+            assert_eq!(title(&b), "Otwórz upust");
+            until(&mut b, "Poczekaj na filtr");
+            plant(&mut b).backup.on[Source::Filter as usize] = false;
+            for _ in 0..400 { if slip(&b) { break } hurry(&mut b); frames(&mut b, 10) }
+            assert!(plant(&mut b).exploded);
+            fix(&mut b);
+            assert_eq!(title(&b), "Zacznij ten dzień ostatni raz");
+            finish(&mut b, "wodor-2");
+        });
+        t.spawn(|| {
+            let mut b = app(called(NAME), "wodor-3", SCREENS[2]);
+            until(&mut b, "Uruchom jeszcze raz");
+            let id = b.plan.first(Kind::Filter).unwrap().id;
+            b.plan.remove(id);
+            b.check = b.plan.check();
+            frames(&mut b, 3);
+            assert_eq!(title(&b), "Postaw filtr upustu");
+            until(&mut b, "Poczekaj na filtr");
+            // Projekt w srodku dnia: wystarczy uruchomic jeszcze raz.
+            b.run = None;
+            frames(&mut b, 3);
+            assert_eq!(title(&b), "Uruchom jeszcze raz");
+            finish(&mut b, "wodor-3");
+        });
+        for (n, step) in ["Poczekaj, aż rdzeń wyschnie", "Patrz na obudowę", "Patrz na ciśnienie", "Poczekaj na filtr"].into_iter().enumerate() {
+            t.spawn(move || for prank in 0..5 {
+                let mut b = app(called(NAME), &format!("wodor-psota-{n}-{prank}"), SCREENS[0]);
+                until(&mut b, step);
+                let p = plant(&mut b);
+                match prank {
+                    0 => p.auto = false,
+                    1 => p.relief_ok = false,
+                    2 => p.injection_ok = false,
+                    3 => p.backup.on[Source::Diesel as usize] = false,
+                    _ => (p.blow, p.trucks) = (true, true),
+                }
+                finish(&mut b, &format!("{step}, psota {prank}"));
+            });
+        }
+    });
+}
+
+/// Liczby z lekcji o wodorze: trzy takie same dni, z upustem, z filtrem i bez niczego.
+#[test]
+fn lekcja_o_wodorze_mowi_prawde() {
+    use elektrownia::plan::{Fuel, Plan};
+    use elektrownia::run::Run;
+    const NAME: &str = "Wodór pod dachem";
+    let says = |t: &str| { let c = &COURSES[called(NAME)]; assert!(c.end.contains(t) || c.steps.iter().any(|s| s.text.contains(t)), "nie ma {t}") };
+    let clean = Plan::preset(Fuel::Bwr);
+    let filtered = elektrownia::lesson::Lesson::new(called(NAME)).model;
+    // Zwraca dawke przy ogrodzeniu trzy i pol godziny po trzesieniu.
+    let day = |plan: &Plan, vent: bool| {
+        let mut r = Run::new(&plan.check(), plan).unwrap();
+        r.fukushima();
+        let (mut top, mut boom, mut melt) = (0.0f64, 0.0, 0.0);
+        while r.plant.time < 3.5 * 3600.0 {
+            r.speed = 60.0;
+            r.step(0.1, plan);
+            let p = &mut r.plant;
+            if vent && p.dry > 1200.0 { p.hatch = true }
+            if p.events.iter().any(|e| e.1.starts_with("Koszulki paliwa płoną")) { assert!(p.dry > 1200.0 || p.time > 9000.0) } else { assert!(p.dry <= 1201.0 && p.hydrogen < 5.0) }
+            if p.loose > 0.0 { assert!(p.containment > 4.0 || p.exploded) }
+            if p.exploded && boom == 0.0 { boom = p.time - p.scram.unwrap().1 }
+            if !p.exploded { top = top.max(p.containment) }
+            melt = p.melted();
+        }
+        println!("upust {vent}: dawka {} uSv/h, najwyzej {top:.2} bar, wybuch po {:.2} h, stopione {melt:.2}, otwarty {}", r.plant.dose.outside, boom / 3600.0, r.plant.hatch);
+        (r.plant.dose.outside, top, boom, melt)
+    };
+    let (none, vent, filter) = std::thread::scope(|t| {
+        let all = [(&clean, false), (&clean, true), (&filtered, false)].map(|(p, v)| t.spawn(move || day(p, v)));
+        let [a, b, c] = all.map(|h| h.join().unwrap());
+        (a, b, c)
+    });
+    says("Powyżej 1200 °C");
+    says("Powyżej 4 barów");
+    says("ponad trzy godziny temu");
+    assert!((3.0 * 3600.0..3.5 * 3600.0).contains(&none.2) && none.1 > 4.1);
+    says("kilka razy mniejsza");
+    assert!(vent.2 == 0.0 && vent.1 < 2.5 && (3.0..9.0).contains(&(none.0 / vent.0)) && vent.0 > 10_000.0);
+    says("prawie do 4 barów");
+    says("kilkaset razy mniejsza");
+    assert!(filter.2 == 0.0 && (3.7..4.0).contains(&filter.1) && (300.0..999.0).contains(&(vent.0 / filter.0)));
+    assert!((filter.3 - vent.3).abs() < 0.05);
+}
+
+/// Zmienia rdzen na rysunku tak, jak zrobilby to gracz w panelu.
+fn recore(b: &mut Bot, f: impl Fn(&mut elektrownia::plan::Item)) {
+    let id = b.plan.first(Kind::Core).unwrap().id;
+    f(b.plan.item_mut(id).unwrap());
+    b.check = b.plan.check();
+    frames(b, 3);
+}
+/// Kontrolki elementu sa w panelu dopiero po jego zaznaczeniu.
+fn choose(b: &mut Bot, k: Kind) {
+    let at = place(b, b.plan.first(k).unwrap().center());
+    click(b, at);
+}
+
+fn press(b: &mut Bot, key: elektrownia::app::Key) {
+    let t = b.touch;
+    b.a.frame(&Input { mouse: [-1.0e6; 2], ctrl: true, keys: vec![key], touch: t, ..Default::default() }, b.w, b.h, 1.0 / 60.0);
+    frames(b, 3);
+}
+
+/// Pomylki w lekcjach o koszulkach i wzbogaceniu: inne paliwo, usuniety rdzen, rozruch za wczesnie, wybuch.
+#[test]
+fn lekcje_o_paliwie_wybaczaja_pomylki() {
+    use elektrownia::clad::Clad;
+    use elektrownia::plan::Fuel;
+    use elektrownia::plant::{Plant, Source};
+    std::thread::scope(|t| {
+        t.spawn(|| for s in &SCREENS[..3] {
+            let mut b = app(called("Koszulki paliwa"), &format!("koszulki-{}", s.0), *s);
+            until(&mut b, "Patrz na koszulki");
+            // Diesel wlaczony z powrotem: trzeba go znow wylaczyc.
+            plant(&mut b).backup.on[Source::Diesel as usize] = true;
+            frames(&mut b, 3);
+            assert_eq!(title(&b), "Wyłącz diesla");
+            until(&mut b, "Wybierz stal");
+            // Uruchomiona ze starymi koszulkami.
+            b.start();
+            frames(&mut b, 3);
+            assert_eq!(title(&b), "Wybierz stal");
+            fix(&mut b);
+            assert!(b.run.is_none());
+            // Inny reaktor w panelu: karta mowi, ktory przycisk go cofa, a przedtem kaze zaznaczyc rdzen.
+            recore(&mut b, |i| i.fuel = Fuel::Pwr);
+            assert!(slip(&b) && b.spot.is_none());
+            choose(&mut b, Kind::Core);
+            mend(&mut b);
+            assert_eq!(b.plan.first(Kind::Core).unwrap().fuel, Fuel::Bwr);
+            until(&mut b, "Uruchom ze stalą");
+            recore(&mut b, |i| i.clad = Clad::Zircon);
+            assert_eq!(title(&b), "Wybierz stal");
+            until(&mut b, "Wybierz ceramikę");
+            assert_eq!(b.plan.first(Kind::Core).unwrap().clad, Clad::Steel);
+            // Projekt w srodku awarii.
+            until(&mut b, "Poczekaj tyle samo");
+            b.run = None;
+            frames(&mut b, 3);
+            assert_eq!(title(&b), "Uruchom z ceramiką");
+            finish(&mut b, s.0);
+        });
+        t.spawn(|| {
+            let mut b = app(called("Koszulki paliwa"), "koszulki-wybuch", SCREENS[0]);
+            // Czas zostal puszczony i budynek wybuchl, zanim ktos przeczytal wynik: Projekt dalej wystarcza.
+            until(&mut b, "Zapamiętaj wynik");
+            (b.run.as_mut().unwrap().paused, b.run.as_mut().unwrap().speed) = (false, 600.0);
+            wait(&mut b, "wybuch", |b| b.run.as_ref().unwrap().plant.exploded);
+            act(&mut b);
+            frames(&mut b, 3);
+            assert!(title(&b) == "Wróć do projektu" && !slip(&b));
+            finish(&mut b, "koszulki-wybuch");
+        });
+        t.spawn(|| for s in &SCREENS[..3] {
+            let mut b = app(called("Wzbogacanie uranu"), &format!("uran-{}", s.0), *s);
+            b.start();
+            frames(&mut b, 3);
+            assert_eq!(title(&b), "Włóż uran z kopalni");
+            fix(&mut b);
+            assert!(b.run.is_none());
+            // Rdzen usuniety i cofniety. Na telefonie jest do tego przycisk.
+            choose(&mut b, Kind::Core);
+            press(&mut b, elektrownia::app::Key::Delete);
+            assert!(slip(&b) && b.plan.first(Kind::Core).is_none());
+            if b.touch { fix(&mut b) } else { press(&mut b, elektrownia::app::Key::Z) }
+            assert!(!slip(&b) && title(&b) == "Włóż uran z kopalni");
+            until(&mut b, "Dobierz paliwo na dwa lata");
+            // Za mocne paliwo nie zalicza zadania i niczego nie cofa.
+            recore(&mut b, |i| i.enrich = 10.0);
+            assert_eq!(title(&b), "Dobierz paliwo na dwa lata");
+            until(&mut b, "Uruchom z nowym paliwem");
+            recore(&mut b, |i| i.enrich = 0.0);
+            assert_eq!(title(&b), "Dobierz paliwo na dwa lata");
+            finish(&mut b, s.0);
+        });
+        type Prank = fn(&mut Plant);
+        let list: [(&str, &str, Prank); 7] = [
+            ("Koszulki paliwa", "Patrz na koszulki", |p| p.auto = false),
+            ("Koszulki paliwa", "Patrz na koszulki", |p| p.relief_ok = false),
+            ("Koszulki paliwa", "Poczekaj kilka minut", |p| p.auto = false),
+            ("Koszulki paliwa", "Poczekaj kilka minut", |p| p.trip(elektrownia::plant::Trip::Manual)),
+            ("Koszulki paliwa", "Poczekaj tyle samo", |p| p.restore()),
+            ("Wzbogacanie uranu", "Poczekaj kilka minut", |p| p.auto = false),
+            ("Wzbogacanie uranu", "Poczekaj kilka minut", |p| p.trip(elektrownia::plant::Trip::Manual)),
+        ];
+        for (n, (name, step, prank)) in list.into_iter().enumerate() {
+            t.spawn(move || {
+                let mut b = app(called(name), &format!("paliwo-psota-{n}"), SCREENS[0]);
+                until(&mut b, step);
+                prank(plant(&mut b));
+                finish(&mut b, &format!("{name}, {step}, psota {n}"));
+            });
+        }
+    });
+}
+
+/// Liczby z lekcji o koszulkach i wzbogaceniu.
+#[test]
+fn lekcje_o_paliwie_mowia_prawde() {
+    use elektrownia::clad::Clad;
+    use elektrownia::plan::{Fuel, Plan};
+    use elektrownia::plant::Plant;
+    let says = |n: &str, t: &str| { let c = &COURSES[called(n)]; assert!(c.end.contains(t) || c.steps.iter().any(|s| s.text.contains(t) || s.hint.is_some_and(|h| h.1.contains(t))), "{n}: nie ma {t}") };
+    let make = |c: Clad, e: f32| -> Plant {
+        let mut p = Plan::preset(Fuel::Bwr);
+        let id = p.first(Kind::Core).unwrap().id;
+        let i = p.item_mut(id).unwrap();
+        (i.clad, i.enrich) = (c, e);
+        let mut m = p.check().plant().unwrap();
+        m.run(20.0);
+        m.time = 0.0;
+        m
+    };
+    // Woda, wodor i stopienie po 6300 s oraz chwila, w ktorej zaczyna sie topic.
+    let dry = |c: Clad| {
+        let mut p = make(c, 0.0);
+        p.blackout();
+        p.backup.on[0] = false;
+        let (mut now, mut melt, mut bare) = ((0.0, 0.0, 0.0), 0.0, 0.0);
+        while melt == 0.0 || p.time < 6301.0 {
+            p.run(1.0);
+            if bare == 0.0 && p.bare() > 0.0 { bare = p.time }
+            if melt == 0.0 && p.melted() > 0.0 { melt = p.time }
+            if p.time <= 6301.0 { now = (p.hydrogen, p.melted(), p.dry) }
+            assert!(p.time < 12000.0);
+        }
+        println!("{c:?}: {now:?}, odsloniety po {bare:.0} s, topi sie po {melt:.0} s");
+        (now, melt, bare)
+    };
+    let [z, s, c] = std::thread::scope(|t| Clad::ALL.map(|c| t.spawn(move || dry(c))).map(|h| h.join().unwrap()));
+    let n = "Koszulki paliwa";
+    says(n, "w godzinę");
+    assert!((3300.0..4200.0).contains(&z.2));
+    says(n, "niecałe dwie godziny");
+    says(n, "ponad 800 kg");
+    says(n, "ponad jedna trzecia");
+    assert!((800.0..900.0).contains(&z.0.0) && (0.34..0.5).contains(&z.0.1));
+    says(n, "topi się później");
+    says(n, "dziesięć razy mniej ciepła");
+    says(n, "Wodór też robi");
+    assert!(s.0.0 > 500.0 && s.1 > z.1 + 600.0 && (9.0..12.0).contains(&(Clad::Zircon.heat() / Clad::Steel.heat())));
+    says(n, "kilka kilogramów");
+    says(n, "ponad godzinę później");
+    assert!((1.0..10.0).contains(&c.0.0) && c.0.1 == 0.0 && c.0.2 > 1700.0 && (3600.0..5400.0).contains(&(c.1 - z.1)));
+    says(n, &format!("{:.0} mln zł", Clad::Carbide.price()));
+    let mut p = make(Clad::Steel, 0.0);
+    p.run(300.0);
+    says(n, "ponad 10%");
+    assert!(p.rods < 0.01 && (0.8..0.9).contains(&(p.power() / p.spec.rated)) && p.scram.is_none());
+    let p = make(Clad::Carbide, 0.0);
+    assert!((p.power() / p.spec.rated - 1.0).abs() < 0.02);
+
+    let n = "Wzbogacanie uranu";
+    let mut p = make(Clad::Zircon, 0.7);
+    p.run(300.0);
+    says(n, "0,7%");
+    says(n, "kilka procent mocy");
+    assert!(p.rods < 0.01 && (0.015..0.06).contains(&(p.power() / p.spec.rated)) && p.scram.is_none());
+    assert_eq!(Fuel::Heavy.spec().feed.normal, 0.7);
+    says(n, "4,2%");
+    says(n, "sześć razy");
+    assert!((Fuel::Bwr.spec().feed.normal - 4.2).abs() < 1e-6);
+    let (a, b) = (make(Clad::Zircon, 0.0), make(Clad::Zircon, 5.0));
+    println!("zapas {:.0} i {:.0} dni, prety {:.2} i {:.2}, moc {:.0} i {:.0}", a.left(), b.left(), a.rods, b.rods, a.power(), b.power());
+    says(n, "niecałe osiem miesięcy");
+    assert!((7.3..8.0).contains(&(a.left() / 30.4)));
+    says(n, "prawie trzy lata");
+    assert!((2.7..3.0).contains(&(b.left() / 365.0)) && a.left() < 730.0);
+    says(n, "Pręty siedzą głębiej");
+    assert!(b.rods > a.rods + 0.05 && a.rods > 0.1 && (a.power() / b.power() - 1.0).abs() < 0.01 && (a.power() / a.spec.rated - 1.0).abs() < 0.02);
 }

@@ -26,12 +26,12 @@ cargo run --release
 
 ## Od czego zacząć
 
-Najlepiej od **samouczka** na ekranie startowym. Dwadzieścia dziewięć krótkich lekcji podświetla, co kliknąć, i od razu pokazuje skutek. Są w czterech rozdziałach:
+Najlepiej od **samouczka** na ekranie startowym. Trzydzieści dwie krótkie lekcje podświetlają, co kliknąć, i od razu pokazują skutek. Są w czterech rozdziałach:
 
 - **Od czajnika do prądu**: zaczynasz od magicznego źródła ciepła, a kończysz na całej elektrowni i rozruchu od zera.
-- **Części elektrowni**: zawory, zasilanie awaryjne, próby awarii, własne reguły automatyki i powiększanie elektrowni.
+- **Części elektrowni**: zawory, zasilanie awaryjne, próby awarii, własne reguły automatyki, koszulki i wzbogacenie paliwa oraz powiększanie elektrowni.
 - **Rodzaje reaktorów**: PWR, CANDU, okręt podwodny, reaktor z kulami i reaktor testowy, a do tego bor, ksenon i zużycie paliwa.
-- **Awarie**: pęknięta rura i rurka, Three Mile Island, Fukushima, Czarnobyl i ćwiczenia przed dyżurem.
+- **Awarie**: pęknięta rura i rurka, Three Mile Island, Fukushima, wybuch wodoru, Czarnobyl i ćwiczenia przed dyżurem.
 
 Trzy lekcje to **warsztaty**: budujesz tylko jeden element, a resztą zajmuje się magia. W warsztacie rdzenia widać, ile neutronów dodają i zabierają pręty, para, temperatura wody, wielkość rdzenia i paliwo. W warsztacie wytwornicy sprawdzasz, ile ciepła przejdzie przez wymiennik. W warsztacie sprawności wyciskasz z tego samego ciepła jak najwięcej prądu. Liczby dają te same wzory, co w całej grze.
 

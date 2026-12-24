@@ -563,10 +563,17 @@ impl App {
             _ => (k.name(), k.about()),
         }
     }
+    /// Czy lekcja czeka na zaznaczenie elementu, ktory ma sie zmienic.
+    fn unpicked(&self) -> bool {
+        let Some(Goal::Pick(k, ..)) = self.lesson.as_ref().and_then(|l| l.step()).map(|s| &s.goal) else { return false };
+        self.run.is_none() && self.plan.first(*k).is_some_and(|i| self.chosen != Some(i.id))
+    }
     /// Ktora kontrolke podswietlic.
     fn point(&self) -> &'static str {
         let Some(l) = self.lesson.as_ref().filter(|_| !self.menu) else { return "" };
         let Some(step) = l.step() else { return "" };
+        // Kontrolki elementu widac dopiero, gdy jest zaznaczony.
+        if self.unpicked() { return "" }
         if let Some((_, fix)) = step.goal.trouble(self) {
             return fix;
         }
@@ -586,7 +593,7 @@ impl App {
             Goal::Read => "Dalej",
             // Tempo juz wybrane, zostaje czekac.
             Goal::Do(b, _) if step.goal.pace().is_none_or(|v| self.run.as_ref().is_some_and(|r| r.speed < v)) => b,
-            Goal::Set(b, ..) => b,
+            Goal::Set(b, ..) | Goal::Pick(_, b, _) => b,
             Goal::Try(_) if l.asked => step.hint.map_or("", |h| h.0),
             _ => "",
         }
@@ -598,7 +605,7 @@ impl App {
         let name = self.point();
         let at = match (name, &step.goal) {
             ("", g) => {
-                if g.slip(self).is_some() { return None }
+                if g.slip(self).is_some() && !self.unpicked() { return None }
                 return Some(tr(match g {
                     Goal::Place(_) if small => "Stuknij zaznaczone miejsce.",
                     Goal::Place(_) => "Kliknij zaznaczone miejsce.",
@@ -612,8 +619,8 @@ impl App {
                     Goal::Lift(_) if !small => "Przeciągnij element w zaznaczone miejsce.",
                     Goal::Lift(k) if self.chosen == self.plan.first(*k).map(|i| i.id) => "Przeciągnij go palcem w zaznaczone miejsce.",
                     Goal::Lift(_) => "Stuknij generator awaryjny, żeby go zaznaczyć.",
-                    Goal::Tune(..) if small => "Stuknij element w zielonym kółku.",
-                    Goal::Tune(..) => "Kliknij element w zielonym kółku.",
+                    Goal::Tune(..) | Goal::Pick(..) if small => "Stuknij element w zielonym kółku.",
+                    Goal::Tune(..) | Goal::Pick(..) => "Kliknij element w zielonym kółku.",
                     Goal::Do("Pęknięcie rury", _) if small => "Stuknij rurę w zielonym kółku.",
                     Goal::Do("Pęknięcie rury", _) => "Kliknij rurę w zielonym kółku.",
                     Goal::Try(_) if self.lesson.as_ref().is_some_and(|l| l.course().design()) && self.run.is_none() && self.trials.is_none() => "Zmień projekt i uruchom elektrownię.",
@@ -630,7 +637,9 @@ impl App {
             ("Zamknij", _) if self.trials.is_some() => "Przeczytaj wyniki i naciśnij:",
             ("Automatyka", _) if self.run.is_none() => if small { "Otwórz Elementy i naciśnij:" } else { "Naciśnij po lewej na dole:" },
             ("Próg", _) => "Przesuń suwak:",
-            ("Szerokość" | "Wysokość", _) => if small { "Otwórz Właściwości i przesuń suwak:" } else { "W panelu po prawej przesuń suwak:" },
+            ("Szerokość" | "Wysokość" | "Wzbogacenie paliwa", _) => if small { "Otwórz Właściwości i przesuń suwak:" } else { "W panelu po prawej przesuń suwak:" },
+            ("Cofnij", _) => "Naciśnij na dole:",
+            (_, Goal::Pick(..)) => if small { "Otwórz Właściwości i naciśnij:" } else { "W panelu po prawej naciśnij:" },
             _ if self.rules => if small { "Stuknij:" } else { "Kliknij:" },
             ("Od nowa", _) if self.rig().is_some() => if small { "Naciśnij przycisk:" } else { "Naciśnij po lewej:" },
             ("Od nowa" | "Rozruch", _) if !small => "Naciśnij po lewej na dole:",
@@ -1279,7 +1288,7 @@ impl App {
         let pulse = 0.5 + 0.5 * (self.time * 4.5).sin();
         let c = alpha(GREEN, 0.95 - 0.4 * pulse);
         match &step.goal {
-            Goal::Tune(kind, ..) if self.chosen.is_none() || self.chosen != self.plan.first(*kind).map(|i| i.id) => {
+            Goal::Tune(kind, ..) | Goal::Pick(kind, ..) if self.chosen.is_none() || self.chosen != self.plan.first(*kind).map(|i| i.id) => {
                 let Some(q) = self.plan.first(*kind).map(|i| to(i.center())) else { return };
                 k.p.ring(q[0], q[1], (34.0 + 5.0 * pulse) * s, 3.0 * s, c);
             }
@@ -2188,7 +2197,7 @@ impl App {
                     }
                     y += 54.0 * s;
                     let t = match self.check.spec {
-                        Some(q) if q.days() > 1.0 => format!("{} {}.", tr("Przy pełnej mocy wystarczy go na ok."), span(q.days())),
+                        Some(q) if q.days() > 1.0 => format!("{} {}.", tr("Przy pełnej mocy wystarczy go na ok."), span(q.days()).trim_end_matches('.')),
                         Some(_) => tr("Tego paliwa nie starczy na pełną moc.").to_string(),
                         None => String::new(),
                     };
