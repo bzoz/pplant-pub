@@ -10,6 +10,7 @@ Krok czasu wynosi 0,01 s.
 - **Wysokość mocy**: kinetyka z sześcioma grupami neutronów opóźnionych, wspólna dla całego rdzenia.
 - **Bor (PWR)**: ilość boru w obiegu liczona z bilansu. Rozcieńcza go czysta woda, dodaje stężony roztwór albo wtrysk awaryjny. Przy pełnej mocy jest go 800 ppm, a 1 ppm zabiera 10 pcm.
 - **Obieg pierwotny PWR**: woda w pętli, poduszka pary w stabilizatorze i wymiana ciepła w wytwornicy. Gdy ciśnienie spadnie do punktu wrzenia, cały obieg jest liczony jako mieszanina wody i pary. Poniżej 20 barów, czyli w wychłodzonym obiegu, grzałki stabilizatora są odłączone, żeby nie podnosiły ciśnienia z powrotem.
+- **Większy PWR**: szerszy rdzeń potrzebuje proporcjonalnie więcej wody. Ta sama pompa obiegowa daje jej wtedy za mało, wytwornica odbiera ciepło gorzej i woda w reaktorze jest gorętsza. Większa wytwornica to także więcej wody w obiegu: przyjęto, że w gotowym projekcie jest w niej 40% tej wody. Dlatego do większej wytwornicy trzeba większego stabilizatora.
 - **Stabilizator ręcznie**: w PWR grzałki 1,8 MW, prysznic 30 kg/s, dopływ i upust po 12 kg/s, w innych reaktorach w proporcji do mocy. Bez prądu nie działają. Liczby są przyjęte tak, żeby skutek było widać w kilka minut.
 - **Kran nad czajnikiem**: pełny czajnik w 15 s, a nadmiar się przelewa.
 - **Jod i ksenon**: jod-135 rozpada się w ksenon-135, a ten pochłania neutrony, aż się wypali albo rozpadnie. Szczyt wypada 7–11 godzin po wyłączeniu.
@@ -248,5 +249,6 @@ Te ułamki, progi i przeliczenie na dawkę są przyjęte, tylko co do rzędu wie
 - Zawór bezpieczeństwa wypycha nadmiar wody, gdy obieg pierwotny wypełni się po brzegi.
 - Kierunek wody w skraplaczu nic nie zmienia, bo para skrapla się w stałej temperaturze. W wymienniku woda–woda przepływ od góry obniża wymianę o jedną czwartą. To przyjęta wartość.
 - Długość i średnica rur nie wpływają na opór.
+- Pompa zasilająca jest liczona względem turbiny, a nie rdzenia: do większej turbiny sama daje więcej wody.
 - Cząstki pary, wody i ognia są tylko obrazem. Ruch wody i pary liczy osobna symulacja (`src/fluid.rs`), która dostaje z modelu poziomy, temperatury i przepływy (`src/flow.rs`), ale niczego do niego nie oddaje.
 - Pompa działa, gdy stoi pod lustrem wody, a powyżej niego nie ciągnie wcale. Prawdziwa pompa potrafi podnieść wodę o kilka metrów, o ile jest zalana, ale gorąca woda w skraplaczu zaczęłaby wtedy wrzeć. Gdy pompy stoją jedna za drugą, liczy się tylko pierwsza.

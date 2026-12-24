@@ -57,6 +57,17 @@ fn enlarge(b: &mut Bot) {
     b.plan.item_mut(d).unwrap().size[0] *= 1.25;
     b.check = b.plan.check();
 }
+/// Maszynownia do PWR z rdzeniem na 6 m, tak jak radzi podpowiedz.
+fn complete(b: &mut Bot) {
+    for (k, axis, v) in [(Kind::Turbine, 0, 320.0), (Kind::Condenser, 1, 290.0), (Kind::Tower, 0, 310.0), (Kind::Diesel, 0, 140.0)] { resize(b, k, axis, v) }
+    boost(b, Role::Cold, 1.8);
+}
+fn boost(b: &mut Bot, r: Role, v: f32) {
+    let id = pump(&b.plan, &b.check, r).unwrap().id;
+    b.plan.item_mut(id).unwrap().power = v;
+    b.check = b.plan.check();
+    frames(b, 3);
+}
 /// Chlodnia na 7 m, tak jak radzi podpowiedz.
 fn slim(b: &mut Bot) {
     let t = b.plan.first(Kind::Tower).unwrap().id;
@@ -128,6 +139,7 @@ fn clear(b: &Bot, what: &str) {
         Goal::Lift(k) => for i in [&l.model, &b.plan].map(|p| p.first(*k).unwrap().bounds()) { spots.extend([[i[0], i[1]], [i[2], i[3]]]) }
         Goal::Move(r, up) => for i in [l.moved(*r, *up).unwrap().bounds(), pump(&b.plan, &b.check, *r).unwrap().bounds()] { spots.extend([[i[0], i[1]], [i[2], i[3]]]) }
         Goal::Tune(k, ..) => spots.push(b.plan.first(*k).unwrap().center()),
+        Goal::Boost(r, _) => spots.push(pump(&b.plan, &b.check, *r).unwrap().center()),
         Goal::Do("Pęknięcie rury", _) => spots.push(weak(&b.plan, &b.check).unwrap().0),
         _ => {}
     }
@@ -208,6 +220,17 @@ fn act(a: &mut Bot) {
             if a.bill().0 > a.bill().1 { slim(a) }
             if a.spot.is_some() { spot(a, name) }
         }
+        Goal::Try(_) if name == "Zrób 1600 MW" => {
+            if a.run.is_none() {
+                a.lesson.as_mut().unwrap().asked = true;
+                frames(a, 2);
+                clear(a, name);
+                complete(a);
+                a.start();
+                frames(a, 2);
+            }
+            if a.spot.is_some() { spot(a, name) }
+        }
         // Zadanie z podpowiedzia: robot od razu o nia prosi.
         Goal::Try(_) if step.quiz() => {
             a.lesson.as_mut().unwrap().asked = true;
@@ -237,6 +260,13 @@ fn act(a: &mut Bot) {
             click(a, p);
             let r = lit(a, name);
             click(a, [r[0] + (aim * u - lo) / (hi - lo) * r[2], r[1] + r[3] / 2.0]);
+        }
+        Goal::Boost(r, [_, aim, _]) => {
+            let p = place(a, pump(&a.plan, &a.check, *r).unwrap().center());
+            click(a, p);
+            let r = lit(a, name);
+            // Troche obok, bo suwak ma sam doskoczyc.
+            click(a, [r[0] + ((aim - 0.25) / 1.75 + 0.02) * r[2], r[1] + r[3] / 2.0]);
         }
         Goal::Pick(k, n, _) => {
             let p = place(a, a.plan.first(*k).unwrap().center());
@@ -1407,7 +1437,7 @@ fn czesci_maja_liczby_z_modelu() {
 fn gotowe_projekty_pasuja_do_siebie() {
     for f in elektrownia::plan::Fuel::ALL {
         let c = elektrownia::plan::Plan::preset(f).check();
-        assert!(c.room.iter().all(|v| (v - 1.0).abs() < 0.05), "{f:?} {:?}", c.room);
+        assert!(c.room.iter().chain(c.ring.iter().flatten()).all(|v| (v - 1.0).abs() < 0.05), "{f:?} {:?}", c.room);
     }
 }
 
@@ -1420,7 +1450,7 @@ fn psoty_nie_blokuja_lekcji() {
     let stop: Prank = |p| p.trip(Trip::Manual);
     let relief: Prank = |p| p.relief_ok = false;
     let turbine: Prank = |p| p.turbine_on = false;
-    let list: [(&str, &str, Prank); 14] = [
+    let list: [(&str, &str, Prank); 18] = [
         ("Pęknięta rurka", "Przebij jedną rurkę", stop),
         ("Pęknięta rurka", "Patrz na mierniki", stop),
         ("Pęknięta rurka", "Patrz na mierniki", turbine),
@@ -1435,6 +1465,10 @@ fn psoty_nie_blokuja_lekcji() {
         ("Dwa obiegi wody", "Zgadnij, czy woda wrze", |p| p.stuck = true),
         ("Fukushima: przed falą", "Patrz, co robi woda", relief),
         ("Naucz elektrownię reagować", "Patrz na regułę przy pracy", turbine),
+        ("Powiększ PWR", "Patrz na stabilizator", auto),
+        ("Powiększ PWR", "Patrz na maszyny", relief),
+        ("Powiększ PWR", "Patrz na maszyny", auto),
+        ("Powiększ PWR", "Patrz, ile wody zostanie", auto),
     ];
     std::thread::scope(|t| {
         for (n, (name, step, prank)) in list.into_iter().enumerate() {
@@ -2967,4 +3001,202 @@ fn lekcje_o_miescie_mowia_prawde() {
             }
         });
     });
+}
+
+const BIGGER: &str = "Powiększ PWR";
+
+/// Krotkie czekanie w lekcji o wiekszym PWR.
+#[test]
+fn w_lekcji_o_wiekszym_pwr_nie_czeka_sie_dlugo() {
+    clocked(BIGGER);
+}
+
+/// Pomylki w lekcji o wiekszym PWR: usuniety element, zly wymiar, za wczesne uruchomienie i SCRAM nie w pore.
+#[test]
+fn lekcja_o_wiekszym_pwr_wybacza_pomylki() {
+    use elektrownia::plant::Trip;
+    let undo = |b: &mut Bot, plan: &elektrownia::plan::Plan| { b.plan = plan.clone(); b.check = b.plan.check(); frames(b, 3) };
+    let remove = |b: &mut Bot, id: u32| { b.plan.remove(id); b.check = b.plan.check(); frames(b, 3) };
+    std::thread::scope(|t| {
+        // Budowanie: pompy nie ma, jest za slaba, wytwornica zmalala, a na koncu ktos uruchamia za wczesnie.
+        t.spawn(move || for s in [SCREENS[1], SCREENS[3]] {
+            let mut b = app(called(BIGGER), &format!("wiekszy-budowa-{}", s.0), s);
+            until(&mut b, "Poszerz wytwornicę do 8 m");
+            let whole = b.plan.clone();
+            let id = b.plan.first(Kind::Boiler).unwrap().id;
+            remove(&mut b, id);
+            assert!(slip(&b), "{}", s.0);
+            undo(&mut b, &whole);
+            until(&mut b, "Ustaw pompę obiegową na 180%");
+            let whole = b.plan.clone();
+            let id = pump(&b.plan, &b.check, Role::ColdLeg).unwrap().id;
+            remove(&mut b, id);
+            assert!(slip(&b) && title(&b) == "Ustaw pompę obiegową na 180%");
+            undo(&mut b, &whole);
+            boost(&mut b, Role::ColdLeg, 1.4);
+            assert_eq!(title(&b), "Ustaw pompę obiegową na 180%");
+            // Inna pompa to nie ta.
+            boost(&mut b, Role::Feed, 1.8);
+            assert_eq!(title(&b), "Ustaw pompę obiegową na 180%");
+            b.start();
+            frames(&mut b, 3);
+            fix(&mut b);
+            assert!(b.run.is_none());
+            resize(&mut b, Kind::Boiler, 0, 120.0);
+            assert_eq!(title(&b), "Poszerz wytwornicę do 8 m");
+            until(&mut b, "Uruchom jeszcze raz");
+            resize(&mut b, Kind::Core, 0, 90.0);
+            assert_eq!(title(&b), "Poszerz rdzeń do 6 m");
+            // Po naprawie nie ma sensu patrzec drugi raz na awarie, ktorej juz nie bedzie.
+            resize(&mut b, Kind::Core, 0, 120.0);
+            assert_eq!(title(&b), "Uruchom jeszcze raz");
+            finish(&mut b, s.0);
+        });
+        // Patrzenie: SCRAM albo turbina odcieta recznie. Lekcja prosi o nowy start.
+        for (n, (step, prank)) in [
+            ("Patrz na stabilizator", (|p| p.trip(Trip::Manual)) as fn(&mut elektrownia::plant::Plant)),
+            ("Patrz na maszyny", |p| p.trip(Trip::Manual)),
+            ("Patrz na maszyny", |p| p.stop_turbine("Turbina odcięta ręcznie")),
+        ].into_iter().enumerate() {
+            t.spawn(move || {
+                let mut b = app(called(BIGGER), &format!("wiekszy-patrz-{n}"), SCREENS[n]);
+                until(&mut b, step);
+                assert!(plant(&mut b).time < 1.0 && b.run.as_ref().unwrap().paused);
+                prank(plant(&mut b));
+                frames(&mut b, 3);
+                fix(&mut b);
+                assert!(title(&b) == step && plant(&mut b).scram.is_none() && plant(&mut b).turbine_on, "{step}");
+                finish(&mut b, step);
+            });
+        }
+        // Zadanie: za malo, za wczesnie i stabilizator powiekszony przed czasem.
+        t.spawn(move || {
+            let mut b = app(called(BIGGER), "wiekszy-zadanie", SCREENS[3]);
+            until(&mut b, "Zrób 1600 MW");
+            b.start();
+            wait(&mut b, "turbina stoi", |b| !b.run.as_ref().unwrap().plant.turbine_on);
+            fix(&mut b);
+            assert!(b.run.is_none());
+            // Sama turbina: prad jest, ale za malo.
+            resize(&mut b, Kind::Turbine, 0, 320.0);
+            b.start();
+            plant(&mut b).run(610.0);
+            frames(&mut b, 3);
+            assert!(plant(&mut b).electric > 1500.0 && title(&b) == "Zrób 1600 MW");
+            fix(&mut b);
+            complete(&mut b);
+            resize(&mut b, Kind::Pressurizer, 0, 100.0);
+            b.start();
+            frames(&mut b, 3);
+            assert!(b.lesson.as_ref().unwrap().step().unwrap().goal.slip(&b.a).unwrap().starts_with("Stabilizator jest już większy"));
+            plant(&mut b).run(610.0);
+            frames(&mut b, 3);
+            assert!(title(&b) == "Zrób 1600 MW" && b.lesson.as_ref().unwrap().step().unwrap().goal.slip(&b.a).unwrap().starts_with("Stabilizator jest już większy"));
+            fix(&mut b);
+            resize(&mut b, Kind::Pressurizer, 0, 70.0);
+            // Wczesniejszy SCRAM nie zalicza zadania.
+            b.start();
+            plant(&mut b).run(60.0);
+            plant(&mut b).trip(Trip::Manual);
+            plant(&mut b).run(600.0);
+            frames(&mut b, 3);
+            assert_eq!(title(&b), "Zrób 1600 MW");
+            fix(&mut b);
+            finish(&mut b, "zadanie");
+        });
+        // Koniec: nowy start i powrot do projektu miedzy SCRAM a patrzeniem.
+        t.spawn(move || {
+            let mut b = app(called(BIGGER), "wiekszy-koniec", SCREENS[2]);
+            until(&mut b, "Wyłącz wielki reaktor");
+            b.start();
+            frames(&mut b, 3);
+            assert_eq!(title(&b), "Zrób 1600 MW");
+            until(&mut b, "Patrz, ile wody zostanie");
+            b.run = None;
+            frames(&mut b, 3);
+            assert_eq!(title(&b), "Zrób 1600 MW");
+            until(&mut b, "Poszerz stabilizator do 5 m");
+            let whole = b.plan.clone();
+            let id = b.plan.first(Kind::Pressurizer).unwrap().id;
+            remove(&mut b, id);
+            assert!(slip(&b));
+            undo(&mut b, &whole);
+            until(&mut b, "Patrz na poziom wody");
+            b.start();
+            frames(&mut b, 3);
+            assert_eq!(title(&b), "Wyłącz reaktor jeszcze raz");
+            b.run = None;
+            frames(&mut b, 3);
+            resize(&mut b, Kind::Pressurizer, 0, 70.0);
+            assert_eq!(title(&b), "Poszerz stabilizator do 5 m");
+            finish(&mut b, "koniec");
+        });
+    });
+}
+
+/// Liczby z lekcji o wiekszym PWR.
+#[test]
+fn lekcja_o_wiekszym_pwr_mowi_prawde() {
+    use elektrownia::{plan::{Fuel, Plan}, plant::{Plant, Trip}};
+    let says = |step: &str, words: &str| assert!(COURSES[called(BIGGER)].steps.iter().any(|s| s.title == step && (s.text.contains(words) || s.hint.is_some_and(|h| h.1.contains(words)))), "{step}: {words}");
+    let go = |p: &Plan, t: f64| -> Plant { let mut m = p.check().plant().unwrap(); while m.scram.is_none() && m.time < t { m.run(0.5) } m };
+    let ready = Plan::preset(Fuel::Pwr);
+    says("Poszerz rdzeń do 6 m", "960 MW");
+    assert!((950.0..970.0).contains(&go(&ready, 600.0).electric));
+
+    let mut b = app(called(BIGGER), "prawda-wiekszy", SCREENS[0]);
+    until(&mut b, "Uruchom większy rdzeń");
+    says("Poszerz rdzeń do 6 m", "trzy czwarte więcej");
+    assert!((1.7..1.8).contains(&(b.check.spec.unwrap().rated / ready.check().spec.unwrap().rated)));
+    // Zawodzi obieg reaktora, a nie turbina: z cala maszynownia jest tak samo.
+    let core = b.plan.clone();
+    complete(&mut b);
+    let all = go(&b.plan, 600.0);
+    b.plan = core.clone();
+    b.check = b.plan.check();
+    let first = go(&core, 600.0);
+    for m in [&first, &all] { assert!(m.scram.unwrap().0 == Trip::Pressure && m.time < 10.0 && m.primary.level > 0.85 && m.primary.t > 311.0, "{} {}", m.time, m.primary.level) }
+
+    until(&mut b, "Ustaw pompę obiegową na 180%");
+    says("Ustaw pompę obiegową na 180%", "kilka sekund później");
+    let second = go(&b.plan, 600.0);
+    assert!(second.scram.is_some() && (3.0..10.0).contains(&(second.time - first.time)), "{} {}", first.time, second.time);
+    // Kazda wydajnosc, ktora lekcja przyjmuje, wystarcza.
+    let plan = b.plan.clone();
+    for v in [1.7, 1.8, 2.0] {
+        b.plan = plan.clone();
+        boost(&mut b, Role::ColdLeg, v);
+        let m = go(&b.plan, 120.0);
+        assert!(m.scram.is_none() && !m.turbine_on && m.events.iter().any(|e| e.1.starts_with("Utrata próżni")), "{v}: {:?}", m.events);
+    }
+
+    until(&mut b, "Zrób 1600 MW");
+    assert!(b.plan.items.iter().filter(|i| i.kind == Kind::Boiler).all(|i| i.size[0] == 160.0));
+    complete(&mut b);
+    for (what, now) in [
+        ("turbiny 16 m", b.plan.first(Kind::Turbine).unwrap().size[0] / 20.0 == 16.0),
+        ("skraplacza 14,5 m", b.plan.first(Kind::Condenser).unwrap().size[1] / 20.0 == 14.5),
+        ("45 t/s", (b.check.spec.unwrap().coolant - 45_000.0).abs() < 1.0),
+        ("chłodni 15,5 m", b.plan.first(Kind::Tower).unwrap().size[0] / 20.0 == 15.5),
+    ] { says("Zrób 1600 MW", what); assert!(now, "{what}") }
+    assert!(b.check.room.iter().chain(b.check.ring.iter().flatten()).all(|r| (0.97..1.15).contains(r)), "{:?} {:?}", b.check.room, b.check.ring);
+    let m = go(&b.plan, 3600.0);
+    assert!(m.scram.is_none() && m.electric > 1650.0);
+
+    // Po SCRAM: dno, a z wiekszym stabilizatorem zapas i zadnego wtrysku.
+    let low = |b: &mut Bot| { let p = plant(b).clone(); (p.primary.level, p.primary.p) };
+    until(&mut b, "Wyłącz wielki reaktor");
+    until(&mut b, "Poszerz stabilizator do 5 m");
+    let stop = |p: &Plan| { let mut m = go(p, 600.0); m.trip(Trip::Manual); let mut low = (1.0f64, 200.0f64); let mut help = false; for _ in 0..600 { m.run(1.0); low = (low.0.min(m.primary.level), low.1.min(m.primary.p)); help |= m.injection > 0.0 } (low, help) };
+    let ((level, press), help) = stop(&b.plan);
+    assert!((0.02..0.08).contains(&level) && press < 112.0 && help, "{level} {press}");
+    until(&mut b, "Uruchom z większym stabilizatorem");
+    says("Poszerz stabilizator do 5 m", "dwa razy więcej");
+    let (now, was) = (b.plan.first(Kind::Pressurizer).unwrap().size, ready.first(Kind::Pressurizer).unwrap().size);
+    assert!((1.95..2.1).contains(&((now[0] / was[0]).powi(2) * now[1] / was[1])));
+    until(&mut b, "Porównaj obie próby");
+    says("Porównaj obie próby", "ponad jedna czwarta");
+    let (seen, _) = low(&mut b);
+    let ((level, press), help) = stop(&b.plan);
+    assert!((0.25..0.33).contains(&level) && (0.25..0.4).contains(&seen) && press > 125.0 && !help, "{level} {seen} {press} {help}");
 }

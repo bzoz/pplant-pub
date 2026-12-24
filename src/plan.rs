@@ -401,6 +401,8 @@ pub const SHIP: [f32; 4] = [120.0, 145.0, 620.0, 60.0];
 /// Ile caly okret wystaje poza silownie: dziob, maszty, sruba, dno. Na 720 jednostek wysokosci kadluba.
 /// Razem 170 m, tyle co prawdziwy okret typu Ohio.
 pub const LONG: [f32; 4] = [6020.0, 440.0, 2870.0, 60.0];
+/// Jaka czesc wody obiegu pierwotnego jest w rurkach i komorach wytwornicy; reszta w zbiorniku i rurach. Przyjete.
+const SHARE: f64 = 0.4;
 /// Grubosc kadluba.
 pub const PLATE: f32 = 18.0;
 
@@ -464,6 +466,8 @@ pub struct Check {
     pub valve: bool,
     /// Jaka czesc ciepla rdzenia odbiora turbina, skraplacz, pompa chlodzaca i chlodnia (1 = cale, tak jak w gotowym projekcie).
     pub room: [f64; 4],
+    /// To samo dla obiegu pierwotnego: pompa obiegowa i wytwornica. Nic, gdy obieg nie jest gotowy albo reaktora nie chlodzi woda pod cisnieniem.
+    pub ring: Option<[f64; 2]>,
     /// Pompy, ktorymi da sie sterowac.
     pub pumps: Vec<Motor>,
     /// Zasilanie awaryjne, zbiorniki pod azotem i filtry; czy jest drugi wtrysk.
@@ -857,7 +861,7 @@ impl Plan {
     /// Sprawdza polaczenia i przelicza wymiary z rysunku na liczby dla modelu.
     pub fn check(&self) -> Check {
         let chains = self.chains();
-        let mut c = Check { chains, notes: vec![], spec: None, cooling: 0.0, top: false, feed: false, relief: false, bypass: false, injection: false, generator: false, valve: false, room: [1.0; 4], pumps: vec![], units: vec![], spare: false, rules: None };
+        let mut c = Check { chains, notes: vec![], spec: None, cooling: 0.0, top: false, feed: false, relief: false, bypass: false, injection: false, generator: false, valve: false, room: [1.0; 4], ring: None, pumps: vec![], units: vec![], spare: false, rules: None };
         let mut say = |l: Level, s: &str| c.notes.push((l, s.to_string()));
         use Level::*;
         if self.first(Wall).is_some() { say(Warn, "Ściany nie trzymają jeszcze wody: potrzebne jest dno i dwa boki, które się stykają") }
@@ -912,12 +916,13 @@ impl Plan {
         }
         let (rw, rh) = (ratio(home, 0), ratio(home, 1));
         if let Some(l) = &mut k.primary {
-            // Zbiornik reaktora ustala ilosc wody w obiegu, a wytwornica reszte.
+            // Woda obiegu jest w zbiorniku reaktora i w wytwornicy, a o odslonieciu rdzenia decyduje sam zbiornik.
             let r = rw * rw * rh;
             // Zawory i rury dobiera sie do mocy. Wielkosc dziury na helu ma juz w sobie `scale`.
             l.scale *= rc;
             if k.gas.is_none() { l.hole *= rc }
-            l.volume *= r;
+            let sg = self.first(Boiler).map_or(1.0, |b| ratio(b, 0).powi(2) * ratio(b, 1));
+            l.volume *= (1.0 - SHARE) * r + SHARE * sg;
             l.bare = l.bare.map(|b| b * r);
             if let Some(b) = self.first(Boiler) {
                 let (w, h) = (ratio(b, 0), ratio(b, 1));
@@ -1016,6 +1021,7 @@ impl Plan {
             if k.primary.is_some() {
                 let pump = dir(Role::ColdLeg, &c) + dir(Role::HotLeg, &c);
                 let ring = has(Role::HotLeg, &c) && has(Role::ColdLeg, &c);
+                c.ring = self.first(Boiler).filter(|_| ring && pump > 0.0 && k.gas.is_none()).map(|b| [pump, ratio(b, 0).powi(2) * ratio(b, 1)].map(|v| v / rc));
                 if let Some(g) = k.gas {
                     notes.push(match (ring, pump) {
                         (false, _) => (Bad, "Hel z reaktora musi krążyć przez wytwornicę pary: dwie rury"),
@@ -1033,6 +1039,9 @@ impl Plan {
                     (_, f) if f < 0.0 => (Bad, "Pompa obiegowa stoi odwrotnie"),
                     _ => (Bad, "W obiegu pierwotnym brakuje pompy"),
                 });
+                if c.ring.is_some_and(|r| r[0] < 0.7) { notes.push((Warn, "Pompa obiegowa za słaba dla tego rdzenia: woda w reaktorze będzie za gorąca")) }
+                if c.ring.is_some_and(|r| r[1] < 0.7) { notes.push((Warn, "Wytwornica pary za mała dla tego rdzenia: woda w reaktorze będzie za gorąca")) }
+                if k.primary.zip(core.fuel.spec().primary).is_some_and(|(l, was)| l.cushion / was.cushion < 0.85 * l.volume / was.volume) { notes.push((Warn, "Stabilizator za mały na tyle wody w obiegu: po SCRAM może się opróżnić")) }
                 if !has(Role::Surge, &c) { notes.push((Bad, "Reaktor nie jest połączony ze stabilizatorem ciśnienia")) }
                 if self.first(Lid).is_some() { notes.push((Warn, "Pokrywa nie działa w tym reaktorze")) }
                 }
@@ -1150,6 +1159,8 @@ impl Plan {
                 _ => continue,
             };
             let power = if fwd != i.flip { i.power } else { -i.power } as f64;
+            // Pompa daje tyle samo wody, a wiekszy rdzen potrzebuje jej wiecej.
+            let power = if of == Circle::Recirc && k.gas.is_none() { power / rc } else { power };
             let need = needs.iter().find(|n| n.0 == i.id).map_or(0.0, |n| n.1);
             if need > if of == Circle::Basin { k.level } else { 1.0 } {
                 dry.push(of);
@@ -1817,6 +1828,43 @@ mod tests {
         };
         let (a, b, c) = std::thread::scope(|t| { let (a, b) = (t.spawn(|| go(0.75)), t.spawn(|| go(1.0))); let c = go(1.4); (a.join().unwrap(), b.join().unwrap(), c) });
         assert!(a.0 > b.0 + 5.0 && b.0 > c.0 + 2.0 && a.1 < b.1 - 15.0 && b.1 < c.1 - 5.0 && a.2 && !b.2 && !c.2, "{a:?} {b:?} {c:?}");
+    }
+    /// PWR z wiekszym rdzeniem: rdzen szerszy o tyle, ile w lekcji, oraz podana szerokosc wytwornicy i wydajnosc pompy obiegowej.
+    fn wider(boiler: f32, power: f32, cushion: f32) -> Plan {
+        let mut p = grown(Fuel::Pwr, 4.0 / 3.0, 1.0);
+        for (k, w) in [(Boiler, boiler), (Pressurizer, cushion)] { let id = p.first(k).unwrap().id; p.item_mut(id).unwrap().size[0] = w }
+        let c = p.check();
+        let id = p.items.iter().find(|i| i.kind == Pump && c.gear(i.id).0 == Role::ColdLeg).unwrap().id;
+        p.item_mut(id).unwrap().power = power;
+        p
+    }
+    /// Pompa obiegowa gotowego PWR nie wystarcza wiekszemu rdzeniowi: woda jest goretsza, puchnie i podnosi cisnienie.
+    #[test]
+    fn wiekszy_pwr_potrzebuje_wiekszej_pompy() {
+        let (weak, good) = (wider(160.0, 1.0, 70.0), wider(160.0, 1.8, 70.0));
+        assert!(weak.check().ring.unwrap()[0] < 0.6 && good.check().ring.unwrap().iter().all(|r| (0.99..1.02).contains(r)));
+        assert!(weak.check().notes.iter().any(|n| n.1.starts_with("Pompa obiegowa za słaba")));
+        let go = |p: &Plan| { let mut m = p.check().plant().unwrap(); m.run(300.0); m };
+        let (a, b, c) = (go(&weak), go(&good), go(&Plan::preset(Fuel::Pwr)));
+        assert!(a.scram.is_some_and(|s| s.0 == crate::plant::Trip::Pressure) && a.recirc < 0.6, "{:?}", a.events);
+        assert!(b.scram.is_none() && b.recirc > 0.99 && (b.primary.t - c.primary.t).abs() < 1.5, "{} {:?}", b.primary.t, b.events);
+    }
+    /// Wieksza wytwornica to wiecej wody w obiegu, a wiec i wiecej tej, ktora po SCRAM oddaje stabilizator.
+    #[test]
+    fn wieksza_wytwornica_potrzebuje_wiekszego_stabilizatora() {
+        let water = |p: &Plan| p.check().spec.unwrap().primary.unwrap().volume;
+        assert!((water(&wider(160.0, 1.8, 70.0)) / water(&Plan::preset(Fuel::Pwr)) - 1.31).abs() < 0.01);
+        let go = |cushion: f32| {
+            let mut m = wider(160.0, 1.8, cushion).check().plant().unwrap();
+            m.run(60.0);
+            m.trip(crate::plant::Trip::Manual);
+            let mut low = 1.0f64;
+            for _ in 0..120 { m.run(1.0); low = low.min(m.primary.level) }
+            low
+        };
+        assert!(go(70.0) < 0.08 && go(100.0) > 0.2, "{} {}", go(70.0), go(100.0));
+        let warned = |w: f32| wider(160.0, 1.8, w).check().notes.iter().any(|n| n.1.starts_with("Stabilizator za mały"));
+        assert!(warned(70.0) && !warned(100.0));
     }
     /// Zawory i dziury PWR rosna z moca, maly diesel slabiej zasila pompy, a drugi element tylko ostrzega.
     #[test]

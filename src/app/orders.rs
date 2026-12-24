@@ -51,7 +51,10 @@ impl App {
         self.put_by();
         // Gotowiec ma znowu dawne rozmiary, wiec lekcja prowadzi przez nie od poczatku.
         let first = self.lesson.as_ref().and_then(|l| Some((l.n, l.at, l.course().steps.iter().position(|s| s.goal.build())?)));
-        if let Some((n, was, at)) = first.filter(|f| f.2 < f.1 && f.1 < COURSES[f.0].steps.len()) { self.advance(n, was, at) }
+        if let Some((n, was, at)) = first.filter(|f| f.2 < f.1 && f.1 < COURSES[f.0].steps.len()) {
+            self.advance(n, was, at);
+            if let Some(l) = &mut self.lesson { l.far = 0 }
+        }
     }
     /// Co kosztuje projekt i ile wolno wydac: w zleceniu liczy sie wszystko, poza nim same zabezpieczenia.
     pub fn bill(&self) -> (f64, f64) {

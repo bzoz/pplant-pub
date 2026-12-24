@@ -52,6 +52,8 @@ pub struct Run {
     pub bench: Option<Bench>,
     /// Hala paliwa; brak, gdy ten reaktor wymienia paliwo inaczej.
     pub hall: Option<Hall>,
+    /// Elektrownia sprzed ustalenia wskazan: tylko tu widac awarie, ktora przychodzi w pierwszych sekundach.
+    raw: Box<Plant>,
     /// Do nastepnego trzasku licznika.
     tick: f32,
 }
@@ -62,6 +64,7 @@ const WAVE: f64 = 51.0 * 60.0;
 impl Run {
     pub fn new(check: &Check, plan: &Plan) -> Option<Self> {
         let mut plant = check.plant()?;
+        let raw = Box::new(plant.clone());
         // Chwila na ustalenie wskazan.
         let mut bench = plan.bench.map(|rig| Bench::new(rig, plant.spec));
         match &mut bench {
@@ -104,10 +107,16 @@ impl Run {
             shift: None,
             bench,
             hall,
+            raw,
             tick: 0.0,
         })
     }
 
+    /// Cofa sie do pierwszej sekundy pelnej mocy.
+    pub fn rewind(&mut self) {
+        self.plant = (*self.raw).clone();
+        self.rods_goal = self.plant.rods;
+    }
     /// Ta sama elektrownia, ale zimna i wylaczona.
     pub fn cold(check: &Check, plan: &Plan) -> Option<Self> {
         let mut r = Self::new(check, plan)?;

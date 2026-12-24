@@ -38,6 +38,8 @@ mod leaks;
 mod more;
 #[path = "lesson_orders.rs"]
 mod orders;
+#[path = "lesson_bigger.rs"]
+mod bigger;
 
 /// Przylacze w projekcie: rodzaj elementu i numer przylacza.
 pub type Spot = (Kind, usize);
@@ -73,6 +75,8 @@ pub enum Goal {
     Move(Role, f32),
     /// Zmien wymiar elementu suwakiem: element, suwak i zakres [m]. Srodkowa liczba to cel, do ktorego suwak doskakuje.
     Tune(Kind, &'static str, [f32; 3]),
+    /// Zmien wydajnosc pompy w tej rurze: zakres [czesc wzorcowej] i w srodku cel, do ktorego suwak doskakuje.
+    Boost(Role, [f32; 3]),
     /// Ustaw cos w panelu elementu: element, kontrolka i warunek. W przeciwienstwie do budowy nastepny taki krok moze to zmienic.
     Pick(Kind, &'static str, fn(&Item) -> bool),
     /// Praca w hali paliwa: warunek i to, co z tego stanu hali trzeba zrobic dalej.
@@ -108,6 +112,8 @@ pub struct Step {
     pub show: Option<Show>,
     /// Krok zaczyna sie z zatrzymanym czasem.
     pub halt: bool,
+    /// Krok pokazuje pierwsze sekundy po uruchomieniu, ktore zwykle mijaja przed pierwszym obrazem.
+    pub raw: bool,
     /// Krok uruchamia elektrownie od nowa i do niego wraca lekcja, gdy dalej cos sie zepsuje.
     fresh: bool,
     /// Podpowiedz do zadania: kontrolka do podswietlenia i tekst.
@@ -196,7 +202,7 @@ enum Given {
 }
 
 const fn s(title: &'static str, text: &'static str, goal: Goal) -> Step {
-    Step { title, text, goal, hold: 0, calm: false, show: None, halt: false, fresh: false, hint: None, crew: None, guide: None, needs: &[] }
+    Step { title, text, goal, hold: 0, calm: false, show: None, halt: false, raw: false, fresh: false, hint: None, crew: None, guide: None, needs: &[] }
 }
 impl Step {
     const fn hold(self, hold: usize) -> Step {
@@ -210,6 +216,9 @@ impl Step {
     }
     const fn halt(self) -> Step {
         Step { halt: true, ..self }
+    }
+    const fn raw(self) -> Step {
+        Step { raw: true, ..self }
     }
     const fn fresh(self) -> Step {
         Step { fresh: true, ..self }
@@ -288,7 +297,7 @@ pub const CHAPTERS: [(&str, &[usize]); 9] = [
     ("Od czajnika do prądu", &[6, 7, 9, 10, 0, 8, 1, 2, 3]),
     ("Części elektrowni", &[39, 24, 40, 25, 52, 26, 27, 28]),
     ("Rodzaje reaktorów", &[14, 5, 15, 16, 13, 17]),
-    ("Budowa reaktorów", &[37, 38, 43, 41, 42, 44]),
+    ("Budowa reaktorów", &[37, 38, 57, 43, 41, 42, 44]),
     ("Paliwo", &[11, 12, 30, 31, 32, 33]),
     ("Wycieki", &[49, 18, 45, 50, 19, 34, 35, 36, 53]),
     ("Awarie", &[4, 47, 48, 54, 51, 23, 46]),
@@ -300,7 +309,7 @@ pub fn order() -> impl Iterator<Item = usize> {
     CHAPTERS.iter().flat_map(|c| c.1.iter().copied())
 }
 
-pub static COURSES: [Course; 57] = [
+pub static COURSES: [Course; 58] = [
     Course {
         name: "Zbuduj pierwszy reaktor",
         about: "Od pustej kartki do działającego reaktora w basenie.",
@@ -682,6 +691,7 @@ pub static COURSES: [Course; 57] = [
     more::SHIP_LEAK,
     orders::ORDER,
     orders::NIGHT,
+    bigger::PWR,
 ];
 
 pub struct Lesson {
@@ -695,6 +705,8 @@ pub struct Lesson {
     pub card: [f32; 4],
     /// O ile krokow gracz cofnal sie w czytaniu.
     pub back: usize,
+    /// Krok, do ktorego lekcja wroci, gdy gracz odda rysunkowi cofniete zmiany.
+    pub far: usize,
     /// Gracz poprosil o podpowiedz do zadania.
     pub asked: bool,
     /// Ile sekund przed ekranem trwa juz czekanie w tym kroku, liczone we wlasciwym tempie.
@@ -713,7 +725,7 @@ impl Lesson {
             Given::Order(n) => { let p = crate::order::begin(n); Plan { name: format!("{} (lekcja)", p.name), ..p } }
             _ => Plan::preset(COURSES[n].fuel),
         };
-        Lesson { n, at: 0, launched: 0, model, card: [0.0; 4], back: 0, asked: false, waited: 0.0 }
+        Lesson { n, at: 0, launched: 0, model, card: [0.0; 4], back: 0, far: 0, asked: false, waited: 0.0 }
     }
     pub fn course(&self) -> &'static Course {
         &COURSES[self.n]
@@ -870,7 +882,7 @@ fn dead(a: &App) -> bool {
 impl Goal {
     /// Czy to budowanie: takie kroki sprawdzamy stale, bo element mozna usunac.
     pub fn build(&self) -> bool {
-        matches!(self, Place(_) | Wall(_) | Shell(_) | Fit(..) | Join(..) | Gear(..) | Lift(_) | Tune(..))
+        matches!(self, Place(_) | Wall(_) | Shell(_) | Fit(..) | Join(..) | Gear(..) | Lift(_) | Tune(..) | Boost(..))
     }
     pub fn asks(&self, name: &str) -> bool {
         matches!(self, Do(n, _) if *n == name)
@@ -904,6 +916,7 @@ impl Goal {
             Gear(k, r) => gears(plan, check, *k, *r).any(|good| good),
             Lift(k) => plan.first(*k).is_some_and(|i| plan.dry(i)),
             Tune(k, name, [lo, _, hi]) => plan.first(*k).is_some_and(|i| (*lo..=*hi).contains(&(i.size[(*name == "Wysokość") as usize] / plan.unit))),
+            Boost(r, [lo, _, hi]) => pump(plan, check, *r).is_some_and(|i| (*lo..=*hi).contains(&i.power)),
             _ => true,
         }
     }
@@ -912,6 +925,7 @@ impl Goal {
         match self {
             Set(n, _, [lo, aim, hi]) if *n == name && (*lo..=*hi).contains(&v) => *aim,
             Tune(_, n, [lo, aim, hi]) if *n == name && (*lo as f64..=*hi as f64).contains(&v) => *aim as f64,
+            Boost(_, [lo, aim, hi]) if name == "Wydajność" && (*lo as f64..=*hi as f64).contains(&v) => *aim as f64,
             _ => v,
         }
     }
@@ -924,6 +938,7 @@ impl Goal {
         Some(match self {
             _ if (self.build() || matches!(self, Pick(..) | Move(..))) && a.run.is_some() => ("Budowa nie jest jeszcze skończona.", "Projekt"),
             Move(r, _) if sucks(&a.plan, &a.check, *r).is_none() => ("Tego elementu już nie ma. Cofnij ostatnią zmianę.", if a.small() { "Cofnij" } else { "" }),
+            Boost(r, _) if pump(&a.plan, &a.check, *r).is_none() => ("Tej pompy już nie ma w rurze. Cofnij ostatnią zmianę.", if a.small() { "Cofnij" } else { "" }),
             Pick(k, ..) | Tune(k, ..) if a.plan.first(*k).is_none() => ("Tego elementu już nie ma. Cofnij ostatnią zmianę.", if a.small() { "Cofnij" } else { "" }),
             Pick(k, ..) if a.lesson.as_ref().is_some_and(|l| a.plan.first(*k).is_some_and(|i| i.fuel != l.course().fuel)) => ("W rdzeniu jest teraz inny rodzaj paliwa.", a.lesson.as_ref().map_or("", |l| l.course().fuel.name())),
             Shell(_) if a.plan.items.iter().any(|i| a.plan.hollow(i)) => ("Element stoi w złym miejscu. Przeciągnij go w zaznaczone.", ""),
@@ -950,6 +965,7 @@ impl Goal {
             Do(b, _) if a.lesson.as_ref().is_some_and(|l| l.course().rough && l.course().fuel != Fuel::Bwr) && plant(a, |p| p.spec.lid.is_none_or(|l| l.bolts == 0.0) && (p.shattered || p.exploded)) && last(a) != *b => ("Reaktor już wybuchł. Zacznij jeszcze raz od tej samej chwili.", last(a)),
             // Zadanie w projekcie: gdy elektrownia stanela albo nie wystarcza, trzeba ja poprawic, a nie uruchomic od nowa.
             Try(_) if design && dead(a) => ("Elektrownia stanęła. Wróć do projektu i popraw ją.", "Projekt"),
+            Try(_) if design && need(a).is_some() => return need(a),
             Try(_) if design && plant(a, |p| p.time > 600.0) && !self.met(a) => ("To jeszcze nie wystarcza. Wróć do projektu i popraw go.", "Projekt"),
             Try(_) | Do("Odbiór", _) if design && a.lesson.as_ref().is_some_and(|l| l.course().guards()) && a.run.is_some() => ("Próby robi się w projekcie.", "Projekt"),
             Do("Odbiór", _) | Try(_) if a.order.is_some() && a.refusal().is_some() => (

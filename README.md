@@ -26,12 +26,12 @@ cargo run --release
 
 ## Od czego zacząć
 
-Najlepiej od **samouczka** na ekranie startowym. Pięćdziesiąt siedem krótkich lekcji podświetla, co kliknąć, i od razu pokazuje skutek. Są w dziewięciu rozdziałach:
+Najlepiej od **samouczka** na ekranie startowym. Pięćdziesiąt osiem krótkich lekcji podświetla, co kliknąć, i od razu pokazuje skutek. Są w dziewięciu rozdziałach:
 
 - **Od czajnika do prądu**: zaczynasz od magicznego źródła ciepła, a kończysz na całej elektrowni i rozruchu od zera.
 - **Części elektrowni**: obudowa bezpieczeństwa, generator i sieć, zawory, zasilanie awaryjne, pompy, próby awarii, własne reguły automatyki i powiększanie elektrowni.
 - **Rodzaje reaktorów**: PWR i bor, CANDU, okręt podwodny, reaktor z kulami i reaktor testowy.
-- **Budowa reaktorów**: stabilizator ciśnienia, wytwornica i zapas wody złożone z pustych zbiorników, a potem CANDU, okręt podwodny, reaktor z kul i RBMK.
+- **Budowa reaktorów**: stabilizator ciśnienia, wytwornica i zapas wody złożone z pustych zbiorników, powiększanie PWR do 1600 MW, a potem CANDU, okręt podwodny, reaktor z kul i RBMK.
 - **Paliwo**: ksenon, zużycie paliwa, koszulki i wzbogacenie, wymiana paliwa w hali, basen i wypadek krytyczny.
 - **Wycieki**: dziura w basenie, pęknięta rura parowa, zasilająca i rurka wytwornicy, duży wyciek, CANDU bez wody w rurach i RBMK bez obudowy.
 - **Awarie**: po czym poznać awarię i co zrobić po kolei. Ratowanie rdzenia, PWR bez prądu, wyrwany pręt, wyciek na okręcie, stopiony rdzeń, skraplacz bez próżni i ćwiczenia przed dyżurem.

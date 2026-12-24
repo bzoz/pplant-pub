@@ -512,20 +512,23 @@ impl App {
         // Puszczenie suwaka trafiloby w to, co odslania zamkniety panel.
         if matches!(self.drag, Drag::Slider(_)) { return }
         let (n, was, steps) = (l.n, l.at, l.course().steps);
-        let mut at = was;
+        let anew = l.launched != self.launched;
+        let (mut at, mut far) = (was, l.far);
         if at < steps.len() {
             let edit = |k: usize| matches!(steps[k].goal, Goal::Do("Projekt", _));
             if self.run.is_none() {
+                // Naprawiony rysunek wraca tam, skad go cofnieto: kroki po drodze pokazuja, co bylo przed zmiana.
+                at = at.max(std::mem::take(&mut far));
                 // Kto wrocil do projektu, zanim przeczytal do konca, i tak mial tam wrocic.
                 if matches!(steps[at].goal, Goal::Read) && at + 1 < steps.len() && edit(at + 1) { at += 1 }
                 // Zatrzymana elektrownia wraca do kroku z uruchomieniem.
                 if let Some(k) = l.base(at).filter(|_| !edit(at)) { at = k }
                 // W zadaniu gracz moze zmienic takze to, co ustawil w lekcji.
                 let task = steps[..=at].iter().rposition(|s| matches!(s.goal, Goal::Try(_))).unwrap_or(0);
-                if let Some(k) = (0..at).find(|&k| steps[k].goal.build() && !(k < task && matches!(steps[k].goal, Goal::Tune(..))) && !steps[k].goal.met(self)) {
-                    if self.drag == Drag::None { at = k }
+                if let Some(k) = (0..at).find(|&k| steps[k].goal.build() && !(k < task && matches!(steps[k].goal, Goal::Tune(..) | Goal::Boost(..))) && !steps[k].goal.met(self)) {
+                    (at, far) = if self.drag == Drag::None { (k, at) } else { (was, l.far) };
                 }
-            } else if l.launched != self.launched {
+            } else if anew {
                 // Elektrownia ruszyla od nowa, wiec to, co w niej zrobiono, przepadlo.
                 if let Some(k) = l.working() { at = k }
             }
@@ -533,10 +536,10 @@ impl App {
                 if let Some(k) = l.undone(self) { at = k }
             }
         }
+        if let Some(r) = self.run.as_mut().filter(|_| anew && steps[at.min(steps.len())..].iter().find(|s| !matches!(s.goal, Goal::Start)).is_some_and(|s| s.raw)) { r.rewind() }
         while steps.get(at).is_some_and(|s| s.goal.met(self)) { at += 1 }
         let l = self.lesson.as_mut().unwrap();
-        let anew = l.launched != self.launched;
-        l.launched = self.launched;
+        (l.launched, l.far) = (self.launched, far);
         if anew { l.waited = 0.0 }
         if let Some((r, pace)) = self.run.as_ref().filter(|r| !r.paused).zip(steps.get(at).and_then(|s| s.goal.pace())) { l.waited += dt * (r.speed / pace).min(1.0) }
         self.advance(n, was, at);
@@ -610,6 +613,7 @@ impl App {
         let done = self.trials.as_ref().map(|t| t.iter().all(|t| t.done.is_some()));
         match step.goal {
             Goal::Tune(k, name, _) if self.chosen.is_some() && self.chosen == self.plan.first(k).map(|i| i.id) => name,
+            Goal::Boost(r, _) if self.chosen.is_some() && self.chosen == pump(&self.plan, &self.check, r).map(|i| i.id) => "Wydajność",
             // Proby licza sie chwile, a potem ich tabela zaslania rysunek.
             Goal::Do("Próby awarii" | "Odbiór", _) if done.is_some() => "",
             Goal::Try(_) if l.course().guards() => match done { None if self.order.is_some() => "Odbiór", None => "Próby awarii", Some(true) => "Zamknij", Some(false) => "" },
@@ -652,7 +656,7 @@ impl App {
                     Goal::Join(..) if self.trace.is_some() => "Teraz wybierz drugie zielone kółko.",
                     Goal::Join(..) if small => "Stuknij jedno z zielonych kółek.",
                     Goal::Join(..) => "Kliknij jedno z zielonych kółek.",
-                    Goal::Try(_) if step.quiz() && self.lesson.as_ref().is_some_and(|l| l.asked) => "Teraz wystarczy poczekać.",
+                    Goal::Try(_) if step.quiz() && self.lesson.as_ref().is_some_and(|l| l.asked && (!l.course().design() || self.run.is_some() || self.trials.is_some())) => "Teraz wystarczy poczekać.",
                     Goal::Try(_) if step.quiz() => "Gdy nie wiesz, co dalej, naciśnij Podpowiedź.",
                     Goal::Lift(_) if !small => "Przeciągnij element w zaznaczone miejsce.",
                     Goal::Lift(k) if self.chosen == self.plan.first(*k).map(|i| i.id) => "Przeciągnij go palcem w zaznaczone miejsce.",
@@ -660,6 +664,8 @@ impl App {
                     Goal::Move(..) if !small => "Przeciągnij pompę z zielonego kółka w zaznaczone miejsce.",
                     Goal::Move(r, _) if self.chosen.is_some() && self.chosen == pump(&self.plan, &self.check, *r).map(|i| i.id) => "Przeciągnij ją palcem w zaznaczone miejsce.",
                     Goal::Move(..) => "Stuknij pompę w zielonym kółku.",
+                    Goal::Boost(..) if small => "Stuknij pompę w zielonym kółku.",
+                    Goal::Boost(..) => "Kliknij pompę w zielonym kółku.",
                     Goal::Tune(..) | Goal::Pick(..) if small => "Stuknij element w zielonym kółku.",
                     Goal::Tune(..) | Goal::Pick(..) => "Kliknij element w zielonym kółku.",
                     Goal::Do("Pęknięcie rury", _) if small => "Stuknij rurę w zielonym kółku.",
@@ -691,7 +697,7 @@ impl App {
             ("Zamknij", _) if self.trials.is_some() => "Przeczytaj wyniki i naciśnij:",
             ("Automatyka", _) if self.run.is_none() => if small { "Otwórz Elementy i naciśnij:" } else { "Naciśnij po lewej na dole:" },
             ("Próg", _) => "Przesuń suwak:",
-            ("Szerokość" | "Wysokość" | "Wzbogacenie paliwa", _) => if small { "Otwórz Właściwości i przesuń suwak:" } else { "W panelu po prawej przesuń suwak:" },
+            ("Szerokość" | "Wysokość" | "Wydajność" | "Wzbogacenie paliwa", _) => if small { "Otwórz Właściwości i przesuń suwak:" } else { "W panelu po prawej przesuń suwak:" },
             ("Cofnij", _) => "Naciśnij na dole:",
             (_, Goal::Pick(..)) => if small { "Otwórz Właściwości i naciśnij:" } else { "W panelu po prawej naciśnij:" },
             _ if self.rules => if small { "Stuknij:" } else { "Kliknij:" },
@@ -1375,6 +1381,11 @@ impl App {
         match &step.goal {
             Goal::Tune(kind, ..) | Goal::Pick(kind, ..) if self.chosen.is_none() || self.chosen != self.plan.first(*kind).map(|i| i.id) => {
                 let Some(q) = self.plan.first(*kind).map(|i| to(i.center())) else { return };
+                k.p.ring(q[0], q[1], (34.0 + 5.0 * pulse) * s, 3.0 * s, c);
+            }
+            Goal::Boost(role, _) => {
+                let Some(i) = pump(&self.plan, &self.check, *role).filter(|i| self.chosen != Some(i.id)) else { return };
+                let q = to(i.center());
                 k.p.ring(q[0], q[1], (34.0 + 5.0 * pulse) * s, 3.0 * s, c);
             }
             Goal::Do("Pęknięcie rury", _) if self.breaking => {
@@ -2470,7 +2481,8 @@ impl App {
                     _ => num(i.power as f64 * 100.0, 0) + "%",
                 };
                 if let Some(v) = k.slider(1, &mut self.drag, x, y, wide, tr("Wydajność"), &what, (i.power - 0.25) / 1.75) {
-                    new.power = ((0.25 + v * 1.75) * 20.0).round() / 20.0;
+                    let v = ((0.25 + v * 1.75) * 20.0).round() / 20.0;
+                    new.power = self.lesson.as_ref().and_then(|l| l.step()).map_or(v, |q| q.goal.snug("Wydajność", v as f64) as f32);
                 }
                 y += 66.0 * s;
             }
@@ -2564,10 +2576,11 @@ impl App {
             k.text(x, y, &format!("{} {v} {u}", tr(if self.magic() { "Moc źródła:" } else { "Moc cieplna rdzenia:" })), 17.5, Regular, l.sub);
             y += 34.0 * s;
         }
-        if self.check.room.iter().any(|v| (v - 1.0).abs() > 0.05) {
+        if self.check.room.iter().chain(self.check.ring.iter().flatten()).any(|v| (v - 1.0).abs() > 0.05) {
             // Najmniejsza z tych liczb mowi, ile mocy rdzenia zamieni sie w prad.
             k.text(x, y, tr("Ile ciepła rdzenia odbiorą:"), 17.5, Regular, l.sub);
-            for (v, name) in self.check.room.into_iter().zip(["Turbina", "Skraplacz", "Pompa chłodząca", "Chłodnia"]) {
+            let ring = self.check.ring.into_iter().flatten().zip(["Pompa obiegowa", "Wytwornica pary"]);
+            for (v, name) in ring.chain(self.check.room.into_iter().zip(["Turbina", "Skraplacz", "Pompa chłodząca", "Chłodnia"])) {
                 if name == "Chłodnia" && self.plan.first(Kind::Tower).is_none() { continue }
                 y += 28.0 * s;
                 k.text(x + 26.0 * s, y, tr(name), 17.5, Medium, l.text);
@@ -2579,7 +2592,10 @@ impl App {
         let tight = !self.small && y + (self.check.notes.len() as f32 * 46.0 + 80.0) * s > h - if self.order.is_some() { 160.0 } else { 110.0 } * s;
         // Lekcja o pompie najpierw kaze zgadywac, a uwagi pomagaja dopiero w ostatnim zadaniu.
         let quiet = self.lesson.as_ref().is_some_and(|l| l.at + 1 < l.course().steps.len() && l.course().steps.iter().any(|s| matches!(s.goal, Goal::Move(..))));
+        // Tak samo stabilizator: jest pytaniem, dopoki lekcja sama nie kaze go powiekszyc.
+        let later = self.lesson.as_ref().is_some_and(|l| l.course().steps.iter().skip(l.at + 1).any(|s| matches!(s.goal, Goal::Tune(Kind::Pressurizer, ..))));
         for (lev, t) in self.check.notes.clone() {
+            if later && t.starts_with("Stabilizator za mały") { continue }
             if quiet && t.contains("zassie powietrze") { continue }
             if tight && matches!(lev, Level::Good) { continue }
             let c = match lev { Level::Good => GREEN, Level::Warn => ACCENT, Level::Bad => RED };
