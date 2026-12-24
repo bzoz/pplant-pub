@@ -5,7 +5,7 @@ use crate::clad::Clad;
 use crate::plant::Source;
 
 /// Gotowy BWR z filtrem na upuscie.
-fn filtered() -> Plan {
+pub(super) fn filtered() -> Plan {
     let mut p = Plan::preset(Fuel::Bwr);
     let id = p.equip(Kind::Filter, 0.0);
     if let Some(i) = p.item_mut(id) { i.at = [-130.0, 200.0] }

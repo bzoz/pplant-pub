@@ -673,6 +673,8 @@ pub enum Trip {
     Containment,
     Isolation,
     Quake,
+    /// Zniknela siec.
+    Grid,
     /// Regula dopisana przez gracza.
     Rule,
     Manual,
@@ -1476,6 +1478,7 @@ impl Plant {
                 Trip::Containment => "SCRAM: wyciek do obudowy",
                 Trip::Isolation => "SCRAM: rura parowa odcięta",
                 Trip::Quake => "SCRAM: trzęsienie ziemi",
+                Trip::Grid => "SCRAM: brak prądu",
                 Trip::Rule => "SCRAM: zadziałała reguła automatu",
                 Trip::Manual => "SCRAM ręczny",
             });

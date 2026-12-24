@@ -91,7 +91,7 @@ fn tube_next(r: &Run) -> (&'static str, &'static str) {
     // Przy 60x pelny reaktor mignalby w trzy sekundy.
     (if r.speed != 10.0 { "10×" } else { "" }, "Poczekaj, aż ciśnienie spadnie, a wtrysk wypełni reaktor wodą.")
 }
-fn leak_next(r: &Run) -> (&'static str, &'static str) {
+pub(super) fn leak_next(r: &Run) -> (&'static str, &'static str) {
     let p = &r.plant;
     if !p.injection_ok { return ("Wtrysk awaryjny", "Bez wtrysku nikt nie dolewa wody. Włącz go.") }
     if p.scram.is_none() { return ("SCRAM", "Najpierw wyłącz reaktor. Bez tego nie da się go ostudzić.") }

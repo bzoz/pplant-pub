@@ -113,7 +113,7 @@ impl Plant {
         self.stop_turbine("Brak prądu: turbina odcięta");
         self.lost = true;
         self.log("Brak prądu: stoją wszystkie pompy");
-        if self.auto { self.trip(Trip::Manual) }
+        if self.auto { self.trip(Trip::Grid) }
     }
     /// Siec wraca, wiec pompy znow maja prad.
     pub fn restore(&mut self) {

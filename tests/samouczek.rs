@@ -1,6 +1,6 @@
 //! Robot przechodzi wszystkie lekcje, klikajac tylko to, co samouczek podswietla.
 use elektrownia::app::{App, Input, Tool};
-use elektrownia::lesson::{find, weak, Goal, CHAPTERS, COURSES};
+use elektrownia::lesson::{find, pump, weak, Goal, CHAPTERS, COURSES};
 use elektrownia::plan::{Kind, Role};
 use elektrownia::plant::bench::{BOIL, COLD, FLOW, HOT, PRESS, PUMP, RODS, SIZE, VOID, WATER, WIDE};
 use elektrownia::tr::{english, table};
@@ -118,6 +118,7 @@ fn clear(b: &Bot, what: &str) {
         Goal::Join(_, p, q, _) => spots.extend([p, q].map(|e| b.plan.end(find(&b.plan, *e).unwrap()).unwrap().at)),
         Goal::Gear(k, r) => spots.extend(l.gear(*k, *r)),
         Goal::Lift(k) => for i in [&l.model, &b.plan].map(|p| p.first(*k).unwrap().bounds()) { spots.extend([[i[0], i[1]], [i[2], i[3]]]) }
+        Goal::Move(r, up) => for i in [l.moved(*r, *up).unwrap().bounds(), pump(&b.plan, &b.check, *r).unwrap().bounds()] { spots.extend([[i[0], i[1]], [i[2], i[3]]]) }
         Goal::Tune(k, ..) => spots.push(b.plan.first(*k).unwrap().center()),
         Goal::Do("Pęknięcie rury", _) => spots.push(weak(&b.plan, &b.check).unwrap().0),
         _ => {}
@@ -210,6 +211,7 @@ fn act(a: &mut Bot) {
             if a.touch { click(a, p) }
             drag(a, p, q);
         }
+        Goal::Move(r, up) => { let to = l.moved(*r, *up).unwrap().center(); haul_pump(a, *r, to) }
         Goal::Tune(k, n, [_, aim, _]) => {
             let i = a.plan.first(*k).unwrap().clone();
             let (axis, u) = ((*n == "Wysokość") as usize, a.plan.unit);
@@ -257,6 +259,15 @@ fn act(a: &mut Bot) {
             }
             if a.spot.is_some() { spot(a, name) }
         }
+        Goal::Try(_) if name == "Napraw elektrownię" => {
+            if a.run.is_none() {
+                let to = l.moved(Role::Cold, 0.0).unwrap().center();
+                haul_pump(a, Role::Cold, to);
+                a.start();
+                frames(a, 2);
+            }
+            if a.spot.is_some() { spot(a, name) }
+        }
         // Zadanie w warsztacie: robot zna jedno z rozwiazan.
         Goal::Try(_) => {
             let list: &[(usize, f64)] = match name {
@@ -289,6 +300,14 @@ fn act(a: &mut Bot) {
         }
         _ => if a.spot.is_some() { spot(a, name) },
     }
+}
+/// Przeciaga pompe w to miejsce, troche niedokladnie.
+fn haul_pump(b: &mut Bot, r: Role, to: [f32; 2]) {
+    let from = pump(&b.plan, &b.check, r).unwrap().center();
+    let (p, q) = (place(b, from), place(b, [to[0] + 8.0, to[1] - 6.0]));
+    // Palec najpierw zaznacza, a dopiero potem przeciaga.
+    if b.touch { click(b, p) }
+    drag(b, p, q);
 }
 fn hall(b: &mut Bot) -> &mut elektrownia::hall::Hall {
     b.a.run.as_mut().unwrap().hall.as_mut().unwrap()
@@ -2385,6 +2404,260 @@ fn lekcje_o_budowaniu_wybaczaja_pomylki() {
             frames(&mut b, 3);
             assert_eq!(title(&b), "Postaw obudowę");
             finish(&mut b, "obudowa");
+        });
+    });
+}
+
+const LEAKS: [&str; 3] = ["Dziura w basenie", "Pęknięta rura parowa w PWR", "Stopiony rdzeń"];
+
+/// Krotkie czekanie w lekcjach o wyciekach i stopionym rdzeniu.
+#[test]
+fn w_lekcjach_o_wyciekach_nie_czeka_sie_dlugo() {
+    std::thread::scope(|t| for name in LEAKS { t.spawn(move || clocked(name)); });
+}
+
+/// Liczby z lekcji o wyciekach zgadzaja sie z modelem w chwili, gdy gracz je czyta.
+#[test]
+fn lekcje_o_wyciekach_mowia_prawde() {
+    use elektrownia::plant::{Break, Plant, Source};
+    type P = Plant;
+    // Rada spoza lekcji nie moze jej przeczyc.
+    fn advice(p: &P) -> &'static str { elektrownia::remedy::remedy(p).unwrap().1 }
+    let facts: [(usize, &str, &str, fn(&P) -> bool); 17] = [
+        (0, "Wybierz awarię", "ile wody zostanie", |p| (5.4..5.8).contains(&(p.level() - p.spec.core[1]))),
+        (0, "Patrz na poziom wody", "Dziury nikt nie zatka", |p| matches!(p.hole, Some(Break::Drain(_, h)) if (4.9..5.2).contains(&h))),
+        (0, "Zobacz, gdzie stanęła woda", "prawie cztery metry", |p| { let mut q = p.clone(); q.run(3600.0); (3.8..4.0).contains(&(p.level() - p.spec.core[1])) && p.level() - q.level() < 0.1 && q.dose.outside < 0.12 && advice(p).contains("powyżej") }),
+        (0, "Naciśnij SCRAM", "Nie czekaj", |p| matches!(p.hole, Some(Break::Drain(_, h)) if (p.spec.core[0]..p.spec.core[1]).contains(&h))),
+        (0, "Patrz na wodę i dawkę", "ucieka dalej", |p| p.leak > 20.0 && p.scram.is_some()),
+        (0, "Zobacz, co robiła woda", "ponad tysiąc razy", |p| { let mut q = p.clone(); q.run(7200.0); (100.0..400.0).contains(&p.dose.outside) && q.melted() == 0.0 && q.dry < 100.0 && q.bare() < 0.9 && advice(p).contains("wystawał z wody") }),
+        (1, "Wyłącz automat", "od razu zrobiłby SCRAM", |p| (0.29..0.31).contains(&(p.power() / p.spec.rated)) && (285.5..287.0).contains(&p.primary.t) && (890.0..920.0).contains(&p.boron)),
+        (1, "Znajdź, co dodało mocy", "ponad 100 MW", |p| p.scram.is_none() && (100.0..130.0).contains(&(p.power() - 822.0)) && (0.18..0.23).contains(&p.rods) && (8.5..9.5).contains(&(286.0 - p.primary.t))),
+        (1, "Zobacz, po co jest bor", "ponad 100 °C", |p| (100.0..130.0).contains(&(286.0 - p.primary.t)) && p.boron > 1150.0 && p.neutrons < 0.001 && p.bare() == 0.0),
+        (1, "Porównaj obie dziury", "nie były potrzebne", |p| { let mut q = p.clone(); q.run(600.0); p.leak < 1.0 && [p, &q].iter().all(|p| p.vessel.s.p > 60.0 && p.primary.t > 280.0 && p.boron < 805.0 && p.injection == 0.0) }),
+        (2, "Poczekaj, aż paliwo się stopi", "po godzinie", |p| { let mut q = p.clone(); while q.bare() == 0.0 { q.run(10.0) } (55.0..75.0).contains(&((q.time - p.time) / 60.0)) }),
+        (2, "Policz ściany", "koszulki się spaliły", |p| p.melted() > 0.25 && !p.fallen && p.dry > 2500.0 && p.dose.outside < 0.12),
+        (2, "Znajdź ostatnią ścianę", "przepaliło stal", |p| p.fallen && p.hatch && !p.exploded && p.containment < 4.0),
+        (2, "Poczekaj na dno zbiornika", "ciśnienie", |p| { let mut q = p.clone(); q.backup.on[Source::Filter as usize] = false; q.run(7200.0); q.exploded }),
+        (2, "Porównaj z Fukushimą", "setki razy", |p| { let mut q = p.clone(); q.run(4.0 * 3600.0); let v = p.dose.iodine(p.spec.rated); p.melted() > 0.5 && q.dose.iodine(q.spec.rated)[2] * 500.0 < 160_000.0 && v[2] < 0.001 * v[1] }),
+        (2, "Porównaj obie próby", "ponad jedna trzecia", |p| (0.34..0.5).contains(&p.melted()) && !p.fallen && !p.exploded && p.bare() == 0.0 && p.dose.iodine(p.spec.rated)[2] < 1.0 && p.dose.outside < 0.3),
+        // Bez diesla dno przepala sie w godzine: tyle gracz ma na decyzje.
+        (2, "Włącz diesla", "jeszcze coś da", |p| { let mut q = p.clone(); q.run(4200.0); p.melted() > 0.25 && !p.fallen && q.fallen }),
+    ];
+    std::thread::scope(|t| {
+        for (n, (k, step, words, ok)) in facts.into_iter().enumerate() {
+            t.spawn(move || {
+                let mut b = app(called(LEAKS[k]), &format!("wyciek-{n}"), SCREENS[0]);
+                until(&mut b, step);
+                assert!(b.lesson.as_ref().unwrap().step().unwrap().text.contains(words), "{step}: nie ma {words}");
+                let p = plant(&mut b);
+                assert!(ok(p), "{step}: {words}: t {} P {} woda {} dawka {} bare {} prety {} obieg {} bor {} wyciek {} stopione {} jod {:?} obudowa {}", p.time, p.power(), p.level(), p.dose.outside, p.bare(), p.rods, p.primary.t, p.boron, p.leak, p.melted(), p.dose.iodine(p.spec.rated), p.containment);
+            });
+        }
+        // Bez wtrysku z borem zimna woda oddaje czesc hamowania.
+        t.spawn(|| {
+            let mut b = app(called(LEAKS[1]), "bor", SCREENS[0]);
+            until(&mut b, "Poczekaj cztery minuty");
+            let [with, without] = [true, false].map(|on| { let mut p = plant(&mut b).clone(); p.injection_ok = on; p.run(240.0); p.rho });
+            assert!(with < without - 0.01 && without < -0.05, "{with} {without}");
+        });
+    });
+}
+
+/// Pomylki w tych lekcjach: ruszony automat, prety, wtrysk, diesel albo filtr.
+#[test]
+fn lekcje_o_wyciekach_wybaczaja_pomylki() {
+    use elektrownia::plant::{Source, Trip};
+    type Prank = fn(&mut Bot);
+    let stop: Prank = |b| plant(b).trip(Trip::Manual);
+    let auto: Prank = |b| plant(b).auto ^= true;
+    let inject: Prank = |b| plant(b).injection_ok = false;
+    let diesel: Prank = |b| plant(b).backup.on[Source::Diesel as usize] ^= true;
+    let sieve: Prank = |b| plant(b).backup.on[Source::Filter as usize] = false;
+    let list: [(usize, &str, Prank); 25] = [
+        (0, "Patrz na poziom wody", stop),
+        (0, "Rozerwij górną rurę", |b| b.breaking = false),
+        (0, "Wybierz tę samą awarię", stop),
+        (0, "Naciśnij SCRAM", |b| plant(b).run(900.0)),
+        (0, "Patrz na wodę i dawkę", |b| plant(b).scram = None),
+        (1, "Zmniejsz moc", auto),
+        (1, "Poczekaj, aż moc spadnie", auto),
+        (1, "Poczekaj, aż moc spadnie", stop),
+        (1, "Poczekaj, aż moc spadnie", |b| plant(b).target = 1.0),
+        (1, "Wybierz awarię", auto),
+        (1, "Rozerwij rurę przed zaworem", |b| b.breaking = false),
+        (1, "Patrz na moc", auto),
+        (1, "Patrz na moc", stop),
+        (1, "Patrz na moc", |b| b.run.as_mut().unwrap().rods_goal = 0.5),
+        (1, "Patrz na moc", |b| plant(b).boron_set = 1500.0),
+        (1, "Patrz na moc", |b| plant(b).isolate = true),
+        (1, "Poczekaj cztery minuty", inject),
+        (1, "Patrz na wyciek", auto),
+        (2, "Poczekaj, aż paliwo się stopi", diesel),
+        (2, "Poczekaj, aż paliwo się stopi", sieve),
+        (2, "Poczekaj na dno zbiornika", diesel),
+        (2, "Poczekaj na dno zbiornika", |b| { let p = plant(b); p.backup.on[Source::Filter as usize] = false; p.run(7200.0) }),
+        (2, "Włącz diesla", |b| plant(b).run(7200.0)),
+        (2, "Poczekaj, aż paliwo zastygnie", inject),
+        (2, "Poczekaj, aż paliwo zastygnie", diesel),
+    ];
+    std::thread::scope(|t| {
+        for (n, (k, step, prank)) in list.into_iter().enumerate() {
+            t.spawn(move || for s in &SCREENS[..2] {
+                let mut b = app(called(LEAKS[k]), &format!("dziura-{n}-{}", s.0), *s);
+                until(&mut b, step);
+                prank(&mut b);
+                frames(&mut b, 3);
+                finish(&mut b, &format!("{} {}, {step}, psota {n}", s.0, LEAKS[k]));
+            });
+        }
+    });
+}
+
+const HARD: [&str; 3] = ["Pompa, która stoi za wysoko", "RBMK: wyciek bez obudowy", "Wyciek na okręcie"];
+
+/// Krotkie czekanie w lekcjach o pompie, o RBMK bez obudowy i o wycieku na okrecie.
+#[test]
+fn w_trudnych_awariach_nie_czeka_sie_dlugo() {
+    std::thread::scope(|t| for name in HARD { t.spawn(move || clocked(name)); });
+}
+
+/// Liczby z tekstow stoja na miernikach albo wynikaja z modelu.
+#[test]
+fn trudne_awarie_mowia_prawde() {
+    use elektrownia::plant::{Plant, Trip};
+    type P = Plant;
+    // Najmocniej odsloniety rdzen, zanim paliwo dojdzie do 700 stopni, i cisnienie, przy ktorym ruszyly mocne pompy.
+    fn alone(p: &P) -> (f64, f64) {
+        let (mut p, mut bare, mut bar) = (p.clone(), 0.0f64, 0.0);
+        while p.dry < 700.0 { p.run(1.0); bare = bare.max(p.bare()); if p.injection > 300.0 && bar == 0.0 { bar = p.pressure() } assert!(p.time < 3600.0) }
+        (bare, bar)
+    }
+    let facts: [(usize, &str, &str, fn(&P) -> bool); 19] = [
+        (0, "Spójrz na pompę", "nie tłoczy ani kropli", |p| p.feed < 5.0 && p.scram.is_none()),
+        (0, "Patrz na rdzeń", "dużo słabszy", |p| { let mut p = p.clone(); p.run(40.0); (1.0..60.0).contains(&p.injection) }),
+        (0, "Znajdź powód", "prawie próżnia", |p| p.back() < 0.06 && p.feed < 1.0 && p.bare() > 0.1),
+        (0, "Sprawdź wodę", "Ponad dwie tony", |p| (2000.0..2200.0).contains(&p.feed) && (p.steam / p.feed - 1.0).abs() < 0.03),
+        (0, "Patrz na reaktor", "bo znikła próżnia", |p| !p.turbine_on && p.scram.is_none() && p.back() > 0.3 && p.bare() == 0.0),
+        (0, "Porównaj obie pompy", "urosło ciśnienie", |p| p.scram.unwrap().0 == Trip::Pressure && p.bare() == 0.0),
+        (1, "Rozerwij rurę za pompą", "70 barów", |p| (68.0..72.0).contains(&p.pressure())),
+        (1, "Sprawdź, co zatrzymało wodę", "ponad sto razy", |p| p.dose.outside > 10.0 && p.scram.unwrap().0 == Trip::LevelLow),
+        (1, "Patrz na rdzeń", "nadąży", |p| alone(p).0 > 0.5),
+        (1, "Znajdź powód", "ponad połowa rdzenia", |p| p.bare() > 0.4 && p.injection > 500.0),
+        (1, "Patrz na rdzeń", "wtrysk", |p| (10.0..12.5).contains(&alone(p).1)),
+        (1, "Porównaj obie próby", "Dawka wraca do zwykłej", |p| p.dose.outside < 0.25 && p.dry < 300.0 && p.melted() == 0.0),
+        (2, "Zobacz, co się zatrzymało", "po trzech minutach", |p| p.knots < 0.6 && (150.0..200.0).contains(&p.time) && p.bare() == 0.0),
+        (2, "Policz zapas", "ok. 15 km", |p| p.knots > 24.0 && (14.0..16.0).contains(&(p.knots * 1.852 * p.time / 3600.0))),
+        (2, "Policz zapas", "ubyło o połowę", |p| (0.27..0.33).contains(&p.primary.level) && (18.0..22.0).contains(&(p.time / 60.0))),
+        (2, "Policz zapas", "prawie nadążał", |p| (0.7..0.95).contains(&(p.injection / p.leak))),
+        (2, "Policz zapas", "tylko w zamkniętym przedziale", |p| p.dose.inside > 50.0 && p.dose.outside < 0.101),
+        (2, "Wyłącz reaktor", "zapas się skończy", |p| { let mut p = p.clone(); while p.scram.is_none() { p.run(10.0) } (45.0..60.0).contains(&(p.time / 60.0)) && p.primary.level < 0.15 }),
+        (2, "Zobacz wynik", "odrobina wody", |p| p.leak < 0.3 && p.primary.void < 0.01 && p.bare() == 0.0 && p.dose.outside < 0.101),
+    ];
+    std::thread::scope(|t| {
+        for (n, (k, step, words, ok)) in facts.into_iter().enumerate() {
+            t.spawn(move || {
+                let mut b = app(called(HARD[k]), &format!("trudne-{n}"), SCREENS[0]);
+                until(&mut b, step);
+                assert!(b.lesson.as_ref().unwrap().step().unwrap().text.contains(words), "{step}: nie ma {words}");
+                let p = plant(&mut b);
+                assert!(ok(p), "{}: {step}: {words}: t {} feed {} back {} bare {} bar {} wyciek {} wtrysk {} dawki {:?} stabilizator {} wezly {} scram {:?}", HARD[k], p.time, p.feed, p.back(), p.bare(), p.pressure(), p.leak, p.injection, (p.dose.inside, p.dose.outside), p.primary.level, p.knots, p.scram);
+            });
+        }
+        // Kiedykolwiek gracz otworzy obejscie: gdy lekcja uzna ratunek, paliwo nie przekroczylo 600 stopni, a bez ratunku nie uzna go nigdy.
+        for (wait, open) in [(5.0, 1.0), (60.0, 1.0), (150.0, 1.0), (240.0, 1.0), (330.0, 1.0), (5.0, 0.4), (200.0, 0.4), (300.0, 0.4)] {
+            t.spawn(move || {
+                let mut b = app(called(HARD[1]), &format!("obejscie-{wait}-{open}"), SCREENS[0]);
+                until(&mut b, "Zatrzymaj wyciek");
+                let p = plant(&mut b);
+                p.run(wait);
+                if p.scram.is_none() { p.trip(Trip::Manual) }
+                (p.bypass_auto, p.bypass_set) = (false, open);
+                b.run.as_mut().unwrap().speed = 60.0;
+                let mut dry = 0.0f64;
+                while title(&b) == "Zatrzymaj wyciek" && !slip(&b) { frames(&mut b, 1); dry = dry.max(plant(&mut b).dry) }
+                println!("obejście {open} po {wait} s: {dry:.0} st., {}", title(&b));
+                assert_eq!(title(&b) != "Zatrzymaj wyciek", dry < 600.0 && wait < 300.0, "{wait} {open}: {dry}");
+                assert!(dry < 602.0);
+            });
+        }
+    });
+}
+
+/// Pomylki w tych lekcjach: kazda da sie naprawic tym, co podswietla karta.
+#[test]
+fn trudne_awarie_wybaczaja_pomylki() {
+    use elektrownia::plant::Trip;
+    type Prank = fn(&mut Bot);
+    let stop: Prank = |b| plant(b).trip(Trip::Manual);
+    let turbine: Prank = |b| plant(b).stop_turbine("Turbina odcięta ręcznie");
+    let auto: Prank = |b| plant(b).auto ^= true;
+    let inject: Prank = |b| plant(b).injection_ok = false;
+    let project: Prank = |b| b.run = None;
+    // Wzor bez zmian: obie pompy nisko.
+    let lower: Prank = |b| { b.plan = b.lesson.as_ref().unwrap().model.clone(); b.check = b.plan.check() };
+    let list: [(usize, &str, Prank); 24] = [
+        (0, "Uruchom elektrownię", lower),
+        (0, "Spójrz na pompę", project),
+        (0, "Patrz na rdzeń", project),
+        (0, "Patrz na rdzeń", stop),
+        (0, "Patrz na rdzeń", inject),
+        (0, "Sprawdź wodę", stop),
+        (0, "Sprawdź wodę", turbine),
+        (0, "Uruchom elektrownię trzeci raz", lower),
+        (0, "Patrz na skraplacz", auto),
+        (0, "Patrz na skraplacz", stop),
+        (0, "Patrz na reaktor", |b| plant(b).cooling_set = 0.0),
+        (1, "Zapamiętaj dawkę", stop),
+        (1, "Patrz na dawkę", auto),
+        (1, "Patrz na dawkę", |b| { let p = plant(b); (p.bypass_auto, p.bypass_set) = (false, 1.0) }),
+        (1, "Patrz na rdzeń", inject),
+        (1, "Patrz na rdzeń", |b| { let p = plant(b); (p.bypass_auto, p.bypass_set) = (false, 1.0) }),
+        (1, "Zatrzymaj wyciek", |b| plant(b).run(900.0)),
+        (1, "Zatrzymaj wyciek", inject),
+        (2, "Patrz na prędkość", inject),
+        (2, "Znajdź zapas wody", stop),
+        (2, "Płyń dwadzieścia minut", stop),
+        (2, "Płyń dwadzieścia minut", inject),
+        (2, "Płyń dwadzieścia minut", turbine),
+        (2, "Zatrzymaj wyciek", |b| plant(b).run(3000.0)),
+    ];
+    std::thread::scope(|t| {
+        for (n, (k, step, prank)) in list.into_iter().enumerate() {
+            t.spawn(move || for s in &SCREENS[..2] {
+                let mut b = app(called(HARD[k]), &format!("trudna-psota-{n}-{}", s.0), *s);
+                until(&mut b, step);
+                prank(&mut b);
+                frames(&mut b, 3);
+                finish(&mut b, &format!("{} {}, {step}, psota {n}", s.0, HARD[k]));
+                assert!(plant(&mut b).melted() < 0.01);
+            });
+        }
+        t.spawn(|| for s in &SCREENS[..2] {
+            let mut b = app(called(HARD[0]), &format!("pompa-{}", s.0), *s);
+            // Usunieta pompa: karta mowi, zeby to cofnac.
+            let was = b.plan.clone();
+            let id = pump(&b.plan, &b.check, Role::Feed).unwrap().id;
+            b.plan.remove(id);
+            b.check = b.plan.check();
+            frames(&mut b, 3);
+            assert!(slip(&b));
+            b.plan = was;
+            b.check = b.plan.check();
+            frames(&mut b, 3);
+            // Podniesiona tylko troche dalej siega wody, wiec krok nie mija.
+            let at = pump(&b.plan, &b.check, Role::Feed).unwrap().center();
+            haul_pump(&mut b, Role::Feed, [at[0], at[1] - 40.0]);
+            assert_eq!(title(&b), "Podnieś pompę zasilającą");
+            until(&mut b, "Napraw elektrownię");
+            // Uruchomiona bez poprawki staje, a karta odsyla do projektu.
+            b.start();
+            frames(&mut b, 3);
+            b.run.as_mut().unwrap().speed = 60.0;
+            wait(&mut b, "zla pompa", slip);
+            mend(&mut b);
+            assert!(b.run.is_none());
+            finish(&mut b, s.0);
+            assert!(b.check.pumps.iter().all(|p| p.need <= 1.0));
         });
     });
 }

@@ -45,7 +45,10 @@ pub fn remedy(p: &Plant) -> Option<(Move, &'static str)> {
     }
     if !broken && p.bare() < 0.02 { return None }
     if k.open {
-        return p.hole.is_some().then_some((Watch, "Rdzeń zostanie pod wodą, bo rura jest przyłączona powyżej niego. Reaktor ma tylko pozostać wyłączony."));
+        if matches!(p.hole, Some(Break::Drain(_, h)) if h < k.core[1]) {
+            return Some((Watch, "Dziura jest niżej niż czubek rdzenia, więc rdzeń będzie wystawał z wody. Reaktor ma pozostać wyłączony."));
+        }
+        return p.hole.is_some().then_some((Watch, "Rdzeń zostanie pod wodą, bo woda zatrzyma się powyżej niego. Reaktor ma tylko pozostać wyłączony."));
     }
     // Najpierw to, przez co ucieka woda.
     if p.stuck && p.relief > 0.02 && p.relief_ok && k.primary.is_some() {

@@ -26,14 +26,15 @@ cargo run --release
 
 ## Od czego zacząć
 
-Najlepiej od **samouczka** na ekranie startowym. Czterdzieści dziewięć krótkich lekcji podświetla, co kliknąć, i od razu pokazuje skutek. Są w siedmiu rozdziałach:
+Najlepiej od **samouczka** na ekranie startowym. Pięćdziesiąt pięć krótkich lekcji podświetla, co kliknąć, i od razu pokazuje skutek. Są w ośmiu rozdziałach:
 
 - **Od czajnika do prądu**: zaczynasz od magicznego źródła ciepła, a kończysz na całej elektrowni i rozruchu od zera.
-- **Części elektrowni**: obudowa bezpieczeństwa, generator i sieć, zawory, zasilanie awaryjne, PWR bez prądu, próby awarii, własne reguły automatyki i powiększanie elektrowni.
-- **Rodzaje reaktorów**: PWR i bor, CANDU, okręt podwodny, reaktor z kulami, reaktor testowy i wyrwany pręt.
+- **Części elektrowni**: obudowa bezpieczeństwa, generator i sieć, zawory, zasilanie awaryjne, pompy, próby awarii, własne reguły automatyki i powiększanie elektrowni.
+- **Rodzaje reaktorów**: PWR i bor, CANDU, okręt podwodny, reaktor z kulami i reaktor testowy.
 - **Budowa reaktorów**: stabilizator ciśnienia, wytwornica i zapas wody złożone z pustych zbiorników, a potem CANDU, okręt podwodny, reaktor z kul i RBMK.
 - **Paliwo**: ksenon, zużycie paliwa, koszulki i wzbogacenie, wymiana paliwa w hali, basen i wypadek krytyczny.
-- **Awarie**: po czym poznać awarię i co zrobić po kolei. Pęknięta rura parowa, zasilająca i rurka wytwornicy, duży wyciek, CANDU bez wody w rurach, skraplacz bez próżni i ćwiczenia przed dyżurem.
+- **Wycieki**: dziura w basenie, pęknięta rura parowa, zasilająca i rurka wytwornicy, duży wyciek, CANDU bez wody w rurach i RBMK bez obudowy.
+- **Awarie**: po czym poznać awarię i co zrobić po kolei. Ratowanie rdzenia, PWR bez prądu, wyrwany pręt, wyciek na okręcie, stopiony rdzeń, skraplacz bez próżni i ćwiczenia przed dyżurem.
 - **Wielkie wypadki**: Three Mile Island, Fukushima, wybuch wodoru i Czarnobyl.
 
 Trzy lekcje to **warsztaty**: budujesz tylko jeden element, a resztą zajmuje się magia. W warsztacie rdzenia widać, ile neutronów dodają i zabierają pręty, para, temperatura wody, wielkość rdzenia i paliwo. W warsztacie wytwornicy sprawdzasz, ile ciepła przejdzie przez wymiennik. W warsztacie sprawności wyciskasz z tego samego ciepła jak najwięcej prądu. Liczby dają te same wzory, co w całej grze.
@@ -90,7 +91,7 @@ Gotowy BWR zdaje dwie próby z pięciu, bo jego jedyny generator stoi w piwnicy,
 
 ## Gdy coś się zepsuje
 
-Awarię wywołasz przyciskiem po lewej albo klikając rurę. W czasie awarii panel **Co zrobić** podaje następny ruch, na przykład kiedy wcisnąć SCRAM, otworzyć obejście turbiny albo wyłączyć wtrysk. Tych samych ruchów uczą lekcje z rozdziału Awarie. Podpowiedzi nie ma na dyżurze ani w scenariuszu Fukushima: tam radzisz sobie sam.
+Awarię wywołasz przyciskiem po lewej albo klikając rurę. W czasie awarii panel **Co zrobić** podaje następny ruch, na przykład kiedy wcisnąć SCRAM, otworzyć obejście turbiny albo wyłączyć wtrysk. Tych samych ruchów uczą lekcje z rozdziałów Wycieki i Awarie. Podpowiedzi nie ma na dyżurze ani w scenariuszu Fukushima: tam radzisz sobie sam.
 
 ## Stabilizator ciśnienia
 

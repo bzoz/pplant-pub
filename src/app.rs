@@ -4,7 +4,7 @@
 use crate::audio::{Snd, LOOPS};
 use crate::paint::{alpha, hex, Col, Frame, Paint, Weight, V2};
 use crate::paint::blend;
-use crate::lesson::{crack, find, like, weak, Goal, Lesson, To, CHAPTERS, COURSES};
+use crate::lesson::{crack, find, like, pump, weak, Goal, Lesson, To, CHAPTERS, COURSES};
 use crate::order::ORDERS;
 use crate::plan::{dist, route, Check, End, Fill, Fuel, Item, Kind, Level, Plan, Role, Socket, SNAP, WALL};
 use crate::plant::{Circle, Plant, Source, Spec, Trip};
@@ -622,6 +622,8 @@ impl App {
             Goal::Join(..) if self.tool != Tool::Pipe => "Rura",
             Goal::Start => "Uruchom",
             Goal::Read => "Dalej",
+            // Na telefonie otwarte pomiary zaslaniaja karte z nowym poleceniem, wiec najpierw trzeba je zamknac.
+            Goal::Do(..) if step.goal.pace().is_some() && self.small && self.drawer == Some(Side::Right) && l.waited == 0.0 => "Dalej",
             // Tempo juz wybrane, zostaje czekac.
             Goal::Do(b, _) if step.goal.pace().is_none_or(|v| self.run.as_ref().is_some_and(|r| r.speed < v)) => b,
             Goal::Set(b, ..) | Goal::Pick(_, b, _) => b,
@@ -654,6 +656,9 @@ impl App {
                     Goal::Lift(_) if !small => "Przeciągnij element w zaznaczone miejsce.",
                     Goal::Lift(k) if self.chosen == self.plan.first(*k).map(|i| i.id) => "Przeciągnij go palcem w zaznaczone miejsce.",
                     Goal::Lift(_) => "Stuknij generator awaryjny, żeby go zaznaczyć.",
+                    Goal::Move(..) if !small => "Przeciągnij pompę z zielonego kółka w zaznaczone miejsce.",
+                    Goal::Move(r, _) if self.chosen.is_some() && self.chosen == pump(&self.plan, &self.check, *r).map(|i| i.id) => "Przeciągnij ją palcem w zaznaczone miejsce.",
+                    Goal::Move(..) => "Stuknij pompę w zielonym kółku.",
                     Goal::Tune(..) | Goal::Pick(..) if small => "Stuknij element w zielonym kółku.",
                     Goal::Tune(..) | Goal::Pick(..) => "Kliknij element w zielonym kółku.",
                     Goal::Do("Pęknięcie rury", _) if small => "Stuknij rurę w zielonym kółku.",
@@ -693,7 +698,7 @@ impl App {
             (n, Goal::Set(b, now, [lo, ..])) if n == *b && small && self.rig().is_some() => if self.run.as_ref().is_some_and(|r| now(r) < *lo) { "Przesuń w prawo suwak:" } else { "Przesuń w lewo suwak:" },
             ("RBMK", _) if small => "Naciśnij przycisk:",
             ("Rdzeń", _) => "Naciśnij u góry:",
-            ("Rura za zaworem" | "Rura przed zaworem" | "Rura przed pompą" | "Rura za pompą" | "Zawór na rurze parowej", _) => if small { "Stuknij na rysunku:" } else { "Kliknij na rysunku:" },
+            ("Rura za zaworem" | "Rura przed zaworem" | "Rura przed pompą" | "Rura za pompą" | "Rura z basenu" | "Rura do basenu" | "Zawór na rurze parowej", _) => if small { "Stuknij na rysunku:" } else { "Kliknij na rysunku:" },
             ("Zużycie" | "Miesiąc pracy" | "Najciemniejsza kolumna", _) => if small { "Stuknij na mapie rdzenia:" } else { "Kliknij na mapie rdzenia:" },
             ("Poziom wody" | "Bor w wodzie" | "Ksenon w paliwie" | "Najgorętsza kula" | "Ciśnienie w reaktorze" | "Woda w stabilizatorze" | "Prędkość okrętu" | "Moderator" | "Dawka na zewnątrz" | "Próżnia w skraplaczu", _) => if small { "Otwórz Pomiary i wybierz:" } else { "Kliknij po prawej:" },
             (n, Goal::Set(b, now, [lo, ..])) if n == *b => match (self.run.as_ref().is_some_and(|r| now(r) < *lo), small) {
@@ -1379,8 +1384,13 @@ impl App {
                 let q = to(b);
                 k.p.ring(q[0], q[1], (34.0 + 5.0 * pulse) * s, 3.0 * s, c);
             }
-            Goal::Place(_) | Goal::Lift(_) | Goal::Wall(_) | Goal::Shell(_) => {
-                let model = match &step.goal { Goal::Wall(n) => l.wall(*n), Goal::Place(kind) | Goal::Lift(kind) | Goal::Shell(kind) => l.model.first(*kind).cloned(), _ => None };
+            Goal::Place(_) | Goal::Lift(_) | Goal::Move(..) | Goal::Wall(_) | Goal::Shell(_) => {
+                if let Goal::Move(role, _) = &step.goal {
+                    let Some(i) = pump(&self.plan, &self.check, *role) else { return };
+                    let q = to(i.center());
+                    if self.chosen != Some(i.id) { k.p.ring(q[0], q[1], 34.0 * self.zoom + (8.0 + 5.0 * pulse) * s, 3.0 * s, c) }
+                }
+                let model = match &step.goal { Goal::Move(role, up) => l.moved(*role, *up), Goal::Wall(n) => l.wall(*n), Goal::Place(kind) | Goal::Lift(kind) | Goal::Shell(kind) => l.model.first(*kind).cloned(), _ => None };
                 let Some(b) = model.map(|i| i.bounds()) else { return };
                 let (p, q) = (to([b[0], b[1]]), to([b[2], b[3]]));
                 k.p.rect(p[0], p[1], q[0] - p[0], q[1] - p[1], 4.0 * s, alpha(GREEN, 0.10));
@@ -2239,10 +2249,10 @@ impl App {
             let at = if flat { [m[0].clamp(a[0].min(b[0]), a[0].max(b[0])), a[1]] } else { [a[0], m[1].clamp(a[1].min(b[1]), a[1].max(b[1]))] };
             let (at, dir) = match aim.filter(|_| strict) { Some((at, _)) => (at, [0.0, -1.0]), None => (at, if flat { [0.0, -1.0] } else { [1.0, 0.0] }) };
             let role = self.check.role(id).0;
-            // Basen oproznia sie tylko do wysokosci przylacza.
+            // Basen oproznia sie tylko do wysokosci dziury albo przylacza, jezeli ono lezy wyzej.
             let height = self.plan.first(Kind::Pool).map_or(0.0, |b| {
                 let port = self.plan.pipes.iter().find(|p| p.id == id).into_iter().flat_map(|p| [p.from, p.to]).find(|e| e.0 == b.id).and_then(|e| self.plan.end(e));
-                let y = port.map_or(if role == Role::PoolIn { b.at[1] + b.size[1] * 0.85 } else { b.at[1] + b.size[1] * 0.3 }, |s| s.at[1]);
+                let y = port.map_or(if role == Role::PoolIn { b.at[1] + b.size[1] * 0.85 } else { b.at[1] + b.size[1] * 0.3 }, |s| s.at[1]).min(at[1]);
                 ((b.at[1] + b.size[1] - 16.0 - y) / self.plan.unit).max(0.0) as f64
             });
             if let Some(r) = &mut self.run {
@@ -2555,7 +2565,10 @@ impl App {
         }
         // Gdy na monitorze brakuje miejsca nad przyciskiem, zostaja same uwagi, bez pochwal.
         let tight = !self.small && y + (self.check.notes.len() as f32 * 46.0 + 80.0) * s > h - if self.order.is_some() { 160.0 } else { 110.0 } * s;
+        // Lekcja o pompie najpierw kaze zgadywac, a uwagi pomagaja dopiero w ostatnim zadaniu.
+        let quiet = self.lesson.as_ref().is_some_and(|l| l.at + 1 < l.course().steps.len() && l.course().steps.iter().any(|s| matches!(s.goal, Goal::Move(..))));
         for (lev, t) in self.check.notes.clone() {
+            if quiet && t.contains("zassie powietrze") { continue }
             if tight && matches!(lev, Level::Good) { continue }
             let c = match lev { Level::Good => GREEN, Level::Warn => ACCENT, Level::Bad => RED };
             k.p.disc(x + 7.0 * s, y - 6.0 * s, 6.0 * s, c);
@@ -3412,20 +3425,25 @@ impl App {
         shown.push(CHAPTERS.len());
         let book = self.deals();
         let all = cols as f32 * (cw + gap) - gap;
-        let (tx, ty, tw, per) = if wide {
-            let from = title + 40.0 * s;
-            (from, 134.0 * s, (x0 + all - from + 12.0 * s) / shown.len() as f32, shown.len())
-        } else {
-            let per = if self.upright(w) { 2 } else { 4 };
-            (x0, 190.0 * s, (all + 12.0 * s) / per as f32, per)
-        };
-        for (at, &c) in shown.iter().enumerate() {
+        let label = |c: usize| {
             let (name, done, all) = match CHAPTERS.get(c) {
                 Some((name, list)) => (*name, list.iter().filter(|n| learned.contains(n)).count(), list.len()),
                 None => ("Zlecenia", book.count(), ORDERS.len()),
             };
-            let r = [tx + (at % per) as f32 * tw, ty + (at / per) as f32 * 56.0 * s, tw - 12.0 * s, 46.0 * s];
-            if k.button(r, &format!("{}  {done}/{all}", tr(name)), open == c) { self.chapter = Some(c) }
+            format!("{}  {done}/{all}", tr(name))
+        };
+        let from = title + 40.0 * s;
+        let (ty, per) = if wide { (134.0 * s, shown.len()) } else { (190.0 * s, if self.upright(w) { 2 } else { 4 }) };
+        // Na komputerze szerokosc zakladki zalezy od podpisu, zeby wszystkie zmiescily sie w jednym rzedzie.
+        let need: Vec<f32> = shown.iter().map(|&c| k.p.width(&label(c), 19.0 * s, Medium) + 24.0 * s).collect();
+        let share = (x0 + all - from + 12.0 * s) / need.iter().sum::<f32>();
+        let mut tx = from;
+        for (at, &c) in shown.iter().enumerate() {
+            let tw = if wide { need[at] * share } else { (all + 12.0 * s) / per as f32 };
+            let x = if wide { tx } else { x0 + (at % per) as f32 * tw };
+            tx += tw;
+            let r = [x, ty + (at / per) as f32 * 56.0 * s, tw - 12.0 * s, 46.0 * s];
+            if k.button(r, &label(c), open == c) { self.chapter = Some(c) }
         }
         let top = if wide { 200.0 * s } else { ty + shown.len().div_ceil(per) as f32 * 56.0 * s + 8.0 * s };
         let cell = |n: usize| [x0 + (n % cols) as f32 * (cw + gap), top + (n / cols) as f32 * (116.0 * s + low)];
@@ -3822,10 +3840,12 @@ fn story(p: &Plant) -> &'static str {
         "Rdzeń stał bez wody i się topi. Reakcja dawno ustała, topi go ciepło, które paliwo oddaje jeszcze długo po wyłączeniu."
     } else if p.dry > 1200.0 && k.zirc > 0.0 && k.clad == crate::clad::Clad::Zircon {
         "Rozgrzane koszulki paliwa palą się w parze. Powstaje przy tym wodór, a ten może wybuchnąć."
+    } else if p.bare() > 0.02 && k.open && p.dry < 400.0 {
+        "Rdzeń wystaje z wody i nic nie zatrzymuje promieniowania. Mały reaktor grzeje po wyłączeniu tak słabo, że wystarcza mu powietrze."
     } else if p.bare() > 0.02 {
         "Woda opadła poniżej czubka rdzenia. Odsłonięte paliwo szybko się nagrzewa. Potrzebna jest woda."
     } else if p.leak > 0.02 * k.steam.max(10.0) {
-        if k.open { "Basen przecieka. Woda zejdzie tylko do wysokości, na której przyłączono rurę." }
+        if k.open { "Basen przecieka. Woda zejdzie tylko do wysokości dziury, a gdy przyłącze rury jest wyżej, zatrzyma się przy nim." }
         else if p.outside && k.contained { "Rura pękła poza obudową, więc para i woda uciekają do hali. Trzeba odciąć rurę zaworem i dolewać wody." }
         else if k.contained { "Z pękniętej rury ucieka para i woda. Obudowa ją zatrzymuje. To wyciek, nie wybuch: groźnie będzie dopiero, gdy zabraknie wody." }
         else { "Z pękniętej rury ucieka para i woda. Bez obudowy wszystko leci na zewnątrz." }
@@ -4035,7 +4055,7 @@ fn story_pwr(p: &Plant) -> Option<&'static str> {
 
 /// Wzor i podstawione liczby.
 /// Aktywnosc z jednostka. Wejscie w TBq.
-fn becquerel(v: f64) -> String {
+pub(crate) fn becquerel(v: f64) -> String {
     let (v, u) = if v < 1.0e-3 { return "0 TBq".into() } else if v < 1.0 { (v * 1000.0, "GBq") } else if v < 1000.0 { (v, "TBq") } else { (v / 1000.0, "PBq") };
     format!("{} {u}", num(v, if v < 10.0 { 1 } else { 0 }))
 }
