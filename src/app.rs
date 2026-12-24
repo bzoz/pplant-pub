@@ -496,6 +496,7 @@ impl App {
         // Lekcja, ktora uczy otwierac mape rdzenia, zaczyna sie z zamknieta.
         self.map &= !l.course().steps.iter().any(|s| matches!(s.goal, Goal::Do("Rdzeń", _)));
         self.layer = 0;
+        self.order = l.course().order();
         self.lesson = Some(l);
     }
     fn diary(&self) -> std::path::PathBuf {
@@ -520,8 +521,8 @@ impl App {
                 // Zatrzymana elektrownia wraca do kroku z uruchomieniem.
                 if let Some(k) = l.base(at).filter(|_| !edit(at)) { at = k }
                 // W zadaniu gracz moze zmienic takze to, co ustawil w lekcji.
-                let free = matches!(steps[at].goal, Goal::Try(_));
-                if let Some(k) = steps[..at].iter().position(|s| s.goal.build() && !(free && matches!(s.goal, Goal::Tune(..))) && !s.goal.met(self)) {
+                let task = steps[..=at].iter().rposition(|s| matches!(s.goal, Goal::Try(_))).unwrap_or(0);
+                if let Some(k) = (0..at).find(|&k| steps[k].goal.build() && !(k < task && matches!(steps[k].goal, Goal::Tune(..))) && !steps[k].goal.met(self)) {
                     if self.drag == Drag::None { at = k }
                 }
             } else if l.launched != self.launched {
@@ -610,8 +611,8 @@ impl App {
         match step.goal {
             Goal::Tune(k, name, _) if self.chosen.is_some() && self.chosen == self.plan.first(k).map(|i| i.id) => name,
             // Proby licza sie chwile, a potem ich tabela zaslania rysunek.
-            Goal::Do("Próby awarii", _) if done.is_some() => "",
-            Goal::Try(_) if l.course().guards() => match done { None => "Próby awarii", Some(true) => "Zamknij", Some(false) => "" },
+            Goal::Do("Próby awarii" | "Odbiór", _) if done.is_some() => "",
+            Goal::Try(_) if l.course().guards() => match done { None if self.order.is_some() => "Odbiór", None => "Próby awarii", Some(true) => "Zamknij", Some(false) => "" },
             Goal::Try(_) if l.course().design() && self.run.as_ref().is_some_and(|r| r.bench.is_none() && r.speed < 60.0) => "60×",
             Goal::Do("Pęknięcie rury", _) if self.breaking => "",
             Goal::Place(k) if self.tool != Tool::Place(k) => self.called(k).0,
@@ -684,7 +685,9 @@ impl App {
             ("Projekt" | "Realistyczny" | "1×" | "10×" | "60×" | "600×", _) => "Naciśnij u góry:",
             ("Uruchom" | "SCRAM" | "Skasuj SCRAM" | "Włącz źródło", _) if small => "Naciśnij na dole:",
             ("Uruchom", _) => "Naciśnij po prawej na dole:",
-            ("Próby awarii", _) => if small { "Otwórz Sprawdź i naciśnij:" } else { "Naciśnij po prawej:" },
+            ("Próby awarii" | "Odbiór", _) => if small { "Otwórz Sprawdź i naciśnij:" } else { "Naciśnij po prawej:" },
+            ("Zacznij dyżur", _) => "Naciśnij pod wynikami:",
+            ("Zacznij od gotowca", _) => if small { "Otwórz Sprawdź i naciśnij:" } else { "Naciśnij po prawej:" },
             ("Zamknij", _) if self.trials.is_some() => "Przeczytaj wyniki i naciśnij:",
             ("Automatyka", _) if self.run.is_none() => if small { "Otwórz Elementy i naciśnij:" } else { "Naciśnij po lewej na dole:" },
             ("Próg", _) => "Przesuń suwak:",
@@ -707,6 +710,7 @@ impl App {
                 (false, true) => "Otwórz Sterowanie i przesuń w lewo suwak:",
                 (false, false) => "W panelu po lewej przesuń w lewo suwak:",
             },
+            ("Moc zadana", _) => if small { "Otwórz Sterowanie i przesuń:" } else { "W panelu po lewej przesuń suwak:" },
             ("Otwarcie obejścia", _) => if small { "Otwórz Sterowanie i przesuń w prawo suwak:" } else { "W panelu po lewej przesuń w prawo suwak:" },
             _ => if small { "Otwórz Sterowanie i naciśnij:" } else { "Naciśnij po lewej:" },
         };
@@ -775,9 +779,7 @@ impl App {
             self.sounds.push((Snd::Click, 0.6, 1.0));
             self.topic = if self.check.spec.is_some_and(|k| k.open) { 1 } else { 0 };
         }
-        if let Some((r, fault)) = self.run.as_mut().zip(self.lesson.as_ref().and_then(|l| l.course().duty())) {
-            r.shift = Some(crate::shift::Shift::drill(r.plant.electric, fault));
-        }
+        if let Some((r, l)) = self.run.as_mut().zip(self.lesson.as_ref()) { r.shift = l.course().duty(&mut r.plant) }
     }
     fn file(&self) -> std::path::PathBuf {
         let n: String = self.plan.name.chars().map(|c| if c.is_alphanumeric() || c == '-' { c } else { '_' }).collect();
@@ -1470,6 +1472,13 @@ impl App {
                 y += 26.0 * s;
             }
         }
+        if self.order.is_some() && self.run.is_none() && gone == 0 {
+            y += 4.0 * s;
+            let (paid, limit) = self.bill();
+            k.text(x, y, tr("Cała elektrownia"), 17.0, Medium, WORK.sub);
+            k.p.right(x + inner, y, &trials::budget(paid, limit), 19.0 * s, Bold, if paid <= limit { GREEN } else { RED });
+            y += 26.0 * s;
+        }
         if let Some(t) = l.step().filter(|_| gone == 0).and_then(|s| s.goal.slip(self)) {
             y = k.p.wrap(x, y + 6.0 * s, inner, tr(t), 18.0 * s, ACCENT);
         }
@@ -1498,6 +1507,8 @@ impl App {
         l.asked |= help;
         if leave {
             self.lesson = None;
+            // Zlecenie z lekcji jest na niby, wiec bez niej zostaje zwykly projekt.
+            if self.order.is_some() { (self.order, self.run, self.trials) = (None, None, None) }
             if done { self.menu = true }
         } else if other {
             self.learn(after.unwrap());
@@ -2538,7 +2549,8 @@ impl App {
             k.text(x, y, tr("Cała elektrownia"), 17.5, Medium, l.sub);
             k.p.right(x + wide, y, &trials::budget(paid, limit), 18.5 * s, Bold, if paid <= limit { l.text } else { RED });
             y += 18.0 * s;
-            if self.chosen.is_none() {
+            // Przy zaznaczonym elemencie tylko wtedy, gdy prosi o to lekcja.
+            if self.chosen.is_none() || self.point() == "Zacznij od gotowca" {
                 if k.button([x, y, wide, 38.0 * s], tr("Zacznij od gotowca"), false) && !self.menu { self.restart(n) }
                 y += 38.0 * s;
             }
@@ -2665,7 +2677,7 @@ impl App {
         if self.full.is_some() { self.full_button(k, [w - 104.0 * s, y, 42.0 * s, tall]) }
         if k.button([w - 58.0 * s, y, 48.0 * s, tall], if english() { "PL" } else { "EN" }, false) { set_english(!english()) }
         if let Some(r) = &mut self.run {
-            k.p.right(w - 68.0 * s - side, y + 28.0 * s, &clock(r.plant.time), 19.0 * s, Bold, l.text);
+            k.p.right(w - 68.0 * s - side, y + 28.0 * s, &if r.shift.is_some() { crate::shift::Shift::clock(r.plant.time) } else { clock(r.plant.time) }, 19.0 * s, Bold, l.text);
             // Drugi rzad, a gdy telefon lezy, dalszy ciag pierwszego.
             let (mut x, y) = if w < 900.0 * s { (10.0 * s, y + 52.0 * s) } else { (330.0 * s, y) };
             let gap = 6.0 * s;
@@ -2826,7 +2838,8 @@ impl App {
         let s = self.scale;
         let Some(r) = &mut self.run else { return };
         let mut x = w - 104.0 * s;
-        let t = clock(r.plant.time);
+        // Na dyzurze liczy sie godzina, ta sama co na wykresie.
+        let t = if r.shift.is_some() { crate::shift::Shift::clock(r.plant.time) } else { clock(r.plant.time) };
         k.p.right(x, 44.0 * s, &t, 21.0 * s, Bold, k.l.text);
         x -= 100.0 * s;
         for (n, v) in [(3, 600.0), (2, 60.0), (1, 10.0), (0, 1.0)] {
@@ -2870,6 +2883,7 @@ impl App {
         let rescue = r.fuku;
         let mut shift = r.shift.take();
         let duty = shift.is_some();
+        let quiet = shift.as_ref().is_some_and(|d| d.quiet());
         // Pompa i miejsce dla ekipy nazywaja sie tak samo: lekcja podswietla ekipe tylko w zadaniu.
         let send = duty && step.is_some_and(|q| q.quiz());
         let p = &mut r.plant;
@@ -3020,9 +3034,9 @@ impl App {
         y += 48.0 * s;
         scram(k, p, [14.0 * s, y, 272.0 * s, 58.0 * s]);
         y += 92.0 * s;
-        if !(magic && open) { k.text(28.0 * s, y, tr(if duty { "Wyślij ekipę" } else if rescue { "Ratunek" } else { "Wywołaj awarię" }), 17.0, Medium, k.l.sub); }
+        if !(magic && open) && !quiet { k.text(28.0 * s, y, tr(if duty { "Wyślij ekipę" } else if rescue { "Ratunek" } else { "Wywołaj awarię" }), 17.0, Medium, k.l.sub); }
         y += 14.0 * s;
-        if let Some(d) = &mut shift { y = Self::crew(k, s, y, d, p.time, send) }
+        if let Some(d) = shift.as_mut().filter(|_| !quiet) { y = Self::crew(k, s, y, d, p.time, send) }
         let mut act = |k: &mut Ink, t: &str, on: bool| {
             let hit = k.button([14.0 * s, y, 272.0 * s, 42.0 * s], tr(t), on);
             y += 48.0 * s;
@@ -3062,7 +3076,7 @@ impl App {
             if !p.spec.ship && !p.spec.heavy && act(k, "Three Mile Island", false) { tmi = true }
         }
         if p.spec.name == "BWR" && relief && injection && (!rescue || asks("Fukushima")) && !duty && act(k, "Fukushima", false) { fuku = true }
-        if p.spec.tips > 0.0 && act(k, "Noc w Czarnobylu", false) {
+        if p.spec.tips > 0.0 && !duty && act(k, "Noc w Czarnobylu", false) {
             night = true;
             self.message = Some((tr("Tak wyglądał reaktor chwilę przed katastrofą. Naciśnij SCRAM.").into(), 9.0));
         }

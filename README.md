@@ -26,7 +26,7 @@ cargo run --release
 
 ## Od czego zacząć
 
-Najlepiej od **samouczka** na ekranie startowym. Pięćdziesiąt pięć krótkich lekcji podświetla, co kliknąć, i od razu pokazuje skutek. Są w ośmiu rozdziałach:
+Najlepiej od **samouczka** na ekranie startowym. Pięćdziesiąt siedem krótkich lekcji podświetla, co kliknąć, i od razu pokazuje skutek. Są w dziewięciu rozdziałach:
 
 - **Od czajnika do prądu**: zaczynasz od magicznego źródła ciepła, a kończysz na całej elektrowni i rozruchu od zera.
 - **Części elektrowni**: obudowa bezpieczeństwa, generator i sieć, zawory, zasilanie awaryjne, pompy, próby awarii, własne reguły automatyki i powiększanie elektrowni.
@@ -35,6 +35,7 @@ Najlepiej od **samouczka** na ekranie startowym. Pięćdziesiąt pięć krótkic
 - **Paliwo**: ksenon, zużycie paliwa, koszulki i wzbogacenie, wymiana paliwa w hali, basen i wypadek krytyczny.
 - **Wycieki**: dziura w basenie, pęknięta rura parowa, zasilająca i rurka wytwornicy, duży wyciek, CANDU bez wody w rurach i RBMK bez obudowy.
 - **Awarie**: po czym poznać awarię i co zrobić po kolei. Ratowanie rdzenia, PWR bez prądu, wyrwany pręt, wyciek na okręcie, stopiony rdzeń, skraplacz bez próżni i ćwiczenia przed dyżurem.
+- **Praca dla miasta**: pierwsze zlecenie z ceną i odbiorem oraz noc, w której miasto prawie nie chce prądu.
 - **Wielkie wypadki**: Three Mile Island, Fukushima, wybuch wodoru i Czarnobyl.
 
 Trzy lekcje to **warsztaty**: budujesz tylko jeden element, a resztą zajmuje się magia. W warsztacie rdzenia widać, ile neutronów dodają i zabierają pręty, para, temperatura wody, wielkość rdzenia i paliwo. W warsztacie wytwornicy sprawdzasz, ile ciepła przejdzie przez wymiennik. W warsztacie sprawności wyciskasz z tego samego ciepła jak najwięcej prądu. Liczby dają te same wzory, co w całej grze.

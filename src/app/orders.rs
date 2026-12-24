@@ -16,9 +16,19 @@ impl App {
     fn sheet_of(&self, n: usize) -> std::path::PathBuf {
         self.folder.join(format!("zlecenie-{}.txt", n + 1))
     }
+    /// Trwajace zlecenie. To z lekcji jest na niby, wiec niczego nie zapisuje.
+    fn deal(&self) -> Option<usize> {
+        self.order.filter(|_| self.lesson.is_none())
+    }
+    /// Czemu miasto nie zacznie nawet odbioru.
+    pub fn refusal(&self) -> Option<&'static str> {
+        if !self.check.ready() { return Some("Projekt jest niepełny") }
+        if !self.check.spec.is_some_and(|s| s.contained) { return Some("Miasto wymaga szczelnej obudowy wokół całego zbiornika.") }
+        self.plan.first(Kind::Core).is_some_and(|c| c.fuel != Fuel::Bwr).then_some("To zlecenie jest na reaktor BWR.")
+    }
     /// Zapisuje projekt trwajacego zlecenia.
     pub(super) fn put_by(&self) {
-        let Some(n) = self.order else { return };
+        let Some(n) = self.deal() else { return };
         let _ = store::write(&self.sheet_of(n), &self.plan.save());
     }
     /// Otwiera zlecenie tam, gdzie gracz skonczyl.
@@ -35,13 +45,16 @@ impl App {
     /// Od nowa z gotowca. Cofnij przywraca poprzedni rysunek.
     pub(super) fn restart(&mut self, n: usize) {
         self.mark();
-        self.plan = begin(n);
+        self.plan = Plan { name: self.plan.name.clone(), ..begin(n) };
         (self.chosen, self.trace, self.fit) = (None, None, true);
         self.changed();
         self.put_by();
+        // Gotowiec ma znowu dawne rozmiary, wiec lekcja prowadzi przez nie od poczatku.
+        let first = self.lesson.as_ref().and_then(|l| Some((l.n, l.at, l.course().steps.iter().position(|s| s.goal.build())?)));
+        if let Some((n, was, at)) = first.filter(|f| f.2 < f.1 && f.1 < COURSES[f.0].steps.len()) { self.advance(n, was, at) }
     }
     /// Co kosztuje projekt i ile wolno wydac: w zleceniu liczy sie wszystko, poza nim same zabezpieczenia.
-    pub(super) fn bill(&self) -> (f64, f64) {
+    pub fn bill(&self) -> (f64, f64) {
         match self.order {
             Some(n) => (crate::order::cost(&self.plan), self.deals().budget(n)),
             None => (crate::trial::cost(&self.plan), crate::trial::BUDGET),
@@ -66,18 +79,21 @@ impl App {
         r.plant.target = (d.full / r.plant.electric.max(1.0)).clamp(0.05, 1.0);
         r.shift = Some(d);
         r.speed = 60.0;
+        // W lekcji to samo mowi karta.
+        if self.lesson.is_some() { return }
         self.message = Some((tr("Elektrownia przyjęta. Jest 18:00: prowadź prąd za żółtą linią na dole. W ciągu doby coś się zepsuje, a wskaźniki mogą kłamać.").into(), 14.0));
     }
     /// Zapisuje wynik dyzuru; liczy sie najlepszy.
     pub(super) fn settle(&mut self, n: usize, score: u32) {
         let mut b = self.deals();
+        if self.deal().is_none() { return }
         if score <= b.0[n] { return }
         b.0[n] = score;
         if let Err(e) = store::write(&self.ledger(), &b.save()) { self.say(format!("{} {e}", tr("Nie udało się zapisać:"))) }
     }
     /// Co ten dyzur znaczy dla zlecenia.
     pub(super) fn outcome(&self, score: u32) -> Option<String> {
-        let n = self.order?;
+        let n = self.deal()?;
         Some(if score < PASS {
             format!("{} {PASS}.", tr("Zlecenie czeka: potrzeba co najmniej tylu punktów:"))
         } else if n + 1 < ORDERS.len() {

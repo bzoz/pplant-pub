@@ -7,6 +7,7 @@ use crate::plan::{Check, End, Fill, Fuel, Item, Kind, Plan, Role};
 use crate::plant::bench::{Bench, Rig, BOIL, COLD, FLOW, HOT, PRESS, PUMP, RODS, SIZE, VOID, WATER, WIDE};
 use crate::plant::Plant;
 use crate::run::Run;
+use crate::shift::Shift;
 use crate::tr::tr;
 use Goal::*;
 
@@ -35,6 +36,8 @@ mod faults;
 mod leaks;
 #[path = "lesson_more.rs"]
 mod more;
+#[path = "lesson_orders.rs"]
+mod orders;
 
 /// Przylacze w projekcie: rodzaj elementu i numer przylacza.
 pub type Spot = (Kind, usize);
@@ -133,7 +136,7 @@ pub struct Course {
 impl Course {
     /// Czy lekcja uczy zabezpieczen: wtedy sa na liscie elementow, a obok sprawdzenia projektu jest przycisk prob.
     pub fn guards(&self) -> bool {
-        self.steps.iter().any(|s| matches!(s.goal, Place(Kind::Diesel | Kind::Battery | Kind::Accumulator | Kind::Filter) | Do("Próby awarii", _)))
+        self.steps.iter().any(|s| matches!(s.goal, Place(Kind::Diesel | Kind::Battery | Kind::Accumulator | Kind::Filter) | Do("Próby awarii" | "Odbiór", _)))
     }
     /// Czy w lekcji wklada sie cos do pustego zbiornika.
     pub fn fits(&self) -> bool {
@@ -151,9 +154,13 @@ impl Course {
     pub fn crane(&self) -> bool {
         self.steps.iter().any(|s| matches!(s.goal, Crane(..)))
     }
-    /// Pierwsza usterka na niby-dyzurze, jezeli to lekcja o dyzurze.
-    pub fn duty(&self) -> Option<crate::shift::Place> {
-        match self.given { Given::Shift(p) => Some(p), _ => None }
+    /// Niby-dyzur, jezeli to lekcja o dyzurze.
+    pub fn duty(&self, p: &mut Plant) -> Option<Shift> {
+        match self.given { Given::Shift(fault) => Some(Shift::drill(p.electric, fault)), Given::Night => Some(Shift::night(p)), _ => None }
+    }
+    /// Zlecenie na niby: ta sama cena i ten sam odbior, ale nic sie nie zapisuje.
+    pub fn order(&self) -> Option<usize> {
+        match self.given { Given::Order(n) => Some(n), _ => None }
     }
 }
 
@@ -176,6 +183,10 @@ enum Given {
     All,
     /// Gotowa elektrownia, a w czasie pracy cwiczebny dyzur z ta usterka.
     Shift(crate::shift::Place),
+    /// Gotowa elektrownia i noc, w ktorej miasto chce malo pradu.
+    Night,
+    /// Gotowiec z tego zlecenia.
+    Order(usize),
     /// Gotowa elektrownia bez tych elementow i ich rur, a takze bez rur, ktore gracz ma polozyc sam; wzorem jest cala.
     Less(fn() -> Plan, &'static [Kind]),
     /// Gotowa elektrownia do poprawienia; wzorem jest poprawiona.
@@ -273,7 +284,7 @@ fn dial<const N: usize>(r: &Run) -> f64 {
 
 /// Rozdzialy na liscie i ich lekcje po kolei. Na komputerze miesci sie dziewiec lekcji w rozdziale.
 /// Numery lekcji sa zapisane u graczy, wiec nowe dochodza na koncu tablicy.
-pub const CHAPTERS: [(&str, &[usize]); 8] = [
+pub const CHAPTERS: [(&str, &[usize]); 9] = [
     ("Od czajnika do prądu", &[6, 7, 9, 10, 0, 8, 1, 2, 3]),
     ("Części elektrowni", &[39, 24, 40, 25, 52, 26, 27, 28]),
     ("Rodzaje reaktorów", &[14, 5, 15, 16, 13, 17]),
@@ -281,6 +292,7 @@ pub const CHAPTERS: [(&str, &[usize]); 8] = [
     ("Paliwo", &[11, 12, 30, 31, 32, 33]),
     ("Wycieki", &[49, 18, 45, 50, 19, 34, 35, 36, 53]),
     ("Awarie", &[4, 47, 48, 54, 51, 23, 46]),
+    ("Praca dla miasta", &[55, 56]),
     ("Wielkie wypadki", &[20, 21, 29, 22]),
 ];
 /// Wszystkie lekcje w kolejnosci z listy.
@@ -288,7 +300,7 @@ pub fn order() -> impl Iterator<Item = usize> {
     CHAPTERS.iter().flat_map(|c| c.1.iter().copied())
 }
 
-pub static COURSES: [Course; 55] = [
+pub static COURSES: [Course; 57] = [
     Course {
         name: "Zbuduj pierwszy reaktor",
         about: "Od pustej kartki do działającego reaktora w basenie.",
@@ -668,6 +680,8 @@ pub static COURSES: [Course; 55] = [
     more::HIGH_PUMP,
     more::OPEN_AIR,
     more::SHIP_LEAK,
+    orders::ORDER,
+    orders::NIGHT,
 ];
 
 pub struct Lesson {
@@ -695,6 +709,8 @@ impl Lesson {
             Given::Kettle => Plan::kettle(),
             Given::Bench(rig) => Plan::workshop(rig),
             Given::Fix(make) | Given::Less(make, _) => make(),
+            // Inna nazwa, zeby Zapisz nie nadpisalo prawdziwego zlecenia gracza.
+            Given::Order(n) => { let p = crate::order::begin(n); Plan { name: format!("{} (lekcja)", p.name), ..p } }
             _ => Plan::preset(COURSES[n].fuel),
         };
         Lesson { n, at: 0, launched: 0, model, card: [0.0; 4], back: 0, asked: false, waited: 0.0 }
@@ -776,7 +792,7 @@ impl Lesson {
     pub fn sheet(&self) -> Plan {
         let mut p = self.model.clone();
         match self.course().given {
-            Given::All | Given::Shift(_) | Given::Bench(Rig::Power) => return p,
+            Given::All | Given::Shift(_) | Given::Night | Given::Order(_) | Given::Bench(Rig::Power) => return p,
             Given::Fix(_) => return Plan::preset(self.course().fuel),
             Given::Bench(rig) => {
                 p.items.retain(|i| i.kind == Kind::Vessel || rig == Rig::Steam && i.kind == Kind::Core);
@@ -908,7 +924,7 @@ impl Goal {
         Some(match self {
             _ if (self.build() || matches!(self, Pick(..) | Move(..))) && a.run.is_some() => ("Budowa nie jest jeszcze skończona.", "Projekt"),
             Move(r, _) if sucks(&a.plan, &a.check, *r).is_none() => ("Tego elementu już nie ma. Cofnij ostatnią zmianę.", if a.small() { "Cofnij" } else { "" }),
-            Pick(k, ..) if a.plan.first(*k).is_none() => ("Tego elementu już nie ma. Cofnij ostatnią zmianę.", if a.small() { "Cofnij" } else { "" }),
+            Pick(k, ..) | Tune(k, ..) if a.plan.first(*k).is_none() => ("Tego elementu już nie ma. Cofnij ostatnią zmianę.", if a.small() { "Cofnij" } else { "" }),
             Pick(k, ..) if a.lesson.as_ref().is_some_and(|l| a.plan.first(*k).is_some_and(|i| i.fuel != l.course().fuel)) => ("W rdzeniu jest teraz inny rodzaj paliwa.", a.lesson.as_ref().map_or("", |l| l.course().fuel.name())),
             Shell(_) if a.plan.items.iter().any(|i| a.plan.hollow(i)) => ("Element stoi w złym miejscu. Przeciągnij go w zaznaczone.", ""),
             Place(k) if a.plan.first(*k).is_some() => ("Element stoi w złym miejscu. Przeciągnij go w zaznaczone.", ""),
@@ -935,8 +951,14 @@ impl Goal {
             // Zadanie w projekcie: gdy elektrownia stanela albo nie wystarcza, trzeba ja poprawic, a nie uruchomic od nowa.
             Try(_) if design && dead(a) => ("Elektrownia stanęła. Wróć do projektu i popraw ją.", "Projekt"),
             Try(_) if design && plant(a, |p| p.time > 600.0) && !self.met(a) => ("To jeszcze nie wystarcza. Wróć do projektu i popraw go.", "Projekt"),
-            Try(_) if design && a.lesson.as_ref().is_some_and(|l| l.course().guards()) && a.run.is_some() => ("Próby robi się w projekcie.", "Projekt"),
-            Try(_) if design && a.lesson.as_ref().is_some_and(|l| l.course().guards()) && crate::trial::cost(&a.plan) > crate::trial::BUDGET => ("Zabezpieczenia kosztują za dużo. Da się taniej.", ""),
+            Try(_) | Do("Odbiór", _) if design && a.lesson.as_ref().is_some_and(|l| l.course().guards()) && a.run.is_some() => ("Próby robi się w projekcie.", "Projekt"),
+            Do("Odbiór", _) | Try(_) if a.order.is_some() && a.refusal().is_some() => (
+                if !a.check.ready() { "Rysunek jest niepełny. Cofnij ostatnią zmianę albo zacznij od gotowca." }
+                else if a.check.spec.is_some_and(|s| s.contained) { "Miasto zamówiło reaktor BWR. Cofnij ostatnią zmianę albo zacznij od gotowca." }
+                else { "Obudowa nie obejmuje całego zbiornika, a miasto tego wymaga. Cofnij ostatnią zmianę albo zacznij od gotowca." }, "Zacznij od gotowca"),
+            Do("Odbiór", _) if a.order.is_some() && !stock(a) => ("Ten projekt jest już zmieniony, a miasto ma najpierw sprawdzić gotowca. Zacznij od niego.", if a.trials.is_some() { "Zamknij" } else { "Zacznij od gotowca" }),
+            Try(_) if a.order.is_some() && a.bill().0 > a.bill().1 => ("Elektrownia kosztuje jeszcze za dużo.", if a.trials.is_some() { "Zamknij" } else { "" }),
+            Try(_) if design && a.order.is_none() && a.lesson.as_ref().is_some_and(|l| l.course().guards()) && a.bill().0 > a.bill().1 => ("Zabezpieczenia kosztują za dużo. Da się taniej.", ""),
             Try(_) if design && paused => ("Czas stoi.", "60×"),
             Do(..) | Set(..) | Try(_) if spoiled(a) => ("Coś się zepsuło i tak tej lekcji nie skończysz. Spróbuj jeszcze raz.", again),
             _ if need(a).is_some() => return need(a),
@@ -960,6 +982,11 @@ impl Goal {
     pub fn slip(&self, a: &App) -> Option<&'static str> {
         self.trouble(a).map(|t| t.0)
     }
+}
+
+/// Czy na kartce jest dalej gotowiec z lekcji: poznac po cenie.
+fn stock(a: &App) -> bool {
+    a.lesson.as_ref().is_some_and(|l| (crate::order::cost(&l.model) - crate::order::cost(&a.plan)).abs() < 1.0)
 }
 
 /// Przycisk z panelu elektrowni; z hali trzeba najpierw wyjsc.

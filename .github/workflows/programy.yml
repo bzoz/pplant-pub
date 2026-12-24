@@ -57,7 +57,8 @@ jobs:
       - name: Testy
         run: |
           set -o pipefail
-          cargo test --release --locked --target "$T" 2>&1 | tee log.txt || { echo "::error::$(grep -E -A4 'panicked|^error|FAILED' log.txt | head -c 3000 | sed ':a;N;$!ba;s/\n/%0A/g')"; exit 1; }
+          # Pominiety test mierzy prawdziwy czas odbioru, wiec tu zalezalby od obciazenia maszyny. Puszcza go tools/testy.sh.
+          cargo test --release --locked --target "$T" -- --skip w_lekcjach_o_miescie_nie_czeka_sie_dlugo 2>&1 | tee log.txt || { echo "::error::$(grep -E -A4 'panicked|^error|FAILED' log.txt | head -c 3000 | sed ':a;N;$!ba;s/\n/%0A/g')"; exit 1; }
       - name: Czy gra sie uruchamia (Linux, bez karty graficznej)
         if: runner.os == 'Linux'
         run: |

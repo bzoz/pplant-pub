@@ -57,10 +57,18 @@ fn enlarge(b: &mut Bot) {
     b.plan.item_mut(d).unwrap().size[0] *= 1.25;
     b.check = b.plan.check();
 }
+/// Chlodnia na 7 m, tak jak radzi podpowiedz.
+fn slim(b: &mut Bot) {
+    let t = b.plan.first(Kind::Tower).unwrap().id;
+    b.plan.item_mut(t).unwrap().size[0] = 140.0;
+    b.check = b.plan.check();
+    b.trials = None;
+    frames(b, 2);
+}
 /// Miejsce podswietlonej kontrolki. Na telefonie moze najpierw trzeba wysunac panel, w ktorym jest.
 fn lit(b: &mut Bot, what: &str) -> [f32; 4] {
     for _ in 0..2 {
-        let r = b.spot.unwrap_or_else(|| panic!("{what}: nic nie jest podswietlone"));
+        let r = b.spot.unwrap_or_else(|| panic!("{what}: nic nie jest podswietlone na ekranie {}x{}, {:?}", b.w, b.h, b.lesson.as_ref().and_then(|l| l.step()?.goal.slip(&b.a))));
         assert!(r[0] >= 0.0 && r[1] >= 0.0 && r[0] + r[2] <= b.w && r[1] + r[3] <= b.h, "{what}: poza ekranem {r:?}");
         // Przycisk panelu lezy w dolnym pasku, a przyciski z paska dzialaja od razu.
         // W warsztacie suwaki sa od razu na ekranie.
@@ -196,13 +204,22 @@ fn act(a: &mut Bot) {
             // Troche obok, chyba ze to juz koniec suwaka.
             click(a, [r[0] + if k > 0.95 || k < 0.05 { k } else { k + 0.015 } * r[2], r[1] + r[3] / 2.0]);
         }
+        Goal::Try(_) if name == "Zmieść się w cenie" => {
+            if a.bill().0 > a.bill().1 { slim(a) }
+            if a.spot.is_some() { spot(a, name) }
+        }
         // Zadanie z podpowiedzia: robot od razu o nia prosi.
         Goal::Try(_) if step.quiz() => {
             a.lesson.as_mut().unwrap().asked = true;
             frames(a, 2);
             clear(a, name);
             // W zadaniu z kilkoma ruchami bywa, ze trzeba juz tylko poczekac.
-            if a.spot.is_some() { spot(a, name) }
+            if a.spot.is_some() {
+                // Suwak trzeba trafic we wlasciwym miejscu, a przycisk gdziekolwiek.
+                let k = if name == "Wybierz moc na noc" { 0.65 } else { 0.5 };
+                let r = lit(a, name);
+                if r[2] > 0.0 { click(a, [r[0] + k * r[2], r[1] + r[3] / 2.0]) }
+            }
         }
         Goal::Lift(k) => {
             let (from, to) = (a.plan.first(*k).unwrap().center(), model.first(*k).unwrap().center());
@@ -281,7 +298,7 @@ fn act(a: &mut Bot) {
         }
         Goal::Set(..) => {
             // Suwak ma sam doskoczyc do celu, wiec wystarczy trafic obok.
-            let k = match name { "Wysuń pręty" => 0.39, "Dodaj boru" => 0.355, "Nastaw 90 °C" => 0.37, "Nastaw 120 °C" => 0.53, "Nastaw 2 kW" => 0.70, "Zmniejsz moc" => 0.29, "Ustaw moc dla miasta" => 0.81, "Zamknij obejście" => 0.02, "Otwórz obejście" => 0.9, _ => panic!("{name}") };
+            let k = match name { "Wysuń pręty" => 0.39, "Dodaj boru" => 0.355, "Nastaw 90 °C" => 0.37, "Nastaw 120 °C" => 0.53, "Nastaw 2 kW" => 0.70, "Zmniejsz moc" => 0.29, "Zejdź za miastem" => 0.33, "Ratuj poranek" | "Obudź reaktor" => 0.97, "Ustaw moc dla miasta" => 0.81, "Zamknij obejście" => 0.02, "Otwórz obejście" => 0.9, _ => panic!("{name}") };
             let r = lit(a, name);
             if r[2] > 0.0 { click(a, [r[0] + k * r[2], r[1] + r[3] / 2.0]) }
         }
@@ -400,7 +417,7 @@ fn slip(b: &Bot) -> bool {
 /// Podswietlona kontrolka naprawia klopot.
 fn fix(b: &mut Bot) {
     assert!(slip(b), "{}: nie ma podpowiedzi", title(b));
-    spot(b, "naprawa");
+    spot(b, title(b));
     frames(b, 5);
 }
 
@@ -821,7 +838,7 @@ fn mend(b: &mut Bot) {
     assert!(slip(b), "{}: nie ma podpowiedzi", title(b));
     for _ in 0..10 {
         if !slip(b) { return }
-        spot(b, "naprawa");
+        spot(b, title(b));
         frames(b, 5);
     }
     panic!("{}: podpowiedz nie pomaga", title(b));
@@ -2658,6 +2675,296 @@ fn trudne_awarie_wybaczaja_pomylki() {
             assert!(b.run.is_none());
             finish(&mut b, s.0);
             assert!(b.check.pumps.iter().all(|p| p.need <= 1.0));
+        });
+    });
+}
+
+const CITY: [&str; 2] = ["Pierwsze zlecenie", "Miasto zasypia"];
+
+/// Krotkie czekanie w lekcjach o pracy dla miasta.
+#[test]
+fn w_lekcjach_o_miescie_nie_czeka_sie_dlugo() {
+    std::thread::scope(|t| for name in CITY { t.spawn(move || clocked(name)); });
+}
+
+/// Zmienia element na rysunku od srodka, tak jak suwak w panelu.
+fn resize(b: &mut Bot, k: Kind, axis: usize, v: f32) {
+    let id = b.plan.first(k).unwrap().id;
+    let i = b.plan.item_mut(id).unwrap();
+    (i.at[axis], i.size[axis]) = (i.at[axis] - if axis == 0 || k == Kind::Turbine { (v - i.size[axis]) / 2.0 } else { v - i.size[axis] }, v);
+    b.check = b.plan.check();
+    b.trials = None;
+    frames(b, 3);
+}
+fn hours(b: &mut Bot) -> f64 {
+    plant(b).time / 3600.0
+}
+
+/// Pomylki w lekcjach o pracy dla miasta.
+#[test]
+fn lekcje_o_miescie_wybaczaja_pomylki() {
+    use elektrownia::plant::Trip;
+    std::thread::scope(|t| {
+        // Zlecenie: rozruch zamiast odbioru, rozebrany projekt, za mala turbina, zamkniete wyniki i dyzur od nowa.
+        for s in &SCREENS[..3] { t.spawn(move || {
+            let mut b = app(called(CITY[0]), &format!("zlecenie-{}", s.0), *s);
+            until(&mut b, "Zrób odbiór gotowca");
+            b.start();
+            frames(&mut b, 3);
+            mend(&mut b);
+            assert!(b.run.is_none());
+            // Odbior ma dotyczyc gotowca, bo o jego wyniku mowi nastepny krok.
+            resize(&mut b, Kind::Core, 0, 60.0);
+            mend(&mut b);
+            assert_eq!(title(&b), "Zrób odbiór gotowca");
+            until(&mut b, "Zwęź turbinę do 5 m");
+            let whole = b.plan.clone();
+            let id = b.plan.first(Kind::Turbine).unwrap().id;
+            b.plan.remove(id);
+            b.check = b.plan.check();
+            frames(&mut b, 3);
+            assert!(slip(&b), "bez turbiny");
+            b.plan = whole;
+            b.check = b.plan.check();
+            until(&mut b, "Obniż turbinę do 4 m");
+            resize(&mut b, Kind::Core, 0, 90.0);
+            assert_eq!(title(&b), "Zwęź rdzeń do 3 m");
+            until(&mut b, "Zmieść się w cenie");
+            assert!(slip(&b), "cena");
+            // Przesunieta obudowa zostaje zaznaczona, a przycisk i tak ma byc widoczny.
+            let id = b.plan.first(Kind::Containment).unwrap().id;
+            b.plan.item_mut(id).unwrap().at[0] += 150.0;
+            b.check = b.plan.check();
+            b.chosen = Some(id);
+            frames(&mut b, 3);
+            mend(&mut b);
+            assert_eq!(title(&b), "Zwęź rdzeń do 3 m");
+            until(&mut b, "Zmieść się w cenie");
+            let id = b.plan.first(Kind::Containment).unwrap().id;
+            b.plan.remove(id);
+            b.check = b.plan.check();
+            frames(&mut b, 3);
+            mend(&mut b);
+            assert_eq!(title(&b), "Zwęź rdzeń do 3 m");
+            until(&mut b, "Zmieść się w cenie");
+            slim(&mut b);
+            // Troche za mala turbina jeszcze zdaje, bo rosnie cisnienie. Ta jest o wiele za mala.
+            resize(&mut b, Kind::Turbine, 1, 50.0);
+            assert!(!slip(&b));
+            spot(&mut b, "odbior");
+            wait(&mut b, "wyniki", |b| b.trials.as_ref().is_some_and(|t| t.iter().all(|t| t.done.is_some())));
+            assert!(b.trials.as_ref().unwrap().iter().any(|t| !t.done.unwrap().good), "{} {:?} {:?}", s.0, b.check.room, b.trials.as_ref().unwrap().iter().map(|t| t.done.unwrap().mw).collect::<Vec<_>>());
+            spot(&mut b, "zamknij");
+            assert!(b.trials.is_none() && title(&b) == "Zmieść się w cenie");
+            // Troche inny projekt tez jest dobry, a lekcja nie wraca juz do rozmiarow z polecen.
+            resize(&mut b, Kind::Turbine, 1, 80.0);
+            resize(&mut b, Kind::Core, 1, 70.0);
+            until(&mut b, "Zacznij dyżur");
+            b.trials = None;
+            frames(&mut b, 3);
+            assert_eq!(title(&b), "Zmieść się w cenie");
+            until(&mut b, "Zobacz, co cię czeka");
+            b.start();
+            frames(&mut b, 3);
+            mend(&mut b);
+            finish(&mut b, s.0);
+        }); }
+        // Noc: za nisko, za wysoko, wylaczony automat, SCRAM i odcieta turbina.
+        for s in &SCREENS[..2] { t.spawn(move || {
+            let mut b = app(called(CITY[1]), &format!("noc-{}", s.0), *s);
+            until(&mut b, "Patrz na pręty");
+            plant(&mut b).target = 0.8;
+            frames(&mut b, 3);
+            assert_eq!(title(&b), "Zejdź za miastem");
+            until(&mut b, "Patrz na pręty");
+            plant(&mut b).trip(Trip::Manual);
+            frames(&mut b, 3);
+            mend(&mut b);
+            assert_eq!(title(&b), "Przeczytaj noc z wykresu");
+            // Kto przeczeka cala dobe, i tak zaczyna noc od nowa.
+            until(&mut b, "Zacznij noc od nowa");
+            let p = plant(&mut b);
+            (p.starved, p.scram, p.time) = (false, None, 31.0 * 3600.0);
+            frames(&mut b, 3);
+            assert_eq!(title(&b), "Zacznij noc od nowa");
+            until(&mut b, "Wybierz moc na noc");
+            for (low, h) in [(0.55, 8.0), (1.0, 10.0)] {
+                plant(&mut b).target = low;
+                b.run.as_mut().unwrap().speed = 600.0;
+                for _ in 0..600 { if hours(&mut b) > h { break } b.run.as_mut().unwrap().speed = 600.0; frames(&mut b, 6) }
+                assert!(title(&b) == "Wybierz moc na noc" && slip(&b), "{low}");
+                mend_once(&mut b);
+                assert!((4.0..4.1).contains(&hours(&mut b)), "{low}");
+            }
+            plant(&mut b).auto = false;
+            frames(&mut b, 3);
+            mend(&mut b);
+            assert!(plant(&mut b).auto && title(&b) == "Wybierz moc na noc");
+            until(&mut b, "Poczekaj do piątej jeszcze raz");
+            plant(&mut b).trip(Trip::Manual);
+            frames(&mut b, 3);
+            mend_once(&mut b);
+            assert_eq!(title(&b), "Wybierz moc na noc");
+            until(&mut b, "Poczekaj do piątej jeszcze raz");
+            plant(&mut b).stop_turbine("Turbina odcięta ręcznie");
+            finish(&mut b, s.0);
+        }); }
+    });
+}
+/// Jedno klikniecie podpowiedzi; po nowej nocy karta od razu prosi o nizsza moc.
+fn mend_once(b: &mut Bot) {
+    assert!(slip(b), "{}: nie ma podpowiedzi", title(b));
+    spot(b, title(b));
+    frames(b, 5);
+}
+
+/// Zlecenie z lekcji jest na niby: nie rusza wynikow, rysunku ani rekordu gracza.
+#[test]
+fn lekcja_nie_psuje_zlecen_gracza() {
+    let mut b = app(called(CITY[0]), "zapis", SCREENS[0]);
+    let mine = [("zlecenia.txt", "72 0 0"), ("zlecenie-1.txt", "moj rysunek"), ("dyzur.txt", "81")];
+    std::fs::create_dir_all(&b.folder).unwrap();
+    for (name, text) in mine { std::fs::write(b.folder.join(name), text).unwrap() }
+    let same = |b: &Bot| for (name, text) in mine { assert_eq!(std::fs::read_to_string(b.folder.join(name)).unwrap(), text, "{name}") };
+    until(&mut b, "Zobacz, co cię czeka");
+    // Gracz nie klika Dalej, tylko prowadzi dyzur do konca.
+    plant(&mut b).time = elektrownia::shift::DAY - 0.05;
+    frames(&mut b, 5);
+    assert!(b.run.as_ref().unwrap().shift.as_ref().unwrap().done);
+    same(&b);
+    // Przerwij: zostaje zwykly projekt bez zlecenia i bez dyzuru.
+    let (c, s) = (b.lesson.as_ref().unwrap().card, 0.75);
+    click(&mut b, [c[0] + 80.0 * s, c[1] + c[3] - 39.0 * s]);
+    assert!(b.lesson.is_none() && b.order.is_none() && b.run.is_none());
+    b.start();
+    frames(&mut b, 5);
+    b.save();
+    same(&b);
+    // Zapis z lekcji nie trafia do pliku prawdziwego zlecenia.
+    b.take(0);
+    b.save();
+    let mine_too = std::fs::read_to_string(b.folder.join("Miasteczko.json")).unwrap();
+    b.learn(called(CITY[0]));
+    b.plan.items.pop();
+    b.save();
+    assert_eq!(std::fs::read_to_string(b.folder.join("Miasteczko.json")).unwrap(), mine_too);
+    std::fs::write(b.folder.join(mine[1].0), mine[1].1).unwrap();
+    // Prawdziwe zlecenie po lekcji zaczyna sie od rysunku gracza, a lekcja po zleceniu go zapisuje.
+    b.learn(called(CITY[0]));
+    b.take(1);
+    b.plan.name = "Moje".into();
+    b.learn(called(CITY[0]));
+    assert!(std::fs::read_to_string(b.folder.join("zlecenie-2.txt")).unwrap().contains("Moje"));
+    b.open(elektrownia::plan::Plan::preset(elektrownia::plan::Fuel::Pwr));
+    same(&b);
+    assert!(b.order.is_none());
+    std::fs::remove_dir_all(&b.folder).unwrap();
+}
+
+/// Liczby i obietnice z lekcji o pracy dla miasta.
+#[test]
+fn lekcje_o_miescie_mowia_prawde() {
+    use elektrownia::order::{cost, worth, Book, ORDERS, PASS};
+    use elektrownia::plan::{Fuel, Plan};
+    let says = |k: usize, step: &str, words: &str| { let c = &COURSES[called(CITY[k])]; assert!(c.steps.iter().any(|s| s.title == step && s.text.contains(words)) || step == "koniec" && c.end.contains(words), "{step}: {words}") };
+    let full = |b: &Bot| b.trials.as_ref().unwrap()[0].done.unwrap().mw;
+    std::thread::scope(|t| {
+        t.spawn(move || {
+            let mut b = app(called(CITY[0]), "prawda-zlecenie", SCREENS[0]);
+            says(0, "Przeczytaj zamówienie", &format!("{:.0} mln", ORDERS[0].budget));
+            assert!(cost(&b.plan) > ORDERS[0].budget);
+            until(&mut b, "Przeczytaj wynik");
+            says(0, "Przeczytaj wynik", "1385 MW");
+            assert!((full(&b) - 1385.0).abs() < 1.0 && b.trials.as_ref().unwrap().iter().all(|t| t.done.unwrap().good));
+            until(&mut b, "Zwęź rdzeń do 3 m");
+            let price = |b: &Bot, k| worth(&b.plan, b.plan.first(k).unwrap());
+            assert!(b.plan.items.iter().all(|i| worth(&b.plan, i) <= price(&b, Kind::Core)));
+            let was = b.check.spec.unwrap().rated;
+            until(&mut b, "Obniż rdzeń do 3 m");
+            assert!(b.check.spec.unwrap().rated < 0.5 * was);
+            until(&mut b, "Znajdź, co się nudzi");
+            assert!((b.check.spec.unwrap().rated * 3.0 / was - 1.0).abs() < 0.01 && b.check.room.iter().all(|r| (r - 3.0).abs() < 0.01), "{:?}", b.check.room);
+            assert!([Kind::Condenser, Kind::Tower, Kind::Pump].iter().all(|&k| price(&b, k) < price(&b, Kind::Turbine) + price(&b, Kind::Generator)));
+            until(&mut b, "Zmieść się w cenie");
+            let (room, paid) = (b.check.room, cost(&b.plan));
+            assert!((1.18..1.23).contains(&room[0]) && room[1] > 2.9 && room[3] > 2.9 && (1900.0..1960.0).contains(&paid), "{room:?} {paid}");
+            // Obie drogi z podpowiedzi sa dobre.
+            let plan = b.plan.clone();
+            slim(&mut b);
+            assert!((140.0..160.0).contains(&(paid - cost(&b.plan))) && b.check.room[3] > 1.0);
+            until(&mut b, "Zacznij dyżur");
+            assert!(full(&b) >= 450.0);
+            b.plan = plan;
+            resize(&mut b, Kind::Condenser, 1, 80.0);
+            assert!(b.check.room[1] > 1.0 && cost(&b.plan) <= ORDERS[0].budget);
+            until(&mut b, "Zobacz, co cię czeka");
+            says(0, "Zobacz, co cię czeka", &format!("Od {PASS} punktów"));
+            says(0, "Zobacz, co cię czeka", &format!("{:.0} mln", Book([PASS + 1, 0, 0]).bonus(1)));
+            for o in &ORDERS[1..] { says(0, "koniec", &format!("{:.0} MW", o.mw)) }
+        });
+        t.spawn(move || {
+            let mut b = app(called(CITY[1]), "prawda-noc", SCREENS[0]);
+            until(&mut b, "Przeczytaj noc z wykresu");
+            let d = b.run.as_ref().unwrap().shift.as_ref().unwrap();
+            assert!([(5.0, 0.3), (10.0, 0.3), (11.0, 1.0)].iter().all(|(h, v)| (d.demand(h * 3600.0) / d.full - v).abs() < 1.0e-6));
+            until(&mut b, "Zobacz, co zgasiło reaktor");
+            says(1, "Zobacz, co zgasiło reaktor", "Przy 20%");
+            assert!((0.199..0.202).contains(&plant(&mut b).rods), "{}", plant(&mut b).rods);
+            until(&mut b, "Zobacz miasto bez prądu");
+            says(1, "Zobacz miasto bez prądu", "dwa razy tyle");
+            let p = plant(&mut b);
+            assert!((1.9..2.2).contains(&p.xenon) && p.target == 1.0 && p.electric < 10.0, "{} {}", p.xenon, p.electric);
+            let mut p = p.clone();
+            while p.power() < 0.5 * p.spec.rated && p.time < 40.0 * 3600.0 { p.run(600.0) }
+            assert!((24.0 + 3.0..24.0 + 12.0).contains(&(p.time / 3600.0)), "rusza po {}", p.time / 3600.0);
+            until(&mut b, "Obudź reaktor");
+            let held = plant(&mut b).rods;
+            // Kilka minut do pelnej mocy, a miastu nie brakuje pradu ani przez chwile.
+            until(&mut b, "Poczekaj do piątej jeszcze raz");
+            let r = b.run.as_ref().unwrap();
+            let (d, mut p) = (r.shift.as_ref().unwrap(), r.plant.clone());
+            let from = p.time;
+            let mut full = None;
+            while p.time < 11.0 * 3600.0 {
+                p.run(10.0);
+                assert!(d.lack(&p) == 0.0, "{}", p.time);
+                if p.power() > 0.97 * p.spec.rated { full = full.or(Some(p.time - from)) }
+            }
+            assert!(full.is_some_and(|t| t < 900.0), "{full:?}");
+            until(&mut b, "Porównaj obie noce");
+            let p = plant(&mut b);
+            assert!(p.rods > held + 0.02 && p.electric > 0.97 * p.spec.rated / 2.87, "{} {held} {}", p.rods, p.electric);
+        });
+        // Granica, o ktorej mowi podpowiedz, i cena przetrwania.
+        for low in [0.59, 0.60, 0.65, 0.75] {
+            t.spawn(move || {
+                let mut p = Plan::preset(Fuel::Rbmk).check().plant().unwrap();
+                p.run(10.0);
+                let full = p.electric;
+                p.target = low;
+                p.run(6.0 * 3600.0);
+                assert_eq!(p.starved, low < 0.6, "{low}");
+                assert!(p.starved || p.electric >= 1.98 * 0.3 * full, "{low}");
+            });
+        }
+        t.spawn(move || {
+            says(1, "koniec", "po ok. pół godzinie");
+            let mut p = Plan::preset(Fuel::Pwr).check().plant().unwrap();
+            p.run(10.0);
+            p.target = 0.3;
+            p.run(6.0 * 3600.0);
+            let (from, bor) = (p.time, p.boron);
+            p.target = 1.0;
+            while p.power() < 0.98 * p.spec.rated && p.time < from + 7200.0 { p.run(30.0) }
+            assert!((22.0..38.0).contains(&((p.time - from) / 60.0)) && p.boron < bor - 30.0, "{} {bor} {}", (p.time - from) / 60.0, p.boron);
+        });
+        t.spawn(move || {
+            says(1, "koniec", "ok. 60%");
+            for seed in 0..50 {
+                let d = elektrownia::shift::Shift::new(seed, 1.0);
+                let least = (0..=24).map(|h| d.demand(h as f64 * 3600.0)).fold(1.0, f64::min);
+                assert!((0.57..0.64).contains(&least), "{least}");
+            }
         });
     });
 }

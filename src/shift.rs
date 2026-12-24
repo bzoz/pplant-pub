@@ -112,6 +112,17 @@ impl Shift {
         Shift { load: vec![0.8; 25], fault, from, drill: true, then, ..Self::new(0, full) }
     }
 
+    /// Noc bez usterki: jest 22:00, od 23:00 do 4:00 miasto chce 30% pradu, a o 5:00 znowu calosci.
+    pub fn night(p: &mut Plant) -> Self {
+        p.time = 4.0 * 3600.0;
+        let load = (0..25).map(|h| if (5..=10).contains(&h) { 0.3 } else { 1.0 }).collect();
+        Shift { load, from: f64::INFINITY, ..Self::drill(p.electric, Place::Gauge) }
+    }
+    /// Czy nic sie nie zepsuje, wiec ekipa jest niepotrzebna.
+    pub fn quiet(&self) -> bool {
+        self.from.is_infinite()
+    }
+
     /// Ile pradu chce miasto po `t` sekundach dyzuru [MW].
     pub fn demand(&self, t: f64) -> f64 {
         let h = (t / 3600.0).clamp(0.0, 24.0);

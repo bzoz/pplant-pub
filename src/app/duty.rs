@@ -69,10 +69,11 @@ impl App {
         k.text(x, y0 + 128.0 * s, tr(state), 17.0, Bold, if far { RED } else { GREEN });
         // --- wykres calej doby ---
         let (gx, gw, top, low) = (x + side + 8.0 * s, x1 - 18.0 * s - x - side - 8.0 * s, y0 + 16.0 * s, y0 + 108.0 * s);
-        let at = |t: f64, v: f64| [gx + gw * (t / DAY).clamp(0.0, 1.0) as f32, low - (low - top) * ((v - 0.4) / 0.65).clamp(0.0, 1.0) as f32];
+        let foot = if d.quiet() { 0.0 } else { 0.4 };
+        let at = |t: f64, v: f64| [gx + gw * (t / DAY).clamp(0.0, 1.0) as f32, low - (low - top) * ((v - foot) / (1.05 - foot)).clamp(0.0, 1.0) as f32];
         for n in 0..=4 {
             let t = DAY * n as f64 / 4.0;
-            let q = at(t, 0.4);
+            let q = at(t, foot);
             k.p.line([q[0], top], [q[0], low], 1.0 * s, WORK.edge);
             let name = Shift::clock(t);
             let wide = k.p.width(&name, 15.0 * s, Regular);
