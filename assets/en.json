@@ -1786,5 +1786,9 @@
  "Zgadnij, czy mocy będzie więcej.": "Guess whether there will be more power.",
  "Porównaj oba paliwa": "Compare the two fuels",
  "Moc jest taka sama, bo automat trzyma ją na 100%. Pręty siedzą głębiej i łapią nadmiar neutronów. Będzie z czego dokładać przez prawie trzy lata.": "The power is the same, because the automatic control holds it at 100%. The rods sit deeper and absorb the extra neutrons. The reserve will last almost three years.",
- "Mocniejsze paliwo nie daje więcej mocy, tylko wystarcza na dłużej. Zwykłe elektrownie używają najczęściej do 5%. Uran powyżej 20% pilnie się strzeże, bo nadaje się też na bombę. Pływają na nim niektóre okręty podwodne i przez wiele lat nie wymieniają paliwa.": "Stronger fuel does not give more power, it just lasts longer. Ordinary plants mostly use up to 5%. Uranium above 20% is closely guarded, because it can also be used for a bomb. Some submarines run on it and go many years without changing fuel."
+ "Mocniejsze paliwo nie daje więcej mocy, tylko wystarcza na dłużej. Zwykłe elektrownie używają najczęściej do 5%. Uran powyżej 20% pilnie się strzeże, bo nadaje się też na bombę. Pływają na nim niektóre okręty podwodne i przez wiele lat nie wymieniają paliwa.": "Stronger fuel does not give more power, it just lasts longer. Ordinary plants mostly use up to 5%. Uranium above 20% is closely guarded, because it can also be used for a bomb. Some submarines run on it and go many years without changing fuel.",
+ "Rdzeń jest szerszy niż zbiornik": "The core is wider than the vessel",
+ "Obudowa nie obejmuje całego zbiornika, więc wyciek trafi na zewnątrz": "The containment does not enclose the whole vessel, so a leak will get outside",
+ "Miasto wymaga szczelnej obudowy wokół całego zbiornika.": "The city requires a sealed containment around the whole vessel.",
+ "Zacznij od gotowca": "Start from the ready-made plant"
 }

@@ -443,6 +443,7 @@ impl App {
     pub fn open(&mut self, p: Plan) {
         self.put_by();
         self.order = None;
+        self.trials = None;
         self.plan = p;
         self.check = self.plan.check();
         self.run = None;
@@ -1034,6 +1035,7 @@ impl App {
                 ink.p.center(f[0] + f[2] / 2.0, y + 29.0 * s, &t, 19.0 * s, Medium, alpha(LINE, k));
             }
         }
+        let drawn = i.released || !i.keys.is_empty();
         if !i.left {
             if matches!(self.drag, Drag::Item(..) | Drag::Size(..) | Drag::Bend(_)) {
                 self.changed();
@@ -1042,6 +1044,8 @@ impl App {
                 self.drag = Drag::None;
             }
         }
+        // Rysunek zlecenia zapisuje sie sam po kazdym ruchu.
+        if drawn && self.run.is_none() { self.put_by() }
         self.paint = Some(paint);
         let hdr = self.hdr.filter(|_| self.hdr_on);
         Frame {
@@ -2303,6 +2307,21 @@ impl App {
             if k.button([x, y, wide, 42.0 * s], tr("Usuń"), false) { self.delete() }
             y += 78.0 * s;
         }
+        // --- zlecenie: moc i cena sa zawsze na wierzchu ---
+        if let Some(n) = self.order {
+            let (paid, limit) = self.bill();
+            k.text(x, y, tr("Zamówiona moc"), 17.5, Medium, l.sub);
+            k.p.right(x + wide, y, &format!("{} MW", num(crate::order::ORDERS[n].mw, 0)), 18.5 * s, Bold, l.text);
+            y += 28.0 * s;
+            k.text(x, y, tr("Cała elektrownia"), 17.5, Medium, l.sub);
+            k.p.right(x + wide, y, &trials::budget(paid, limit), 18.5 * s, Bold, if paid <= limit { l.text } else { RED });
+            y += 18.0 * s;
+            if self.chosen.is_none() {
+                if k.button([x, y, wide, 38.0 * s], tr("Zacznij od gotowca"), false) && !self.menu { self.restart(n) }
+                y += 38.0 * s;
+            }
+            y += 34.0 * s;
+        }
         // --- sprawdzenie projektu ---
         k.text(x, y, tr("Sprawdzenie projektu"), 21.0, Bold, l.text);
         y += 36.0 * s;
@@ -2323,7 +2342,7 @@ impl App {
             y += 38.0 * s;
         }
         // Gdy na monitorze brakuje miejsca nad przyciskiem, zostaja same uwagi, bez pochwal.
-        let tight = !self.small && y + (self.check.notes.len() as f32 * 46.0 + 80.0) * s > h - 110.0 * s;
+        let tight = !self.small && y + (self.check.notes.len() as f32 * 46.0 + 80.0) * s > h - if self.order.is_some() { 160.0 } else { 110.0 } * s;
         for (lev, t) in self.check.notes.clone() {
             if tight && matches!(lev, Level::Good) { continue }
             let c = match lev { Level::Good => GREEN, Level::Warn => ACCENT, Level::Bad => RED };
@@ -2335,14 +2354,14 @@ impl App {
         if ready && self.lesson.as_ref().is_none_or(|l| l.course().guards()) && self.plan.bench.is_none() && self.check.spec.is_some_and(|q| !q.open && !q.magic && !q.ship) {
             y += 20.0 * s;
             let (paid, limit) = self.bill();
-            if let Some(n) = self.order {
-                k.text(x, y, tr("Zamówiona moc"), 17.5, Medium, l.sub);
-                k.p.right(x + wide, y, &format!("{} MW", num(crate::order::ORDERS[n].mw, 0)), 18.5 * s, Bold, l.text);
-                y += 28.0 * s;
+            let ordered = self.order.is_some();
+            if !ordered {
+                k.text(x, y, tr("Zabezpieczenia"), 17.5, Medium, l.sub);
+                k.p.right(x + wide, y, &trials::budget(paid, limit), 18.5 * s, Bold, if paid <= limit { l.text } else { RED });
             }
-            k.text(x, y, tr(if self.order.is_some() { "Cała elektrownia" } else { "Zabezpieczenia" }), 17.5, Medium, l.sub);
-            k.p.right(x + wide, y, &trials::budget(paid, limit), 18.5 * s, Bold, if paid <= limit { l.text } else { RED });
-            if k.button([x, y + 14.0 * s, wide, 44.0 * s], tr(if self.order.is_some() { "Odbiór" } else { "Próby awarii" }), self.trials.is_some()) && !self.menu { self.try_out() }
+            // Odbior stoi tuz nad Uruchom, zeby uwagi go nie zepchnely.
+            let at = if ordered && !self.small { h - 154.0 * s } else { y + 14.0 * s };
+            if k.button([x, at, wide, 44.0 * s], tr(if self.order.is_some() { "Odbiór" } else { "Próby awarii" }), self.trials.is_some()) && !self.menu { self.try_out() }
             y += 78.0 * s;
         }
         let r = [x, h - 100.0 * s, wide, 64.0 * s];

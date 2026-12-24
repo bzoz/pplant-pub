@@ -73,6 +73,22 @@ fn zlecenie_od_karty_do_premii() {
     idle(&mut a, 3);
     assert_eq!(a.deals().0[0], 95);
 
+    // Wyniki odbioru nie przechodza na nastepne zlecenie, a rysunek bez rdzenia wraca do gotowca.
+    a.take(0);
+    examine(&mut a);
+    a.take(1);
+    assert!(a.trials.is_none() && a.plan == begin(1));
+    a.plan.items.clear();
+    a.take(1);
+    assert_eq!(a.plan, begin(1));
+    // Kazdy ruch mysza zapisuje rysunek, wiec zamkniecie okna nic nie zabiera.
+    a.plan.name = "Moje".into();
+    a.frame(&Input { mouse: [-1.0e6; 2], released: true, ..Default::default() }, 1600.0, 900.0, 1.0 / 60.0);
+    let mut b = App::new();
+    b.folder = a.folder.clone();
+    b.take(1);
+    assert_eq!(b.plan.name, "Moje");
+
     // Zwykly projekt po zleceniu ma zwykle proby.
     a.open(begin(0));
     a.try_out();

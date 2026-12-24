@@ -137,6 +137,8 @@ impl Shift {
         // --- usterka narasta powoli, zeby bylo co zauwazyc ---
         let age = if self.fixed.is_some() { 0.0 } else { (p.time - self.from).max(0.0) / 3600.0 };
         match self.fault {
+            // Naprawiony czujnik wraca powoli: na nagly skok automat dolalby zimnej wody i zrobil SCRAM.
+            Place::Gauge if self.fixed.is_some() => p.drift = (p.drift - 0.43 * p.spec.level * dt / 900.0).max(0.0),
             Place::Gauge => p.drift = 0.43 * p.spec.level * (age / 5.0).min(1.0),
             Place::Bypass => p.seep = 0.30 * (age / 1.5).min(1.0),
             _ => p.worn = 0.75 * (age / 3.0).min(1.0),
@@ -189,7 +191,7 @@ impl Shift {
             ("Wyłączenia reaktora (SCRAM)", self.scrams.to_string(), 10.0 * self.scrams as f64),
             ("Ekipa wysłana na próżno", self.wrong.to_string(), 5.0 * self.wrong as f64),
         ];
-        if self.fixed.is_none() { v.push(("Usterka nieznaleziona", String::new(), 15.0)) }
+        if self.fixed.is_none() { v.push(("Usterka nieznaleziona", String::new(), 25.0)) }
         v
     }
     pub fn score(&self) -> u32 {
@@ -247,6 +249,29 @@ mod tests {
                     });
                     assert!(good.score() >= 90 && good.scrams == 0 && good.fixed.is_some(), "{f:?} {}", good.score());
                     assert!(bad.score() + 14 < good.score(), "{f:?} {} {}", bad.score(), good.score());
+                });
+            }
+        });
+    }
+
+    /// Naprawa czujnika w wiekszym rdzeniu wywolywala SCRAM, bo wskazanie wracalo jednym skokiem.
+    #[test]
+    fn naprawa_czujnika_nie_wylacza_reaktora() {
+        std::thread::scope(|t| {
+            for from in [4.0, 7.0] {
+                t.spawn(move || {
+                    let plan = Plan::preset(Fuel::Bwr);
+                    let mut p = plan.check().plant().unwrap();
+                    let mut s = Shift::new(7, 1350.0);
+                    (s.fault, s.from) = (Place::Gauge, from * 3600.0);
+                    p.target = 1350.0 / 1385.0;
+                    while p.time < s.from + 3.0 * 3600.0 {
+                        if (p.time * 100.0).round() as u64 % 6000 == 0 { p.target = (p.target + 0.5 * (s.demand(p.time) - p.electric) / s.full).clamp(0.05, 1.0) }
+                        if p.time > s.from + 3600.0 && s.fixed.is_none() { s.send(Place::Gauge, p.time) }
+                        p.step();
+                        s.step(&mut p, 0.01);
+                    }
+                    assert!(s.fixed.is_some() && p.drift == 0.0 && s.scrams == 0, "{from}: {} {:?}", p.drift, p.events);
                 });
             }
         });

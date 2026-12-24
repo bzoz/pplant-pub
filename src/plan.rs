@@ -329,6 +329,11 @@ impl Item {
     fn within(&self, o: &Item) -> bool {
         o.holds(self.center())
     }
+    /// Czy miesci sie w calosci.
+    fn inside(&self, o: &Item) -> bool {
+        let (a, b) = (self.bounds(), o.bounds());
+        a[0] >= b[0] && a[1] >= b[1] && a[2] <= b[2] && a[3] <= b[3]
+    }
 }
 
 pub const DIRS: [V2; 4] = [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]];
@@ -793,6 +798,7 @@ impl Plan {
             say(Bad, "Rdzeń musi stać w zbiorniku albo w basenie");
             return c;
         };
+        if core.size[0] > home.size[0] { say(Bad, "Rdzeń jest szerszy niż zbiornik") }
         if let Some(rig) = self.bench.filter(|r| *r != Rig::Power) { return self.workshop_check(rig, core.fuel, c) }
         let open = home.kind == Pool;
         let magic = core.fuel == Fuel::Magic;
@@ -995,9 +1001,9 @@ impl Plan {
                 (end - near).abs() <= 80.0 && (g.center()[1] - t.center()[1]).abs() < 25.0
             }));
             if !c.generator { notes.push((Warn, "Generator nie jest na wale turbiny: nie będzie prądu")) }
-            k.contained = self.first(Containment).is_some_and(|b| home.within(b));
+            k.contained = self.first(Containment).is_some_and(|b| home.inside(b));
             if k.gas.is_some() && !k.contained { notes.push((Good, "Promieniotwórczość trzymają same kule, więc szczelna obudowa nie jest konieczna")) }
-            if !k.contained && !magic && k.gas.is_none() { notes.push((Warn, "Brak obudowy: wyciek trafi na zewnątrz")) }
+            if !k.contained && !magic && k.gas.is_none() { notes.push((Warn, if self.first(Containment).is_some() { "Obudowa nie obejmuje całego zbiornika, więc wyciek trafi na zewnątrz" } else { "Brak obudowy: wyciek trafi na zewnątrz" })) }
             match self.first(Lid) {
                 Some(l) => {
                     let mut lid = k.lid.unwrap_or(crate::plant::Lid { mass: 90.0, area: 36.0, bolts: 110.0, space: 100.0 });

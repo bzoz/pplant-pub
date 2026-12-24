@@ -83,7 +83,8 @@ pub fn worth(plan: &Plan, i: &Item) -> f64 {
         Kind::Vessel => 450.0 * w * w * h,
         Kind::Containment => 400.0 * w * w * h,
         Kind::Turbine => 450.0 * w * h,
-        Kind::Generator => 100.0 * w * h,
+        // Generator musi przyjac moc turbiny, wiec placi sie za nia, a nie za rysunek.
+        Kind::Generator => plan.first(Kind::Turbine).map_or(100.0, |t| 100.0 * (t.size[0] * t.size[1] / (180.0 * 110.0)) as f64),
         Kind::Condenser | Kind::Exchanger => 150.0 * w * h,
         Kind::Tower => 220.0 * w * w * h.sqrt(),
         Kind::Sea => 100.0 * w * h,
@@ -179,6 +180,15 @@ mod tests {
             let p = begin(n);
             assert!(cost(&p) > ORDERS[n].budget || judge(n, &p).iter().any(|o| !o.1.good), "{n}");
         }
+    }
+    /// Malenka obudowa i zbiornik wezszy od rdzenia byly prawie za darmo.
+    #[test]
+    fn nie_da_sie_oszczedzic_na_niby() {
+        let set = |k: Kind, size: [f32; 2]| { let mut p = solved(1); let id = p.first(k).unwrap().id; let i = p.item_mut(id).unwrap(); let c = i.center(); i.size = size; i.at = [c[0] - size[0] / 2.0, c[1] - size[1] / 2.0]; p };
+        assert!(solved(1).check().spec.unwrap().contained);
+        assert!(!set(Kind::Containment, [40.0, 40.0]).check().spec.unwrap().contained);
+        assert!(!set(Kind::Vessel, [70.0, 420.0]).check().ready());
+        assert_eq!(cost(&set(Kind::Generator, [40.0, 40.0])), cost(&solved(1)));
     }
     #[test]
     fn premia_i_kolejnosc() {

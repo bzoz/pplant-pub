@@ -25,12 +25,20 @@ impl App {
     pub fn take(&mut self, n: usize) {
         // Najpierw stary projekt, bo to moze byc to samo zlecenie.
         self.put_by();
-        let old = store::read(&self.sheet_of(n)).and_then(|t| Plan::load(&t).ok());
+        let old = store::read(&self.sheet_of(n)).and_then(|t| Plan::load(&t).ok()).filter(|p| p.first(Kind::Core).is_some());
         self.open(old.unwrap_or_else(|| begin(n)));
         self.order = Some(n);
         self.tool = Tool::Select;
         self.real = false;
         self.message = Some((tr("Zaprojektuj elektrownię o zamówionej mocy i zmieść się w cenie. Gdy będzie gotowa, naciśnij Odbiór.").into(), 14.0));
+    }
+    /// Od nowa z gotowca. Cofnij przywraca poprzedni rysunek.
+    pub(super) fn restart(&mut self, n: usize) {
+        self.mark();
+        self.plan = begin(n);
+        (self.chosen, self.trace, self.fit) = (None, None, true);
+        self.changed();
+        self.put_by();
     }
     /// Co kosztuje projekt i ile wolno wydac: w zleceniu liczy sie wszystko, poza nim same zabezpieczenia.
     pub(super) fn bill(&self) -> (f64, f64) {

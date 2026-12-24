@@ -9,6 +9,8 @@ const SLICE: u128 = if cfg!(target_arch = "wasm32") { 24 } else { 10 };
 
 impl App {
     pub fn try_out(&mut self) {
+        if !self.check.ready() { return }
+        if self.order.is_some() && !self.check.spec.is_some_and(|s| s.contained) { return self.say(tr("Miasto wymaga szczelnej obudowy wokół całego zbiornika.")) }
         if self.order.is_some() && self.plan.first(Kind::Core).is_some_and(|c| c.fuel != Fuel::Bwr) { return self.say(tr("To zlecenie jest na reaktor BWR.")) }
         self.put_by();
         self.message = None;
