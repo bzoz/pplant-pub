@@ -15,6 +15,8 @@ pub struct Order {
     pub mw: f64,
     /// Ile wolno wydac na cala elektrownie [mln zl].
     pub budget: f64,
+    /// Ile blokow razem daje te moc i miesci sie w tej cenie: jeden albo dwa. Kazdy to osobny projekt.
+    pub blocks: usize,
     /// Proby na odbiorze. Pierwsza to zawsze praca pelna moca.
     pub cases: &'static [Case],
 }
@@ -22,8 +24,10 @@ pub struct Order {
 /// Zlecenia z lekcji. Pierwsze otwiera wszystkie reaktory.
 pub const TOWN: usize = 1;
 pub const CITY: usize = 4;
+/// Dwa bloki.
+pub const METRO: usize = 7;
 /// Od najmniejszej mocy.
-pub const ORDERS: [Order; 7] = [
+pub const ORDERS: [Order; 8] = [
     Order {
         name: "Wyspa: 150 MW",
         about: "HTR z kulami. Gdy ucieknie hel i zgaśnie prąd, ma ostygnąć sam.",
@@ -31,6 +35,7 @@ pub const ORDERS: [Order; 7] = [
         slot: 6,
         mw: 150.0,
         budget: 1090.0,
+        blocks: 1,
         cases: &[Case::Full, Case::Wave, Case::Helium],
     },
     Order {
@@ -40,6 +45,7 @@ pub const ORDERS: [Order; 7] = [
         slot: 0,
         mw: 450.0,
         budget: 1900.0,
+        blocks: 1,
         cases: &[Case::Full, Case::Grid],
     },
     Order {
@@ -49,6 +55,7 @@ pub const ORDERS: [Order; 7] = [
         slot: 5,
         mw: 650.0,
         budget: 2100.0,
+        blocks: 1,
         cases: &[Case::Full, Case::Grid, Case::Pumps, Case::Jam],
     },
     Order {
@@ -58,6 +65,7 @@ pub const ORDERS: [Order; 7] = [
         slot: 3,
         mw: 950.0,
         budget: 2450.0,
+        blocks: 1,
         cases: &[Case::Full, Case::Grid, Case::Wave, Case::Break],
     },
     Order {
@@ -67,6 +75,7 @@ pub const ORDERS: [Order; 7] = [
         slot: 1,
         mw: 1350.0,
         budget: 2950.0,
+        blocks: 1,
         cases: &[Case::Full, Case::Grid, Case::Break, Case::Pumps],
     },
     Order {
@@ -76,6 +85,7 @@ pub const ORDERS: [Order; 7] = [
         slot: 4,
         mw: 1600.0,
         budget: 3750.0,
+        blocks: 1,
         cases: &[Case::Full, Case::Grid, Case::Wave, Case::Break, Case::Pumps, Case::Worst],
     },
     Order {
@@ -85,7 +95,18 @@ pub const ORDERS: [Order; 7] = [
         slot: 2,
         mw: 2000.0,
         budget: 3900.0,
+        blocks: 1,
         cases: &[Case::Full, Case::Grid, Case::Wave, Case::Break, Case::Pumps, Case::Worst],
+    },
+    Order {
+        name: "Aglomeracja: 3000 MW",
+        about: "Dwa BWR dla jednego miasta. Gdy jeden stoi, prąd daje drugi.",
+        fuel: Fuel::Bwr,
+        slot: 7,
+        mw: 3000.0,
+        budget: 6300.0,
+        blocks: 2,
+        cases: &[Case::Full, Case::Grid, Case::Break, Case::Pumps],
     },
 ];
 /// Od tylu punktow z dyzuru zlecenie jest wykonane.
@@ -207,18 +228,23 @@ pub fn begin(n: usize) -> Plan {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::auto::{defaults, Act, Rule, Sensor, When};
     use crate::trial::Trial;
 
     /// Tak projektuje rozsadny gracz: rdzen i to, co odbiera cieplo, dobrane do mocy, a do tego potrzebne zabezpieczenia.
     pub fn solved(n: usize) -> Plan {
-        let mut p = begin(n);
-        let fuel = ORDERS[n].fuel;
+        let o = &ORDERS[n];
+        // Z dwoch jednakowych blokow kazdy daje polowe i troche zapasu na czas, gdy drugi stoi.
+        let mw = if o.blocks == 2 { 0.51 * o.mw } else { o.mw };
+        Plan { name: begin(n).name, ..sized(o.fuel, mw, o.cases) }
+    }
+    fn sized(fuel: Fuel, mw: f64, cases: &[Case]) -> Plan {
+        let mut p = Plan::preset(fuel);
         let (pwr, htr) = (fuel == Fuel::Pwr, fuel == Fuel::Pebble);
         let was = p.first(Kind::Core).unwrap().size;
-        let want = ORDERS[n].mw as f32 * 1.013 / match fuel { Fuel::Pwr => 963.0, Fuel::Pebble => 96.3, Fuel::Heavy => 686.0, _ => 1385.0 };
+        let want = mw as f32 * 1.013 / match fuel { Fuel::Pwr => 963.0, Fuel::Pebble => 96.3, Fuel::Heavy => 686.0, _ => 1385.0 };
         // Najmniejszy wystarczajacy rdzen z siatki co pol metra; `r` to jego moc wzgledem gotowca. Zloze kul rosnie tylko w gore, a CANDU juz wystarcza.
         let sizes = (4..=14).flat_map(|w| (4..=40).map(move |h| [w as f32 * 10.0, h as f32 * 10.0])).filter(|c| if htr { c[0] == was[0] } else { c[1] <= 90.0 }).chain([was]);
         let power = |c: [f32; 2]| (c[0] / was[0]).powi(2) * c[1] / was[1];
@@ -251,7 +277,7 @@ mod tests {
             i.size = new;
             if i.kind == Kind::Pump { i.power = r.max(0.8) }
         }
-        let asks = |c: Case| ORDERS[n].cases.contains(&c) && !htr;
+        let asks = |c: Case| cases.contains(&c) && !htr;
         if asks(Case::Jam) {
             let mut r = defaults(&fuel.spec());
             r.push(Rule { when: When::AfterScram, ..Rule::new(Sensor::Flux, true, 0.2, Act::Dump) });
@@ -265,26 +291,75 @@ mod tests {
         }
         p
     }
+    /// Cena calego zlecenia, gdy oba bloki sa takie same.
+    fn paid(n: usize, p: &Plan) -> f64 { ORDERS[n].blocks as f64 * cost(p) }
     fn judge(n: usize, p: &Plan) -> Vec<(Case, crate::trial::Outcome)> {
         let c = p.check();
         assert!(c.ready(), "{:?}", c.notes);
         std::thread::scope(|s| {
-            let all: Vec<_> = Trial::some(&c, ORDERS[n].cases, ORDERS[n].mw).into_iter().map(|mut t| s.spawn(move || { while t.done.is_none() { t.go(60.0) } (t.case, t.done.unwrap()) })).collect();
+            let all: Vec<_> = Trial::some(&c, ORDERS[n].cases, ORDERS[n].mw / ORDERS[n].blocks as f64).into_iter().map(|mut t| s.spawn(move || { while t.done.is_none() { t.go(60.0) } (t.case, t.done.unwrap()) })).collect();
             all.into_iter().map(|t| t.join().unwrap()).collect()
         })
+    }
+
+    /// Dwa jednakowe bloki dla miasta. Gracz prowadzi prad za zapotrzebowaniem i po godzinie od usterki wysyla ekipe,
+    /// a chory blok zatrzymuje od razu albo dopiero wtedy, gdy miasto chce mniej niz `below` pelnej mocy.
+    fn pair_duty(base: &crate::plant::Plant, fault: crate::shift::Place, below: f64) -> crate::shift::Shift {
+        let mut p = [base.clone(), base.clone()];
+        for q in &mut p { q.run(1.0); q.time = 0.0 }
+        let full = ORDERS[METRO].mw;
+        let mut s = crate::shift::Shift::twins(7, full, [&base.spec, &base.spec]);
+        (s.fault, s.from) = (fault, 3600.0);
+        let sick = s.pair.as_ref().unwrap().sick;
+        // Do osmej rano widac cala naprawe i powrot na pelna moc.
+        while p[0].time < 14.0 * 3600.0 && s.wreck.is_none() {
+            let (now, want) = (p[0].time, s.demand(p[0].time));
+            if now.round() as u64 % 60 == 0 {
+                let e = 0.5 * (want - p[0].electric - p[1].electric) / p[0].full;
+                let known = s.mending().is_some();
+                let [mut ill, mut well] = [p[sick].target, p[1 - sick].target];
+                if known && want < below * full { (ill, well) = (0.05, well + e) }
+                // Zdrowy blok daje tyle, ile moze, a chory reszte.
+                else if known { (ill, well) = (ill + e, well + 0.1) }
+                else { (ill, well) = (ill + 0.5 * e, well + 0.5 * e) }
+                if s.fixed.is_some() { let m = 0.1 * (well - ill); (ill, well) = (ill + m, well - m) }
+                (p[sick].target, p[1 - sick].target) = (ill.clamp(0.05, 1.0), well.clamp(0.05, 1.0));
+            }
+            if now > s.from + 3600.0 && s.fixed.is_none() { s.pair.as_mut().unwrap().here = sick; s.send(fault, now) }
+            for q in &mut p { q.run(1.0) }
+            let [x, y] = &mut p;
+            s.both([x, y], 1.0);
+        }
+        // Reszta doby jest juz zwykla.
+        for h in 14..24 { s.need += s.demand((h as f64 + 0.5) * 3600.0) }
+        println!("{fault:?} ponizej {below}: {} pkt {:?} naprawa {:?} {:?}", s.score(), s.lines(), s.fixed.map(|t| t / 3600.0), p[sick].events);
+        s
+    }
+    /// Kto poczeka z postojem, az miasto zechce mniej, dostaje duzo. Kto zatrzyma blok w szczycie albo wcale, nie zalicza.
+    #[test]
+    fn dwa_bloki_wymagaja_decyzji() {
+        use crate::shift::Place;
+        let base = &solved(METRO).check().plant().unwrap();
+        std::thread::scope(|t| {
+            for f in [Place::Gauge, Place::Bypass, Place::Cooling] {
+                t.spawn(move || { let s = pair_duty(base, f, 0.8); assert!(s.score() >= 80 && s.scrams == 0 && s.fixed.is_some(), "{f:?} {}", s.score()) });
+            }
+            t.spawn(|| { let s = pair_duty(base, Place::Bypass, 2.0); assert!(s.fixed.is_some() && s.score() < PASS, "od razu: {}", s.score()) });
+            t.spawn(|| { let s = pair_duty(base, Place::Bypass, 0.0); assert!(s.fixed.is_none() && s.score() < PASS, "wcale: {}", s.score()) });
+        });
     }
 
     #[test]
     fn kazde_zlecenie_da_sie_wykonac_w_budzecie() {
         let all: Vec<_> = std::thread::scope(|s| (0..ORDERS.len()).map(|n| s.spawn(move || { let p = solved(n); let r = judge(n, &p); (n, p, r) })).collect::<Vec<_>>().into_iter().map(|t| t.join().unwrap()).collect());
         for (n, p, r) in &all {
-            let (n, paid) = (*n, cost(p));
+            let (n, paid) = (*n, paid(*n, p));
             println!("{}: {paid:.0} z {:.0}, {r:?} {:?}", ORDERS[n].name, ORDERS[n].budget, p.check().notes.iter().filter(|n| n.0 != crate::plan::Level::Good).collect::<Vec<_>>());
             assert!(r.iter().all(|o| o.1.good), "{n}: {r:?}");
             assert!(!p.check().spec.unwrap().cramped(), "{n}: miasto nie przyjmie takiej obudowy");
         }
         for (n, p, _) in &all {
-            let (n, paid) = (*n, cost(p));
+            let (n, paid) = (*n, paid(*n, p));
             // Ma byc ciasno, ale nie na styk.
             assert!((0.85..0.98).contains(&(paid / ORDERS[n].budget)), "{n}: {paid}");
         }
@@ -384,7 +459,7 @@ mod tests {
     fn gotowiec_nie_wystarcza() {
         for n in 0..ORDERS.len() {
             let p = begin(n);
-            assert!(cost(&p) > ORDERS[n].budget || judge(n, &p).iter().any(|o| !o.1.good), "{n}");
+            assert!(paid(n, &p) > ORDERS[n].budget || judge(n, &p).iter().any(|o| !o.1.good), "{n}");
         }
     }
     #[test]
@@ -454,6 +529,7 @@ mod tests {
     #[test]
     fn premia_i_kolejnosc() {
         assert!(ORDERS.windows(2).all(|w| w[0].mw < w[1].mw && w[0].budget < w[1].budget));
+        assert!(ORDERS[METRO].blocks == 2 && ORDERS.iter().filter(|o| o.blocks == 1).count() == METRO);
         assert!(ORDERS[TOWN].slot == 0 && ORDERS[CITY].slot == 1 && ORDERS[TOWN].mw == 450.0 && ORDERS[CITY].mw == 1350.0);
         // Kazde zlecenie ma wlasne miejsce w pliku.
         let mut slots = ORDERS.map(|o| o.slot);
@@ -470,10 +546,10 @@ mod tests {
         (b.0[0], b.0[2]) = (100, 100);
         assert_eq!(open(&b), [0, 1, 2, 3, 4]);
         b.0[3] = 70;
-        assert!(b.open(5) && !b.open(6) && b.bonus(5) == 50.0);
-        assert_eq!(b.save(), "90 0 0 70 0 100 100");
+        assert!(b.open(5) && !b.open(6) && !b.open(METRO) && b.bonus(5) == 50.0);
+        assert_eq!(b.save(), "90 0 0 70 0 100 100 0");
         assert_eq!(Book::load(&b.save()), b);
-        assert_eq!(Book::load("smieci 500"), Book([0, 0, 0, 0, 100, 0, 0]));
+        assert_eq!(Book::load("smieci 500"), Book([0, 0, 0, 0, 100, 0, 0, 0]));
     }
     /// Zapisy z czasow, gdy zlecenia byly trzy (450, 1350 i 2000 MW) albo piec, z PWR na koncu.
     #[test]
@@ -484,7 +560,7 @@ mod tests {
             ("59 0 0", vec![], vec![450.0]),
             ("72 0 0", vec![450.0], vec![150.0, 450.0, 650.0, 950.0, 1350.0]),
             ("90 61 0", vec![450.0, 1350.0], vec![150.0, 450.0, 650.0, 950.0, 1350.0, 2000.0]),
-            ("90 80 60", vec![450.0, 1350.0, 2000.0], vec![150.0, 450.0, 650.0, 950.0, 1350.0, 2000.0]),
+            ("90 80 60", vec![450.0, 1350.0, 2000.0], vec![150.0, 450.0, 650.0, 950.0, 1350.0, 2000.0, 3000.0]),
             ("72 0 0 81 0", vec![450.0, 950.0], vec![150.0, 450.0, 650.0, 950.0, 1350.0, 1600.0]),
             ("90 80 60 75 65", vec![450.0, 950.0, 1350.0, 1600.0, 2000.0], ORDERS.map(|o| o.mw).to_vec()),
         ] {

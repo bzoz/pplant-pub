@@ -2958,6 +2958,166 @@ fn trudne_awarie_wybaczaja_pomylki() {
     });
 }
 
+const RODS_AND_DUTY: [&str; 4] = ["Wyrwany pręt w CANDU", "Wyrwany pręt w HTR", "Dyżur przy kulach", "Dyżur przy PWR"];
+
+/// Krotkie czekanie w lekcjach o wyrwanych pretach i o dyzurze w HTR i w PWR.
+#[test]
+fn przy_pretach_i_na_dyzurach_nie_czeka_sie_dlugo() {
+    std::thread::scope(|t| for name in RODS_AND_DUTY { t.spawn(move || clocked(name)); });
+}
+
+/// Liczby z tych lekcji zgadzaja sie z modelem w chwili, gdy gracz je czyta.
+#[test]
+fn prety_i_dyzury_mowia_prawde() {
+    use elektrownia::plant::{Plant, Trip};
+    use elektrownia::shift::Shift;
+    type P = Plant;
+    type D = Option<Shift>;
+    // Co byloby dalej, gdyby nikt nic nie zrobil: usterka narasta az do SCRAM.
+    fn bad(d: &D) -> Shift {
+        let d = d.as_ref().unwrap();
+        let mut q = Shift::drill(d.full, elektrownia::shift::Place::Cooling);
+        (q.fault, q.from) = (d.fault, d.from);
+        q
+    }
+    fn alone(p: &P, d: &D) -> P {
+        let (mut p, mut d) = (p.clone(), bad(d));
+        while p.scram.is_none() { p.step(); d.step(&mut p, 0.01); assert!(p.time < 20_000.0) }
+        p
+    }
+    fn part(p: &P) -> f64 { p.power() / p.spec.rated }
+    let facts: [(usize, &str, &str, fn(&P, &D) -> bool); 30] = [
+        // Tak mowi pierwszy krok, w ktorym elektrownia jeszcze nie pracuje.
+        (0, "Wyrwij pręt", "", |p, _| (99.0..101.0).contains(&p.pressure())),
+        (0, "Zobacz, kto zatrzymał moc", "półtora raza", |p, _| (1.45..1.55).contains(&(p.peak / p.spec.rated))),
+        (0, "Zobacz, kto zatrzymał moc", "pięciu setnych", |p, _| { let at = |t: &str| p.events.iter().find(|e| e.1.starts_with(t)).unwrap().0; (0.04..0.061).contains(&(at("SCRAM") - at("Pręt wyrwany"))) }),
+        (0, "Porównaj z PWR", "dwa razy większa", |p, _| (1.9..2.1).contains(&part(p)) && p.scram.is_some() && p.rods < 0.3),
+        (0, "Porównaj z PWR", "pięć razy mocniej", |p, _| (elektrownia::plan::Fuel::Pwr.spec().doppler / p.spec.doppler - 5.0).abs() < 0.01),
+        (0, "Zgaś reakcję", "Prętów nie ruszysz", |p, _| p.bath.jammed && p.melted() == 0.0),
+        (0, "Sprawdź, czy paliwo jest całe", "cały czas był pod wodą", |p, _| { let mut q = p.clone(); let mut bare = p.bare(); for _ in 0..180 { q.run(10.0); bare = bare.max(q.bare()) } bare == 0.0 && q.melted() == 0.0 && q.power() < 0.03 * p.spec.rated }),
+        // Ponad szesc minut do zgasniecia przez sam wtrysk.
+        (0, "Zgaś reakcję", "Prętów nie ruszysz", |p, _| { let mut q = p.clone(); while part(&q) > 0.1 { q.run(5.0) } (361.0..480.0).contains(&(q.time - p.time)) && q.melted() == 0.0 }),
+        (1, "Patrz na moc", "kilka sekund", |p, _| { let mut q = p.clone(); let (mut top, mut at) = (0.0, 0.0); for _ in 0..300 { q.run(0.1); if q.power() > top { (top, at) = (q.power(), q.time) } } (3.0..9.0).contains(&(at - p.time)) }),
+        (1, "Znajdź hamulec", "prawie pięciokrotnie", |p, _| (4.6..5.1).contains(&(p.peak / p.spec.rated))),
+        (1, "Znajdź hamulec", "30% powyżej pełnej", |p, _| (1.24..1.36).contains(&part(p)) && { let mut q = p.clone(); q.run(300.0); (1.24..1.36).contains(&part(&q)) }),
+        (1, "Zobacz, co ją zgasiło", "ponad 400 °C", |p, _| (400.0..500.0).contains(&(1620.0 - p.bed.top)) && p.scram.is_none() && p.neutrons < 1.0e-3 && p.rods < 0.5),
+        (1, "Zrozum, dlaczego wróciła", "ruszyła od nowa", |p, _| p.power() > p.spec.rated && p.scram.is_none() && !p.auto),
+        (1, "Poczekaj na pręty", "nie obudzi reakcji", |p, _| { let mut q = p.clone(); q.run(4.0 * 3600.0); q.neutrons < 1.0e-3 && q.dry < 1620.0 }),
+        (2, "Znajdź usterkę", "o 100 °C za gorące", |p, d| (p.dry - 850.0 - 100.0).abs() < 15.0 && p.recirc < 0.7 && d.as_ref().unwrap().fixed.is_none() && p.pressure() > 64.0),
+        (2, "Poczekaj na ekipę", "Przy 1200 °C", |p, d| { let q = alone(p, d); (1190.0..1210.0).contains(&q.dry) && q.time - p.time > 3600.0 }),
+        (2, "Patrz, jak stygną kule", "ile trzeba", |p, d| d.as_ref().unwrap().fixed.is_some() && p.scram.is_none()),
+        (2, "Znajdź ciśnienie helu", "ponad 60 barów", |p, _| p.pressure() > 60.0),
+        (2, "Znajdź drugą usterkę", "ciśnienie spada", |p, d| p.pressure() < 60.0 && (0.77..0.83).contains(&p.recirc) && d.as_ref().unwrap().fixed.is_none()),
+        (2, "Poczekaj na ekipę 2", "Poniżej 55 barów", |p, d| { let q = alone(p, d); q.scram.unwrap().0 == Trip::PressureLow && (54.0..56.0).contains(&q.pressure()) && q.time - p.time > 3600.0 }),
+        (2, "Zapamiętaj różnicę", "trzymała 80%", |p, _| (0.78..0.82).contains(&p.recirc) && p.pressure() > 63.0),
+        (2, "Porównuj trzy liczby 2", "prawie nic nie pokażą", |p, d| { let (mut q, mut d) = (p.clone(), bad(d)); q.target = 0.8; while q.pressure() > 60.0 { q.step(); d.step(&mut q, 0.01) } (q.dry - p.dry).abs() < 20.0 }),
+        (3, "Znajdź usterkę", "prawie wyjęte", |p, d| p.rods < 0.1 && (755.0..775.0).contains(&p.electric) && p.boron > 860.0 && d.as_ref().unwrap().fixed.is_none()),
+        (3, "Poczekaj na ekipę", "moc zacznie spadać", |p, d| { let (mut q, mut d) = (p.clone(), bad(d)); for _ in 0..720_000 { q.step(); d.step(&mut q, 0.01) } q.rods == 0.0 && part(&q) < 0.65 }),
+        (3, "Patrz, jak wracają pręty", "Boru ubywa", |p, _| { let mut q = p.clone(); q.run(900.0); q.boron < p.boron - 5.0 && q.rods > p.rods }),
+        (3, "Znajdź ciśnienie w reaktorze", "150 barów", |p, _| (148.0..152.0).contains(&p.primary.p)),
+        (3, "Znajdź drugą usterkę", "pracują na 100%", |p, d| p.keeper.heating > 0.99 && p.primary.p < 146.0 && (0.59..0.61).contains(&p.primary.level) && d.as_ref().unwrap().fixed.is_none()),
+        (3, "Poczekaj na ekipę 2", "automat wyłączyłby reaktor", |p, d| { let q = alone(p, d); q.scram.unwrap().0 == Trip::PressureLow && q.time - p.time > 2400.0 }),
+        (3, "Patrz, jak wraca ciśnienie", "grzałki dalej grzeją", |p, d| p.keeper.heating > 0.9 && d.as_ref().unwrap().fixed.is_some()),
+        (3, "Zapamiętaj ślady", "ukrywa usterkę", |p, _| p.primary.p > 149.0 && p.scram.is_none()),
+    ];
+    std::thread::scope(|t| {
+        for (n, (k, step, words, ok)) in facts.into_iter().enumerate() {
+            t.spawn(move || {
+                let mut b = app(called(RODS_AND_DUTY[k]), &format!("dyzury-{n}"), SCREENS[0]);
+                // Krok z tym samym tytulem w drugiej czesci lekcji.
+                let step = step.strip_suffix(" 2").map_or(step, |s| { until(&mut b, if k == 2 { "Znajdź ciśnienie helu" } else { "Znajdź drugą usterkę" }); s });
+                until(&mut b, step);
+                assert!(b.lesson.as_ref().unwrap().step().unwrap().text.contains(words), "{step}: nie ma {words}");
+                let r = b.run.as_ref().unwrap();
+                let p = &r.plant;
+                assert!(ok(p, &r.shift), "{}: {step}: {words}: t {} P {} szczyt {} kula {} do {} dmuchawa {} bar {} prety {} bor {} prad {} grzalki {} stabilizator {} n {} scram {:?}", RODS_AND_DUTY[k], p.time, p.power(), p.peak, p.dry, p.bed.top, p.recirc, p.pressure(), p.rods, p.boron, p.electric, p.keeper.heating, p.primary.level, p.neutrons, p.scram);
+            });
+        }
+        // Kto dlugo mysli nad zadaniem albo zwleka z dmuchawa, i tak widzi to, co obiecuje tekst.
+        for (wait, late) in [(0.0, 0.0), (1800.0, 0.0), (0.0, 1800.0), (7200.0, 3600.0)] {
+            t.spawn(move || {
+                let mut b = app(called(RODS_AND_DUTY[1]), &format!("mysli-{wait}-{late}"), SCREENS[0]);
+                until(&mut b, "Zgaś reakcję bez prętów");
+                plant(&mut b).run(wait);
+                until(&mut b, "Włącz dmuchawę");
+                plant(&mut b).run(late);
+                until(&mut b, "Wyłącz reaktor");
+                let top = plant(&mut b).bed.top;
+                assert!(top < 1350.0, "{wait} {late}: {top}");
+                finish(&mut b, "dlugie myslenie");
+            });
+        }
+    });
+}
+
+/// Pomylki w tych lekcjach: kazda da sie naprawic tym, co podswietla karta.
+#[test]
+fn prety_i_dyzury_wybaczaja_pomylki() {
+    use elektrownia::plant::Trip;
+    use elektrownia::shift::Place as Spot;
+    type Prank = fn(&mut Bot);
+    let stop: Prank = |b| plant(b).trip(Trip::Manual);
+    let auto: Prank = |b| plant(b).auto ^= true;
+    let fan: Prank = |b| plant(b).recirc_on ^= true;
+    let turbine: Prank = |b| plant(b).stop_turbine("Turbina odcięta ręcznie");
+    let anew: Prank = |b| b.start();
+    // Ekipa w zlym miejscu: sprawdza je 20 minut i wraca.
+    let wrong: Prank = |b| { let now = plant(b).time; b.run.as_mut().unwrap().shift.as_mut().unwrap().send(Spot::Gauge, now) };
+    let list: [(usize, &str, Prank); 39] = [
+        (0, "Wyrwij pręt", auto),
+        (0, "Wyrwij pręt", stop),
+        (0, "Zatnij pręty", stop),
+        (0, "Zatnij pręty", |b| plant(b).eject(0.005)),
+        (0, "Wyrwij pręt jeszcze raz", |b| plant(b).jam()),
+        (0, "Wyrwij pręt jeszcze raz", stop),
+        (0, "Wyrwij pręt jeszcze raz", auto),
+        (0, "Poczekaj kilkanaście sekund", |b| plant(b).dump()),
+        (0, "Zgaś reakcję", |b| plant(b).run(900.0)),
+        (0, "Zgaś reakcję", |b| plant(b).jam()),
+        (0, "Zgaś reakcję", anew),
+        (0, "Zgaś reakcję", |b| plant(b).injection_ok = false),
+        (1, "Wyrwij pręt", auto),
+        (1, "Wyrwij pręt", fan),
+        (1, "Wyrwij pręt", stop),
+        (1, "Zgaś reakcję bez prętów", stop),
+        (1, "Zgaś reakcję bez prętów", auto),
+        (1, "Zgaś reakcję bez prętów", anew),
+        (1, "Poczekaj, aż reakcja zgaśnie", fan),
+        (1, "Włącz dmuchawę", stop),
+        (1, "Włącz dmuchawę", |b| plant(b).run(7200.0)),
+        (2, "Ustaw moc dla miasta", fan),
+        (2, "Porównuj trzy liczby", fan),
+        (2, "Porównuj trzy liczby", auto),
+        (2, "Porównuj trzy liczby", |b| plant(b).target = 0.4),
+        (2, "Znajdź usterkę", wrong),
+        (2, "Znajdź usterkę", fan),
+        (2, "Znajdź usterkę", stop),
+        (2, "Patrz, jak stygną kule", turbine),
+        (2, "Znajdź drugą usterkę", wrong),
+        (2, "Znajdź drugą usterkę", anew),
+        (2, "Znajdź drugą usterkę", stop),
+        (3, "Patrz, co robi automat", auto),
+        (3, "Patrz, co robi automat", |b| plant(b).boron_set = 1200.0),
+        (3, "Znajdź usterkę", wrong),
+        (3, "Znajdź usterkę", stop),
+        (3, "Znajdź drugą usterkę", wrong),
+        (3, "Znajdź drugą usterkę", anew),
+        (3, "Patrz, jak wraca ciśnienie", turbine),
+    ];
+    std::thread::scope(|t| {
+        for (n, (k, step, prank)) in list.into_iter().enumerate() {
+            t.spawn(move || for s in &SCREENS[..2] {
+                let mut b = app(called(RODS_AND_DUTY[k]), &format!("dyzur-psota-{n}-{}", s.0), *s);
+                until(&mut b, step);
+                prank(&mut b);
+                frames(&mut b, 3);
+                finish(&mut b, &format!("{} {}, {step}, psota {n}", s.0, RODS_AND_DUTY[k]));
+                assert!(plant(&mut b).melted() < 0.01);
+            });
+        }
+    });
+}
+
 const CITY: [&str; 3] = ["Pierwsze zlecenie", "Miasto zasypia", "Surowszy odbiór"];
 
 /// Krotkie czekanie w lekcjach o pracy dla miasta.
@@ -3378,7 +3538,10 @@ fn lekcje_o_miescie_mowia_prawde() {
             until(&mut b, "Porównaj diesla z akumulatorami");
             assert_eq!(good(&b), [true, true, false, true]);
             assert_eq!(worth(&b.plan, b.plan.first(Kind::Battery).unwrap()), 40.0);
-            assert!(ORDERS[BIG + 1..].iter().all(|o| o.cases.contains(&Case::Wave) && o.cases.contains(&Case::Worst)));
+            for o in &ORDERS[BIG + 1..] {
+                let told = COURSES[called(CITY[2])].end.contains(&format!("{:.0} MW", o.mw));
+                assert!(told == o.cases.contains(&Case::Wave) && told == o.cases.contains(&Case::Worst), "{}", o.name);
+            }
         });
         // Granica, o ktorej mowi podpowiedz, i cena przetrwania.
         for low in [0.59, 0.60, 0.65, 0.75] {

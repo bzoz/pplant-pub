@@ -107,7 +107,18 @@ impl App {
         false
     }
     fn write_down(&mut self) -> Result<(), String> {
-        if let Some(n) = self.deal() { return self.jot(self.sheet_of(n), self.plan.save()) }
+        if let Some(n) = self.deal() {
+            self.jot(self.sheet_of(n, self.block), self.plan.save())?;
+            // Drugi blok ma wlasny plik.
+            let file = self.sheet_of(n, 1 - self.block);
+            let Some(t) = &mut self.twin else { return Ok(()) };
+            let text = t.plan.save();
+            if t.kept != text {
+                store::write(&file, &text)?;
+                t.kept = text;
+            }
+            return Ok(());
+        }
         let mut same = self.plan == self.base;
         if self.post {
             if let Some(p) = self.plan.program.as_ref().filter(|p| p.mine().is_some()) { self.jot(self.duty_program(), serde_json::to_string(p).expect("json"))? }

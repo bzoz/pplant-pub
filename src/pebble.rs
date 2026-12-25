@@ -255,7 +255,8 @@ impl Plant {
                 self.log("Reakcja gaśnie sama: rozgrzane kule ją hamują");
             } else if self.bed.quiet && self.neutrons > 0.01 {
                 self.bed.quiet = false;
-                self.log("Kule ostygły i reakcja sama wraca, ale słaba");
+                // Przy pracujacej dmuchawie wraca skokiem.
+                self.log(if flow < 0.05 { "Kule ostygły i reakcja sama wraca, ale słaba" } else { "Kule ostygły i reakcja wraca" });
             }
         }
     }

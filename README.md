@@ -26,7 +26,7 @@ cargo run --release
 
 ## Od czego zacząć
 
-Najlepiej od **samouczka** na ekranie startowym. Sześćdziesiąt jeden krótkich lekcji podświetla, co kliknąć, i od razu pokazuje skutek. Są w dziesięciu rozdziałach:
+Najlepiej od **samouczka** na ekranie startowym. Sześćdziesiąt pięć krótkich lekcji podświetla, co kliknąć, i od razu pokazuje skutek. Są w dziesięciu rozdziałach:
 
 - **Od czajnika do prądu**: zaczynasz od magicznego źródła ciepła, a kończysz na całej elektrowni i rozruchu od zera.
 - **Części elektrowni**: obudowa bezpieczeństwa, generator i sieć, zawory, zasilanie awaryjne, pompy, próby awarii, własne reguły automatyki i powiększanie elektrowni.
@@ -34,8 +34,8 @@ Najlepiej od **samouczka** na ekranie startowym. Sześćdziesiąt jeden krótkic
 - **Budowa reaktorów**: stabilizator ciśnienia, wytwornica i zapas wody złożone z pustych zbiorników, powiększanie PWR do 1600 MW, a potem CANDU, okręt podwodny, reaktor z kul i RBMK.
 - **Paliwo**: ksenon, zużycie paliwa, koszulki i wzbogacenie, wymiana paliwa w hali, basen i wypadek krytyczny.
 - **Wycieki**: dziura w basenie, pęknięta rura parowa, zasilająca i rurka wytwornicy, duży wyciek, CANDU bez wody w rurach i RBMK bez obudowy.
-- **Awarie**: po czym poznać awarię i co zrobić po kolei. Ratowanie rdzenia, PWR bez prądu, wyrwany pręt, wyciek na okręcie, stopiony rdzeń, skraplacz bez próżni i ćwiczenia przed dyżurem.
-- **Praca dla miasta**: pierwsze zlecenie z ceną i odbiorem, większe z surowszymi próbami oraz noc, w której miasto prawie nie chce prądu.
+- **Awarie**: po czym poznać awarię i co zrobić po kolei. Ratowanie rdzenia, PWR bez prądu, wyrwany pręt w PWR, CANDU i HTR, wyciek na okręcie, stopiony rdzeń, skraplacz bez próżni i ćwiczenia przed dyżurem.
+- **Praca dla miasta**: pierwsze zlecenie z ceną i odbiorem, większe z surowszymi próbami noc, w której miasto prawie nie chce prądu, oraz dyżury przy kulach i przy PWR.
 - **Programowanie**: pierwszy program w Pythonie i program, który sam prowadzi moc za miastem.
 - **Wielkie wypadki**: Three Mile Island, Fukushima, wybuch wodoru i Czarnobyl.
 
@@ -141,7 +141,9 @@ Na stronie **Automatyka → Program** wybierzesz gotowy program, który co sekun
 
 ## Zlecenia
 
-Część **Zlecenia** na górze ekranu startowego to budowa coraz większych elektrowni: BWR 450, 1350 i 2000 MW, PWR 950 i 1600 MW, CANDU 650 MW i HTR 150 MW. Miasto podaje rodzaj reaktora, moc i budżet, a Ty przerabiasz gotowca, aż zmieści się w cenie i zda próby. Tu kosztuje każdy element, nie tylko zabezpieczenia. Obok zamówionego prądu widzisz przewidywany i to, co go ogranicza, a pod spodem próby, które zrobi miasto. **Cennik** w panelu projektu zaczyna się od najdroższego: kliknij pozycję, a gra zaznaczy ten element. Gdy zbiornik albo obudowa są o wiele za duże na swój rdzeń, przeczytasz o tym pod cennikiem. Zbyt małej obudowy miasto nie przyjmie: przy awarii rozszczelniłoby ją ciśnienie. Potem **Odbiór** sprawdza pracę pełną mocą i wybrane awarie, a na koniec czeka dyżur we własnej elektrowni. Dobry wynik dyżuru daje premię do następnego budżetu. Porażka nic nie kosztuje.
+Część **Zlecenia** na górze ekranu startowego to budowa coraz większych elektrowni: BWR 450, 1350 i 2000 MW, PWR 950 i 1600 MW, CANDU 650 MW i HTR 150 MW, a na końcu 3000 MW z dwóch bloków. Miasto podaje rodzaj reaktora, moc i budżet, a Ty przerabiasz gotowca, aż zmieści się w cenie i zda próby. Tu kosztuje każdy element, nie tylko zabezpieczenia. Obok zamówionego prądu widzisz przewidywany i to, co go ogranicza, a pod spodem próby, które zrobi miasto. **Cennik** w panelu projektu zaczyna się od najdroższego: kliknij pozycję, a gra zaznaczy ten element. Gdy zbiornik albo obudowa są o wiele za duże na swój rdzeń, przeczytasz o tym pod cennikiem. Zbyt małej obudowy miasto nie przyjmie: przy awarii rozszczelniłoby ją ciśnienie. Potem **Odbiór** sprawdza pracę pełną mocą i wybrane awarie, a na koniec czeka dyżur we własnej elektrowni. Dobry wynik dyżuru daje premię do następnego budżetu. Porażka nic nie kosztuje.
+
+**Aglomeracja: 3000 MW** to dwa BWR dla jednego miasta. Każdy blok ma własny projekt i własne próby, a moc i cena liczą się razem. Między blokami przełączasz się zakładkami nad rysunkiem albo klawiszem Tab, a **Taki sam jak blok 1** kopiuje gotowy projekt. Na dyżurze pracują oba naraz i w jednym coś się psuje. Ekipa jest jedna i naprawia dopiero wtedy, gdy zmniejszysz moc chorego bloku poniżej 15%, a naprawa trwa 4 godziny. Zatrzymasz go od razu, na wieczornym szczycie, czy poczekasz do nocy, choć usterka rośnie? Zakładka drugiego bloku cały czas pokazuje jego prąd i stan, a jego moc zmienisz bez przełączania.
 
 ## Klawisze
 
@@ -149,6 +151,7 @@ Część **Zlecenia** na górze ekranu startowego to budowa coraz większych ele
 |---|---|
 | Spacja | uruchom albo zatrzymaj czas |
 | 1, 2, 3, 4 | tempo 1×, 10×, 60×, 600× |
+| Tab | drugi blok, gdy elektrownia ma dwa |
 | V | schemat albo widok realistyczny |
 | S | SCRAM, czyli natychmiastowe wsunięcie prętów |
 | Strzałki, spacja | w hali paliwa: sąsiednie miejsce, chwyć albo puść |

@@ -14,9 +14,11 @@ use crate::real::{Window, World};
 use crate::store;
 use crate::scene::{Look, Scene, ACCENT, FIELD, LINE};
 use crate::tr::{english, set_english, tr};
+use blocks::Twin;
 use Weight::*;
 
 mod bench;
+pub mod blocks;
 mod duty;
 mod hall;
 mod keep;
@@ -324,6 +326,9 @@ pub struct App {
     pub trials: Option<Vec<crate::trial::Trial>>,
     /// Numer zlecenia, nad ktorym gracz pracuje.
     pub order: Option<usize>,
+    /// Zlecenie na dwa bloki: ten drugi i numer tego na ekranie, liczac od zera.
+    pub twin: Option<Box<Twin>>,
+    pub block: usize,
     pub real: bool,
     pub tool: Tool,
     pub chosen: Option<u32>,
@@ -452,6 +457,8 @@ impl App {
             run: None,
             trials: None,
             order: None,
+            twin: None,
+            block: 0,
             real: false,
             tool: Tool::Select,
             chosen: None,
@@ -580,6 +587,7 @@ impl App {
         self.put_by();
         let left = self.copy.is_some();
         self.order = None;
+        (self.twin, self.block) = (None, 0);
         self.trials = None;
         self.plan = p;
         self.base = self.plan.clone();
@@ -674,7 +682,7 @@ impl App {
         let l = self.lesson.as_mut().unwrap();
         (l.at, l.back, l.asked, l.waited, l.flew) = (at, 0, false, 0.0, false);
         let steps = COURSES[n].steps;
-        if self.small && at > was && matches!(steps[was].goal, Goal::Do("Poziom wody" | "Bor w wodzie" | "Ksenon w paliwie" | "Najgorętsza kula" | "Ciśnienie w reaktorze" | "Woda w stabilizatorze" | "Prędkość okrętu" | "Moderator" | "Dawka na zewnątrz" | "Próżnia w skraplaczu", _)) {
+        if self.small && at > was && matches!(steps[was].goal, Goal::Do("Poziom wody" | "Bor w wodzie" | "Ksenon w paliwie" | "Najgorętsza kula" | "Ciśnienie helu" | "Ciśnienie w reaktorze" | "Woda w stabilizatorze" | "Prędkość okrętu" | "Moderator" | "Dawka na zewnątrz" | "Próżnia w skraplaczu", _)) {
             // Wzor, o ktory chodzi, jest na dole tego panelu.
             self.scroll[1] = f32::MAX;
         } else if !(at > was && steps[was].goal.asks(PRICES)) {
@@ -850,7 +858,7 @@ impl App {
             ("Rdzeń", _) => "Naciśnij u góry:",
             ("Rura za zaworem" | "Rura przed zaworem" | "Rura przed pompą" | "Rura za pompą" | "Rura z basenu" | "Rura do basenu" | "Zawór na rurze parowej", _) => if small { "Stuknij na rysunku:" } else { "Kliknij na rysunku:" },
             ("Zużycie" | "Miesiąc pracy" | "Najciemniejsza kolumna", _) => if small { "Stuknij na mapie rdzenia:" } else { "Kliknij na mapie rdzenia:" },
-            ("Poziom wody" | "Bor w wodzie" | "Ksenon w paliwie" | "Najgorętsza kula" | "Ciśnienie w reaktorze" | "Woda w stabilizatorze" | "Prędkość okrętu" | "Moderator" | "Dawka na zewnątrz" | "Próżnia w skraplaczu", _) => if small { "Otwórz Pomiary i wybierz:" } else { "Kliknij po prawej:" },
+            ("Poziom wody" | "Bor w wodzie" | "Ksenon w paliwie" | "Najgorętsza kula" | "Ciśnienie helu" | "Ciśnienie w reaktorze" | "Woda w stabilizatorze" | "Prędkość okrętu" | "Moderator" | "Dawka na zewnątrz" | "Próżnia w skraplaczu", _) => if small { "Otwórz Pomiary i wybierz:" } else { "Kliknij po prawej:" },
             (n, Goal::Set(b, now, [lo, ..])) if n == *b => match (self.run.as_ref().is_some_and(|r| now(r) < *lo), small) {
                 (true, true) => "Otwórz Sterowanie i przesuń w prawo suwak:",
                 (true, false) => "W panelu po lewej przesuń w prawo suwak:",
@@ -913,6 +921,7 @@ impl App {
     fn launch(&mut self, make: fn(&Check, &Plan) -> Option<Run>) {
         self.put_by();
         self.run = make(&self.check, &self.plan);
+        if let Some(t) = &mut self.twin { t.run = None }
         self.launched += 1;
         self.drawer = None;
         self.breaking = false;
@@ -935,12 +944,13 @@ impl App {
             let (top, low) = self.bars();
             return [0.0, top, w, h - top - low];
         }
-        [300.0 * s, 72.0 * s, w - 670.0 * s, h - 72.0 * s]
+        let top = 72.0 * s + self.strip();
+        [300.0 * s, top, w - 670.0 * s, h - top]
     }
     /// Wysokosc paskow na malym ekranie: u gory i u dolu.
     fn bars(&self) -> (f32, f32) {
         let s = self.scale;
-        (if (self.run.is_some() || self.order.is_some() && !self.menu) && self.upright { 124.0 * s } else { 72.0 * s }, 72.0 * s)
+        (if (self.run.is_some() || self.order.is_some() && !self.menu) && self.upright { 124.0 * s } else { 72.0 * s } + self.strip(), 72.0 * s)
     }
     /// Na krotkim lezacym telefonie karta i kolumny sa wezsze, zeby zostalo miejsce na rysunek.
     fn slim(&self, w: f32) -> f32 {
@@ -1074,8 +1084,8 @@ impl App {
         self.resume();
         self.teach(dt);
         let judged = self.judged();
+        self.turn(dt);
         if let Some(r) = &mut self.run {
-            r.step(dt, &self.plan);
             if r.news && r.speed > 1.0 && (r.plant.exploded || r.plant.ruptured || r.plant.lid[0] > 0.0) {
                 r.speed = 1.0;
             }
@@ -1098,6 +1108,7 @@ impl App {
         }
         self.bulletin();
         self.overhear();
+        self.herald();
         self.reshape();
         self.record(judged);
         self.attempt();
@@ -1117,6 +1128,8 @@ impl App {
             // Nad chlodnia zostaje miejsce na pare, a na pokrywe miejsce na lot. Z okretu nic nie leci w gore.
             let mut head = if self.small { if self.plan.hull.is_some() { 10.0 } else if self.rig() == Some(crate::plant::bench::Rig::Core) { 0.0 } else if self.run.is_some() && self.rig().is_none_or(|r| r == crate::plant::bench::Rig::Power) { 110.0 } else { 60.0 } } else if self.run.is_some() && self.map || self.lesson.is_some() { 250.0 } else if self.run.is_some() { 170.0 } else { 40.0 };
             if close.is_some() { head = 60.0 }
+            // Zakladki blokow na lezacym telefonie zabieraja miejsce nad chlodnia.
+            if self.small && !self.upright && self.twin.is_some() && head > 85.0 { head = 85.0 }
             let (ww, hh) = (e[2] - e[0] + 2.0 * pad, e[3] - e[1] + pad + head);
             let c = self.clear(w, h);
             self.zoom = (c[2] / ww).min((c[3] - room) / hh).max(0.05);
@@ -1348,6 +1361,7 @@ impl App {
                 Key::S if i.ctrl => self.save(),
                 Key::S => if let Some(r) = self.run.as_mut().filter(|r| r.bench.is_none()) { r.plant.trip(Trip::Manual) },
                 Key::V => self.show(!self.real),
+                Key::Tab if !self.menu => self.swap_block(),
                 Key::L => set_english(!english()),
                 Key::H => {
                     self.hdr_on = !self.hdr_on;
@@ -2535,6 +2549,7 @@ impl App {
             if self.in_hall() { return self.hall_panels(k, w, h) }
             self.left_run(k, h);
             self.right_run(k, w, h);
+            self.tabs(k, [300.0 * s, 72.0 * s, w - 670.0 * s, self.strip()]);
             if !self.rules {
                 self.core_map(k, h);
                 self.keeper_card(k, w, h);
@@ -2545,6 +2560,7 @@ impl App {
         } else {
             self.left_edit(k);
             self.right_edit(k, w, h);
+            self.tabs(k, [300.0 * s, 72.0 * s, w - 670.0 * s, self.strip()]);
             if self.rules { return }
             let help = tr("Przeciągnij, aby przesunąć    F odwróć    R obróć    Del usuń    Ctrl+Z cofnij    Prawy przycisk przesuwa widok, kółko przybliża");
             k.text(324.0 * s, h - 26.0 * s, help, 16.5, Regular, alpha(LINE, 0.7));
@@ -2805,14 +2821,23 @@ impl App {
             let (mw, level, why) = self.forecast();
             k.text(x, y, tr("Przewidywany prąd"), 17.5, Medium, l.sub);
             k.p.right(x + wide, y, &mw, 18.5 * s, Bold, if level == Level::Bad { RED } else { l.text });
+            if self.twin.is_some() {
+                y += 28.0 * s;
+                k.text(x, y, tr("Oba bloki razem"), 17.5, Medium, l.sub);
+                k.p.right(x + wide, y, &format!("{} MW", num(self.check.output().map_or(0.0, |o| o.mw) + self.rest(), 0)), 18.5 * s, Bold, if level == Level::Bad { RED } else { l.text });
+            }
             if let Some(t) = why {
                 k.p.disc(x + 7.0 * s, y + 22.0 * s, 6.0 * s, if level == Level::Bad { RED } else { ACCENT });
                 y = k.p.wrap(x + 26.0 * s, y + 28.0 * s, wide - 26.0 * s, &t, 17.0 * s, l.text) - 22.0 * s;
             }
             y += 28.0 * s;
-            k.text(x, y, tr("Cała elektrownia"), 17.5, Medium, l.sub);
+            k.text(x, y, tr(if self.twin.is_some() { "Cena obu bloków" } else { "Cała elektrownia" }), 17.5, Medium, l.sub);
             k.p.right(x + wide, y, &trials::budget(paid, limit), 18.5 * s, Bold, if paid <= limit { l.text } else { RED });
             y += 18.0 * s;
+            if self.chosen.is_none() && self.twin.is_some() {
+                if k.button([x, y, wide, 38.0 * s], tr(["Taki sam jak blok 2", "Taki sam jak blok 1"][self.block]), false) && !self.menu { self.copy_block() }
+                y += 44.0 * s;
+            }
             // Przy zaznaczonym elemencie tylko wtedy, gdy prosi o to lekcja.
             if self.chosen.is_none() || self.point() == "Zacznij od gotowca" {
                 if k.button([x, y, wide, 38.0 * s], tr("Zacznij od gotowca"), false) && !self.menu { self.restart(n) }
@@ -2988,6 +3013,7 @@ impl App {
             }
         }
         if self.menu { return }
+        self.tabs(k, [0.0, top - self.strip(), w, self.strip()]);
         // --- pasek dolny ---
         let y = h - low;
         k.p.rect(0.0, y, w, low, 0.0, l.panel);
@@ -3173,6 +3199,7 @@ impl App {
         let (mut night, mut tmi, mut fuku, mut alone) = (false, false, false, false);
         let (mut dull, mut seize) = (false, false);
         let rescue = r.fuku;
+        let own = if self.twin.as_ref().is_some_and(|t| t.run.is_some()) { ["Blok 1: moc zadana", "Blok 2: moc zadana"][self.block] } else { "Moc zadana" };
         let mut shift = r.shift.take();
         let duty = shift.is_some();
         let quiet = shift.as_ref().is_some_and(|d| d.quiet());
@@ -3298,7 +3325,7 @@ impl App {
         } else if p.auto && p.scram.is_none() {
             let flies = p.pilot.as_ref().is_some_and(|q| q.flies());
             let value = format!("{}{}%", if flies { tr("program: ") } else { "" }, num(p.target * 100.0, 0));
-            if let Some(v) = k.slider(20, &mut self.drag, x, y, wide, tr("Moc zadana"), &value, p.target as f32) {
+            if let Some(v) = k.slider(20, &mut self.drag, x, y, wide, tr(own), &value, p.target as f32) {
                 p.target = snug("Moc zadana", (v as f64).max(0.05));
                 seize |= flies;
             }
@@ -3324,19 +3351,23 @@ impl App {
                 p.boron_set = snug("Zadany bor", (v as f64 * 250.0).round() * 10.0);
             }
         }
+        r.shift = shift;
+        if duty { y += self.twin_slider(k, x, y + 58.0 * s, wide) }
+        let Some(r) = &mut self.run else { return y };
+        shift = r.shift.take();
         let p = &mut r.plant;
         if let Some(d) = shift.as_ref().filter(|_| self.small) {
             // Szuflada zaslania pasek z tymi liczbami.
             y += 50.0 * s;
-            let far = (p.electric - d.demand(p.time)).abs() > crate::shift::SLACK * d.full;
-            let t = format!("{} {}, {} {} MW", tr("Miasto chce"), num(d.demand(p.time), 0), tr("dajesz"), num(p.electric, 0));
+            let far = (d.given(p) - d.demand(p.time)).abs() > crate::shift::SLACK * d.full;
+            let t = format!("{} {}, {} {} MW", tr("Miasto chce"), num(d.demand(p.time), 0), tr("dajesz"), num(d.given(p), 0));
             k.text(x, y, &t, 16.0, Medium, if far { RED } else { GREEN });
             y -= 22.0 * s;
         }
         y += 48.0 * s;
         scram(k, p, [14.0 * s, y, 272.0 * s, 58.0 * s]);
         y += 92.0 * s;
-        if !(magic && open) && !quiet { k.text(28.0 * s, y, tr(if duty { "Wyślij ekipę" } else if rescue { "Ratunek" } else { "Wywołaj awarię" }), 17.0, Medium, k.l.sub); }
+        if !(magic && open) && !quiet { k.text(28.0 * s, y, tr(if shift.as_ref().is_some_and(|d| d.mending().is_some()) { "Naprawa" } else if own != "Moc zadana" { "Wyślij ekipę do tego bloku" } else if duty { "Wyślij ekipę" } else if rescue { "Ratunek" } else { "Wywołaj awarię" }), 17.0, Medium, k.l.sub); }
         y += 14.0 * s;
         if let Some(d) = shift.as_mut().filter(|_| !quiet) { y = Self::crew(k, s, y, d, p.time, send) }
         let mut act = |k: &mut Ink, t: &str, on: bool| {
@@ -3488,8 +3519,8 @@ impl App {
         }
         y += 14.0 * s;
         if self.topic == 13 && !p.spec.magic { return escaped(k, p, x, y, wide, s) }
-        // Opis nie moze zdradzic rozwiazania zadania.
-        let quiz = self.lesson.as_ref().is_some_and(|l| !l.asked && l.step().is_some_and(|q| q.quiz()));
+        // Opis nie moze zdradzic rozwiazania zadania, a przy zacietych pretach takze zadania, ktore dopiero bedzie.
+        let quiz = self.lesson.as_ref().is_some_and(|l| !l.asked && l.course().steps.iter().skip(l.at).take(if p.bath.jammed { 9 } else { 1 }).any(|q| q.quiz()));
         k.text(x, y, tr("Co się dzieje"), 21.0, Bold, l.text);
         y = k.p.wrap(x, y + 32.0 * s, wide, tr(if quiz { "Coś się tu nie zgadza. Porównaj wskaźniki ze sobą i z rysunkiem." } else { story(p) }), 18.0 * s, hex(0xC9D5EA)) + 20.0 * s;
         // Lekcja sama prowadzi, a na dyzurze i w Fukushimie trzeba zgadnac samemu.
@@ -3512,7 +3543,7 @@ impl App {
     fn map_card(&self, h: f32) -> Option<R> {
         let r = self.run.as_ref().filter(|r| self.map && !self.rules && !self.in_hall() && !r.plant.spec.magic)?;
         let (s, more) = (self.scale, if self.refuels() { 52.0 } else { 0.0 });
-        let [x, y] = if self.small { [10.0 * s, (h - (if r.steps.is_some() { 520.0 } else { 390.0 } + more) * s).max(self.bars().0 + 6.0 * s)] } else { [316.0 * s, 88.0 * s] };
+        let [x, y] = if self.small { [10.0 * s, (h - (if r.steps.is_some() { 520.0 } else { 390.0 } + more) * s).max(self.bars().0 + 6.0 * s)] } else { [316.0 * s, 88.0 * s + self.strip()] };
         Some([x, y, 332.0 * s, (272.0 + more) * s])
     }
     /// Przekroj rdzenia: kazda komorka siatki osobno.
@@ -4488,18 +4519,18 @@ fn source(p: &Plant, topic: usize) -> (&'static str, String) {
             let (b, ub) = watts(decay);
             ("Moc = rozszczepienia uranu teraz + ciepło z rozpadu ich produktów", format!("{a} {ua} + {b} {ub}. {}: {}", tr("Reaktywność"), num(p.rho * 1.0e5, 0)) + " pcm. " + &{ let (c, u) = watts(p.peak); format!("{}: {c} {u}", tr("Najwyższa moc")) })
         }
-        2 if k.gas.is_some() => ("Ciśnienie gazu zależy od jego ilości i temperatury. Hel nie wrze i się nie skrapla", format!("{}: {} kg ({}%), {} °C → {} °C", tr("hel"), num(p.helium(), 0), num(p.bed.fill * 100.0, 0), num(p.bed.cold, 0), num(p.bed.hot, 0))),
+        2 if k.gas.is_some() => ("Ciśnienie gazu zależy od jego ilości i temperatury. Hel nie wrze i się nie skrapla", format!("{}: {} kg ({}%), {}–{} °C", tr("hel"), num(p.helium(), 0), num(p.bed.fill * 100.0, 0), num(p.bed.cold, 0), num(p.bed.hot, 0))),
         15 => ("Otoczki ziaren paliwa trzymają promieniotwórczość do ok. 1620 °C. Kula grzeje się, dopóki ciepło z rozpadu jest większe od tego, które od niej odchodzi", format!("{}: {} °C, {}: {} °C, {}: {} °C", tr("średnio w kulach"), num(p.fuel, 0), tr("w grafitowym murze"), num(crate::lattice::most(&p.bed.brick), 0), tr("najwięcej dotąd"), num(p.bed.top, 0))),
-        16 => ("Gorąca stal świeci w podczerwieni na chłodne ściany szybu. Taka moc rośnie z czwartą potęgą temperatury, więc im goręcej, tym lepiej się chłodzi", { let (v, u) = watts(p.residual()); format!("{}: {} °C → {} MW. {}: {v} {u}", tr("ściana zbiornika"), num(p.bed.shell, 0), num(p.bed.lost, 2), tr("Paliwo wciąż daje")) }),
+        16 => ("Gorąca stal świeci w podczerwieni na chłodne ściany szybu. Taka moc rośnie z czwartą potęgą temperatury, więc im goręcej, tym lepiej się chłodzi", { let (v, u) = watts(p.residual()); format!("{}: {} °C, {} MW. {}: {v} {u}", tr("ściana zbiornika"), num(p.bed.shell, 0), num(p.bed.lost, 2), tr("Paliwo wciąż daje")) }),
         17 => ("Osobny zbiornik ciężkiej wody. Zwykle grzeją go neutrony i promieniowanie, a po awarii także gorące rury z paliwem", format!("{}: {} MW", tr("ciepło z rur"), num(p.bath.heat, 1))),
         2 if k.primary.is_some() => ("Ciśnienie trzyma poduszka pary w stabilizatorze. Woda w reaktorze nie wrze, dopóki jest chłodniejsza od temperatury wrzenia przy tym ciśnieniu", format!("{} °C < {} °C", num(p.primary.t, 0), num(crate::steam::at_p(p.primary.p).t, 0))),
         7 => ("To tylko wysokość wody w stabilizatorze. Mówi, ile wody jest w reaktorze, pod warunkiem że nie ma w nim pary", format!("{}: {} m³, {}: {}%", tr("woda w całym obiegu"), num(p.primary.water, 0), tr("para w obiegu"), num(p.primary.void * 100.0, 0))),
-        2 => ("Woda i para są w równowadze, więc ciśnienie zależy tylko od temperatury (tablice parowe)", format!("{} °C → {} bar", num(p.vessel.s.t, 1), num(p.vessel.s.p, 1))),
+        2 => ("Woda i para są w równowadze, więc ciśnienie zależy tylko od temperatury (tablice parowe)", format!("{} °C: {} bar", num(p.vessel.s.t, 1), num(p.vessel.s.p, 1))),
         3 => ("Poziom = objętość wody i bąbli / przekrój zbiornika", {
             let v = p.gauge() * k.area;
             format!("{} m³ / {} m² = {} m", num(v, 0), num(k.area, 1), num(p.gauge(), 1))
         }),
-        4 => ("Skraplająca się para ma ciśnienie zależne tylko od temperatury. Im zimniejszy skraplacz, tym lepsza próżnia", format!("{} °C → {} kPa", num(p.condenser.s.t, 1), num(p.condenser.s.p * 100.0, 1)) + &if p.air > 0.001 { format!(" + {} {} kPa", tr("powietrze"), num(p.air * 100.0, 0)) } else { String::new() }),
+        4 => ("Skraplająca się para ma ciśnienie zależne tylko od temperatury. Im zimniejszy skraplacz, tym lepsza próżnia", format!("{} °C: {} kPa", num(p.condenser.s.t, 1), num(p.condenser.s.p * 100.0, 1)) + &if p.air > 0.001 { format!(" + {} {} kPa", tr("powietrze"), num(p.air * 100.0, 0)) } else { String::new() }),
         14 => ("Opór wody rośnie z kwadratem prędkości, dlatego dwa razy szybciej to osiem razy więcej mocy. Śrubę kręci turbina przez przekładnię, która zwalnia obroty", format!("{} {kn} × {} ({} / {}) = {} {kn}", num(crate::plant::KNOTS, 0), tr("pierwiastek sześcienny z"), num(p.thrust, 1), num(k.rated * crate::plant::DRIVE, 1), num(p.pace(), 1), kn = tr("w."))),
         8 => ("Bor to pierwiastek, który łapie neutrony. Rozpuszcza się go w wodzie reaktora: im go więcej, tym słabsza reakcja. Pręty poprawiają moc szybko, a bor powoli i równo w całym rdzeniu. 1 ppm to gram boru na tonę wody", format!("{} ppm × {} pcm = {} pcm", num(p.boron, 0), num(p.absorbed() / p.boron.max(0.1) * 1.0e5, 1), num(p.absorbed() * 1.0e5, 0))),
         6 => ("Ksenon przybywa z rozpadu jodu, a ubywa go przez rozpad i pochłanianie neutronów. 100% to równowaga przy pełnej mocy", format!("{} {}%, {} {}%, {}: {} pcm", tr("jod"), num(p.iodine * 100.0, 0), tr("ksenon"), num(p.xenon * 100.0, 0), tr("zabiera reaktywność"), num(p.poisoning() * 1.0e5, 0))),

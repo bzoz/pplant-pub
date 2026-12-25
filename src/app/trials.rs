@@ -9,7 +9,7 @@ const SLICE: u128 = if cfg!(target_arch = "wasm32") { 24 } else { 10 };
 impl App {
     pub fn try_out(&mut self) {
         if !self.check.ready() && self.order.is_none() { return }
-        if let Some(why) = self.refusal().filter(|_| self.order.is_some()) { return self.say(tr(why)) }
+        if let Some(why) = self.barred().filter(|_| self.order.is_some()) { return self.say(why) }
         self.put_by();
         self.message = None;
         self.trials = Some(self.exams());
@@ -62,14 +62,22 @@ impl App {
         let fits = paid <= limit;
         let over = all.iter().all(|t| t.done.is_some());
         let good = all.iter().filter(|t| t.done.is_some_and(|d| d.good)).count();
-        let c = if !over { ACCENT } else if good == all.len() && fits { GREEN } else { ACCENT };
+        // Dwa bloki licza sie razem: tyle pradu utrzymaly na pelnej mocy.
+        let sum = self.order.filter(|_| self.twin.is_some()).map(|n| (all.iter().filter(|t| t.case == Case::Full).filter_map(|t| Some(t.done?.mw)).sum::<f64>(), ORDERS[n].mw));
+        let enough = sum.is_none_or(|(mw, want)| mw >= want);
+        let c = if !over { ACCENT } else if good == all.len() && fits && enough { GREEN } else { ACCENT };
         k.p.rect(x0, y0, wide, 100.0, 12.0 * s, WORK.panel);
         k.p.frame(x0, y0, wide, 100.0, 12.0 * s, 2.0 * s, c);
         k.text(x, y0 + 50.0 * s, tr(if self.order.is_some() { "Odbiór elektrowni" } else { "Próby awarii" }), 30.0, Bold, LINE);
         k.p.right(x + inner, y0 + 50.0 * s, &format!("{good} / {}", all.len()), 32.0 * s, Bold, c);
-        let short = self.forecast().2;
+        let short = self.forecast().2.filter(|_| self.twin.is_none());
         let mut y = y0 + 94.0 * s;
-        for t in all {
+        for (n, t) in all.iter().enumerate() {
+            if self.twin.is_some() && (n == 0 || all[n - 1].block != t.block) {
+                if n > 0 { y += 10.0 * s }
+                k.text(x, y, tr(["Blok 1", "Blok 2"][t.block]), 21.0, Bold, ACCENT);
+                y += 32.0 * s;
+            }
             k.text(x, y, tr(t.case.name()), 19.0, Bold, LINE);
             match t.done {
                 None => {
@@ -110,10 +118,16 @@ impl App {
             }
         }
         y += 6.0 * s;
+        if let Some((mw, want)) = sum {
+            k.text(x, y, tr("Oba bloki razem"), 19.0, Bold, LINE);
+            k.p.right(x + inner, y, &format!("{} / {} MW", num(mw, 0), num(want, 0)), 18.5 * s, Bold, if enough { GREEN } else if over { RED } else { LINE });
+            y += 30.0 * s;
+        }
         k.text(x, y, tr(if self.order.is_some() { "Cała elektrownia" } else { "Zabezpieczenia" }), 19.0, Bold, LINE);
         k.p.right(x + inner, y, &budget(paid, limit), 18.5 * s, Bold, if fits { GREEN } else { RED });
         y += 30.0 * s;
         let end = if !over { "Liczę kolejne godziny każdej awarii." }
+            else if good == all.len() && !enough { "Bloki zdały próby, ale razem dają za mało prądu. Dodaj mocy jednemu z nich." }
             else if good == all.len() && fits && self.order.is_some() { "Elektrownia przyjęta. Zostaje dyżur: doba pracy dla miasta." }
             else if good < all.len() { "Popraw projekt i spróbuj jeszcze raz." }
             else if fits { "Elektrownia przetrwała wszystko i zmieściła się w budżecie." }
@@ -126,7 +140,7 @@ impl App {
             k.p.rect(f[0], list[1] + list[3], f[2], foot, 0.0, WORK.panel);
             y = list[1] + list[3] + 10.0 * s;
         }
-        let pass = self.order.is_some() && over && fits && good == all.len();
+        let pass = self.order.is_some() && over && fits && enough && good == all.len();
         let half = if pass { (inner - 14.0 * s) / 2.0 } else { inner };
         let leave = k.button([x, y, half, 46.0 * s], tr("Zamknij"), over && !pass) && !self.menu;
         let go = pass && k.button([x + half + 14.0 * s, y, half, 46.0 * s], tr("Zacznij dyżur"), true) && !self.menu;

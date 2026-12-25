@@ -204,12 +204,12 @@ fn telefon_ma_odbior_na_wierzchu() {
     }
     let _ = std::fs::remove_dir_all(std::env::temp_dir().join("elektrownia-zlecenia-telefon"));
 }
-/// Karta zlecenia ma miejsce na nazwe i opis; najwezsza jest na komputerze, bo tam siedem stoi w jednym rzedzie.
+/// Karta zlecenia ma miejsce na nazwe i opis; najwezsza jest na komputerze, bo tam wszystkie stoja w jednym rzedzie.
 #[test]
 fn karty_zlecen_mieszcza_tekst() {
     use elektrownia::paint::{hex, Paint, Weight};
-    // 1920x1080 przy skali 0,75: siedem kart po 215 punktow, a pod opis zostaja cztery wiersze.
-    let (s, inner) = (0.75, 215.0 - 36.0 * 0.75);
+    // 1920x1080 przy skali 0,75: rzad kart ma 1578 punktow, odstep 12, a pod opis zostaja cztery wiersze.
+    let (s, inner) = (0.75, 1590.0 / ORDERS.len() as f32 - 12.0 - 36.0 * 0.75);
     let mut p = Paint::new();
     let both = |t: &'static str| [t.to_string(), elektrownia::tr::table()[t].to_string()];
     for o in &ORDERS {

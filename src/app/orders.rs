@@ -1,7 +1,7 @@
 //! Zlecenia na ekranie: karty w menu, odbior w projekcie i dyzur na wlasnej elektrowni.
 
 use super::*;
-use crate::order::{begin, Book, PASS};
+use crate::order::{Book, PASS};
 use crate::plan::Brake;
 use crate::shift::{Place, Shift};
 use crate::trial::Trial;
@@ -18,9 +18,10 @@ impl App {
     pub fn deals(&self) -> Book {
         Book::load(&store::read(&self.ledger()).unwrap_or_default())
     }
-    /// Projekt zlecenia ma wlasny plik, zeby nie mieszal sie z projektami gracza.
-    pub(super) fn sheet_of(&self, n: usize) -> std::path::PathBuf {
-        self.folder.join(format!("zlecenie-{}.txt", ORDERS[n].slot + 1))
+    /// Projekt zlecenia ma wlasny plik, zeby nie mieszal sie z projektami gracza. Drugi blok ma osobny.
+    pub(super) fn sheet_of(&self, n: usize, block: usize) -> std::path::PathBuf {
+        let end = if block == 0 { "" } else { "-blok-2" };
+        self.folder.join(format!("zlecenie-{}{end}.txt", ORDERS[n].slot + 1))
     }
     /// Trwajace zlecenie. To z lekcji jest na niby, wiec niczego nie zapisuje.
     pub(super) fn deal(&self) -> Option<usize> {
@@ -28,32 +29,42 @@ impl App {
     }
     /// Czemu miasto nie zacznie nawet odbioru.
     pub fn refusal(&self) -> Option<&'static str> {
-        if !self.check.ready() { return Some("Projekt jest niepełny") }
+        self.turned_down(&self.plan, &self.check)
+    }
+    pub(super) fn turned_down(&self, plan: &Plan, check: &Check) -> Option<&'static str> {
+        if !check.ready() { return Some("Projekt jest niepełny") }
         // Hel nie rozsadzi budynku, a promieniotworczosc trzymaja same kule.
-        if !self.check.spec.is_some_and(|s| s.contained || s.gas.is_some()) { return Some("Miasto wymaga szczelnej obudowy wokół całego zbiornika.") }
-        if self.check.spec.is_some_and(|s| s.cramped()) { return Some("Obudowa jest za mała na ten rdzeń. Miasto chce takiej, której ciśnienie nie rozszczelni.") }
+        if !check.spec.is_some_and(|s| s.contained || s.gas.is_some()) { return Some("Miasto wymaga szczelnej obudowy wokół całego zbiornika.") }
+        if check.spec.is_some_and(|s| s.cramped()) { return Some("Obudowa jest za mała na ten rdzeń. Miasto chce takiej, której ciśnienie nie rozszczelni.") }
         let fuel = self.order.map_or(Fuel::Bwr, |n| ORDERS[n].fuel);
-        self.plan.first(Kind::Core).is_some_and(|c| c.fuel != fuel).then_some("Miasto zamówiło inny rodzaj reaktora.")
+        plan.first(Kind::Core).is_some_and(|c| c.fuel != fuel).then_some("Miasto zamówiło inny rodzaj reaktora.")
     }
     /// Otwiera zlecenie tam, gdzie gracz skonczyl.
     pub fn take(&mut self, n: usize) {
         // Najpierw stary projekt, bo to moze byc to samo zlecenie.
         self.put_by();
-        let text = store::read(&self.sheet_of(n)).unwrap_or_default();
-        let all = Plan::load(&text);
-        // Rysunek bez rdzenia wraca do gotowca, ale to, co na nim bylo, zostaje w kopii.
-        if !text.is_empty() && all.as_ref().map_or(true, |p| p.first(Kind::Core).is_none() && !p.items.is_empty()) { self.rescue_file(&text) }
-        let old = all.ok().filter(|p| p.first(Kind::Core).is_some());
-        self.open(old.unwrap_or_else(|| begin(n)));
+        let first = self.drawn_up(n, 0);
+        let other = (ORDERS[n].blocks > 1).then(|| Box::new(Twin::new(self.drawn_up(n, 1))));
+        self.open(first);
         self.order = Some(n);
+        self.twin = other;
         self.tool = Tool::Select;
         self.real = false;
         self.message = Some((tr("Zaprojektuj elektrownię o zamówionej mocy i zmieść się w cenie. Gdy będzie gotowa, naciśnij Odbiór.").into(), 14.0));
+        if self.twin.is_some() { self.message = Some((tr("Zaprojektuj dwa bloki, które razem dadzą zamówioną moc. Między blokami przełączasz się u góry. Gdy oba będą gotowe, naciśnij Odbiór.").into(), 14.0)) }
+    }
+    /// Zapisany rysunek bloku albo gotowiec.
+    fn drawn_up(&mut self, n: usize, block: usize) -> Plan {
+        let text = store::read(&self.sheet_of(n, block)).unwrap_or_default();
+        let all = Plan::load(&text);
+        // Rysunek bez rdzenia wraca do gotowca, ale to, co na nim bylo, zostaje w kopii.
+        if !text.is_empty() && all.as_ref().map_or(true, |p| p.first(Kind::Core).is_none() && !p.items.is_empty()) { self.rescue_file(&text) }
+        all.ok().filter(|p| p.first(Kind::Core).is_some()).unwrap_or_else(|| blocks::sheet(n, block))
     }
     /// Od nowa z gotowca. Cofnij przywraca poprzedni rysunek.
     pub(super) fn restart(&mut self, n: usize) {
         self.mark();
-        self.plan = Plan { name: self.plan.name.clone(), program: self.plan.program.clone(), ..begin(n) };
+        self.plan = Plan { name: self.plan.name.clone(), program: self.plan.program.clone(), ..blocks::sheet(n, self.block) };
         (self.chosen, self.trace, self.fit) = (None, None, true);
         self.changed();
         self.put_by();
@@ -68,7 +79,7 @@ impl App {
     pub fn bill(&self) -> (f64, f64) {
         match self.order {
             // Premia gracza nie zmienia lekcji, ktora podaje budzet w tekscie.
-            Some(n) => (crate::order::cost(&self.plan), if self.deal().is_some() { self.deals().budget(n) } else { ORDERS[n].budget }),
+            Some(n) => (crate::order::cost(&self.plan) + self.twin.as_ref().map_or(0.0, |t| crate::order::cost(&t.plan)), if self.deal().is_some() { self.deals().budget(n) } else { ORDERS[n].budget }),
             None => (crate::trial::cost(&self.plan), crate::trial::BUDGET),
         }
     }
@@ -113,6 +124,15 @@ impl App {
         let gas = self.check.spec.is_some_and(|k| k.gas.is_some());
         let sign = if o.brake == Brake::Fuel { "< " } else { "" };
         let mw = format!("{sign}{} MW", num(o.mw, 0));
+        if self.twin.is_some() {
+            // Tu liczy sie suma, a jeden blok moze byc slabszy.
+            let all = o.mw + self.rest();
+            let weak = (o.brake != Brake::Core && o.mw < 0.97 * o.best).then(|| tr(o.brake.why(gas)));
+            let lack = (all < want).then(|| format!("{} {} MW.", tr("Oba bloki razem dadzą za mało prądu. Brakuje:"), num((want - all).max(1.0), 0)));
+            let tight = (lack.is_none() && all < 1.01 * want).then(|| tr("Mocy jest na styk. Mały zapas się przyda.").to_string());
+            let why = [lack, tight, weak.map(String::from)].into_iter().flatten().collect::<Vec<_>>().join(" ");
+            return (mw, if all < want { Level::Bad } else if why.is_empty() { Level::Good } else { Level::Warn }, Some(why).filter(|t| !t.is_empty()));
+        }
         let bare = matches!(o.brake, Brake::Generator | Brake::Fuel);
         if !bare && o.mw >= want {
             // Tyle model potrafi roznic sie od przewidywania; hel nagrzewa sie najdluzej.
@@ -129,7 +149,8 @@ impl App {
     pub(super) fn order_bar(&mut self, k: &mut Ink, r: R, n: usize) {
         let s = self.scale;
         let (paid, limit) = self.bill();
-        let (mw, level, _) = self.forecast();
+        let (mut mw, level, _) = self.forecast();
+        if self.twin.is_some() { mw = num(self.check.output().map_or(0.0, |o| o.mw) + self.rest(), 0) }
         let go = [r[0] + r[2] - 118.0 * s, r[1], 118.0 * s, r[3]];
         let half = (go[0] - r[0] - 12.0 * s) / 2.0;
         let bill = trials::budget(paid, limit);
@@ -148,7 +169,7 @@ impl App {
     /// Proby, ktore zrobi miasto; zwraca, gdzie sie koncza.
     pub(super) fn exam_list(&self, k: &mut Ink, x: f32, mut y: f32, n: usize) -> f32 {
         let s = self.scale;
-        k.text(x, y, tr("Przy odbiorze miasto sprawdzi:"), 17.5, Medium, k.l.sub);
+        k.text(x, y, tr(if self.twin.is_some() { "Przy odbiorze każdy blok przejdzie:" } else { "Przy odbiorze miasto sprawdzi:" }), 17.5, Medium, k.l.sub);
         for c in ORDERS[n].cases {
             y += EXAM * s;
             k.p.disc(x + 7.0 * s, y - 5.5 * s, 3.5 * s, k.l.sub);
@@ -158,6 +179,14 @@ impl App {
     }
     pub(super) fn exams(&self) -> Vec<Trial> {
         match self.order {
+            // Kazdy blok zdaje osobno, a miasto patrzy na ich wspolna moc.
+            Some(n) if self.twin.is_some() => {
+                let t = self.twin.as_ref().unwrap();
+                let (a, b) = if self.block == 0 { (&self.check, &t.check) } else { (&t.check, &self.check) };
+                let mut second = Trial::some(b, ORDERS[n].cases, 0.0);
+                for t in &mut second { t.block = 1 }
+                Trial::some(a, ORDERS[n].cases, 0.0).into_iter().chain(second).collect()
+            }
             Some(n) => Trial::some(&self.check, ORDERS[n].cases, ORDERS[n].mw),
             None => Trial::all(&self.check),
         }
@@ -165,6 +194,7 @@ impl App {
     /// Dyzur we wlasnej elektrowni: miasto chce tyle, ile zamowilo.
     pub fn order_duty(&mut self, seed: u64) {
         let Some(n) = self.order else { return };
+        if ORDERS[n].blocks > 1 { return self.twin_duty(n, seed) }
         self.trials = None;
         self.start();
         let bypass = self.check.bypass;
@@ -178,6 +208,24 @@ impl App {
         // W lekcji to samo mowi karta.
         if self.lesson.is_some() { return }
         self.message = Some((tr("Elektrownia przyjęta. Jest 18:00: prowadź prąd za żółtą linią na dole. W ciągu doby coś się zepsuje, a wskaźniki mogą kłamać.").into(), 14.0));
+    }
+    /// Dyzur w obu blokach naraz: na poczatku dziela sie praca po rowno, wedlug swojej mocy.
+    fn twin_duty(&mut self, n: usize, seed: u64) {
+        if self.block == 1 { self.swap_block() }
+        self.trials = None;
+        self.start();
+        if !self.start_twin() { self.run = None }
+        let Some((r, t)) = self.run.as_mut().zip(self.twin.as_mut()) else { return };
+        let Some(o) = &mut t.run else { return };
+        let mut d = Shift::twins(seed, ORDERS[n].mw, [&r.plant.spec, &o.plant.spec]);
+        let q = d.pair.as_mut().expect("dwa bloki");
+        q.rest = o.plant.electric;
+        if d.fault == Place::Bypass && ![&self.check, &t.check][q.sick].bypass { d.fault = Place::Gauge }
+        let part = (d.full / (r.plant.electric + o.plant.electric).max(1.0)).clamp(0.05, 1.0);
+        for p in [&mut r.plant, &mut o.plant] { (p.target, p.wanted) = (part, Some(0.5 * d.full)) }
+        r.shift = Some(d);
+        r.speed = 60.0;
+        self.message = Some((tr("Elektrownia przyjęta. Jest 18:00. Prowadź wspólny prąd obu bloków za żółtą linią. W jednym z nich coś się zepsuje.").into(), 14.0));
     }
     /// Zapisuje wynik dyzuru; liczy sie najlepszy.
     pub(super) fn settle(&mut self, n: usize, score: u32) {

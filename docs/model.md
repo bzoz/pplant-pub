@@ -250,6 +250,8 @@ Czujnik i zawór obejścia psują się tylko w BWR. Inne reaktory mają własne 
 
 Prawdziwej rurki nie da się naprawić w czasie pracy: trzeba wyłączyć i schłodzić reaktor. W grze ekipa robi to od razu, a uciekły hel i ciężką wodę powoli dolewa.
 
+Przy dwóch blokach usterka zaczyna się między 19:00 a 20:30. Ekipa, która ją znajdzie, tylko jej pilnuje, więc dalej rośnie ona o połowę wolniej. Naprawa trwa 4 godziny i liczy się tylko wtedy, gdy moc cieplna bloku jest poniżej 15%. Zepsute urządzenie jest wtedy odcięte. Procent brakującego prądu kosztuje 8 punktów zamiast 2, bo miasto jest większe, a każdy blok to połowa jego prądu.
+
 Tempo usterek, krzywa zapotrzebowania i punktacja są przyjęte dla gry. W prawdziwym reaktorze poziom mierzy kilka niezależnych czujników, więc jeden zepsuty nie oszukałby zabezpieczeń.
 
 ## Promieniotwórczość

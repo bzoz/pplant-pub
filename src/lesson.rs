@@ -44,6 +44,10 @@ mod orders;
 mod bigger;
 #[path = "lesson_code.rs"]
 mod code;
+#[path = "lesson_rods.rs"]
+mod rods;
+#[path = "lesson_shifts.rs"]
+mod shifts;
 
 /// Przylacze w projekcie: rodzaj elementu i numer przylacza.
 pub type Spot = (Kind, usize);
@@ -200,7 +204,7 @@ impl Course {
     }
     /// Niby-dyzur, jezeli to lekcja o dyzurze.
     pub fn duty(&self, p: &mut Plant) -> Option<Shift> {
-        match self.given { Given::Shift(fault) => Some(Shift::drill(p.electric, fault)), Given::Night => Some(Shift::night(p)), Given::Evening => Some(Shift::evening(p)), _ => None }
+        match self.given { Given::Shift(fault) if shifts::ours(fault) => Some(shifts::post(p, fault)), Given::Shift(fault) => Some(Shift::drill(p.electric, fault)), Given::Night => Some(Shift::night(p)), Given::Evening => Some(Shift::evening(p)), _ => None }
     }
     /// Lekcja programowania: tylko w niej jest strona programu.
     pub fn codes(&self) -> bool {
@@ -350,8 +354,8 @@ pub const CHAPTERS: [(&str, &[usize]); 10] = [
     ("Budowa reaktorów", &[37, 38, 57, 43, 41, 42, 44]),
     ("Paliwo", &[11, 12, 30, 31, 32, 33]),
     ("Wycieki", &[49, 18, 45, 50, 19, 34, 35, 36, 53]),
-    ("Awarie", &[4, 47, 48, 54, 51, 23, 46]),
-    ("Praca dla miasta", &[55, 58, 56]),
+    ("Awarie", &[4, 47, 48, 54, 61, 62, 51, 23, 46]),
+    ("Praca dla miasta", &[55, 58, 56, 63, 64]),
     ("Programowanie", &[59, 60]),
     ("Wielkie wypadki", &[20, 21, 29, 22]),
 ];
@@ -360,7 +364,7 @@ pub fn order() -> impl Iterator<Item = usize> {
     CHAPTERS.iter().flat_map(|c| c.1.iter().copied())
 }
 
-pub static COURSES: [Course; 61] = [
+pub static COURSES: [Course; 65] = [
     Course {
         name: "Zbuduj pierwszy reaktor",
         about: "Od pustej kartki do działającego reaktora w basenie.",
@@ -746,6 +750,10 @@ pub static COURSES: [Course; 61] = [
     orders::STRICT,
     code::FIRST,
     code::CITY,
+    rods::HEAVY_ROD,
+    rods::BALL_ROD,
+    shifts::HOT_BALLS,
+    shifts::TWO_VALVES,
 ];
 
 pub struct Lesson {

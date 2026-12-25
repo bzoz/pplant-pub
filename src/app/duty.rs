@@ -46,8 +46,22 @@ impl App {
     pub(super) fn crew(k: &mut Ink, s: f32, y: f32, shift: &mut Shift, now: f64, lit: bool) -> f32 {
         let (mut y, point) = (y, k.point);
         if !lit { k.point = "" }
+        let away = shift.pair.as_ref().is_some_and(|q| q.sent != q.here);
+        if let Some((q, part)) = shift.pair.as_ref().zip(shift.mending()) {
+            let r = [14.0 * s, y, 272.0 * s, 10.0 * s];
+            k.p.rect(r[0], r[1] + 6.0 * s, r[2], r[3], 5.0 * s, k.l.edge);
+            k.p.rect(r[0], r[1] + 6.0 * s, r[2] * (part as f32).max(0.04), r[3], 5.0 * s, ACCENT);
+            let t = match (q.sick == q.here, q.calm) {
+                (true, true) => "Naprawa trwa. Nie podnoś mocy tego bloku, dopóki się nie skończy.",
+                (true, false) => "Usterka jest znaleziona. Zmniejsz moc tego bloku poniżej 15%, a ekipa ją naprawi. Potrzebuje 4 godzin.",
+                (false, true) => "Ekipa naprawia drugi blok.",
+                (false, false) => "Usterka jest w drugim bloku. Ekipa czeka tam, aż zmniejszysz jego moc poniżej 15%.",
+            };
+            k.point = point;
+            return k.p.wrap(r[0], y + 42.0 * s, r[2], tr(t), 17.0 * s, if q.calm { k.l.text } else { ACCENT }) + 4.0 * s;
+        }
         for to in shift.list {
-            let busy = shift.team.filter(|t| t.0 == to);
+            let busy = shift.team.filter(|t| t.0 == to && !away);
             let left = busy.map(|t| (100.0 * (1.0 - (t.1 - now) / CHECK)).clamp(0.0, 100.0));
             let r = [14.0 * s, y, 272.0 * s, 42.0 * s];
             let name = left.map_or(tr(to.name()).to_string(), |p| format!("{} {}%", tr("Sprawdzają:"), num(p, 0)));
@@ -55,6 +69,7 @@ impl App {
             k.mark(r, tr(to.name()));
             y += 48.0 * s;
         }
+        if away && shift.team.is_some() { y = k.p.wrap(14.0 * s, y + 16.0 * s, 272.0 * s, tr("Ekipa sprawdza teraz drugi blok."), 17.0 * s, ACCENT) + 4.0 * s }
         k.point = point;
         y
     }
@@ -72,9 +87,10 @@ impl App {
         let (x, side) = (x0 + 18.0 * s, if self.small { 178.0 } else { 250.0 } * s);
         k.text(x, y0 + 36.0 * s, &Shift::clock(p.time), 26.0, Bold, LINE);
         let want = d.demand(p.time);
-        let gap = (p.electric - want) / d.full;
+        let given = d.given(p);
+        let gap = (given - want) / d.full;
         let far = gap.abs() > crate::shift::SLACK;
-        for (n, (name, v, c)) in [("Miasto chce", want, WANT), ("Dajesz", p.electric, if far { RED } else { LINE })].into_iter().enumerate() {
+        for (n, (name, v, c)) in [("Miasto chce", want, WANT), (if d.pair.is_some() { "Oba bloki" } else { "Dajesz" }, given, if far { RED } else { LINE })].into_iter().enumerate() {
             let y = y0 + (72.0 + 28.0 * n as f32) * s;
             k.text(x, y, tr(name), 17.0, Medium, WORK.sub);
             k.p.right(x + side - 14.0 * s, y, &format!("{} MW", num(v, 0)), 18.0 * s, Bold, c);
@@ -101,7 +117,7 @@ impl App {
         for (n, v) in d.trace.windows(2).enumerate() {
             k.p.line(at(n as f64 * step, v[0] as f64), at((n + 1) as f64 * step, v[1] as f64), 2.0 * s, LINE);
         }
-        let q = at(p.time, p.electric / d.full);
+        let q = at(p.time, given / d.full);
         k.p.disc(q[0], q[1], 6.0 * s, if far { RED } else { LINE });
     }
 
@@ -141,9 +157,10 @@ impl App {
         y += 16.0 * s;
         let end = self.run.as_ref().map_or(0.0, |r| r.plant.time);
         if end > d.from {
+            let since = d.pair.as_ref().map_or("Usterka od", |q| ["Usterka w bloku 1 od", "Usterka w bloku 2 od"][q.sick]);
             let when = match d.fixed {
-                Some(t) => format!("{} {}, {} {}", tr("Usterka od"), Shift::clock(d.from), tr("naprawiona o"), Shift::clock(t)),
-                None => format!("{} {}, {}", tr("Usterka od"), Shift::clock(d.from), tr("nikt jej nie znalazł")),
+                Some(t) => format!("{} {}, {} {}", tr(since), Shift::clock(d.from), tr("naprawiona o"), Shift::clock(t)),
+                None => format!("{} {}, {}", tr(since), Shift::clock(d.from), tr(if d.mending().is_some() { "znaleziona, ale nienaprawiona" } else { "nikt jej nie znalazł" })),
             };
             k.text(x, y, &when, 19.0, Bold, ACCENT);
             y = k.p.wrap(x, y + 30.0 * s, inner, tr(d.fault.truth()), 18.0 * s, hex(0xC9D5EA));

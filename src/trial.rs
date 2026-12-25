@@ -73,6 +73,8 @@ impl Case {
 
 pub struct Trial {
     pub case: Case,
+    /// Ktory blok, liczac od zera; zwykle jest tylko jeden.
+    pub block: usize,
     pub plant: Plant,
     /// Ile pradu zamowiono i najmniej, ile bylo w ostatnich dziesieciu minutach [MW].
     want: f64,
@@ -132,7 +134,7 @@ impl Trial {
                 for u in &mut p.backup.units { if u.kind != crate::plant::Source::Filter { (u.left, u.wet) = (0.0, true) } }
             }
         }
-        Some(Trial { case, plant: p, want, least: f64::MAX, done: None })
+        Some(Trial { case, block: 0, plant: p, want, least: f64::MAX, done: None })
     }
     pub fn all(check: &Check) -> Vec<Trial> {
         Case::ALL.iter().filter_map(|&c| Trial::new(c, check)).collect()

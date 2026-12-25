@@ -83,6 +83,7 @@ fn main() {
     for f in 0..frames {
         let t = f as f32 / fps as f32;
         input.pressed = false;
+        input.tap = false;
         input.released = false;
         input.keys.clear();
         input.strokes.clear();
@@ -102,6 +103,20 @@ fn main() {
                 "ownduty" => app.order_duty(num(1) as u64),
                 "goto" => {
                     let r = app.run.as_mut().unwrap();
+                    // Dwa bloki: oba tak samo ida za zapotrzebowaniem, chyba ze chory ma zejsc na naprawe.
+                    if let Some(o) = app.twin.as_mut().and_then(|t| t.run.as_mut()) {
+                        r.speed = 60.0;
+                        while r.plant.time < num(1) as f64 * 3600.0 {
+                            let d = r.shift.as_ref().unwrap();
+                            if d.done { break }
+                            let (e, q) = ((d.demand(r.plant.time) - d.given(&r.plant)) / d.full, d.pair.as_ref().unwrap());
+                            let ill = (d.mending().is_some() && c.len() > 2).then_some(q.sick);
+                            let here = q.here;
+                            for (n, p) in [(here, &mut r.plant), (1 - here, &mut o.plant)] { p.target = if ill == Some(n) { 0.05 } else { (p.target + 0.5 * e).clamp(0.05, 1.0) } }
+                            r.pair(o, 1.0, &app.plan);
+                        }
+                        continue;
+                    }
                     let mut d = r.shift.take().unwrap();
                     while !d.done && r.plant.time < num(1) as f64 * 3600.0 {
                         r.plant.target = (r.plant.target + 2.0e-4 * (d.demand(r.plant.time) - r.plant.electric) / d.full).clamp(0.05, 1.0);
@@ -109,6 +124,16 @@ fn main() {
                         d.step(&mut r.plant, 0.01);
                     }
                     r.shift = Some(d);
+                }
+                "block" => app.swap_block(),
+                // Ekipa jedzie prosto do usterki.
+                "crew" => {
+                    let r = app.run.as_mut().unwrap();
+                    let d = r.shift.as_mut().unwrap();
+                    let was = d.pair.as_ref().map(|q| q.here);
+                    if let Some(q) = &mut d.pair { q.here = q.sick }
+                    d.send(d.fault, r.plant.time);
+                    if let Some(q) = &mut d.pair { q.here = was.unwrap() }
                 }
                 "roll" => app.run.as_mut().unwrap().plant.roll(),
                 "sync" => app.run.as_mut().unwrap().plant.sync(),
@@ -332,12 +357,13 @@ fn main() {
                     input.pressed = true;
                     input.left = c[0] == "down";
                     input.released = c[0] == "click";
+                    input.tap = input.released;
                 }
-                // Klikniecie w to, co podswietla samouczek.
+                // Klikniecie w to, co podswietla samouczek; na suwaku trzeba podac, jak daleko od lewej, a potem "up".
                 "lit" => {
                     let r = app.spot.expect("nic nie jest podswietlone");
-                    input.mouse = [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
-                    (input.pressed, input.released) = (true, true);
+                    input.mouse = [r[0] + r[2] * if c.len() > 1 { num(1) } else { 0.5 }, r[1] + r[3] / 2.0];
+                    (input.pressed, input.left, input.released) = (true, c.len() > 1, c.len() == 1);
                 }
                 "ask" => app.lesson.as_mut().unwrap().asked = true,
                 "up" => (input.left, input.released) = (false, true),

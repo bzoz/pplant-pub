@@ -25,6 +25,8 @@ pub struct Run {
     pub every: f64,
     next: f64,
     left: f64,
+    /// Ile krokow minelo od ostatniego rachunku dwoch blokow.
+    beat: usize,
     /// Dziura w rurze: miejsce, kierunek i co z niej leci.
     pub hole: Option<(V2, V2, Role)>,
     pub rods_goal: f64,
@@ -58,6 +60,8 @@ pub struct Run {
     tick: f32,
 }
 
+/// Co tyle krokow miasto liczy prad z dwoch blokow.
+const BEAT: usize = 100;
 /// Od trzesienia ziemi do utraty pradu w bloku 1 minelo 51 minut.
 const WAVE: f64 = 51.0 * 60.0;
 
@@ -93,6 +97,7 @@ impl Run {
             every: 0.5,
             next: 0.0,
             left: 0.0,
+            beat: 0,
             hole: None,
             sounds: vec![],
             loops: [0.0; LOOPS],
@@ -280,10 +285,7 @@ impl Run {
             if let Some(b) = &mut self.bench {
                 b.step(&mut self.plant);
             } else {
-                if !self.plant.auto && self.plant.scram.is_none() {
-                    let d = self.rods_goal - self.plant.rods;
-                    self.plant.rods += d.clamp(-0.0005, 0.0005);
-                }
+                self.nudge();
                 self.plant.step();
             }
             self.follow();
@@ -292,17 +294,84 @@ impl Run {
                 if s.done { self.left = 0.0 }
             }
             self.left -= 0.01;
-            if self.plant.time >= self.next {
-                let p = &self.plant;
-                self.history.push([p.power() as f32, if p.spec.ship { p.thrust } else { p.electric } as f32, p.pressure() as f32, p.gauge() as f32, p.back() as f32 * 100.0, p.outlet() as f32, if p.spec.magic { p.fuel as f32 } else { (p.poisoning() * 1.0e5) as f32 }, if p.spec.magic { p.water_t() as f32 } else if p.spec.gas.is_some() { p.dry as f32 } else { p.primary.level as f32 * 100.0 }, if p.spec.magic { p.vapour as f32 * 1000.0 } else if p.spec.ship { p.knots as f32 } else if p.spec.gas.is_some() { p.bed.lost as f32 } else { p.boron as f32 }, (p.dose.outside / crate::dose::NATURAL).log10() as f32]);
-                self.next = p.time + self.every;
-                if self.history.len() > 1600 {
-                    let mut k = 0;
-                    self.history.retain(|_| { k += 1; k % 2 == 0 });
-                    self.every *= 2.0;
-                }
+            self.note();
+        }
+        self.wrap_up(dt, sim, plan);
+    }
+    /// Kolejne kroki modelu bez dyzuru i bez ruchu na ekranie.
+    fn tick(&mut self, n: usize) {
+        for _ in 0..n {
+            self.nudge();
+            self.plant.step();
+            self.note();
+        }
+    }
+    /// Dwa bloki jednego miasta: ten na ekranie i drugi, ktory pracuje w tle tym samym tempem. Miasto liczy prad obu raz na sekunde modelu.
+    pub fn pair(&mut self, other: &mut Run, dt: f32, plan: &Plan) {
+        self.news = false;
+        let Some(mut s) = self.shift.take_if(|s| !s.done) else {
+            self.loops = [0.0; LOOPS];
+            return;
+        };
+        if self.paused {
+            self.shift = Some(s);
+            return;
+        }
+        s.watch(dt);
+        let sim = dt as f64 * self.speed as f64;
+        self.left += sim;
+        // Przy zwyklym tempie to kilkaset krokow i nie oplaca sie ich dzielic, a przegladarka ma jeden watek.
+        let split = cfg!(not(target_arch = "wasm32")) && sim > 3.0;
+        while self.left > 0.0 && !s.done {
+            let n = ((self.left / 0.01).ceil() as usize).min(BEAT - self.beat);
+            if split {
+                std::thread::scope(|t| { t.spawn(|| other.tick(n)); self.tick(n) });
+            } else {
+                self.tick(n);
+                other.tick(n);
+            }
+            self.left -= 0.01 * n as f64;
+            self.beat += n;
+            if self.beat == BEAT {
+                self.beat = 0;
+                let mut p = [&mut self.plant, &mut other.plant];
+                if s.pair.as_ref().is_some_and(|q| q.here == 1) { p.reverse() }
+                s.both(p, 0.01 * BEAT as f64);
             }
         }
+        self.shift = Some(s);
+        if other.plant.auto { other.rods_goal = other.plant.rods }
+        self.wrap_up(dt, sim, plan);
+    }
+    /// Drugi blok wchodzi na ekran z tym samym dyzurem i tempem. To, co bylo przedtem, juz sie nie odezwie.
+    pub fn relieve(&mut self, old: &mut Run) {
+        (self.shift, self.speed, self.paused, self.left, self.beat) = (old.shift.take(), old.speed, old.paused, old.left, old.beat);
+        self.seen = self.plant.events.len();
+        let rest = old.plant.electric;
+        let Some(s) = &mut self.shift else { return };
+        s.list = crate::shift::Place::list(&self.plant.spec);
+        if let Some(q) = &mut s.pair { (q.here, q.rest) = (1 - q.here, rest) }
+    }
+    /// Prety ida za suwakiem, gdy automat jest wylaczony.
+    fn nudge(&mut self) {
+        if !self.plant.auto && self.plant.scram.is_none() {
+            let d = self.rods_goal - self.plant.rods;
+            self.plant.rods += d.clamp(-0.0005, 0.0005);
+        }
+    }
+    fn note(&mut self) {
+        if self.plant.time >= self.next {
+            let p = &self.plant;
+            self.history.push([p.power() as f32, if p.spec.ship { p.thrust } else { p.electric } as f32, p.pressure() as f32, p.gauge() as f32, p.back() as f32 * 100.0, p.outlet() as f32, if p.spec.magic { p.fuel as f32 } else { (p.poisoning() * 1.0e5) as f32 }, if p.spec.magic { p.water_t() as f32 } else if p.spec.gas.is_some() { p.dry as f32 } else { p.primary.level as f32 * 100.0 }, if p.spec.magic { p.vapour as f32 * 1000.0 } else if p.spec.ship { p.knots as f32 } else if p.spec.gas.is_some() { p.bed.lost as f32 } else { p.boron as f32 }, (p.dose.outside / crate::dose::NATURAL).log10() as f32]);
+            self.next = p.time + self.every;
+            if self.history.len() > 1600 {
+                let mut k = 0;
+                self.history.retain(|_| { k += 1; k % 2 == 0 });
+                self.every *= 2.0;
+            }
+        }
+    }
+    fn wrap_up(&mut self, dt: f32, sim: f64, plan: &Plan) {
         if self.plant.auto {
             self.rods_goal = self.plant.rods;
         }

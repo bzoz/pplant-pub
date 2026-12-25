@@ -16,6 +16,12 @@ pub const CHECK: f64 = 20.0 * 60.0;
 /// Co ile sekund zapamietujemy moc do wykresu.
 const EVERY: f64 = 300.0;
 
+/// Dwa bloki: naprawa trwa tyle [s] i liczy sie tylko wtedy, gdy moc cieplna bloku jest ponizej tej czesci pelnej.
+pub const MEND: f64 = 4.0 * 3600.0;
+pub const CALM: f64 = 0.15;
+/// Blok, ktory ma zejsc, jest dobrze widoczny, wiec niedobor w duzym miescie kosztuje wiecej za kazdy procent.
+const DEAR: f64 = 8.0;
+
 /// Urzadzenie, do ktorego mozna wyslac ekipe.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Place {
@@ -85,7 +91,23 @@ impl Place {
 /// Za co odjeto punkty: opis, wartosc i ile.
 pub type Line = (&'static str, String, f64);
 
+/// Drugi blok tego samego miasta. Bloki maja numery 0 i 1.
+pub struct Pair {
+    /// Blok na ekranie, chory blok i ten, do ktorego pojechala ekipa.
+    pub here: usize,
+    pub sick: usize,
+    pub sent: usize,
+    /// Prad bloku, ktorego nie ma na ekranie [MW].
+    pub rest: f64,
+    /// Kiedy ekipa znalazla usterke i ile sekund naprawy zostalo.
+    pub mend: Option<(f64, f64)>,
+    /// Blok zszedl z mocy i naprawa trwa.
+    pub calm: bool,
+}
+
 pub struct Shift {
+    /// Brak, gdy miasto ma jeden blok.
+    pub pair: Option<Pair>,
     /// Jakiej czesci pradu chce miasto o kazdej godzinie.
     pub load: Vec<f64>,
     /// Prad przy pelnej mocy [MW].
@@ -107,8 +129,8 @@ pub struct Shift {
     pub short: f64,
     pub over: f64,
     pub scrams: usize,
-    down: bool,
-    bare: bool,
+    down: [bool; 2],
+    bare: [bool; 2],
     pub trace: Vec<f32>,
     /// Przez jakis czas steruje program.
     pub piloted: bool,
@@ -141,10 +163,10 @@ impl Shift {
         let luck = roll(s);
         let from = 3600.0 * (3.0 + 11.0 * roll(s));
         Shift {
-            load, full, fault: Place::Gauge, list: Place::list(&crate::plant::BWR), luck, from, drill: false, then: None,
+            pair: None, load, full, fault: Place::Gauge, list: Place::list(&crate::plant::BWR), luck, from, drill: false, then: None,
             fixed: None, team: None, wrong: 0,
             need: 0.0, short: 0.0, over: 0.0,
-            scrams: 0, down: false, bare: false,
+            scrams: 0, down: [false; 2], bare: [false; 2],
             trace: vec![], piloted: false, wreck: None, done: false,
         }.fit(&crate::plant::BWR)
     }
@@ -154,6 +176,15 @@ impl Shift {
         self.list = Place::list(k);
         self.fault = all[(self.luck * all.len() as f64) as usize];
         self
+    }
+    /// Dyzur w dwoch blokach. Usterka przychodzi wieczorem, zeby bylo co wybierac: miasto chce wtedy duzo, a w nocy malo.
+    pub fn twins(seed: u64, full: f64, k: [&Spec; 2]) -> Self {
+        let sick = (2.0 * roll(&mut seed.rotate_left(32))) as usize;
+        let mut s = Self::new(seed, full).fit(k[sick]);
+        s.from = 3600.0 + 0.136 * (s.from - 3.0 * 3600.0);
+        s.list = Place::list(k[0]);
+        s.pair = Some(Pair { here: 0, sick, sent: 0, rest: 0.0, mend: None, calm: false });
+        s
     }
 
     /// Dyzur na niby: stale zapotrzebowanie, najpierw nieszczelne obejscie, potem klamiacy czujnik.
@@ -190,43 +221,33 @@ impl Shift {
         let m = ((BEGIN + t) / 60.0) as u64 % 1440;
         format!("{:02}:{:02}", m / 60, m % 60)
     }
+    /// Ile pradu dostaje miasto, takze z drugiego bloku [MW].
+    pub fn given(&self, p: &Plant) -> f64 {
+        p.electric + self.pair.as_ref().map_or(0.0, |q| q.rest)
+    }
     /// Jakiej czesci pradu teraz brakuje miastu, ponad to, co wyrowna siec.
     pub fn lack(&self, p: &Plant) -> f64 {
         let d = self.demand(p.time);
-        ((d - p.electric - SLACK * self.full) / d).clamp(0.0, 1.0)
+        ((d - self.given(p) - SLACK * self.full) / d).clamp(0.0, 1.0)
     }
 
     pub fn send(&mut self, to: Place, now: f64) {
-        if self.team.is_none() && !self.done { self.team = Some((to, now + CHECK)) }
+        // Ekipa, ktora znalazla usterke, czeka z naprawa na postoj bloku.
+        if self.team.is_some() || self.done || self.mending().is_some() { return }
+        self.team = Some((to, now + CHECK));
+        if let Some(q) = &mut self.pair { q.sent = q.here }
+    }
+    /// Znaleziona, ale jeszcze nienaprawiona usterka: jaka czesc naprawy jest za nami.
+    pub fn mending(&self) -> Option<f64> {
+        self.pair.as_ref().filter(|_| self.fixed.is_none())?.mend.map(|m| 1.0 - m.1 / MEND)
     }
 
     /// Krok razem z krokiem modelu.
     pub fn step(&mut self, p: &mut Plant, dt: f64) {
         if self.done { return }
         p.wanted = Some(self.demand(p.time));
-        self.piloted |= p.pilot.as_ref().is_some_and(|q| q.flies());
-        if let Some(to) = p.crew.and_then(|c| c.ask).filter(|_| self.team.is_none()) {
-            self.send(to, p.time);
-            p.events.push((p.time, "Program wysyła ekipę"));
-        }
-        // --- usterka narasta powoli, zeby bylo co zauwazyc ---
-        let age = if self.fixed.is_some() { 0.0 } else { (p.time - self.from).max(0.0) / 3600.0 };
-        match self.fault {
-            // Naprawiony czujnik wraca powoli: na nagly skok automat dolalby zimnej wody i zrobil SCRAM.
-            Place::Gauge if self.fixed.is_some() => p.drift = (p.drift - 0.43 * p.spec.level * dt / 900.0).max(0.0),
-            Place::Gauge => p.drift = 0.43 * p.spec.level * (age / 5.0).min(1.0),
-            Place::Bypass => p.seep = 0.30 * (age / 1.5).min(1.0),
-            Place::Tube => p.flaw.tube = 0.4 * (age / 4.0).min(1.0),
-            Place::Spray => p.flaw.spray = 0.5 * (age / 6.0).min(1.0),
-            Place::Acid => p.flaw.acid = 0.18 * (age / 3.0).min(1.0),
-            Place::Blower => p.flaw.blower = 0.5 * (age / 4.0).min(1.0),
-            // Po naprawie ekipa dolewa to, co ucieklo.
-            Place::Bath if self.fixed.is_some() => p.bath.mass = (p.bath.mass + dt / 3600.0).min(1.0),
-            Place::Bath => p.bath.mass = p.bath.mass.min(1.0 - 0.035 * age).max(0.0),
-            Place::Helium if self.fixed.is_some() => p.bed.fill = (p.bed.fill + dt / 7200.0).min(1.0),
-            Place::Helium => p.bed.fill = p.bed.fill.min(1.0 - 0.04 * age).max(0.0),
-            _ => p.worn = 0.75 * (age / 3.0).min(1.0),
-        }
+        self.asked(p, 0);
+        self.ail(p, p.time - self.from, false, dt);
         if let Some((to, end)) = self.team {
             if p.time >= end {
                 self.team = None;
@@ -237,27 +258,111 @@ impl Shift {
                         (p.drift, p.seep, p.worn) = (0.0, 0.0, 0.0);
                         (self.fault, self.from, self.fixed) = (next, p.time + wait, None);
                     }
-                } else {
-                    self.wrong += 1;
-                    p.events.push((p.time, "Ekipa sprawdziła: tu wszystko działa"));
-                }
+                } else { self.miss(p) }
             }
         }
-        p.crew = (!self.quiet()).then(|| crate::pilot::Crew { at: self.team.map(|t| t.0), fixed: self.fixed.is_some(), ask: None });
-        // --- rachunek ---
-        let (d, slack, hours) = (self.demand(p.time), SLACK * self.full, dt / 3600.0);
-        self.need += d * hours;
-        self.short += (d - p.electric - slack).max(0.0) * hours;
-        self.over += (p.electric - d - slack).max(0.0) * hours;
-        if p.scram.is_some() && !self.down { self.scrams += 1 }
-        self.down = p.scram.is_some();
-        if p.bare() > 0.02 && !self.bare {
-            self.bare = true;
+        self.tell(p, 0);
+        self.look(p, 0);
+        self.count(p.electric, p.time, dt);
+    }
+    /// Krok dwoch blokow, raz na jakis czas: bloki w kolejnosci numerow, `dt` od poprzedniego razu.
+    pub fn both(&mut self, p: [&mut Plant; 2], dt: f64) {
+        if self.done { return }
+        let Some(mut q) = self.pair.take() else { return };
+        let (now, mw) = (p[0].time, [p[0].electric, p[1].electric]);
+        let want = self.demand(now);
+        for n in 0..2 {
+            // Kazdy blok ma do pokrycia to, czego nie daje drugi.
+            p[n].wanted = Some((want - mw[1 - n]).max(0.0));
+            self.look(p[n], n);
+            if (q.mend.is_none() || self.fixed.is_some()) && self.asked(p[n], n) { q.sent = n }
+        }
+        // Ekipa pilnuje znalezionej usterki, wiec rosnie ona o polowe wolniej, a w czasie naprawy urzadzenie jest odciete.
+        let age = q.mend.map_or(now, |m| (now + m.0) / 2.0) - self.from;
+        q.calm = q.mend.is_some() && self.fixed.is_none() && p[q.sick].power() < CALM * p[q.sick].spec.rated;
+        self.ail(p[q.sick], age, q.calm, dt);
+        if let Some((to, end)) = self.team.filter(|t| now >= t.1) {
+            self.team = None;
+            if q.sent == q.sick && to == self.fault && end - CHECK >= self.from && self.fixed.is_none() {
+                q.mend = Some((now, MEND));
+                p[q.sick].events.push((now, "Ekipa znalazła usterkę i czeka, aż blok zejdzie z mocy"));
+            } else { self.miss(p[q.sent]) }
+        }
+        if let Some((_, left)) = q.mend.as_mut().filter(|_| q.calm) {
+            *left -= dt;
+            if *left <= 0.0 {
+                self.fixed = Some(now);
+                p[q.sick].events.push((now, "Usterka naprawiona, blok może wrócić na pełną moc"));
+            }
+        }
+        q.rest = mw[1 - q.here];
+        self.pair = Some(q);
+        for n in 0..2 { self.tell(p[n], n) }
+        self.count(mw[0] + mw[1], now, dt);
+    }
+    /// Program w tym bloku wzywa ekipe: czy pojechala.
+    fn asked(&mut self, p: &mut Plant, n: usize) -> bool {
+        let Some(to) = p.crew.as_mut().and_then(|c| c.ask.take()).filter(|_| self.team.is_none()) else { return false };
+        self.send(to, p.time);
+        if let Some(q) = &mut self.pair { q.sent = n }
+        p.events.push((p.time, "Program wysyła ekipę"));
+        true
+    }
+    /// Co program w tym bloku wie o ekipie. Ekipy, ktora jest w drugim bloku, nie widzi.
+    fn tell(&self, p: &mut Plant, n: usize) {
+        let here = |at: usize| self.pair.is_none() || at == n;
+        let at = match &self.pair {
+            Some(q) if self.mending().is_some() => Some(self.fault).filter(|_| here(q.sick)),
+            q => self.team.map(|t| t.0).filter(|_| here(q.as_ref().map_or(n, |q| q.sent))),
+        };
+        p.crew = (!self.quiet()).then(|| crate::pilot::Crew { at, fixed: self.fixed.is_some(), ask: None });
+    }
+    fn miss(&mut self, p: &mut Plant) {
+        self.wrong += 1;
+        p.events.push((p.time, "Ekipa sprawdziła: tu wszystko działa"));
+    }
+    /// Usterka w chorym reaktorze: ile sekund juz rosnie i czy naprawa wlasnie trwa.
+    fn ail(&mut self, p: &mut Plant, age: f64, calm: bool, dt: f64) {
+        // --- usterka narasta powoli, zeby bylo co zauwazyc ---
+        let well = calm || self.fixed.is_some();
+        let age = if well { 0.0 } else { age.max(0.0) / 3600.0 };
+        match self.fault {
+            // Naprawiony czujnik wraca powoli: na nagly skok automat dolalby zimnej wody i zrobil SCRAM.
+            Place::Gauge if well => p.drift = (p.drift - 0.43 * p.spec.level * dt / 900.0).max(0.0),
+            // Po przerwanej naprawie wraca tak samo powoli.
+            Place::Gauge => p.drift = (p.drift + 0.43 * p.spec.level * dt / 900.0).min(0.43 * p.spec.level * (age / 5.0).min(1.0)),
+            Place::Bypass => p.seep = 0.30 * (age / 1.5).min(1.0),
+            Place::Tube => p.flaw.tube = 0.4 * (age / 4.0).min(1.0),
+            Place::Spray => p.flaw.spray = 0.5 * (age / 6.0).min(1.0),
+            Place::Acid => p.flaw.acid = 0.18 * (age / 3.0).min(1.0),
+            Place::Blower => p.flaw.blower = 0.5 * (age / 4.0).min(1.0),
+            // Po naprawie ekipa dolewa to, co ucieklo.
+            Place::Bath if well => p.bath.mass = (p.bath.mass + dt / 3600.0).min(1.0),
+            Place::Bath => p.bath.mass = p.bath.mass.min(1.0 - 0.035 * age).max(0.0),
+            Place::Helium if well => p.bed.fill = (p.bed.fill + dt / 7200.0).min(1.0),
+            Place::Helium => p.bed.fill = p.bed.fill.min(1.0 - 0.04 * age).max(0.0),
+            _ => p.worn = 0.75 * (age / 3.0).min(1.0),
+        }
+    }
+    /// Co sie stalo w bloku o tym numerze.
+    fn look(&mut self, p: &mut Plant, n: usize) {
+        self.piloted |= p.pilot.as_ref().is_some_and(|q| q.flies());
+        if p.scram.is_some() && !self.down[n] { self.scrams += 1 }
+        self.down[n] = p.scram.is_some();
+        if p.bare() > 0.02 && !self.bare[n] {
+            self.bare[n] = true;
             p.events.push((p.time, "Woda poniżej czubka rdzenia"));
         }
-        if p.time >= self.trace.len() as f64 * EVERY { self.trace.push((p.electric / self.full) as f32) }
         if self.wreck.is_none() && (p.melted() > 0.0 || p.ruptured || p.exploded || p.shattered) { self.wreck = Some(0.0) }
-        if p.time >= DAY && !self.drill { self.done = true }
+    }
+    /// Rachunek dla miasta: `mw` to prad, ktory teraz dostaje.
+    fn count(&mut self, mw: f64, now: f64, dt: f64) {
+        let (d, slack, hours) = (self.demand(now), SLACK * self.full, dt / 3600.0);
+        self.need += d * hours;
+        self.short += (d - mw - slack).max(0.0) * hours;
+        self.over += (mw - d - slack).max(0.0) * hours;
+        if now >= self.trace.len() as f64 * EVERY { self.trace.push((mw / self.full) as f32) }
+        if now >= DAY && !self.drill { self.done = true }
     }
     /// Po zniszczeniu reaktora jest chwila, zeby zobaczyc, co sie stalo.
     pub fn watch(&mut self, dt: f32) {
@@ -271,12 +376,12 @@ impl Shift {
         let part = |v: f64| 100.0 * v / self.need.max(1.0);
         let pct = |v: f64| crate::app::num(part(v), 1) + "%";
         let mut v = vec![
-            ("Miastu zabrakło prądu", pct(self.short), (2.0 * part(self.short)).min(60.0)),
+            ("Miastu zabrakło prądu", pct(self.short), (if self.pair.is_some() { DEAR } else { 2.0 } * part(self.short)).min(60.0)),
             ("Prąd, którego nikt nie chciał", pct(self.over), (2.0 * part(self.over)).min(50.0)),
             ("Wyłączenia reaktora (SCRAM)", self.scrams.to_string(), 10.0 * self.scrams as f64),
             ("Ekipa wysłana na próżno", self.wrong.to_string(), waste(self.wrong)),
         ];
-        if self.fixed.is_none() { v.push(("Usterka nieznaleziona", String::new(), MISSED)) }
+        if self.fixed.is_none() { v.push((if self.mending().is_some() { "Usterka nienaprawiona" } else { "Usterka nieznaleziona" }, String::new(), MISSED)) }
         v
     }
     pub fn score(&self) -> u32 {

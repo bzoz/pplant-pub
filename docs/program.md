@@ -17,7 +17,7 @@ Program dostaje te same liczby co pulpit. Gdy czujnik kłamie, kłamie też prog
 |---|---|---|
 | `moc_zadana` | `target` | nastawa mocy, od 0.05 do 1; można ją ustawić |
 | `moc` | `power` | prąd [MW]; na okręcie moc śruby, w basenie ciepło |
-| `zapotrzebowanie` | `demand` | ile chce miasto [MW]; poza dyżurem tyle, ile `pelna_moc` |
+| `zapotrzebowanie` | `demand` | ile chce miasto [MW]; poza dyżurem tyle, ile `pelna_moc`, a przy dwóch blokach tyle, ile zostaje po odjęciu prądu z drugiego |
 | `pelna_moc` | `full_power` | `moc` tej elektrowni przy nastawie 1 [MW] |
 | `moc_reaktora` | `reactor_power` | ciepło z rdzenia [MW] |
 | `czas` | `time` | sekundy od początku |
@@ -61,6 +61,7 @@ Pompa rusza się razem z całym swoim obiegiem. Można ją też odczytać: `True
 Ekipa działa tylko na dyżurze:
 
 - `e.ekipa` mówi, gdzie ekipa teraz jest. Pusty tekst znaczy, że jest wolna.
+- Przy dwóch blokach program widzi ekipę tylko u siebie. Gdy jest w drugim bloku, wezwanie przepada i trzeba je powtórzyć. Nazwa zostaje w `e.ekipa` także wtedy, gdy ekipa znalazła usterkę i czeka, aż blok zejdzie z mocy.
 - Zajętej ekipy nie da się przekierować. Poza dyżurem nikt nie słucha.
 - `e.naprawione` (`e.repaired`) to prawda, gdy usterka jest już naprawiona. Poza dyżurem jest tam `None`.
 - W programie z funkcją `krok` nazwy miejsc są po polsku, a w programie z funkcją `step` po angielsku, niezależnie od języka gry.
@@ -115,7 +116,7 @@ Gotowy program rozpoznaje się po tekście (`known`). Dlatego gdy zmieniasz taki
 
 Czas stoi, gdy gracz pisze: od pierwszej zmiany tekstu do uruchomienia zmian, cofnięcia ich albo zamknięcia strony. Świeci się wtedy „Pauza”, a strona mówi, dlaczego. Potem czas idzie w tym samym tempie co przedtem. Pauza włączona wcześniej przez gracza zostaje. Samo patrzenie na kod i na `print` niczego nie zatrzymuje.
 
-Wynik dyżuru, na którym choć przez chwilę sterował program, nie zapisuje się. Przy magicznym źródle i w lekcjach o czymś innym programów nie ma.
+Wynik dyżuru, na którym choć przez chwilę sterował program, nie zapisuje się. Każdy z dwóch bloków ma własny program i żaden nie widzi drugiego: dostaje tylko pomniejszone zapotrzebowanie. Przy magicznym źródle i w lekcjach o czymś innym programów nie ma.
 
 ## W kodzie
 
