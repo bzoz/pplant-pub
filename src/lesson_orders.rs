@@ -33,7 +33,7 @@ pub const ORDER: Course = Course {
         s("Zacznij dyżur", "Miasto przyjęło elektrownię. Zlecenie nie jest jeszcze wykonane: teraz przez dobę trzeba ją prowadzić.", Do("Zacznij dyżur", on_duty)).hold(1),
         s("Zobacz, co cię czeka", "Żółta linia to prąd, którego chce miasto, godzina po godzinie. Prowadzisz za nią moc suwakiem, a po drodze coś się zepsuje. Od 60 punktów zlecenie jest wykonane. Każdy punkt ponad to dodaje 5 mln zł do następnego budżetu.", Read).hold(1),
     ],
-    end: "Tę dobę zagrasz naprawdę, gdy weźmiesz zlecenie. Zlecenia są ostatnią zakładką na ekranie Projekty. Po miasteczku otwierają się dwa: 950 MW z PWR i 1350 MW z BWR. Do ostatnich, na 1600 MW i 2000 MW, trzeba już gotowca powiększyć. Zawsze tak samo: najpierw rdzeń, potem to, co odbiera ciepło, na końcu cena.",
+    end: "Tę dobę zagrasz naprawdę, gdy weźmiesz zlecenie. Zlecenia są na górze ekranu Projekty. Po miasteczku otwierają się dwa: 950 MW z PWR i 1350 MW z BWR. Do ostatnich, na 1600 MW i 2000 MW, trzeba już gotowca powiększyć. Zawsze tak samo: najpierw rdzeń, potem to, co odbiera ciepło, na końcu cena.",
 };
 
 /// Czego nauczyl ostatni odbior tego samego rysunku. Wyniki z poprzednich krokow lekcja juz omowila.

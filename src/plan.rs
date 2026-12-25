@@ -1110,7 +1110,7 @@ impl Plan {
                 let part = self.spare_room(b, b.size) / model.spare_room(model.first(Containment).unwrap_or(b), was(Containment).unwrap_or(Containment.size()));
                 k.house = (part / rc).max(0.02);
                 k.sump *= part.max(0.02);
-                if k.cramped() { notes.push((Warn, if k.primary.is_some() { "Obudowa za mała dla tego rdzenia: gdy rdzeń się stopi, ciśnienie może ją rozszczelnić" } else { "Obudowa za mała dla tego rdzenia: gdy urwie się gruba rura, ciśnienie ją rozszczelni" })) }
+                if k.cramped() { notes.push((Warn, if k.primary.is_some() { "Obudowa za mała dla tego rdzenia: gdy pęknie główna rura albo stopi się rdzeń, ciśnienie może ją rozszczelnić" } else { "Obudowa za mała dla tego rdzenia: gdy urwie się gruba rura, ciśnienie ją rozszczelni" })) }
             }
             if k.gas.is_some() && !k.contained { notes.push((Good, "Promieniotwórczość trzymają same kule, więc szczelna obudowa nie jest konieczna")) }
             if !k.contained && !magic && k.gas.is_none() { notes.push((Warn, if self.first(Containment).is_some() { "Obudowa nie obejmuje całego zbiornika, więc wyciek trafi na zewnątrz" } else { "Brak obudowy: wyciek trafi na zewnątrz" })) }

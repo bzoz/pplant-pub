@@ -24,7 +24,7 @@ Krok czasu wynosi 0,01 s.
 - **Promieniotwórczość poza paliwem**: ułamek lotnych produktów rozpadu, który wyszedł z paliwa, i jego droga: woda reaktora, obudowa, powietrze na zewnątrz. Mierniki stoją w obudowie i przy ogrodzeniu, a nie w rdzeniu.
 - **Wyciek**: przepływ zależy od pola dziury i ciśnienia. Zawór między reaktorem a dziurą go zatrzymuje.
 - **Odsłonięty rdzeń**: piętra nad wodą nagrzewają się, koszulki utleniają się w parze i powstaje wodór. Każda komórka topi się osobno. Przegrzane paliwo po zalaniu stygnie powoli, bo oddziela je warstwa pary. Gdy dość wodoru ucieknie z obudowy, wybucha.
-- **Obudowa bezpieczeństwa**: ciśnienie to powietrze, para nad wodą na dnie oraz para i wodór z awarii. Liczy się wolna przestrzeń, czyli obudowa bez zbiorników, które w niej stoją, na megawat mocy reaktora (`Spec::house`, w gotowym projekcie 1). Ta sama para i ten sam wodór w dwa razy mniejszej przestrzeni podnoszą ciśnienie dwa razy bardziej. Woda na dnie zajmuje stałą część obudowy, więc w mniejszej jest jej mniej i szybciej się grzeje. W PWR wodór zapala się przy tym samym stężeniu, czyli w ciasnej obudowie wcześniej.
+- **Obudowa bezpieczeństwa**: ciśnienie to powietrze, para nad wodą na dnie oraz para i wodór z awarii. W BWR para od razu skrapla się w basenie. W PWR zbiera się w powietrzu i osiada na ścianach w ok. 15 minut, dopóki są chłodniejsze: sto ton pary, czyli tyle, ile robi połowa wody z obiegu, podnosi ciśnienie o 2,7 bar. Przedział reaktora na okręcie jest przyjęty jako 2,5 raza ciaśniejszy na megawat. Liczy się wolna przestrzeń, czyli obudowa bez zbiorników, które w niej stoją, na megawat mocy reaktora (`Spec::house`, w gotowym projekcie 1). Ta sama para i ten sam wodór w dwa razy mniejszej przestrzeni podnoszą ciśnienie dwa razy bardziej. Woda na dnie zajmuje stałą część obudowy, więc w mniejszej jest jej mniej i szybciej się grzeje. W PWR wodór zapala się przy tym samym stężeniu, czyli w ciasnej obudowie wcześniej.
 - **Pokrywa**: unosi się, gdy siła od ciśnienia pokona jej ciężar i śruby.
 
 ## Siatka rdzenia
@@ -80,16 +80,16 @@ RBMK z prętami bez grafitowych końcówek przeżywa w modelu noc z Czarnobyla, 
 
 BWR zaczyna przepuszczać przy 4,1 bar (projektowe 310 kPa ponad ciśnienie powietrza), PWR przy 4,5 bar, tyle co [obudowa Three Mile Island](elektrownia.md). Najwyższe ciśnienie w modelu:
 
-| Wolna przestrzeń na megawat | BWR, urwana gruba rura | PWR, stopiony rdzeń i nikt nie dolewa wody |
-|---|---|---|
-| 1 (gotowy projekt) | 2,8 bar | 3,0 bar |
-| ok. 0,7 | 3,5 bar | 3,1 bar |
-| ok. 0,55 | 4,3 bar | 3,8 bar |
-| ok. 0,4 | 5,6 bar | 5,0 bar |
+| Wolna przestrzeń na megawat | BWR, urwana gruba rura | PWR, urwana główna rura bez prądu | PWR, stopiony rdzeń i nikt nie dolewa wody |
+|---|---|---|---|
+| 1 (gotowy projekt) | 2,8 bar | 3,4 bar | 3,9 bar |
+| ok. 0,7 | 3,5 bar | 4,2 bar | 4,4 bar |
+| ok. 0,55 | 4,3 bar | 5,1 bar | mniej niż z urwanej rury |
+| ok. 0,4 | 5,6 bar | 6,4 bar | mniej niż z urwanej rury |
 
-Stąd granice, od których Sprawdzenie projektu ostrzega, a miasto odmawia odbioru: 0,58 w BWR i 0,47 w PWR i CANDU (`Spec::snug`). Pilnuje ich test w `tests/siatka.rs`. W większym PWR ta sama ciasnota daje trochę niższe ciśnienie, dlatego uwaga mówi tylko, że może ją rozszczelnić. Dla CANDU granicy nie sprawdzono osobno.
+Stąd granice, od których Sprawdzenie projektu ostrzega, a miasto odmawia odbioru: 0,58 w BWR i 0,7 w gotowym PWR i CANDU (`Spec::snug`). Pilnuje ich test w `tests/siatka.rs`. W PWR o ciśnieniu decyduje ilość wody w obiegu, a nie moc, więc granica rośnie z wodą, a maleje z mocą. Dla CANDU granicy nie sprawdzono osobno.
 
-Urwaną rurę obiegu PWR model traktuje zbyt łagodnie: gotowa obudowa dochodzi tylko do ok. 1,5 bar, a prawdziwe projektuje się właśnie na taką awarię. Dlatego o wielkości obudowy PWR decyduje w grze dopiero stopiony rdzeń.
+Gotowy PWR z prądem dochodzi po urwaniu głównej rury do ok. 3,6 bar po półtorej minuty, a mały wyciek do 1,5–2,2 bar. Próba z pękniętą rurą ma dziurę 30 razy mniejszą, więc o wielkości obudowy decyduje Sprawdzenie projektu, a nie ona.
 
 ## Zabezpieczenia i próby awarii
 

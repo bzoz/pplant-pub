@@ -120,7 +120,7 @@ fn uwagi_o_bwr_zgadzaja_sie_z_modelem() {
     assert!(good > 35 && bad > 8, "{good} {bad}");
 }
 
-/// Obudowa roznej szerokosci i wysokosci. Zwraca jej wielkosc na moc, czy uwaga mowi, ze jest za mala, i najwyzsze cisnienie w awarii, przed ktora ostrzega.
+/// Obudowa roznej szerokosci i wysokosci. Zwraca jej wielkosc wzgledem najmniejszej dozwolonej, czy uwaga mowi, ze jest za mala, i najwyzsze cisnienie w awarii, przed ktora ostrzega.
 fn squeeze(fuel: Fuel, core: f32, [w, h]: [f32; 2]) -> (f64, bool, f64) {
     let mut p = Plan::preset(fuel);
     for i in &mut p.items {
@@ -133,19 +133,19 @@ fn squeeze(fuel: Fuel, core: f32, [w, h]: [f32; 2]) -> (f64, bool, f64) {
     let k = c.spec.unwrap();
     let said = c.notes.iter().any(|n| n.1.starts_with("Obudowa za mała"));
     let mut top = 0.0f64;
-    if fuel == Fuel::Bwr {
-        // Urywa sie gruba rura: szczyt przychodzi po kilkunastu sekundach.
-        let mut m = c.plant().unwrap();
-        m.run(10.0);
-        m.hole = Some(Break::Water(0.6 * k.rated / 3926.0));
-        m.blackout();
-        for _ in 0..120 { m.run(1.0); top = top.max(m.containment) }
-    } else {
+    // Urywa sie gruba rura: szczyt przychodzi po kilkunastu sekundach, a w PWR po poltorej minuty.
+    let mut m = c.plant().unwrap();
+    m.run(10.0);
+    m.hole = Some(if fuel == Fuel::Bwr { Break::Water(0.6 * k.rated / 3926.0) } else { Break::Loop(0.3) });
+    m.blackout();
+    for _ in 0..240 { m.run(1.0); top = top.max(m.containment) }
+    let pipe = top;
+    if fuel != Fuel::Bwr {
         let mut t = Trial::new(Case::Worst, &c).unwrap();
         while t.done.is_none() { t.go(20.0); top = top.max(t.plant.containment) }
     }
-    println!("{fuel:?} rdzen {core} obudowa {w}x{h}: {:.2}, {top:.2} bar, uwaga {said}", k.house);
-    (k.house, said, top)
+    println!("{fuel:?} rdzen {core} obudowa {w}x{h}: {:.2}, granica {:.2}, rura {pipe:.2}, {top:.2} bar, uwaga {said}", k.house, k.snug());
+    (k.house / k.snug(), said, top)
 }
 
 #[test]
@@ -161,7 +161,7 @@ fn uwaga_o_obudowie_zgadza_sie_z_modelem() {
         let of: Vec<_> = seen.lock().unwrap().iter().filter(|s| s.0 == f).map(|s| s.1).collect();
         let k = f.spec();
         // Przy samej granicy decyduja drobiazgi, na przyklad ile wody mial zbiornik.
-        for (house, said, top) in of.iter().filter(|r| (r.0 / k.snug() - 1.0).abs() > 0.12) { assert_eq!(*said, *top > k.limit(), "{f:?} {house:.2} {top:.2}") }
+        for (house, said, top) in of.iter().filter(|r| (r.0 - 1.0).abs() > 0.12) { assert_eq!(*said, *top > k.limit(), "{f:?} {house:.2} {top:.2}") }
         assert!(of.iter().filter(|r| r.1).count() > 2 && of.iter().filter(|r| !r.1).count() > 2);
         // Mniejsza obudowa znaczy wyzsze cisnienie.
         let mut of = of;

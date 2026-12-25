@@ -199,6 +199,8 @@ pub struct Lid {
     pub space: f64,
 }
 
+/// O ile barow podnosi cisnienie kilogram pary w obudowie gotowego PWR: sto ton, czyli polowa wody z obiegu, daje 2,7 bar.
+const FOG: f64 = 2.7e-5;
 pub const BWR: Spec = Spec {
     name: "BWR",
     rated: 3926.0,
@@ -870,6 +872,8 @@ pub struct Plant {
     /// Okret: moc na wale sruby [MW].
     pub thrust: f64,
     pub containment: f64,
+    /// Para w powietrzu obudowy PWR [kg].
+    pub fog: f64,
     pub hole: Option<Break>,
     // wyniki
     pub steam: f64,
@@ -1467,6 +1471,7 @@ impl Plant {
             knots: if k.ship { KNOTS } else { 0.0 },
             thrust: 0.0,
             containment: 1.013,
+            fog: 0.0,
             hole: None,
             steam: load * k.steam,
             leak: 0.0,
@@ -2703,14 +2708,23 @@ impl Plant {
         self.pool += (into - caught * CP * self.pool) / (self.pool_mass * CP) * dt;
         self.pool_mass += caught * dt;
         // Ta sama para i ten sam wodor w dwa razy mniejszej obudowie podnosza cisnienie dwa razy bardziej.
-        let mist = if vapour > 1.0 { 0.25 + ((vapour / (0.64 * k.rated.max(1.0))).powi(2) * 0.8).min(1.5) } else { 0.0 };
         let gas = self.hydrogen * 1.4e-3 * 80_000.0 / k.zirc.max(1.0) * if k.primary.is_some() { 0.05 } else { 1.0 };
-        let goal = 1.013 + at_t(self.pool).p - 0.048 + (mist + gas) / k.house;
+        let wet = at_t(self.pool).p - 0.048;
+        let goal = if k.primary.is_some() {
+            // PWR nie ma basenu, ktory skrapla pare od razu: zbiera sie ona w powietrzu i osiada na scianach, dopoki sa chlodniejsze.
+            // Przedzial reaktora na okrecie jest na megawat dwa i pol raza ciasniejszy.
+            let per = FOG * 2772.0 / (k.rated * k.house) * if k.ship { 2.5 } else { 1.0 };
+            self.fog += (vapour - (self.fog - wet / per) / 900.0) * dt;
+            1.013 + self.fog * per + gas / k.house
+        } else {
+            let mist = if vapour > 1.0 { 0.25 + ((vapour / (0.64 * k.rated.max(1.0))).powi(2) * 0.8).min(1.5) } else { 0.0 };
+            1.013 + wet + (mist + gas) / k.house
+        };
         // Upust: gaz idzie kominem w powietrze, razem z wodorem.
         let goal = if self.hatch { goal.min(1.6) } else { goal };
         if self.hatch { self.hydrogen -= (self.hydrogen - self.loose).max(0.0) * 1.0e-3 * dt }
         let goal = if k.contained && !self.exploded { goal } else { 1.013 };
-        self.containment += (goal - self.containment) * dt / if k.primary.is_some() { 60.0 } else { 2.0 };
+        self.containment += (goal - self.containment) * dt / if k.primary.is_some() && goal < self.containment { 60.0 } else { 2.0 };
 
         // --- wtrysk awaryjny z basenu ---
         let level = self.level();

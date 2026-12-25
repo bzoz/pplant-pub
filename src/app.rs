@@ -3561,29 +3561,37 @@ impl App {
             cw = (w - 28.0 * s - (cols - 1) as f32 * gap) / cols as f32;
         }
         let x0 = (w - cols as f32 * cw - (cols - 1) as f32 * gap) / 2.0;
+        // --- zlecenia ---
+        // To glowna gra, wiec stoi na samej gorze. Na telefonie z zamknietych zlecen widac tylko najblizsze.
+        let wide = cols == 5;
+        let book = self.deals();
+        let e = k.text(x0, 168.0 * s, tr("Zlecenia"), 38.0, Bold, LINE);
+        k.text(e + 24.0 * s, 166.0 * s, tr(if wide { "Zaprojektuj elektrownię dla miasta w budżecie, przejdź odbiór i dyżur. Każda następna jest większa." } else { "Coraz większe elektrownie dla miast." }), if self.small { 15.5 } else { 19.0 }, Regular, hex(0xB9C9E8));
+        let shut = (0..ORDERS.len()).find(|&n| !book.open(n));
+        let mut order = None;
+        let mut low = 200.0 * s;
+        for (at, n) in (0..ORDERS.len()).filter(|&n| wide || book.open(n) || shut == Some(n)).enumerate() {
+            let r = [x0 + (at % cols) as f32 * (cw + gap), 200.0 * s + (at / cols) as f32 * (116.0 * s + gap), cw, 116.0 * s];
+            low = r[1] + r[3];
+            if self.order_card(k, n, &book, r) { order = Some(n) }
+        }
+        let down = low - 88.0 * s;
         // --- samouczek ---
         // Na komputerze dyzur jest ostatnia karta w tej samej siatce, wiec wszystko miesci sie bez przewijania.
-        let wide = cols == 5;
         let low = if wide { 16.0 * s } else { gap };
-        let title = k.text(x0, 168.0 * s, tr(if wide { "Samouczek i dyżur" } else { "Samouczek" }), 38.0, Bold, LINE);
+        let title = k.text(x0, down + 168.0 * s, tr(if wide { "Samouczek i dyżur" } else { "Samouczek" }), 38.0, Bold, LINE);
         let learned = self.learned();
         let next = crate::lesson::order().find(|n| !learned.contains(n));
         let open = self.chapter.unwrap_or_else(|| CHAPTERS.iter().position(|c| c.1.iter().any(|&n| next == Some(n))).unwrap_or(0));
         // Zakladki rozdzialow: na komputerze obok tytulu, na telefonie pod nim po dwie w rzedzie, a na lezacym po cztery.
-        let mut shown: Vec<usize> = (0..CHAPTERS.len()).filter(|&c| !CHAPTERS[c].1.is_empty()).collect();
-        // Zlecenia sa ostatnia zakladka.
-        shown.push(CHAPTERS.len());
-        let book = self.deals();
+        let shown: Vec<usize> = (0..CHAPTERS.len()).filter(|&c| !CHAPTERS[c].1.is_empty()).collect();
         let all = cols as f32 * (cw + gap) - gap;
         let label = |c: usize| {
-            let (name, done, all) = match CHAPTERS.get(c) {
-                Some((name, list)) => (*name, list.iter().filter(|n| learned.contains(n)).count(), list.len()),
-                None => ("Zlecenia", book.count(), ORDERS.len()),
-            };
-            format!("{}  {done}/{all}", tr(name))
+            let (name, list) = CHAPTERS[c];
+            format!("{}  {}/{}", tr(name), list.iter().filter(|n| learned.contains(n)).count(), list.len())
         };
         let from = title + 40.0 * s;
-        let (ty, per) = if wide { (134.0 * s, shown.len()) } else { (190.0 * s, if self.upright { 2 } else { 4 }) };
+        let (ty, per) = if wide { (down + 134.0 * s, shown.len()) } else { (down + 190.0 * s, if self.upright { 2 } else { 4 }) };
         // Na komputerze szerokosc zakladki zalezy od podpisu, zeby wszystkie zmiescily sie w jednym rzedzie.
         let need: Vec<f32> = shown.iter().map(|&c| k.p.width(&label(c), 19.0 * s, Medium) + 24.0 * s).collect();
         let share = (x0 + all - from + 12.0 * s) / need.iter().sum::<f32>();
@@ -3595,11 +3603,10 @@ impl App {
             let r = [x, ty + (at / per) as f32 * 56.0 * s, tw - 12.0 * s, 46.0 * s];
             if k.button(r, &label(c), open == c) { self.chapter = Some(c) }
         }
-        let top = if wide { 200.0 * s } else { ty + shown.len().div_ceil(per) as f32 * 56.0 * s + 8.0 * s };
+        let top = if wide { down + 200.0 * s } else { ty + shown.len().div_ceil(per) as f32 * 56.0 * s + 8.0 * s };
         let cell = |n: usize| [x0 + (n % cols) as f32 * (cw + gap), top + (n / cols) as f32 * (116.0 * s + low)];
-        let orders = open == CHAPTERS.len();
-        let list = if orders { &[] } else { CHAPTERS[open].1 };
-        let count = if orders { ORDERS.len() } else { list.len() };
+        let list = CHAPTERS[open].1;
+        let count = list.len();
         // Dyzur ma stale miejsce na koncu drugiego rzedu.
         let slots = (count + 1).div_ceil(cols).max(2) * cols;
         let mut lesson = None;
@@ -3624,8 +3631,6 @@ impl App {
             k.p.wrap(r[0] + 24.0 * s, r[1] + 78.0 * s, cw - 48.0 * s, tr(c.about), 16.5 * s, hex(0xC5D4F0));
             if k.hit(r) { lesson = Some(n) }
         }
-        let mut order = None;
-        if orders { for n in 0..ORDERS.len() { let at = cell(n); if self.order_card(k, n, &book, [at[0], at[1], cw, 116.0 * s]) { order = Some(n) } } }
         // --- dyzur ---
         let end = cell(slots - 1);
         let y0 = 248.0 * s + cell(count - 1)[1];

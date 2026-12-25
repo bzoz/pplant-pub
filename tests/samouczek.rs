@@ -2655,7 +2655,7 @@ fn lekcje_o_wyciekach_wybaczaja_pomylki() {
     let inject: Prank = |b| plant(b).injection_ok = false;
     let diesel: Prank = |b| plant(b).backup.on[Source::Diesel as usize] ^= true;
     let sieve: Prank = |b| plant(b).backup.on[Source::Filter as usize] = false;
-    let list: [(usize, &str, Prank); 25] = [
+    let list: [(usize, &str, Prank); 26] = [
         (0, "Patrz na poziom wody", stop),
         (0, "Rozerwij górną rurę", |b| b.breaking = false),
         (0, "Wybierz tę samą awarię", stop),
@@ -2666,6 +2666,7 @@ fn lekcje_o_wyciekach_wybaczaja_pomylki() {
         (1, "Poczekaj, aż moc spadnie", stop),
         (1, "Poczekaj, aż moc spadnie", |b| plant(b).target = 1.0),
         (1, "Wybierz awarię", auto),
+        (1, "Wybierz awarię", |b| plant(b).injection_ok = true),
         (1, "Rozerwij rurę przed zaworem", |b| b.breaking = false),
         (1, "Patrz na moc", auto),
         (1, "Patrz na moc", stop),

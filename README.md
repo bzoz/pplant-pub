@@ -136,7 +136,7 @@ W ciągu doby psuje się jedno urządzenie i gra tego nie zapowiada. Panel dalej
 
 ## Zlecenia
 
-Zakładka **Zlecenia** na ekranie startowym to budowa coraz większych elektrowni: BWR 450, 1350 i 2000 MW oraz PWR 950 i 1600 MW. Miasto podaje rodzaj reaktora, moc i budżet, a Ty przerabiasz gotowca, aż zmieści się w cenie i zda próby. Tu kosztuje każdy element, nie tylko zabezpieczenia. **Cennik** w panelu projektu zaczyna się od najdroższego: kliknij pozycję, a gra zaznaczy ten element. Gdy zbiornik albo obudowa są o wiele za duże na swój rdzeń, przeczytasz o tym pod cennikiem. Zbyt małej obudowy miasto nie przyjmie: przy awarii rozszczelniłoby ją ciśnienie. Potem **Odbiór** sprawdza pracę pełną mocą i wybrane awarie, a na koniec czeka dyżur we własnej elektrowni. Dobry wynik dyżuru daje premię do następnego budżetu. Porażka nic nie kosztuje.
+Część **Zlecenia** na górze ekranu startowego to budowa coraz większych elektrowni: BWR 450, 1350 i 2000 MW oraz PWR 950 i 1600 MW. Miasto podaje rodzaj reaktora, moc i budżet, a Ty przerabiasz gotowca, aż zmieści się w cenie i zda próby. Tu kosztuje każdy element, nie tylko zabezpieczenia. **Cennik** w panelu projektu zaczyna się od najdroższego: kliknij pozycję, a gra zaznaczy ten element. Gdy zbiornik albo obudowa są o wiele za duże na swój rdzeń, przeczytasz o tym pod cennikiem. Zbyt małej obudowy miasto nie przyjmie: przy awarii rozszczelniłoby ją ciśnienie. Potem **Odbiór** sprawdza pracę pełną mocą i wybrane awarie, a na koniec czeka dyżur we własnej elektrowni. Dobry wynik dyżuru daje premię do następnego budżetu. Porażka nic nie kosztuje.
 
 ## Klawisze
 

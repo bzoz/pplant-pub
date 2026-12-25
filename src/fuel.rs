@@ -56,9 +56,9 @@ impl Spec {
     pub fn limit(&self) -> f64 {
         if self.primary.is_some() { 4.5 } else { 4.1 }
     }
-    /// Najmniejsza obudowa, ktora to wytrzyma, w mierze `house`. Zmierzone w modelu: w BWR decyduje para z urwanej rury, a w PWR stop wpadajacy do wody.
+    /// Najmniejsza obudowa, ktora to wytrzyma, w mierze `house`. Zmierzone w modelu: decyduje para z urwanej grubej rury. W PWR jest jej tyle, ile wody w obiegu, a nie ile mocy.
     pub fn snug(&self) -> f64 {
-        if self.primary.is_some() { 0.47 } else { 0.58 }
+        self.primary.map_or(0.58, |l| 0.7 * l.volume / 290.0 * 2772.0 / self.rated)
     }
     pub fn cramped(&self) -> bool {
         self.contained && self.gas.is_none() && self.house < self.snug()
