@@ -117,6 +117,9 @@ pub struct State {
     pub sat: Sat,
 }
 
+/// Stala gazowa pary [bar m3/(kg K)].
+const GAS: f64 = 0.004615;
+
 /// `m` kg, `u` kJ, `v` m3.
 pub fn solve(m: f64, u: f64, v: f64) -> State {
     let (vs, us) = (v / m.max(1e-6), u / m.max(1e-6));
@@ -138,12 +141,18 @@ pub fn solve(m: f64, u: f64, v: f64) -> State {
     let x = quality(&s);
     if x > 1.0 {
         // Para przegrzana: rozwiazanie dla suchej pary z ciepla wlasciwego.
+        // Gesta para zajmuje mniej miejsca niz gaz doskonaly: przy nasyceniu tyle, ile mowi tablica, a z temperatura ta roznica znika.
         let mut p = s.p;
         let mut t = s.t;
         for _ in 0..20 {
             let g = at_p(p);
-            t = g.t + ((us - g.ug()) / 1.7).max(0.0);
-            p = 0.5 * p + 0.5 * (0.004615 * (t + 273.15) / vs).max(0.01);
+            let sat = g.t + 273.15;
+            let dense = 1.0 - g.p * g.vg / (GAS * sat);
+            // Gesta para potrzebuje tez wiecej ciepla na stopien. Dobrane do tablic przy 10, 70, 100 i 150 bar.
+            t = g.t + ((us - g.ug()) / (1.7 + 8.4 * dense * dense)).max(0.0);
+            let hot = t + 273.15;
+            let z = 1.0 - dense * (sat / hot).powi(5);
+            p = 0.5 * p + 0.5 * (z * GAS * hot / vs).max(0.01);
         }
         return State { p, t, x: 1.0, sat: at_p(p) };
     }
@@ -176,6 +185,18 @@ mod tests {
             }
         }
         assert!((at_t(287.8).p - 72.0).abs() < 1.0);
+        // Gdy znika ostatnia kropla, cisnienie nie skacze.
+        for p in [1.0, 10.0, 70.0, 102.0, 150.0] {
+            let s = at_p(p);
+            let r = solve(1000.0, (s.ug() + 0.5) * 1000.0, s.vg * 1000.0);
+            assert!((r.p / p - 1.0).abs() < 0.01 && (r.t - s.t).abs() < 1.5, "{p} {r:?}");
+        }
+        // Para przegrzana z tablic parowych: cisnienie, energia i objetosc.
+        for (p, u, v) in [(10.0, 2957.9, 0.3066), (70.0, 3073.0, 0.04816), (100.0, 3047.0, 0.03281), (100.0, 2832.4, 0.02641), (150.0, 2996.6, 0.02080)] {
+            let r = solve(1000.0, u * 1000.0, v * 1000.0);
+            println!("{p}: {r:?}");
+            assert!((r.p / p - 1.0).abs() < 0.08, "{p} {r:?}");
+        }
         // Siatka nie psuje tablicy.
         for i in 0..500 {
             let p = 0.01 * 21999.0f64.powf(i as f64 / 499.0);

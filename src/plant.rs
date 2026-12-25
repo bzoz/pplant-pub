@@ -1195,12 +1195,14 @@ impl Plant {
         // Drugi, wiekszy zawor bezpieczenstwa jest zawsze i nie ma go na rysunku.
         let safety = 0.004 * l.scale * ((c.p - 172.0) / 3.0).clamp(0.0, 1.0);
         let relief = (l.hole * self.relief + safety) * 145.0 * c.p * dense * out;
-        let hr = sat.hf + gas * (sat.hg - sat.hf);
+        // Bez wody para jest przegrzana i wynosi wiecej ciepla. Inaczej reszta grzalaby sie od samego wypuszczania.
+        let steam = if c.boiling && c.all.s.x >= 1.0 { ((c.all.u + 100.0 * c.p * c.all.v) / c.all.m).max(sat.hg) } else { sat.hg };
+        let hr = sat.hf + gas * (steam - sat.hf);
         let hole = match self.hole {
             Some(Break::Loop(a)) => a * l.scale * 145.0 * c.p * out * if c.void < 0.6 { 1.0 + 2.2 * (1.0 - c.void) } else { 1.0 },
             _ => 0.0,
         };
-        let hh = if c.void < 0.6 { liquid } else { sat.hg };
+        let hh = if c.void < 0.6 { liquid } else { steam };
         let tube = self.seeping();
         self.vessel.add(tube, liquid, dt);
         // Uklad uzupelniania trzyma poziom w stabilizatorze; po uruchomieniu wtrysku stoi.

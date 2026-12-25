@@ -114,6 +114,19 @@ mod tests {
         p
     }
 
+    /// Proba z fala: woda z obiegu wygotowuje sie do zera, a paliwo chlodzi sam moderator. Wyschniecie nie rozrywa zbiornika.
+    #[test]
+    fn suchy_obieg_chlodzi_moderator() {
+        use crate::trial::{Case, Trial};
+        let mut t = Trial::new(Case::Wave, &crate::plan::Plan::preset(crate::plan::Fuel::Heavy).check()).unwrap();
+        let mut top = 0.0f64;
+        while t.done.is_none() {
+            t.go(60.0);
+            if t.plant.primary.water == 0.0 { top = top.max(t.plant.pressure()) }
+        }
+        println!("{:?}, po wyschnieciu najwyzej {top:.1} bar, moderator {:.2}", t.done, t.plant.bath.level);
+        assert!(t.done.unwrap().good && t.plant.bath.level < 0.9 && (90.0..120.0).contains(&top));
+    }
     #[test]
     fn pracuje_na_naturalnym_uranie() {
         let p = ready();
