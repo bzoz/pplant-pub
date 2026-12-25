@@ -17,7 +17,7 @@ fn podpisy_nie_nachodza_na_siebie() {
                 for (run, real, whole) in [(false, false, false), (true, false, false), (true, true, false), (true, false, true)] {
                     let mut a = App::new();
                     a.dpi = dpi;
-                    a.folder = std::env::temp_dir().join("elektrownia-podpisy");
+                    a.folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("elektrownia-podpisy");
                     a.open(Plan::preset(f));
                     a.real = real;
                     if run { a.start() }
@@ -42,7 +42,7 @@ fn podpisy_nie_nachodza_na_siebie() {
 #[test]
 fn podpisy_na_okrecie_nie_leza_na_rurach() {
     let mut a = App::new();
-    a.folder = std::env::temp_dir().join("elektrownia-podpisy-okret");
+    a.folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("elektrownia-podpisy-okret");
     a.open(Plan::preset(Fuel::Sub));
     a.start();
     let (w, h) = (2560.0, 1440.0);

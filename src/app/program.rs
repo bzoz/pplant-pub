@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::desk::note;
+use crate::lesson::Dry;
 use crate::pilot::{board, known, Program, FIELDS, READY};
 use crate::script::{Fault, Slip};
 use serde::{Deserialize, Serialize};
@@ -14,9 +15,9 @@ const SEEN: usize = 8;
 const ROW: f32 = 24.0;
 
 impl App {
-    /// Lekcje i magiczne zrodlo obywaja sie bez programow.
+    /// Magiczne zrodlo i lekcje o czyms innym obywaja sie bez programow.
     pub(super) fn codes(&self) -> bool {
-        self.lesson.is_none() && !self.magic()
+        self.lesson.as_ref().is_none_or(|l| l.course().codes()) && !self.magic()
     }
     /// Otwiera strone programu; to druga karta strony automatyki.
     pub fn coding(&mut self) {
@@ -40,7 +41,7 @@ impl App {
         if let Some(p) = &mut new { p.own = p.own.take().filter(|t| *t != p.text) }
         if self.plan.program == new { return }
         let old = self.script();
-        self.saved = false;
+        (self.saved, self.stale) = (false, true);
         self.plan.program = new.clone();
         self.check.program = new;
         let new = self.script();
@@ -65,6 +66,30 @@ impl App {
         let own = if known(&text).is_some() { p.mine().map(String::from) } else { None };
         let new = Some(Program { on: true, text, own });
         if self.plan.program == new { self.seat() } else { self.set_program(new) }
+        if let Some(l) = &mut self.lesson { (l.flights, l.flew) = (l.flights + 1, true) }
+    }
+    /// Lekcja ocenia skutek, a nie tekst: kazda nowa wersja z edytora i zza sterow jedzie najpierw na sucho.
+    pub(super) fn rehearse(&mut self) {
+        let e = english() as usize;
+        let Some(l) = self.lesson.as_ref().filter(|l| l.course().codes()) else { return };
+        // Nieruszony program z lekcji jest w jezyku gry, tak jak gotowe.
+        let twin = |t: &str| l.course().steps.iter().filter_map(|s| s.code).find(|c| c[1 - e] == t).map(|c| c[e].to_string());
+        let p = self.script();
+        if let Some(text) = twin(&p.text).filter(|_| p.own.is_none()) { self.set_program(Some(Program { text, ..p })) }
+        self.unfold();
+        let Some((l, r)) = self.lesson.as_mut().zip(self.run.as_ref()) else { return };
+        let flown = self.check.program.as_ref().filter(|_| r.plant.pilot.as_ref().is_some_and(|q| q.flies())).map_or("", |q| &q.text);
+        for (text, dry) in [self.desk.text(), flown].into_iter().zip(&mut l.dry) {
+            if dry.text != text { *dry = Dry::new(text, &r.plant) }
+        }
+    }
+    /// Wraca do programu, od ktorego zaczal sie ten kawalek lekcji. Cofnac da sie to jak kazda zmiane.
+    fn restore(&mut self) {
+        let Some(code) = self.lesson.as_ref().and_then(|l| l.sample()) else { return };
+        self.edit_code(|d| {
+            d.all();
+            d.paste(code[english() as usize]);
+        });
     }
     /// Otwiera w edytorze gotowy program albo, bez numeru, wlasny. Dzialajacy tekst od razu zastepuje poprzedni.
     pub fn choose(&mut self, n: Option<usize>) {
@@ -92,7 +117,7 @@ impl App {
         let mut p = self.script();
         let own = known(self.desk.text()).is_none().then(|| self.desk.text().to_string());
         // Wlasny program jest jeden, wiec zmiana gotowego skasowalaby ten odlozony.
-        if known(was.text()).is_some() && own.is_some() && p.own.is_some() {
+        if self.lesson.is_none() && known(was.text()).is_some() && own.is_some() && p.own.is_some() {
             (self.desk, self.ask) = (was, true);
             return;
         }
@@ -120,7 +145,7 @@ impl App {
         let (p, n) = (self.script(), known(self.desk.text()));
         p.text != self.desk.text() && (n.is_none() || n != known(&p.text))
     }
-    fn fly_name(&self) -> &'static str {
+    pub(super) fn fly_name(&self) -> &'static str {
         let flown = self.run.as_ref().is_some_and(|r| r.plant.pilot.is_some());
         tr(if self.differs() { "Uruchom zmiany" } else if flown { "Uruchom od nowa" } else { "Uruchom program" })
     }
@@ -158,6 +183,7 @@ impl App {
         self.unfold();
         let p = self.script();
         let chosen = known(self.desk.text());
+        if self.lesson.is_some() { return self.lesson_body(k, [x, wide], high) }
 
         // --- naglowek ---
         let mut y = 46.0 * s;
@@ -169,18 +195,7 @@ impl App {
 
         // --- wybor i wlacznik ---
         let list = if narrow { wide } else { (wide * 0.40).min(620.0 * s) };
-        let pilot = self.run.as_ref().and_then(|r| r.plant.pilot.as_ref());
-        let blind = self.run.as_ref().is_some_and(|r| !r.plant.auto);
-        let state = match pilot {
-            _ if !p.on => "wyłączony, sterujesz sam",
-            None => "ruszy razem z elektrownią",
-            Some(q) if !q.flies() => "zatrzymał się na błędzie",
-            _ if blind => "automat jest wyłączony, więc nic nie rusza",
-            _ => "steruje",
-        };
-        if k.switch([x, y, list, 56.0 * s], tr("Program steruje mocą"), tr(state), p.on) {
-            if p.on { self.set_program(Some(Program { on: false, ..p.clone() })) } else { self.fly() }
-        }
+        self.power_switch(k, [x, y, list, 56.0 * s]);
         y += 68.0 * s;
         let mine = p.mine().map(|_| ("Twój program", "Zostaje w projekcie także wtedy, gdy wybierzesz gotowy."));
         for (n, (name, about)) in READY.iter().map(|r| (r.name, r.about)).chain(mine).enumerate() {
@@ -216,9 +231,41 @@ impl App {
             cy += if narrow { 68.0 } else { 56.0 } * s;
         }
 
-        // --- kod i to, co z niego wyszlo ---
+        cy = self.desk_body(k, [cx, cy, cw], high);
+        y.max(cy + 24.0 * s)
+    }
+    /// W lekcji zostaje to, o czym mowi karta: na telefonie jest obok niej malo miejsca, a kod ma byc widac od razu.
+    fn lesson_body(&mut self, k: &mut Ink, [x, wide]: [f32; 2], high: f32) -> f32 {
+        let s = self.scale;
+        let y = 12.0 * s;
+        if k.button([x, y, 186.0 * s, 44.0 * s], self.fly_name(), self.differs() && self.desk.fault().is_none()) { self.fly() }
+        if k.button([x + 194.0 * s, y, 136.0 * s, 44.0 * s], tr("Kod z lekcji"), false) { self.restore() }
+        if k.button([x + wide - 110.0 * s, y, 110.0 * s, 44.0 * s], tr("Zamknij"), false) { self.automation(false) }
+        let y = self.desk_body(k, [x, y + 58.0 * s, wide], high) + 8.0 * s;
+        self.power_switch(k, [x, y, wide.min(620.0 * s), 56.0 * s]);
+        y + 68.0 * s
+    }
+    fn power_switch(&mut self, k: &mut Ink, r: R) {
+        let p = self.script();
+        let pilot = self.run.as_ref().and_then(|r| r.plant.pilot.as_ref());
+        let blind = self.run.as_ref().is_some_and(|r| !r.plant.auto);
+        let state = match pilot {
+            _ if !p.on => "wyłączony, sterujesz sam",
+            None => "ruszy razem z elektrownią",
+            Some(q) if !q.flies() => "zatrzymał się na błędzie",
+            _ if blind => "automat jest wyłączony, więc nic nie rusza",
+            _ => "steruje",
+        };
+        if k.switch(r, tr("Program steruje mocą"), tr(state), p.on) {
+            if p.on { self.set_program(Some(Program { on: false, ..p })) } else { self.fly() }
+        }
+    }
+    /// Kod i to, co z niego wyszlo. Zwraca, gdzie sie konczy.
+    fn desk_body(&mut self, k: &mut Ink, [cx, mut cy, cw]: [f32; 3], high: f32) -> f32 {
+        let s = self.scale;
         let start = cy;
         cy = self.code_box(k, [cx, cy, cw], high) + 12.0 * s;
+        k.mark([cx, start, cw, cy - 12.0 * s - start], tr("Kod"));
         self.paper = Some(([cx, start, cw, cy - 12.0 * s - start], start + 10.0 * s));
         let turning = self.drag == Drag::Slider(DIAL);
         // Pole tekstowe strony samo mowi, kiedy gracz puscil suwak.
@@ -247,7 +294,7 @@ impl App {
         let lines = self.printed();
         if lines.is_empty() { cy = k.p.wrap(cx, cy + 28.0 * s, cw, tr("Na razie nic."), 16.5 * s, alpha(LINE, 0.6)) }
         for t in &lines[lines.len().saturating_sub(SEEN)..] { cy = k.p.wrap(cx, cy + 28.0 * s, cw, t, 16.5 * s, LINE) - 23.0 * s }
-        y.max(cy + 24.0 * s)
+        if lines.is_empty() { cy } else { cy + 23.0 * s }
     }
     fn printed(&self) -> &[String] {
         self.run.as_ref().and_then(|r| r.plant.pilot.as_ref()).map_or(&[], |q| q.lines())
@@ -419,6 +466,8 @@ impl App {
         let note = match &fault {
             _ if self.ask => tr(ASK).to_string(),
             Some(f) => format!("{} {}: {}. {}", tr("Linia"), f.line, f.text()[0], f.text()[1]),
+            // Pole na telefonie zaslania karte lekcji, wiec powtarza jej polecenie.
+            _ if self.lesson.is_some() => self.lesson.as_ref().and_then(|l| l.step()?.goal.slip(self)).map(|t| tr(t).to_string()).into_iter().chain(self.cue()).chain(self.printed().last().cloned()).collect::<Vec<_>>().join("\n"),
             _ if self.differs() => self.waits().into(),
             _ => self.printed().last().cloned().unwrap_or_default(),
         };
@@ -434,6 +483,7 @@ impl App {
             line: fault.as_ref().map_or(0, |f| f.line),
             note,
             ask: self.ask,
+            flights: self.lesson.as_ref().map_or(0, |l| l.flights),
             dial,
             bits: bits().iter().map(|t| t.replace("|:", "").replace('|', "").trim().to_string()).collect(),
             names: ["Gotowe", "Zastąp mój", "Otwórz mój"].map(tr).into_iter().chain([self.fly_name()]).collect(),
@@ -483,6 +533,8 @@ pub struct Sheet {
     pub line: u32,
     pub note: String,
     pub ask: bool,
+    /// Ile razy gracz uruchomil program w tej lekcji: na telefonie pole zamyka sie wtedy i widac karte.
+    pub flights: u32,
     /// Liczba przy kursorze i polozenie jej suwaka.
     pub dial: Option<(String, f64)>,
     pub bits: Vec<String>,

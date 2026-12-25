@@ -56,7 +56,7 @@ impl Hand {
 fn hand(f: Fuel, (w, h, dpi): (f32, f32, f32), tag: usize) -> Hand {
     let mut a = App::new();
     a.dpi = dpi;
-    a.folder = std::env::temp_dir().join(format!("elektrownia-hala-{f:?}-{tag}"));
+    a.folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("elektrownia-hala-{f:?}-{tag}"));
     a.open(Plan::preset(f));
     a.start();
     let mut b = Hand { a, w, h };

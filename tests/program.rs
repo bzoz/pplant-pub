@@ -310,7 +310,7 @@ const AWAY: [f32; 2] = [-1.0e6; 2];
 fn app(name: &str, dpi: f32) -> App {
     let mut a = App::new();
     a.dpi = dpi;
-    a.folder = std::env::temp_dir().join(format!("elektrownia-program-{name}"));
+    a.folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("elektrownia-program-{name}"));
     let _ = std::fs::remove_dir_all(&a.folder);
     a
 }

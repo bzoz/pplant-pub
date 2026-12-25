@@ -19,6 +19,7 @@ use Weight::*;
 mod bench;
 mod duty;
 mod hall;
+mod keep;
 mod program;
 mod rules;
 mod trials;
@@ -345,6 +346,22 @@ pub struct App {
     pub layer: usize,
     naming: bool,
     saved: bool,
+    /// Projekt bez zmian, plik, w ktorym lezy, i jego kopia robocza z suma tresci.
+    base: Plan,
+    home: Option<keep::Home>,
+    copy: Option<(String, u64)>,
+    /// To elektrownia z karty dyzuru: jej program ma wlasny plik.
+    post: bool,
+    /// Co ostatnio trafilo do pliku zlecenia albo dyzuru, czy cos jeszcze czeka na zapis i kiedy byl poprzedni.
+    kept: String,
+    stale: bool,
+    put_at: f32,
+    /// Ostatni zapis w tle sie nie udal; do kiedy wazne jest ostrzezenie o tym.
+    stuck: bool,
+    warned: f32,
+    /// Lista projektow, dopoki menu jest otwarte, i kopia, o ktorej usuniecie gra pyta.
+    shelf: Option<Vec<keep::Saved>>,
+    doomed: String,
     pub message: Option<(String, f32)>,
     pub time: f32,
     pub sounds: Vec<(Snd, f32, f32)>,
@@ -387,6 +404,7 @@ pub struct App {
     high: f32,
     /// Skala interfejsu wybrana przez wielkosc okna.
     pub scale: f32,
+    /// Katalog na projekty i postepy; bez niego gra niczego nie zapisuje.
     pub folder: std::path::PathBuf,
     /// Trwajaca lekcja samouczka i podswietlona kontrolka.
     pub lesson: Option<Lesson>,
@@ -425,7 +443,6 @@ impl App {
             paint: Some(Paint::new()),
             fluid: Default::default(),
             check: plan.check(),
-            plan,
             run: None,
             trials: None,
             order: None,
@@ -450,6 +467,18 @@ impl App {
             naming: false,
             hover: None,
             saved: true,
+            base: plan.clone(),
+            plan,
+            home: None,
+            copy: None,
+            post: false,
+            kept: String::new(),
+            stale: false,
+            put_at: -1.0e6,
+            stuck: false,
+            warned: 0.0,
+            shelf: None,
+            doomed: String::new(),
             message: None,
             time: 0.0,
             sounds: vec![],
@@ -478,7 +507,7 @@ impl App {
             wide: 0.0,
             high: 0.0,
             scale: 1.0,
-            folder: "projekty".into(),
+            folder: Default::default(),
             lesson: None,
             chapter: None,
             spot: None,
@@ -524,7 +553,7 @@ impl App {
         self.naming = false;
         if let Some(n) = name.map(|n| n.trim().chars().take(40).collect::<String>()).filter(|n| !n.is_empty()) {
             self.plan.name = n;
-            self.saved = false;
+            (self.saved, self.stale) = (false, true);
         }
     }
     fn say(&mut self, t: impl Into<String>) {
@@ -540,9 +569,13 @@ impl App {
     }
     pub fn open(&mut self, p: Plan) {
         self.put_by();
+        let left = self.copy.is_some();
         self.order = None;
         self.trials = None;
         self.plan = p;
+        self.base = self.plan.clone();
+        (self.home, self.copy, self.post, self.stale) = (None, None, false, false);
+        (self.kept, self.warned) = (String::new(), 0.0);
         self.check = self.plan.check();
         self.run = None;
         self.chosen = None;
@@ -559,6 +592,7 @@ impl App {
         self.keeper = false;
         (self.rules, self.rule) = (false, None);
         self.desk = Desk::default();
+        if left { self.say(tr("Niezapisany projekt czeka na liście Twoje projekty.")) }
     }
     pub fn learn(&mut self, n: usize) {
         let l = Lesson::new(n);
@@ -582,6 +616,7 @@ impl App {
     }
     /// Przechodzi do nastepnego kroku lekcji albo cofa sie, gdy ktos cos rozebral.
     fn teach(&mut self, dt: f32) {
+        self.rehearse();
         let Some(l) = &self.lesson else { return };
         // Puszczenie suwaka trafiloby w to, co odslania zamkniety panel.
         if matches!(self.drag, Drag::Slider(_)) { return }
@@ -620,12 +655,15 @@ impl App {
         if let Some((r, pace)) = self.run.as_ref().filter(|r| !r.paused).zip(steps.get(at).and_then(|s| s.goal.pace())) { l.waited += dt * (r.speed / pace).min(1.0) }
         self.advance(n, was, at);
         // Nowy rozruch moze wrocic do tego samego kroku.
-        if let Some(r) = self.run.as_mut().filter(|_| anew && steps.get(at).is_some_and(|s| s.halt)) { r.paused = true }
+        if let Some((r, s)) = self.run.as_mut().zip(steps.get(at)).filter(|_| anew) {
+            r.paused |= s.halt;
+            if let Some(crew) = s.crew.filter(|_| at == was) { crew(r) }
+        }
     }
     fn advance(&mut self, n: usize, was: usize, at: usize) {
         if at == was { return }
         let l = self.lesson.as_mut().unwrap();
-        (l.at, l.back, l.asked, l.waited) = (at, 0, false, 0.0);
+        (l.at, l.back, l.asked, l.waited, l.flew) = (at, 0, false, 0.0, false);
         let steps = COURSES[n].steps;
         if self.small && at > was && matches!(steps[was].goal, Goal::Do("Poziom wody" | "Bor w wodzie" | "Ksenon w paliwie" | "Najgorętsza kula" | "Ciśnienie w reaktorze" | "Woda w stabilizatorze" | "Prędkość okrętu" | "Moderator" | "Dawka na zewnątrz" | "Próżnia w skraplaczu", _)) {
             // Wzor, o ktory chodzi, jest na dole tego panelu.
@@ -677,8 +715,14 @@ impl App {
         let Some(Goal::Pick(k, ..)) = self.lesson.as_ref().and_then(|l| l.step()).map(|s| &s.goal) else { return false };
         self.run.is_none() && self.plan.first(*k).is_some_and(|i| self.chosen != Some(i.id))
     }
-    /// Ktora kontrolke podswietlic.
+    /// Ktora kontrolke podswietlic. Kod i jego przyciski widac dopiero na stronie programu.
     fn point(&self) -> &'static str {
+        match self.wanted() {
+            "Kod" | "Program" | "Uruchom program" | "Uruchom zmiany" | "Uruchom od nowa" if !(self.rules && self.program) => if self.rules || self.small || self.run.is_none() { "Program" } else { "Automatyka" },
+            name => name,
+        }
+    }
+    fn wanted(&self) -> &'static str {
         let Some(l) = self.lesson.as_ref().filter(|_| !self.menu) else { return "" };
         let Some(step) = l.step() else { return "" };
         // Kontrolki elementu widac dopiero, gdy jest zaznaczony.
@@ -709,6 +753,8 @@ impl App {
             // Tempo juz wybrane, zostaje czekac.
             Goal::Do(b, _) if step.goal.pace().is_none_or(|v| self.run.as_ref().is_some_and(|r| r.speed < v)) => b,
             Goal::Set(b, ..) | Goal::Pick(_, b, _) => b,
+            Goal::Fly(_, good) if self.desk.fault().is_none() && good(&l.dry[0]) => self.fly_name(),
+            Goal::Write(..) | Goal::Fly(..) => "Kod",
             Goal::Crane(..) => match self.next() { To::Press(b) => b, _ => self.target_name() },
             Goal::Try(_) if l.asked => step.tip(self).map_or("", |h| h.0),
             _ => "",
@@ -757,6 +803,9 @@ impl App {
                 }).to_string());
             }
             ("Dalej", _) => return None,
+            ("Kod", Goal::Write(t, _) | Goal::Fly(t, _)) => return Some(tr(t).to_string()),
+            ("Kod", _) => return None,
+            ("Automatyka", _) if self.run.is_some() && !small => "Naciśnij u góry:",
             (n, _) if HAND.contains(&n) && !self.keeper => return Some(tr(if small { "Stuknij stabilizator na rysunku." } else { "Kliknij stabilizator na rysunku." }).to_string()),
             (n, _) if HAND.contains(&n) => "Naciśnij w panelu:",
             _ if self.target().is_some() => match (self.again_there(), small) {
@@ -839,6 +888,7 @@ impl App {
         self.saved = false;
     }
     fn changed(&mut self) {
+        self.stale = true;
         self.check = self.plan.check();
         self.trials = None;
     }
@@ -869,33 +919,6 @@ impl App {
         }
         if let Some((r, l)) = self.run.as_mut().zip(self.lesson.as_ref()) { r.shift = l.course().duty(&mut r.plant) }
     }
-    fn file(&self) -> std::path::PathBuf {
-        let n: String = self.plan.name.chars().map(|c| if c.is_alphanumeric() || c == '-' { c } else { '_' }).collect();
-        self.folder.join(format!("{n}.json"))
-    }
-    pub fn save(&mut self) {
-        // Po wczytaniu zostalby sam element, bez magii.
-        if self.plan.bench.is_some() { return self.say(tr("Warsztatu nie da się zapisać. Dostępny jest zawsze z ekranu Projekty.")) }
-        self.put_by();
-        // Rysunek z lekcji nazywa sie jak gotowiec, wiec nadpisalby projekt gracza.
-        let name = self.plan.name.clone();
-        if self.lesson.is_some() && !name.ends_with("(lekcja)") { self.plan.name = format!("{name} ({})", tr("lekcja")) }
-        let (file, r) = (self.file(), store::write(&self.file(), &self.plan.save()));
-        self.plan.name = name;
-        match r {
-            Ok(()) => {
-                self.saved = true;
-                self.say(format!("{} {}", tr("Zapisano:"), file.display()));
-            }
-            Err(e) => self.say(format!("{} {e}", tr("Nie udało się zapisać:"))),
-        }
-    }
-    fn files(&self) -> Vec<Plan> {
-        let mut v: Vec<Plan> = store::all(&self.folder).iter().filter_map(|t| Plan::load(t).ok()).collect();
-        v.sort_by(|a, b| a.name.cmp(&b.name));
-        v
-    }
-
     fn field(&self, w: f32, h: f32) -> R {
         let s = self.scale;
         if self.small {
@@ -944,7 +967,8 @@ impl App {
                 let c = self.clear(w, h);
                 [c[0], c[1], c[2] - if self.upright { 0.0 } else { 10.0 * self.scale }, c[3]]
             }
-            Some(l) if l.card[2] > 0.0 => [f[0], f[1], l.card[0] - 12.0 * self.scale - f[0], f[3]],
+            // Zaraz po zmianie okna karta lezy jeszcze po staremu, na przyklad tam, gdzie na pionowym telefonie.
+            Some(l) if l.card[2] > 0.0 => [f[0], f[1], (l.card[0] - 12.0 * self.scale - f[0]).max(300.0 * self.scale), f[3]],
             _ => f,
         }
     }
@@ -1196,6 +1220,8 @@ impl App {
             }
         }
         if let Some(r) = map.filter(|_| !self.menu && !self.rules) { self.ship_view(&mut ink, r, [f[2], f[3]], remote) }
+        // Klikniecie, ktore dopiero otwiera menu, nie moze trafic w karte pod spodem.
+        let menu = self.menu;
         if self.small {
             self.pocket(&mut ink, w, h);
         } else {
@@ -1213,9 +1239,7 @@ impl App {
             if !self.rules && self.trials.is_some() { self.trial_panel(&mut ink, w, h) }
             if !self.rules || self.lesson.is_some() { self.card(&mut ink, w, h) }
             self.verdict(&mut ink, w, h);
-            if self.menu {
-                self.projects(&mut ink, w, h);
-            }
+            if menu && self.menu { self.menu_page(&mut ink, w, h) }
         }
         self.spot = ink.spot;
         if let Some((t, left)) = self.message.clone() {
@@ -1236,7 +1260,7 @@ impl App {
                 ink.p.center(f[0] + f[2] / 2.0, y + 29.0 * s, &t, 19.0 * s, Medium, alpha(LINE, k));
             }
         }
-        let drawn = i.released || !i.keys.is_empty() || !i.strokes.is_empty();
+        let typed = !i.keys.is_empty() || !i.strokes.is_empty();
         if !i.left {
             if matches!(self.drag, Drag::Item(..) | Drag::Size(..) | Drag::Bend(_)) {
                 self.changed();
@@ -1245,8 +1269,12 @@ impl App {
                 self.drag = Drag::None;
             }
         }
-        // Rysunek zlecenia zapisuje sie sam po kazdym ruchu.
-        if drawn && self.run.is_none() { self.put_by() }
+        // Praca gracza zapisuje sie sama po kazdym ruchu.
+        self.tend(i.released, typed);
+        if !self.menu {
+            self.shelf = None;
+            self.doomed.clear();
+        }
         self.paint = Some(paint);
         let hdr = self.hdr.filter(|_| self.hdr_on);
         Frame {
@@ -1269,7 +1297,7 @@ impl App {
             }
             if i.keys.contains(&Key::Backspace) { self.plan.name.pop(); }
             if i.keys.contains(&Key::Enter) || i.keys.contains(&Key::Escape) || i.pressed { self.naming = false }
-            self.saved = false;
+            (self.saved, self.stale) = (false, true);
             return;
         }
         // Klikniecie obok kodu oddaje klawiature grze; klikniecie w kod zabierze ja z powrotem.
@@ -1616,7 +1644,7 @@ impl App {
             if let Some(t) = slip { y = k.p.wrap(x, y + 6.0 * s, inner, tr(t), 18.0 * f * s, ACCENT) }
             y
         };
-        let order = |k: &mut Ink, y: f32, f: f32| cue.as_ref().map_or(y, |t| k.p.wrap(x, y + 6.0 * s, inner, t, 18.0 * f * s, GREEN));
+        let order = |k: &mut Ink, y: f32, f: f32| cue.iter().flat_map(|t| t.split('\n')).enumerate().fold(y, |y, (n, t)| k.p.wrap(x, y + if n == 0 { 6.0 * s } else { 0.0 }, inner, t, 18.0 * f * s, GREEN));
         // Najpierw sama wysokosc: tekst rysuje sie na probe.
         let room = self.sill(w, h) - y0;
         let mut size = |f: f32| {
@@ -1689,6 +1717,8 @@ impl App {
             // Zlecenie z lekcji jest na niby, wiec bez niej zostaje zwykly projekt.
             if self.order.is_some() { (self.order, self.run, self.trials) = (None, None, None) }
             if done { self.menu = true }
+            // Rysunek z lekcji to jeszcze nie praca gracza.
+            self.base = self.plan.clone();
         } else if other {
             self.learn(after.unwrap());
         } else if more {
@@ -2465,9 +2495,34 @@ impl App {
     fn panels(&mut self, k: &mut Ink, w: f32, h: f32) {
         let s = self.scale;
         let l = k.l;
-        k.p.rect(0.0, 0.0, w, 72.0 * s, 0.0, l.panel);
+        let on = self.run.is_some();
         k.p.rect(0.0, 72.0 * s, 300.0 * s, h, 0.0, l.panel);
         k.p.rect(w - 370.0 * s, 72.0 * s, 370.0 * s, h, 0.0, l.panel);
+        // Pod przewijanym menu pasek rysuje sie na koncu.
+        if !self.menu { self.top_bar(k, w) }
+        if on {
+            if self.rig().is_some() { return self.bench_panels(k, w) }
+            if self.in_hall() { return self.hall_panels(k, w, h) }
+            self.left_run(k, h);
+            self.right_run(k, w, h);
+            if !self.rules {
+                self.core_map(k, h);
+                self.keeper_card(k, w, h);
+                self.timeline(k, w, h);
+                self.mission(k, w, h);
+                self.demand(k, w, h);
+            }
+        } else {
+            self.left_edit(k);
+            self.right_edit(k, w, h);
+            if self.rules { return }
+            let help = tr("Przeciągnij, aby przesunąć    F odwróć    R obróć    Del usuń    Ctrl+Z cofnij    Prawy przycisk przesuwa widok, kółko przybliża");
+            k.text(324.0 * s, h - 26.0 * s, help, 16.5, Regular, alpha(LINE, 0.7));
+        }
+    }
+    fn top_bar(&mut self, k: &mut Ink, w: f32) {
+        let (s, l) = (self.scale, k.l);
+        k.p.rect(0.0, 0.0, w, 72.0 * s, 0.0, l.panel);
         let x = k.text(32.0 * s, 46.0 * s, "Elektrownia", 27.0, Bold, l.text);
         // Nazwa projektu: klikniecie pozwala ja zmienic.
         let name = if self.naming { format!("{}|", self.plan.name) } else { tr(&self.plan.name).to_string() };
@@ -2497,33 +2552,12 @@ impl App {
         if k.button([w - 78.0 * s, 17.0 * s, 54.0 * s, 38.0 * s], if english() { "PL" } else { "EN" }, false) {
             set_english(!english());
         }
-        let w0 = w;
         let w = if self.full.is_some() { w - 54.0 * s } else { w };
         if self.full.is_some() { self.full_button(k, [w - 78.0 * s, 17.0 * s, 46.0 * s, 38.0 * s]) }
-        if on {
-            self.top_run(k, w);
-            let w = w0;
-            if self.rig().is_some() { return self.bench_panels(k, w) }
-            if self.in_hall() { return self.hall_panels(k, w, h) }
-            self.left_run(k, h);
-            self.right_run(k, w, h);
-            if !self.rules {
-                self.core_map(k, h);
-                self.keeper_card(k, w, h);
-                self.timeline(k, w, h);
-                self.mission(k, w, h);
-                self.demand(k, w, h);
-            }
-        } else {
-            let t = tr(if self.saved { "Zapisane" } else { "Niezapisane, Ctrl+S" });
-            k.p.right(w - 100.0 * s, 44.0 * s, t, 18.0 * s, Regular, l.sub);
-            let w = w0;
-            self.left_edit(k);
-            self.right_edit(k, w, h);
-            if self.rules { return }
-            let help = tr("Przeciągnij, aby przesunąć    F odwróć    R obróć    Del usuń    Ctrl+Z cofnij    Prawy przycisk przesuwa widok, kółko przybliża");
-            k.text(324.0 * s, h - 26.0 * s, help, 16.5, Regular, alpha(LINE, 0.7));
-        }
+        if on { return self.top_run(k, w) }
+        // Zlecenie zapisuje sie samo.
+        let t = tr(if self.saved || self.deal().is_some() && !self.stuck { "Zapisane" } else { "Niezapisane, Ctrl+S" });
+        k.p.right(w - 100.0 * s, 44.0 * s, t, 18.0 * s, Regular, l.sub);
     }
 
     fn left_edit(&mut self, k: &mut Ink) -> f32 {
@@ -2814,7 +2848,7 @@ impl App {
         let (top, low) = self.bars();
         let on = self.run.is_some();
         let bench = self.rig().is_some();
-        let hall = self.in_hall();
+        let (hall, menu) = (self.in_hall(), self.menu);
         if hall && !self.menu { self.hall_pocket(k, w, h) } else if bench && !self.menu { self.bench_pocket(k, w, h) } else if on && !self.menu && !self.rules {
             self.core_map(k, h);
             self.latest(k, h);
@@ -2840,12 +2874,12 @@ impl App {
             let open = self.drawer == Some(side);
             if open || !k.point.is_empty() { inner[side as usize] = self.slide(k, side, w, h) }
         }
-        if self.menu {
+        if menu && self.menu {
             k.p.rect(0.0, 0.0, w, h, 0.0, alpha(INK, 0.96));
             let area = [0.0, top, w, h - top];
             self.pull(k, 2, area, area[3]);
             let off = [0.0, (top - 130.0 * s - self.scroll[2]).round()];
-            k.shifted(area, off, true, false, |k| self.projects(k, w, h));
+            k.shifted(area, off, true, false, |k| self.projects(k, w));
         }
         k.p.rect(0.0, 0.0, w, top, 0.0, l.panel);
         // --- pasek gorny ---
@@ -2925,6 +2959,8 @@ impl App {
                 let near = matches!(k.point, "SCRAM" | "Skasuj SCRAM" | "Włącz źródło" | "Usuń");
                 if open { k.spot = Some(q) } else if k.spot.is_none() && !near { k.pulse(r) }
             }
+            // Strona programu zaslania szuflady.
+            if self.rules && side == Side::Left && k.spot.is_none() && !k.point.is_empty() && self.lesson.is_some() { k.pulse(r) }
             // Dalszy ciag lekcji jest na karcie pod otwarta szuflada.
             if open && k.point == "Dalej" { k.pulse(r) }
         }
@@ -3609,9 +3645,27 @@ impl App {
 
     // ---------------------------------------------------------------- lista projektow
 
-    fn projects(&mut self, k: &mut Ink, w: f32, h: f32) {
+    /// Menu na komputerze: przewija sie kolkiem albo paskiem z boku, pod nieruchomym paskiem gornym.
+    fn menu_page(&mut self, k: &mut Ink, w: f32, h: f32) {
         let s = self.scale;
-        if !self.small { k.p.rect(0.0, 72.0 * s, w, h, 0.0, alpha(INK, 0.94)) }
+        let area = [0.0, 72.0 * s, w, h - 72.0 * s];
+        k.p.rect(0.0, area[1], w, h, 0.0, alpha(INK, 0.94));
+        self.pull(k, 2, area, area[3]);
+        let (view, all) = (area[3] - 16.0 * s, self.tall[2]);
+        if all > area[3] {
+            let (x, y, part) = (w - 18.0 * s, area[1] + 8.0 * s, view * area[3] / all);
+            if k.i.pressed && k.over([x - 8.0 * s, area[1], 26.0 * s, area[3]]) { self.drag = Drag::Slider(SIDE) }
+            let held = self.drag == Drag::Slider(SIDE);
+            if held && k.i.left { self.scroll[2] = ((k.i.mouse[1] - y - part / 2.0) / view * all).min(all - area[3]).max(0.0) }
+            k.p.rect(x, y, 8.0 * s, view, 4.0 * s, WORK.edge);
+            k.p.rect(x, y + self.scroll[2] / all * view, 8.0 * s, part, 4.0 * s, if held { ACCENT } else { hex(0x4A78C8) });
+        }
+        k.shifted(area, [0.0, -self.scroll[2].round()], true, false, |k| self.projects(k, w));
+        if k.button([w - 160.0 * s, 100.0 * s, 130.0 * s, 44.0 * s], tr("Zamknij"), false) { self.menu = false }
+        self.top_bar(k, w);
+    }
+    fn projects(&mut self, k: &mut Ink, w: f32) {
+        let s = self.scale;
         let cards: [(Fuel, &str, &str); 8] = [
             (Fuel::Pool, "Reaktor szkolny w basenie", "Rdzeń stoi pod siedmioma metrami wody. Wyrwij pręt: moc skoczy i sama zgaśnie, bo gorące paliwo hamuje reakcję."),
             (Fuel::Test, "Reaktor testowy z pokrywą", "Mały, zamknięty i bez hamulca w paliwie. Wyłącz automat i wyrwij pręt: para podrywa pokrywę, tak jak w SL-1 w 1961 roku."),
@@ -3754,27 +3808,44 @@ impl App {
             open = Some(Plan { name: "Nowy projekt".into(), unit: 20.0, ..Default::default() });
         }
         y += 22.0 * s;
-        let files = self.files();
+        let files = self.shelf();
         let mut end = y + 30.0 * s;
         if files.is_empty() {
             k.text(x0, y + 22.0 * s, tr("Tu pojawią się projekty zapisane przez Ctrl+S."), 18.0, Regular, hex(0xB9C9E8));
         }
-        for (n, p) in files.into_iter().take(20).enumerate() {
+        let (mut file, mut gone) = (None, None);
+        for (n, p) in files.into_iter().enumerate() {
             let r = [x0 + (n % cols) as f32 * (cw + gap), y + (n / cols) as f32 * 58.0 * s, cw, 48.0 * s];
             end = r[1] + r[3];
-            if k.button(r, &p.name, false) { open = Some(p) }
+            let name = tr(if p.name.trim().is_empty() { "Nowy projekt" } else { &p.name });
+            if !p.copy {
+                if k.button(r, name, false) { file = Some(p.file) }
+                continue;
+            }
+            // Kopie mozna usunac, ale dopiero drugim kliknieciem.
+            let ask = self.doomed == p.file;
+            let side = if ask { 118.0 } else { 84.0 } * s;
+            if k.button([r[0] + r[2] - side, r[1], side, r[3]], tr(if ask { "Na pewno?" } else { "Usuń" }), ask) { gone = Some((p.file.clone(), ask)) }
+            let r = [r[0], r[1], r[2] - side - 8.0 * s, r[3]];
+            if k.button(r, "", false) { file = Some(p.file) }
+            let px = 18.0 * s * ((r[2] - 16.0 * s) / k.p.width(name, 18.0 * s, Medium)).min(1.0);
+            k.p.center(r[0] + r[2] / 2.0, r[1] + 21.0 * s, name, px, Medium, LINE);
+            k.p.center(r[0] + r[2] / 2.0, r[1] + 39.0 * s, tr("niezapisany"), 15.0 * s, Regular, ACCENT);
         }
-        self.tall[2] = end + 30.0 * s - 130.0 * s;
-        let r = [w - 160.0 * s, 100.0 * s, 130.0 * s, 44.0 * s];
-        if !self.small && k.button(r, tr("Zamknij"), false) { self.menu = false }
+        if k.i.click() { self.doomed.clear() }
+        match gone {
+            Some((f, true)) => self.discard(&f),
+            Some((f, false)) => self.doomed = f,
+            None => {}
+        }
+        // Tresc zaczyna sie pod paskiem gornym, a na telefonie menu jest podsuniete az do tytulu.
+        self.tall[2] = end + 30.0 * s - if self.small { 130.0 } else { 72.0 } * s;
+        if !(open.is_some() || file.is_some() || lesson.is_some() || order.is_some() || duty) || !self.leave() { return }
         if let Some(p) = open { self.open(p) }
+        if let Some(f) = file { self.open_file(&f) }
         if let Some(n) = lesson { self.learn(n) }
         if let Some(n) = order { self.take(n) }
-        if duty {
-            self.put_by();
-            self.order = None;
-            self.new_duty()
-        }
+        if duty { self.duty(duty::seed()) }
     }
 }
 
@@ -3784,6 +3855,8 @@ impl Default for App {
     }
 }
 
+/// Numer suwaka: pasek z boku menu.
+const SIDE: u32 = 42;
 /// Przycisk awaryjny. Gdy prety sa na dole, ten sam przycisk pozwala wrocic do pracy.
 /// Kontrolki z karty stabilizatora.
 const HAND: [&str; 5] = ["Automat stabilizatora", "Grzałki", "Prysznic", "Dopływ wody", "Upust wody"];
@@ -4242,7 +4315,7 @@ fn story_heavy(p: &Plant) -> Option<&'static str> {
     } else if p.leak > 5.0 && p.primary.boiling && p.scram.is_none() {
         "Woda w rurach zamienia się w parę, a moc rośnie. Zwykły reaktor by przygasł, ale tu neutrony spowalnia osobna ciężka woda, a para przestaje je łapać. Dlatego CANDU ma dwa niezależne systemy wyłączania."
     } else if p.scram.is_none() && !p.starting && p.grid && p.leak < 1.0 && !p.tube && p.relief < 0.02 && p.core.pulled.is_none() && p.tilt() < 0.35 && !p.primary.boiling {
-        "Ciężka woda spowalnia neutrony i prawie ich nie łapie, więc wystarcza uran bez wzbogacania. Ta wokół rur ma 70 °C i stoi bez ciśnienia, a druga płynie w rurach i niesie ciepło do wytwornicy."
+        "Ciężka woda spowalnia neutrony i prawie ich nie łapie, więc wystarcza uran bez wzbogacania. Ta wokół rur ma przy pełnej mocy 70 °C i stoi bez ciśnienia, a druga płynie w rurach i niesie ciepło do wytwornicy."
     } else { return None })
 }
 

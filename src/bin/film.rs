@@ -255,6 +255,8 @@ fn main() {
                 "full" => app.full = Some(false),
                 "drawer" => input.touch = true,
                 "menu" => app.menu = true,
+                "save" => app.save(),
+                "remind" => app.remind(),
                 "chapter" => app.chapter = Some(num(1) as usize),
                 "close" => app.menu = false,
                 "en" => elektrownia::tr::set_english(true),

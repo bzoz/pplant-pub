@@ -29,7 +29,7 @@ fn losowe_klikanie() {
             t.spawn(move || {
                 let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
                 let mut a = App::new();
-                a.folder = std::env::temp_dir().join(format!("elektrownia-test-{seed}"));
+                a.folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("elektrownia-test-{seed}"));
                 a.open(Plan::preset(Fuel::ALL[seed as usize % Fuel::ALL.len()]));
                 // Co trzeci robot stuka palcem w telefon, raz pionowy, raz poziomy.
                 let touch = seed % 3 == 0;

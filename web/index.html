@@ -26,7 +26,7 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 #kod pre { flex: none; min-width: 1.6em; text-align: right; color: #93a5c6; user-select: none; -webkit-user-select: none; }
 #kod pre b { display: inline-block; min-width: 100%; color: #fff; background: #e5484d; font-weight: normal; }
 #kod textarea { flex: 1; min-width: 0; border: 0; outline: 0; resize: none; color: inherit; background: none; white-space: pre; overflow: auto; tab-size: 4; border-radius: 0; }
-#kod .uwaga { flex: none; max-height: 4.2em; overflow: auto; padding: 6px 10px; line-height: 1.35; min-height: 1.35em; }
+#kod .uwaga { flex: none; max-height: 5.5em; overflow: auto; padding: 6px 10px; line-height: 1.35; min-height: 1.35em; white-space: pre-line; }
 #kod .uwaga.zle { background: #e5484d44; }
 #kod .kawalki { overflow-x: auto; }
 #kod .kawalki, #kod textarea { scrollbar-width: thin; }
@@ -74,7 +74,7 @@ addEventListener('keydown', e => {
 // Tekst, wciecia, cofanie i bledy liczy gra (src/desk.rs), a tu jest samo pole. Gra pyta o zmiany w kazdej klatce.
 const [area, lines, note, bits] = ['textarea', 'pre', '.uwaga', '.kawalki'].map(q => panel.querySelector(q));
 const [ask, turn, knob] = ['wybor', 'krecenie', 'suwak'].map(q => document.getElementById(q));
-let sheet = null, seen = '', last = '', acts = [], enter = null, dial = null, marks = '';
+let sheet = null, seen = '', last = '', acts = [], enter = null, dial = null, marks = '', flights = 0;
 const at = () => [area.selectionStart, area.selectionEnd];
 // Linia z kursorem zostaje widoczna, gdy klawiatura zmniejszy pole albo gra zmieni tekst.
 const reveal = () => {
@@ -163,7 +163,9 @@ window.kod = state => {
   if (state !== last) {
     last = state;
     sheet = state ? JSON.parse(state) : null;
-    if (!sheet) close();
+    // Uruchomiony program oddaje ekran telefonu karcie lekcji.
+    if (!sheet || sheet.whole && sheet.flights > flights) close();
+    flights = sheet ? sheet.flights : 0;
     if (!panel.hidden) {
       // Kursor przestawiony przez gracza od ostatniego pytania jest wazniejszy od tego, ktory zna gra.
       const was = area.value;

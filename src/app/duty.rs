@@ -5,6 +5,11 @@ use crate::shift::{Shift, CHECK, DAY};
 
 const WANT: Col = ACCENT;
 
+/// Za kazdym razem inny dyzur.
+pub(super) fn seed() -> u64 {
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64)
+}
+
 impl App {
     fn medals(&self) -> std::path::PathBuf {
         self.folder.join("dyzur.txt")
@@ -15,17 +20,22 @@ impl App {
     }
     /// Nowy dyzur w fabrycznym BWR. To samo ziarno daje ten sam dyzur.
     pub fn duty(&mut self, seed: u64) {
-        // Program zostaje, gdy gracz bierze nastepny dyzur.
-        let program = self.plan.program.clone().filter(|_| self.run.as_ref().is_some_and(|r| r.shift.is_some()));
+        self.put_by();
+        // Program zostaje, gdy gracz bierze nastepny dyzur, a wlasny wraca takze pozniej.
+        let on = self.post && self.run.as_ref().is_some_and(|r| r.shift.is_some());
+        let program = if on { self.plan.program.clone() } else { self.duty_code() };
+        let waits = program.as_ref().is_some_and(|p| !p.on);
         self.open(Plan { program, ..Plan::preset(Fuel::Bwr) });
+        self.post = true;
         self.start();
         let Some(r) = &mut self.run else { return };
         r.shift = Some(Shift::new(seed, r.plant.electric));
         r.speed = 60.0;
         self.message = Some((tr("Jest 18:00. Suwakiem Moc zadana prowadź prąd za żółtą linią na dole. W ciągu doby coś się zepsuje, a wskaźniki mogą kłamać.").into(), 14.0));
+        if let Some(m) = self.message.as_mut().filter(|_| waits) { m.0 += &format!(" {}", tr("Twój program jest wyłączony i czeka na stronie Program.")) }
     }
     pub(super) fn new_duty(&mut self) {
-        let t = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+        let t = seed();
         if self.order.is_some() { self.order_duty(t) } else { self.duty(t) }
     }
     pub(super) fn judged(&self) -> bool {

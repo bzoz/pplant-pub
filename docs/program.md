@@ -45,13 +45,24 @@ Granice jednego wywołania to 10 000 kroków i 100 zagnieżdżonych funkcji. Pro
 3. Program rusza, gdy model jest rozgrzany. „Od nowa” zaczyna z nowymi zmiennymi.
 4. Błąd zatrzymuje program, a elektrownia pracuje dalej na ostatniej nastawie. Krok zakończony błędem niczego nie zmienia.
 
-Wynik dyżuru, na którym choć przez chwilę sterował program, nie zapisuje się. W lekcjach i przy magicznym źródle programów nie ma.
+Wynik dyżuru, na którym choć przez chwilę sterował program, nie zapisuje się. Przy magicznym źródle i w lekcjach o czymś innym programów nie ma.
 
 ## W kodzie
 
-Program jest w projekcie w polu `program`; projekt bez programu zapisuje się tak jak dawniej. `text` to wersja, która steruje, a `own` to tekst gracza, gdy jest inny: jeszcze nie uruchomiony albo odłożony na czas gotowego programu. Zmienia je tylko `App::set_program`: zmiana samego `own` nie rusza pracującego programu. Cofanie rysunku nie dotyka programu, bo edytor ma własne.
+Program jest w projekcie w polu `program`; projekt bez programu zapisuje się tak jak dawniej. `text` to wersja, która steruje, a `own` to tekst gracza, gdy jest inny: jeszcze nie uruchomiony albo odłożony na czas gotowego programu. Zmienia je tylko `App::set_program`: zmiana samego `own` nie rusza pracującego programu. Cofanie rysunku nie dotyka programu, bo edytor ma własne. Własny program z dyżuru w gotowym BWR leży w `dyzur-program.txt` i wraca, wyłączony, na następnym dyżurze.
 
 `Pilot::new(text).fault` sprawdza tekst bez elektrowni i podaje linię, błąd i radę.
+
+## Lekcje
+
+Dwie lekcje z rozdziału „Programowanie” są w `src/lesson_code.rs`. Krok może mieć swój początkowy program (`code`) i jeden z dwóch celów:
+
+- **`Write`**: zmień tekst w edytorze.
+- **`Fly`**: zmień go i uruchom.
+
+Lekcja nie porównuje tekstu, tylko skutek. Każda nowa wersja jedzie najpierw na sucho (`pilot::rehearse`): po dwadzieścia minut modelu z miastem, które chce 50%, potem 80%, a na koniec 55% przy przeciekającym zaworze. Wynik jest w `Dry`: ile prądu dostało miasto, czy moc się nie waha i co wypisał `print`. Zalicza więc każdy program, który robi to, o co prosi krok.
+
+Przycisk „Kod z lekcji” wraca do programu, od którego zaczął się krok. Projekt z lekcji ma w nazwie „(lekcja)”, więc zapis nie nadpisuje projektu gracza.
 
 ## Edytor
 

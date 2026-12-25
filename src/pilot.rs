@@ -134,6 +134,26 @@ pub fn measure(p: &mut Plant) {
     let mw = output(p);
     p.full = if mw > 0.0 { mw } else { p.spec.rated };
 }
+/// Proba na sucho: przez dwadziescia minut program prowadzi elektrownie, ktora tylko nadaza za nastawa: reaktor, a za nim turbina.
+/// `want` to zapotrzebowanie, a `yields` to prad przy nastawie 1, oba jako czesc pelnej mocy.
+/// Oddaje, ile pradu z tego wyszlo, tak samo liczone, jak bardzo wahal sie w ostatnich dwoch minutach, i linie z `print`.
+/// Brak, gdy program stanal na bledzie.
+pub fn rehearse(text: &str, p: &Plant, want: f64, yields: f64) -> Option<(f64, f64, Vec<String>)> {
+    let mut p = p.clone();
+    (p.target, p.electric, p.wanted) = (1.0, yields * p.full, Some(want * p.full));
+    p.pilot = Some(Box::new(Pilot::new(text)));
+    let (mut heat, mut low, mut high) = (1.0, f64::MAX, f64::MIN);
+    for n in 0..1200 {
+        p.time += 1.0;
+        fly(&mut p);
+        heat += (p.target - heat) / 15.0;
+        p.electric += (heat * yields * p.full - p.electric) / 15.0;
+        if p.pilot.as_ref().is_none_or(|q| !q.flies()) { return None }
+        if n >= 1080 { (low, high) = (low.min(p.electric), high.max(p.electric)) }
+    }
+    Some((p.electric / p.full, (high - low) / p.full, p.pilot.take()?.lines().to_vec()))
+}
+
 const STOPPED: &str = "Program się zatrzymał, stery przejmuje gracz";
 
 /// Jedno wywolanie programu, co sekunde modelu. Krok, ktory skonczyl sie bledem, niczego nie zmienia.

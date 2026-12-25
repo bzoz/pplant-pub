@@ -24,6 +24,13 @@ fn shrink(p: &mut Plan) {
         if i.kind == Kind::Pump { i.power = 0.8 }
     }
 }
+/// Przeskakuje na koniec doby; ekipa znalazla usterke albo nie.
+fn finish(a: &mut App, found: bool) {
+    let r = a.run.as_mut().unwrap();
+    if found { r.shift.as_mut().unwrap().fixed = Some(0.0) }
+    r.plant.time = DAY - 0.05;
+    idle(a, 3);
+}
 fn examine(a: &mut App) -> Vec<bool> {
     a.try_out();
     while a.trials.as_ref().unwrap().iter().any(|t| t.done.is_none()) { a.attempt() }
@@ -33,7 +40,7 @@ fn examine(a: &mut App) -> Vec<bool> {
 #[test]
 fn zlecenie_od_karty_do_premii() {
     let mut a = App::new();
-    a.folder = std::env::temp_dir().join("elektrownia-zlecenia");
+    a.folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("elektrownia-zlecenia");
     let _ = std::fs::remove_dir_all(&a.folder);
     idle(&mut a, 1);
     a.take(TOWN);
@@ -58,8 +65,11 @@ fn zlecenie_od_karty_do_premii() {
     let r = a.run.as_ref().expect("dyzur");
     let d = r.shift.as_ref().unwrap();
     assert!(d.full == ORDERS[TOWN].mw && (r.plant.target * r.plant.electric - 450.0).abs() < 1.0, "{} {}", r.plant.target, r.plant.electric);
-    a.run.as_mut().unwrap().plant.time = DAY - 0.05;
-    idle(&mut a, 3);
+    // Kto nie znajdzie usterki, nie zalicza zlecenia.
+    finish(&mut a, false);
+    assert!(!a.deals().done(TOWN));
+    a.order_duty(5);
+    finish(&mut a, true);
     let score = a.run.as_ref().unwrap().shift.as_ref().unwrap().score();
     assert!(score >= 60, "{score}");
     let b = a.deals();
@@ -109,7 +119,7 @@ fn zlecenie_od_karty_do_premii() {
 #[test]
 fn stary_zapis_otwiera_te_same_zlecenia() {
     let mut a = App::new();
-    a.folder = std::env::temp_dir().join("elektrownia-stare-zlecenia");
+    a.folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("elektrownia-stare-zlecenia");
     let _ = std::fs::remove_dir_all(&a.folder);
     std::fs::create_dir_all(&a.folder).unwrap();
     std::fs::write(a.folder.join("zlecenia.txt"), "90 61 0").unwrap();
@@ -128,8 +138,7 @@ fn stary_zapis_otwiera_te_same_zlecenia() {
     a.take(3);
     assert_eq!(a.plan, begin(3));
     a.order_duty(5);
-    a.run.as_mut().unwrap().plant.time = DAY - 0.05;
-    idle(&mut a, 3);
+    finish(&mut a, true);
     let now = a.deals();
     assert!(now.done(3) && mw.iter().all(|&n| now.0[n] == b.0[n]), "{now:?}");
     assert!(std::fs::read_to_string(a.folder.join("zlecenia.txt")).unwrap().starts_with("90 61 0 "));

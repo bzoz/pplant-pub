@@ -1,5 +1,5 @@
 //! Robot przechodzi wszystkie lekcje, klikajac tylko to, co samouczek podswietla.
-use elektrownia::app::{App, Input, Tool};
+use elektrownia::app::{App, Input, Key, Stroke, Tool};
 use elektrownia::lesson::{find, pump, weak, Goal, CHAPTERS, COURSES};
 use elektrownia::plan::{Kind, Role};
 use elektrownia::plant::bench::{BOIL, COLD, FLOW, HOT, PRESS, PUMP, RODS, SIZE, VOID, WATER, WIDE};
@@ -109,7 +109,7 @@ fn spot(b: &mut Bot, what: &str) {
 fn app(n: usize, tag: &str, (_, w, h, dpi): (&str, f32, f32, f32)) -> Bot {
     let mut a = App::new();
     a.dpi = dpi;
-    a.folder = std::env::temp_dir().join(format!("elektrownia-lekcja-{tag}-{n}"));
+    a.folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("elektrownia-lekcja-{tag}-{n}"));
     let _ = std::fs::remove_dir_all(&a.folder);
     a.learn(n);
     let mut b = Bot { a, w, h, touch: dpi > 1.0 };
@@ -145,6 +145,14 @@ fn clear(b: &Bot, what: &str) {
         assert!(d[0] >= 0.0 && d[1] >= 0.0 && d[0] + d[2] <= b.w && d[1] + d[3] <= b.h - bar, "{what}: panel {d:?} poza ekranem");
         assert!(!over(c) && !over(z), "{what}: panel {d:?} zaslania karte {c:?} albo stabilizator {z:?}");
         assert!(p[1] >= c[1] + c[3] || q[0] <= c[0] && p[1] >= 0.0, "{what}: karta {c:?} zaslania stabilizator {z:?}");
+    }
+    // Strona programu lezy obok karty: widac kod i to, co na niej swieci.
+    if let Some(q) = b.sheet() {
+        let p = q.paper.map(|v| v * b.dpi);
+        let rows = (b.h - bar - q.top * b.dpi) / (q.row * b.dpi);
+        assert!(rows >= q.text.lines().count() as f32, "{what}: widac tylko {rows:.1} linii kodu");
+        // „Dalej” jest na samej karcie.
+        for r in b.spot.into_iter().filter(|r| r[1] < c[1] || r[1] + r[3] > c[1] + c[3] || r[0] < c[0] || r[0] > c[0] + c[2]).chain([p]) { assert!(r[0] >= c[0] + c[2] || r[0] + r[2] <= c[0] || r[1] >= c[1] + c[3] || r[1] + r[3] <= c[1], "{what}: karta {c:?} zaslania {r:?}") }
     }
     let mut spots: Vec<[f32; 2]> = vec![];
     match &l.step().unwrap().goal {
@@ -386,8 +394,112 @@ fn act(a: &mut Bot) {
                 assert!(h.busy.is_some() || h.then || h.goal.is_none() || h.goal.unwrap().0 == Some(q), "{name}: klikniecie w {q:?} poslalo hak do {:?}", h.goal);
             }
         }
+        // Najpierw klopot z elektrownia, a dopiero potem kod.
+        Goal::Write(..) | Goal::Fly(..) if step.goal.trouble(&a.a).is_some_and(|t| t.1 != "Kod") => spot(a, name),
+        Goal::Write(..) => rewrite(a, name),
+        Goal::Fly(..) => {
+            rewrite(a, name);
+            assert_eq!(title(a), name, "sama zmiana tekstu skonczyla krok");
+            let n = a.lesson.as_ref().unwrap().flights;
+            spot(a, name);
+            assert_eq!(a.lesson.as_ref().unwrap().flights, n + 1, "{name}: nie swieci przycisk uruchamiania");
+        }
         _ => if a.spot.is_some() { spot(a, name) },
     }
+}
+/// Klika w kod i pisze to, o co prosi krok, tak jak gracz: po jednym klawiszu.
+fn rewrite(b: &mut Bot, name: &str) {
+    into_code(b);
+    let en = english();
+    // Gdy w kodzie jest co innego, niz sadzi lekcja, gracz naciska „Kod z lekcji”.
+    let was = b.lesson.as_ref().unwrap().sample().unwrap()[en as usize].to_string();
+    let ready = match name {
+        "Uruchom zmiany" => b.desk.text() == was.replace("= 1", "= 0.6"),
+        "Popraw błąd" => b.desk.text() == was.replace(':', ""),
+        _ => b.desk.text() == was,
+    };
+    if !ready {
+        rescue(b);
+        assert_eq!(b.desk.text(), was);
+        if title(b) != name { return }
+        into_code(b);
+    }
+    let pick = |pl: &'static str, e: &'static str| if en { e } else { pl };
+    let (top, end) = (|| vec![ctrl(Key::Home), key(Key::End)], || vec![ctrl(Key::End)]);
+    let keys: Vec<Vec<Stroke>> = match name {
+        "Zmień liczbę" => vec![end(), vec![key(Key::Backspace)], typed("0.6")],
+        "Uruchom zmiany" if ready => vec![],
+        "Uruchom zmiany" => vec![end(), vec![key(Key::Backspace)], typed("0.6")],
+        "Zrób błąd" => vec![top(), vec![key(Key::Backspace)]],
+        "Popraw błąd" => vec![top(), typed(":")],
+        "Podnieś moc" => vec![end(), vec![key(Key::Backspace)], typed("9")],
+        "Zapytaj miasto" => vec![top(), typed(pick("\nchce = e.zapotrzebowanie\nprint(chce)", "\nwants = e.demand\nprint(wants)"))],
+        "Zamień megawaty na część" => vec![end(), vec![key(Key::Backspace)], typed(pick("chce / e.pelna_moc", "wants / e.full_power"))],
+        "Policz, ile brakuje" => vec![end(), vec![key(Key::Home)], typed(pick("brak = chce - e.moc\nprint(brak)\n", "missing = wants - e.power\nprint(missing)\n"))],
+        "Dodawaj po trochu" => vec![end(), vec![Stroke { shift: true, ..key(Key::Home) }], typed(pick("e.moc_zadana += 0.01 * brak / e.pelna_moc", "e.target += 0.01 * missing / e.full_power"))],
+        _ => panic!("{name}"),
+    };
+    strokes(b, keys.concat());
+}
+fn key(k: Key) -> Stroke { Stroke { key: Some(k), ..Default::default() } }
+fn ctrl(k: Key) -> Stroke { Stroke { ctrl: true, ..key(k) } }
+fn typed(t: &str) -> Vec<Stroke> {
+    t.chars().map(|c| if c == '\n' { key(Key::Enter) } else { Stroke { text: c.into(), ..Default::default() } }).collect()
+}
+fn strokes(b: &mut Bot, all: Vec<Stroke>) {
+    for q in all {
+        assert!(b.writing(), "klawisze nie trafiaja do kodu");
+        b.a.frame(&Input { mouse: [-1.0e6; 2], strokes: vec![q], touch: b.touch, ..Default::default() }, b.w, b.h, 1.0 / 60.0);
+    }
+    frames(b, 2);
+}
+/// Klika to, co swieci, az otworzy sie strona programu, a potem w kod.
+fn into_code(b: &mut Bot) {
+    for _ in 0..3 { if b.sheet().is_none() && b.spot.is_some() { spot(b, title(b)) } }
+    // Gracz moze tam tez zajrzec, gdy lekcja o to nie prosi.
+    if b.sheet().is_none() { b.a.coding(); frames(b, 3) }
+    let q = b.sheet().unwrap_or_else(|| panic!("{}: strona programu sie nie otworzyla", title(b)));
+    let (p, d) = (q.paper, b.dpi);
+    click(b, [(p[0] + 0.6 * p[2]) * d, (q.top + 0.5 * q.row) * d]);
+    assert!(b.writing(), "{}: klikniecie w kod nie daje pisac", title(b));
+}
+/// Przycisk „Kod z lekcji”, tuz nad kodem.
+fn rescue(b: &mut Bot) {
+    let (p, d, s) = (b.sheet().unwrap().paper, b.dpi, b.scale);
+    click(b, [p[0] * d + 262.0 * s, p[1] * d - 36.0 * s]);
+}
+/// Wlacznik programu jest na samym dole strony.
+fn power_off(b: &mut Bot) {
+    into_code(b);
+    let q = b.sheet().unwrap().paper;
+    let at = [(q[0] + 0.5 * q[2]) * b.dpi, (q[1] + 0.5 * q[3]) * b.dpi];
+    for _ in 0..3 { b.a.frame(&Input { mouse: at, wheel: -9.0, touch: b.touch, ..Default::default() }, b.w, b.h, 1.0 / 60.0); }
+    frames(b, 2);
+    let p = b.sheet().unwrap().paper.map(|v| v * b.dpi);
+    let mut y = b.h - if b.small() { 86.0 * b.scale } else { 10.0 };
+    while b.plan.program.as_ref().unwrap().on {
+        assert!(y > p[1] + p[3], "{}: nie ma wlacznika programu", title(b));
+        click(b, [p[0] + 0.2 * p[2], y]);
+        y -= 20.0 * b.scale;
+    }
+}
+/// Gracz lapie suwak mocy mimo programu.
+fn grab(b: &mut Bot) {
+    b.a.automation(false);
+    frames(b, 2);
+    let s = b.scale;
+    click(b, [133.0 * s, 795.0 * s]);
+    assert!(!b.plan.program.as_ref().unwrap().on, "{}: suwak nie wylaczyl programu", title(b));
+}
+/// Wkleja caly program zamiast tego, co jest, i go uruchamia.
+fn replace(b: &mut Bot, text: &str) {
+    into_code(b);
+    strokes(b, vec![ctrl(Key::A), Stroke { text: text.into(), ..ctrl(Key::V) }]);
+}
+fn fly(b: &mut Bot, text: &str) {
+    replace(b, text);
+    b.a.fly();
+    frames(b, 3);
 }
 /// Przeciaga pompe w to miejsce, troche niedokladnie.
 fn haul_pump(b: &mut Bot, r: Role, to: [f32; 2]) {
@@ -667,7 +779,7 @@ fn bor_nie_gasi_reaktora() {
 #[test]
 fn tresc_ma_tlumaczenie() {
     assert!(!english());
-    let all = COURSES.iter().flat_map(|c| [c.name, c.about, c.end].into_iter().chain(c.steps.iter().flat_map(|s| [s.title, s.text])));
+    let all = COURSES.iter().flat_map(|c| [c.name, c.about, c.end].into_iter().chain(c.steps.iter().flat_map(|s| [s.title, s.text].into_iter().chain(match s.goal { Goal::Write(t, _) | Goal::Fly(t, _) => Some(t), _ => None }))));
     let missing: Vec<_> = all.filter(|t| !table().contains_key(*t)).collect();
     assert!(missing.is_empty(), "{missing:#?}");
 }
@@ -3517,4 +3629,165 @@ fn lekcja_o_wiekszym_pwr_mowi_prawde() {
     let (seen, _) = low(&mut b);
     let ((level, press), help) = stop(&b.plan);
     assert!((0.25..0.33).contains(&level) && (0.25..0.4).contains(&seen) && press > 125.0 && !help, "{level} {seen} {press} {help}");
+}
+
+const CODES: [&str; 2] = ["Pierwszy program", "Za miastem"];
+/// Bledy, z ktorymi kazdy krok ma sobie poradzic.
+const BAD: [(&str, &str); 9] = [
+    ("nic", ""),
+    ("przecinek", "def krok(e):\n    e.moc_zadana = 0,6"),
+    ("bez wciecia", "def krok(e):\ne.moc_zadana = 0.6"),
+    ("literowka", "def krok(e):\n    e.moc_zadan = 0.6"),
+    ("zla liczba", "def krok(e):\n    e.moc_zadana = 0.3"),
+    ("procenty", "def krok(e):\n    e.moc_zadana = 60"),
+    ("megawaty", "def krok(e):\n    chce = e.zapotrzebowanie\n    print(chce)\n    e.moc_zadana = chce"),
+    ("dzielenie przez zero", "def krok(e):\n    e.moc_zadana = 1 / 0"),
+    ("bez konca", "def krok(e):\n    while True:\n        pass"),
+];
+
+/// Krotkie czekanie w lekcjach programowania.
+#[test]
+fn w_lekcjach_programowania_nie_czeka_sie_dlugo() {
+    std::thread::scope(|t| for name in CODES { t.spawn(move || clocked(name)); });
+}
+
+/// Zly program, wylaczony program, zlapany suwak, „Od nowa” i wylaczony reaktor w kazdym kroku: lekcja zawsze idzie dalej.
+#[test]
+fn lekcje_programowania_wybaczaja_pomylki() {
+    fn play(name: &str, k: usize) {
+        let step = &COURSES[called(name)].steps[k];
+        // Kazda pomylka zdarza sie na innym ekranie.
+        let turn = std::cell::Cell::new(k);
+        let on = |s: usize, tag: &str, spoil: &dyn Fn(&mut Bot)| {
+            let what = format!("{} {name}: {}: {tag}", SCREENS[s].0, step.title);
+            let mut b = app(called(name), &format!("{k}-{tag}"), SCREENS[s]);
+            until(&mut b, step.title);
+            spoil(&mut b);
+            frames(&mut b, 30);
+            clear(&b, &what);
+            for _ in 0..300 {
+                if b.lesson.as_ref().unwrap().at > k { break }
+                act(&mut b);
+                frames(&mut b, 30);
+            }
+            assert!(b.lesson.as_ref().unwrap().at > k, "{what}: lekcja stoi na {}, {:?}", title(&b), b.desk.text());
+            assert!(plant(&mut b).melted() < 0.01, "{what}");
+            let _ = std::fs::remove_dir_all(&b.folder);
+        };
+        let go = |tag: &str, spoil: &dyn Fn(&mut Bot)| { turn.set(turn.get() + 1); on(turn.get() % 3, tag, spoil) };
+        go("od nowa", &|b| b.start());
+        go("projekt", &|b| b.run = None);
+        go("scram", &|b| plant(b).trip(elektrownia::plant::Trip::Manual));
+        go("automat", &|b| plant(b).auto = false);
+        go("strona", &|b| { let on = b.rules; b.a.automation(!on) });
+        // W pierwszych krokach gracz nie zna jeszcze strony programu.
+        if step.title == "Otwórz program" { return }
+        go("wylaczony", &|b| power_off(b));
+        on(0, "suwak", &|b| grab(b));
+        for (n, (tag, text)) in BAD.into_iter().enumerate() { go(tag, &|b| if (n + k) % 3 > 0 { fly(b, text) } else { replace(b, text) }) }
+    }
+    std::thread::scope(|t| for name in CODES { for k in 1..COURSES[called(name)].steps.len() { t.spawn(move || play(name, k)); } });
+}
+
+/// Lekcja patrzy na skutek: przechodzi kazdy sensowny program, a zly dostaje rade.
+#[test]
+fn lekcje_programowania_oceniaja_skutek() {
+    use elektrownia::pilot::READY;
+    let head = "def krok(e):\n    chce = e.zapotrzebowanie\n    print(chce)\n    brak = chce - e.moc\n    print(brak)\n    ";
+    let own = |t: &str| format!("{head}{t}");
+    let ask = "Zapytaj miasto";
+    let (part, count, add) = ("Zamień megawaty na część", "Policz, ile brakuje", "Dodawaj po trochu");
+    let good: Vec<(usize, &str, String)> = vec![
+        (0, "Uruchom zmiany", "def step(e):\n    e.target = 60 / 100".into()),
+        (0, "Uruchom zmiany", "def krok(e):\n    e.moc_zadana = max(0.6, e.moc_zadana - 0.01)  # powoli".into()),
+        (0, "Podnieś moc", "moc = 0.9\ndef krok(elektrownia):\n    elektrownia.moc_zadana = moc".into()),
+        (1, ask, "def krok(e):\n    print('Miasto chce', e.zapotrzebowanie, 'MW')\n    e.moc_zadana = 1".into()),
+        (1, ask, "def krok(e):\n    ile = round(e.zapotrzebowanie)\n    print(ile)".into()),
+        (1, part, READY[0].text[0].into()),
+        (1, part, READY[1].text[0].into()),
+        (1, part, "def step(e):\n    if e.demand < e.full_power:\n        e.target = e.demand / e.full_power\n    else:\n        e.target = 1".into()),
+        (1, count, own("e.moc_zadana = chce / e.pelna_moc")),
+        (1, count, "def krok(e):\n    print('brakuje', e.zapotrzebowanie - e.moc)\n    e.moc_zadana = e.zapotrzebowanie / e.pelna_moc".into()),
+        (1, add, own("e.moc_zadana = e.moc_zadana + brak / e.pelna_moc / 100")),
+        (1, add, own("e.moc_zadana += 0.02 * brak / e.pelna_moc")),
+        (1, add, own("if brak > 0:\n        e.moc_zadana += 0.001\n    else:\n        e.moc_zadana -= 0.001")),
+        (1, add, READY[1].text[0].into()),
+        (1, add, READY[2].text[0].into()),
+    ];
+    let bad: Vec<(usize, &str, String, &str)> = vec![
+        (0, "Uruchom zmiany", "def krok(e):\n    e.moc_zadana = 0.3".into(), "Program działa, ale"),
+        (0, "Uruchom zmiany", "def krok(e):\n    e.moc_zadana = 60".into(), "Program działa, ale"),
+        (1, ask, "def krok(e):\n    print('chce')".into(), "nie wypisuje, ile chce"),
+        (1, part, "def krok(e):\n    e.moc_zadana = e.zapotrzebowanie".into(), "Wyszło więcej"),
+        (1, part, "def krok(e):\n    e.moc_zadana = e.pelna_moc / e.zapotrzebowanie".into(), "Wyszło więcej"),
+        (1, part, "def krok(e):\n    e.moc_zadana = 0.5".into(), "Podziel chce przez"),
+        (1, count, "def krok(e):\n    brak = e.moc - e.zapotrzebowanie\n    print(brak)\n    e.moc_zadana = 0.55".into(), "To chce - e.moc"),
+        (1, add, own("e.moc_zadana -= 0.01 * brak / e.pelna_moc"), "moc ucieka"),
+        (1, add, own("e.moc_zadana += 0.01 * brak"), "Moc skacze"),
+        (1, add, own("e.moc_zadana += 0.5 * brak / e.pelna_moc"), "Moc skacze"),
+        (1, add, own("e.moc_zadana = chce / e.pelna_moc"), "jeszcze nie dodaje go"),
+        (1, add, own("e.moc_zadana = chce / e.pelna_moc + 0.8 * brak / e.pelna_moc"), "dalej brakuje"),
+    ];
+    std::thread::scope(|t| {
+        for (n, step, text) in &good { t.spawn(move || {
+            let mut b = typ(CODES[*n], &format!("dobry-{step}-{}", text.len()), 0);
+            until(&mut b, step);
+            let k = b.lesson.as_ref().unwrap().at;
+            fly(&mut b, text);
+            assert!(b.lesson.as_ref().unwrap().at > k, "{step}: nie przeszedl {text}\n{:?} {:?}", b.lesson.as_ref().unwrap().dry[1].gives, b.lesson.as_ref().unwrap().step().unwrap().goal.slip(&b.a));
+            finish(&mut b, text);
+        }); }
+        for (n, step, text, advice) in &bad { t.spawn(move || {
+            let mut b = typ(CODES[*n], &format!("zly-{step}-{}", text.len()), 0);
+            until(&mut b, step);
+            // Przed uruchomieniem nie ma jeszcze czego wytykac.
+            replace(&mut b, text);
+            assert!(!slip(&b), "{step}: rada przed uruchomieniem {text}");
+            b.a.fly();
+            frames(&mut b, 3);
+            assert_eq!(title(&b), *step, "{text}");
+            let said = b.lesson.as_ref().unwrap().step().unwrap().goal.slip(&b.a).unwrap_or("");
+            assert!(said.contains(advice), "{step}: {said:?} na {text}");
+            finish(&mut b, text);
+        }); }
+        // Po angielsku program z lekcji i to, co pisze gracz, tez sa po angielsku.
+        for name in CODES { for s in [0, 1] { t.spawn(move || {
+            set_english(true);
+            let mut b = typ(name, &format!("en-{s}"), s);
+            assert!(b.desk.text().starts_with("def step(e):") || b.lesson.as_ref().unwrap().at == 0);
+            finish(&mut b, name);
+            assert!(b.plan.program.as_ref().unwrap().text.starts_with("def step(e):"), "{:?}", b.plan.program);
+        }); } }
+    });
+}
+
+/// Program z lekcji nie rusza projektu gracza, a w innych lekcjach strony programu dalej nie ma.
+#[test]
+fn lekcja_programowania_nie_psuje_programu_gracza() {
+    let mut b = typ(CODES[0], "projekt", 0);
+    let mine = "def krok(e):\n    e.moc_zadana = 0.77\n";
+    b.open(elektrownia::plan::Plan::preset(elektrownia::plan::Fuel::Bwr));
+    frames(&mut b, 3);
+    b.a.coding();
+    frames(&mut b, 3);
+    fly(&mut b, mine);
+    b.save();
+    let file = b.folder.join(format!("{}.json", b.plan.name.replace(|c: char| !c.is_alphanumeric() && c != '-', "_")));
+    let was = std::fs::read_to_string(&file).unwrap();
+    assert!(was.contains("0.77"));
+    for name in CODES {
+        b.learn(called(name));
+        frames(&mut b, 3);
+        assert!(b.desk.text().trim() == "def krok(e):\n    e.moc_zadana = 1" || b.run.is_none());
+        until(&mut b, COURSES[called(name)].steps[4].title);
+        b.save();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), was, "{name}");
+    }
+    for n in (0..COURSES.len()).filter(|n| !CODES.contains(&COURSES[*n].name)) {
+        b.learn(n);
+        b.a.coding();
+        frames(&mut b, 2);
+        assert!(b.sheet().is_none() && b.plan.program.is_none() && !b.program, "{}", COURSES[n].name);
+    }
+    std::fs::remove_dir_all(&b.folder).unwrap();
 }

@@ -7,8 +7,9 @@ use crate::plan::{Check, End, Fill, Fuel, Item, Kind, Plan, Role};
 use crate::plant::bench::{Bench, Rig, BOIL, COLD, FLOW, HOT, PRESS, PUMP, RODS, SIZE, VOID, WATER, WIDE};
 use crate::plant::Plant;
 use crate::run::Run;
-use crate::shift::Shift;
-use crate::tr::tr;
+use crate::shift::{Shift, SLACK};
+use crate::pilot::{rehearse, Program};
+use crate::tr::{english, tr};
 use crate::trial::Case;
 use Goal::*;
 
@@ -41,6 +42,8 @@ mod more;
 mod orders;
 #[path = "lesson_bigger.rs"]
 mod bigger;
+#[path = "lesson_code.rs"]
+mod code;
 
 /// Przylacze w projekcie: rodzaj elementu i numer przylacza.
 pub type Spot = (Kind, usize);
@@ -86,7 +89,33 @@ pub enum Goal {
     Add(Kind),
     /// Praca w hali paliwa: warunek i to, co z tego stanu hali trzeba zrobic dalej.
     Crane(fn(&App) -> bool, fn(&Hall, &Plant) -> To),
+    /// Zmien program w edytorze: polecenie pod strona i warunek.
+    Write(&'static str, fn(&App) -> bool),
+    /// Zmien program i uruchom go. Warunek mowi, co ma wyjsc z proby na sucho, wiec dziala kazdy program, ktory to robi.
+    Fly(&'static str, fn(&Dry) -> bool),
 }
+
+/// Jak program wypadl na sucho.
+#[derive(Default)]
+pub struct Dry {
+    pub text: String,
+    /// Ile pradu daje miastu, ktore chce 50% i 80%, i temu, ktore chce 55%, gdy turbina oddaje za malo. Po bledzie zera.
+    pub gives: [f64; 3],
+    /// Czy moc dalej skacze, choc miasto chce caly czas tyle samo.
+    pub sways: bool,
+    /// Czy `print` wypisuje zapotrzebowanie i czy wypisuje to, ile brakuje [MW].
+    pub asks: bool,
+    pub lacks: bool,
+}
+impl Dry {
+    pub fn new(text: &str, p: &Plant) -> Self {
+        let [a, b, c] = [(0.5, 1.0), (0.8, 1.0), (0.55, WEAK)].map(|(want, yields)| rehearse(text, p, want, yields).unwrap_or_default());
+        let says = |lines: &[String], mw: f64| lines.iter().flat_map(|t| t.split_whitespace()).filter_map(|w| w.parse::<f64>().ok()).any(|v| (v - mw * p.full).abs() < 0.01 * p.full);
+        Dry { text: text.into(), gives: [a.0, b.0, c.0], sways: a.1.max(b.1).max(c.1) > SLACK, asks: says(&a.2, 0.5) && says(&b.2, 0.8), lacks: says(&c.2, 0.55 - c.0) }
+    }
+}
+/// Tyle pradu zostaje, gdy zawor obejscia sie nie domyka, tak jak w lekcji.
+const WEAK: f64 = 0.78;
 
 /// Nastepny ruch w hali paliwa.
 pub enum To {
@@ -130,6 +159,8 @@ pub struct Step {
     needs: &'static [Need],
     /// To samo w projekcie: co poszlo nie tak i ktora kontrolka to naprawi.
     advice: Option<fn(&App) -> Option<(&'static str, &'static str)>>,
+    /// Program, od ktorego zaczyna sie krok, po polsku i po angielsku.
+    pub code: Option<&'static [&'static str; 2]>,
 }
 
 pub struct Course {
@@ -169,7 +200,11 @@ impl Course {
     }
     /// Niby-dyzur, jezeli to lekcja o dyzurze.
     pub fn duty(&self, p: &mut Plant) -> Option<Shift> {
-        match self.given { Given::Shift(fault) => Some(Shift::drill(p.electric, fault)), Given::Night => Some(Shift::night(p)), _ => None }
+        match self.given { Given::Shift(fault) => Some(Shift::drill(p.electric, fault)), Given::Night => Some(Shift::night(p)), Given::Evening => Some(Shift::evening(p)), _ => None }
+    }
+    /// Lekcja programowania: tylko w niej jest strona programu.
+    pub fn codes(&self) -> bool {
+        self.steps.iter().any(|s| s.goal.codes())
     }
     /// Zlecenie na niby: ta sama cena i ten sam odbior, ale nic sie nie zapisuje.
     pub fn order(&self) -> Option<usize> {
@@ -198,6 +233,8 @@ enum Given {
     Shift(crate::shift::Place),
     /// Gotowa elektrownia i noc, w ktorej miasto chce malo pradu.
     Night,
+    /// Gotowa elektrownia i wieczor, w ktorym miasto zasypia.
+    Evening,
     /// Gotowiec z tego zlecenia.
     Order(usize),
     /// Gotowa elektrownia bez tych elementow i ich rur, a takze bez rur, ktore gracz ma polozyc sam; wzorem jest cala.
@@ -209,7 +246,7 @@ enum Given {
 }
 
 const fn s(title: &'static str, text: &'static str, goal: Goal) -> Step {
-    Step { title, text, goal, hold: 0, calm: false, show: None, halt: false, raw: false, fresh: false, hint: None, crew: None, guide: None, needs: &[], advice: None }
+    Step { title, text, goal, hold: 0, calm: false, show: None, halt: false, raw: false, fresh: false, hint: None, crew: None, guide: None, needs: &[], advice: None, code: None }
 }
 impl Step {
     const fn hold(self, hold: usize) -> Step {
@@ -241,6 +278,9 @@ impl Step {
     }
     const fn advice(self, f: fn(&App) -> Option<(&'static str, &'static str)>) -> Step {
         Step { advice: Some(f), ..self }
+    }
+    const fn code(self, code: &'static [&'static str; 2]) -> Step {
+        Step { code: Some(code), ..self }
     }
     /// Czy to zadanie z podpowiedzia.
     pub fn quiz(&self) -> bool {
@@ -303,7 +343,7 @@ fn dial<const N: usize>(r: &Run) -> f64 {
 
 /// Rozdzialy na liscie i ich lekcje po kolei. Na komputerze miesci sie dziewiec lekcji w rozdziale.
 /// Numery lekcji sa zapisane u graczy, wiec nowe dochodza na koncu tablicy.
-pub const CHAPTERS: [(&str, &[usize]); 9] = [
+pub const CHAPTERS: [(&str, &[usize]); 10] = [
     ("Od czajnika do prądu", &[6, 7, 9, 10, 0, 8, 1, 2, 3]),
     ("Części elektrowni", &[39, 24, 40, 25, 52, 26, 27, 28]),
     ("Rodzaje reaktorów", &[14, 5, 15, 16, 13, 17]),
@@ -312,6 +352,7 @@ pub const CHAPTERS: [(&str, &[usize]); 9] = [
     ("Wycieki", &[49, 18, 45, 50, 19, 34, 35, 36, 53]),
     ("Awarie", &[4, 47, 48, 54, 51, 23, 46]),
     ("Praca dla miasta", &[55, 58, 56]),
+    ("Programowanie", &[59, 60]),
     ("Wielkie wypadki", &[20, 21, 29, 22]),
 ];
 /// Wszystkie lekcje w kolejnosci z listy.
@@ -319,7 +360,7 @@ pub fn order() -> impl Iterator<Item = usize> {
     CHAPTERS.iter().flat_map(|c| c.1.iter().copied())
 }
 
-pub static COURSES: [Course; 59] = [
+pub static COURSES: [Course; 61] = [
     Course {
         name: "Zbuduj pierwszy reaktor",
         about: "Od pustej kartki do działającego reaktora w basenie.",
@@ -703,6 +744,8 @@ pub static COURSES: [Course; 59] = [
     orders::NIGHT,
     bigger::PWR,
     orders::STRICT,
+    code::FIRST,
+    code::CITY,
 ];
 
 pub struct Lesson {
@@ -724,6 +767,11 @@ pub struct Lesson {
     pub waited: f32,
     /// Ostatni odbior: rysunek, wyniki i krok, w ktorym byl. Po zamknieciu wynikow rada zostaje na karcie.
     pub graded: Option<(Plan, Vec<(Case, bool)>, usize)>,
+    /// Proby na sucho: tekst z edytora i program, ktory teraz steruje.
+    pub dry: [Dry; 2],
+    /// Ile razy gracz uruchomil program i czy zrobil to juz w tym kroku.
+    pub flights: u32,
+    pub flew: bool,
 }
 /// Zaden krok nie kaze czekac nawet tyle, wiec cos poszlo inaczej niz w lekcji [s].
 const LONG: f32 = 90.0;
@@ -738,7 +786,17 @@ impl Lesson {
             Given::Order(n) => { let p = crate::order::begin(n); Plan { name: format!("{} (lekcja)", p.name), ..p } }
             _ => Plan::preset(COURSES[n].fuel),
         };
-        Lesson { n, at: 0, launched: 0, model, card: [0.0; 4], back: 0, far: 0, asked: false, waited: 0.0, graded: None }
+        let mut l = Lesson { n, at: 0, launched: 0, model, card: [0.0; 4], back: 0, far: 0, asked: false, waited: 0.0, graded: None, dry: Default::default(), flights: 0, flew: false };
+        if let Some(code) = l.sample() {
+            l.model.program = Some(Program { on: true, text: code[english() as usize].into(), own: None });
+            // Inna nazwa, zeby zapisany program z lekcji nie nadpisal projektu gracza.
+            l.model.name += " (lekcja)";
+        }
+        l
+    }
+    /// Program, od ktorego zaczal sie ten kawalek lekcji.
+    pub fn sample(&self) -> Option<&'static [&'static str; 2]> {
+        self.course().steps.iter().take(self.at + 1).rev().find_map(|s| s.code)
     }
     pub fn course(&self) -> &'static Course {
         &COURSES[self.n]
@@ -821,7 +879,7 @@ impl Lesson {
     pub fn sheet(&self) -> Plan {
         let mut p = self.model.clone();
         match self.course().given {
-            Given::All | Given::Shift(_) | Given::Night | Given::Order(_) | Given::Bench(Rig::Power) => return p,
+            Given::All | Given::Shift(_) | Given::Night | Given::Evening | Given::Order(_) | Given::Bench(Rig::Power) => return p,
             Given::Fix(_) => return Plan::preset(self.course().fuel),
             Given::Bench(rig) => {
                 p.items.retain(|i| i.kind == Kind::Vessel || rig == Rig::Steam && i.kind == Kind::Core);
@@ -905,6 +963,9 @@ impl Goal {
     pub fn draws(&self) -> bool {
         self.build() || matches!(self, Pick(..) | Move(..) | Drop(_) | Add(_))
     }
+    pub fn codes(&self) -> bool {
+        matches!(self, Write(..) | Fly(..))
+    }
     pub fn asks(&self, name: &str) -> bool {
         matches!(self, Do(n, _) if *n == name)
     }
@@ -921,6 +982,8 @@ impl Goal {
             Do(_, done) | Try(done) | Crane(done, _) => done(a),
             Set(_, now, [lo, _, hi]) => a.run.as_ref().is_some_and(|r| (*lo..=*hi).contains(&now(r))),
             Read => false,
+            Write(_, done) => a.run.is_some() && done(a),
+            Fly(_, good) => a.run.is_some() && a.lesson.as_ref().is_some_and(|l| good(&l.dry[1])),
             Drop(k) => a.plan.first(*k).is_none(),
             Add(k) => a.plan.first(*k).is_some(),
             Pick(k, _, good) => a.plan.first(*k).is_some_and(good),
@@ -1001,7 +1064,7 @@ impl Goal {
             Do("Odbiór", _) | Try(_) if design && advice(a).is_some() => return advice(a),
             Try(_) if design && a.order.is_none() && a.lesson.as_ref().is_some_and(|l| l.course().guards()) && a.bill().0 > a.bill().1 => ("Zabezpieczenia kosztują za dużo. Da się taniej.", ""),
             Try(_) if design && paused => ("Czas stoi.", "60×"),
-            Do(..) | Set(..) | Try(_) if spoiled(a) => ("Coś się zepsuło i tak tej lekcji nie skończysz. Spróbuj jeszcze raz.", again),
+            Do(..) | Set(..) | Try(_) | Write(..) | Fly(..) if spoiled(a) => ("Coś się zepsuło i tak tej lekcji nie skończysz. Spróbuj jeszcze raz.", again),
             _ if need(a).is_some() => return need(a),
             Set("Moc zadana", ..) | Do("1×" | "10×" | "60×" | "600×", _) if !bench(a, |_, _| true) && a.lesson.as_ref().is_some_and(|l| !l.course().uses("Automat")) && plant(a, |p| !p.auto && !p.spec.magic && p.spec.gas.is_none()) => ("Mocy pilnuje automat, a teraz jest wyłączony.", "Automat"),
             Do(..) | Set(..) if off && plant(a, |p| p.spec.magic && p.spec.open) => ("Źródło jest wyłączone.", "Włącz źródło"),
@@ -1015,6 +1078,9 @@ impl Goal {
             // Moc stoi nie tam, gdzie trzeba, bo gracz ruszyl tez cos innego.
             Do("10×", _) if bench(a, |b, p| b.still(p)) => ("Moc już stoi, bo trzymają ją inne suwaki. Zacznij od nowa i ustaw tylko ten z polecenia.", "Od nowa"),
             Do("Skasuj SCRAM" | "Wyrwany pręt", _) if paused => ("Czas stoi.", "1×"),
+            // Program dziala, ale robi cos innego.
+            Fly(..) if a.lesson.as_ref().is_some_and(|l| l.flew && l.dry[0].text == l.dry[1].text) => return advice(a).or(Some(("Program działa, ale jeszcze nie robi tego, o co prosi krok.", "Kod"))),
+            Do(..) if a.lesson.as_ref().is_some_and(|l| l.course().codes()) && advice(a).is_some() => return advice(a),
             _ if a.lesson.as_ref().is_some_and(|l| l.waited > LONG) => ("To trwa za długo, więc coś poszło inaczej niż w lekcji. Zacznij ten kawałek od nowa.", again),
             _ => return None,
         })

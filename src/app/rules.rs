@@ -21,7 +21,7 @@ impl App {
         let Some(k) = self.check.spec else { return };
         let fuel = self.plan.first(Kind::Core).map_or(Fuel::Bwr, |c| c.fuel);
         if self.run.is_none() && (!matches!(self.drag, Drag::Slider(_)) || self.undo.is_empty()) { self.mark() }
-        self.saved = false;
+        (self.saved, self.stale) = (false, true);
         self.plan.rules = rules.clone().map(|r| (fuel, r));
         self.check.rules = rules.clone();
         if let Some(r) = &mut self.run {

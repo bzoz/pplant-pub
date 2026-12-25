@@ -1,0 +1,420 @@
+//! Praca gracza nie ginie: projekty, kopie robocze, rysunki zlecen i program z dyzuru.
+use elektrownia::app::{App, Input};
+use elektrownia::order::TOWN;
+use elektrownia::pilot::Program;
+use elektrownia::plan::{Fuel, Kind, Plan};
+use elektrownia::shift::DAY;
+
+const AWAY: [f32; 2] = [-1.0e6; 2];
+const PC: [f32; 3] = [1920.0, 1080.0, 1.0];
+const MINE: &str = "def krok(e):\n    e.moc_zadana = 0.77\n";
+
+struct Game(App, [f32; 3]);
+impl std::ops::Deref for Game {
+    type Target = App;
+    fn deref(&self) -> &App { &self.0 }
+}
+impl std::ops::DerefMut for Game {
+    fn deref_mut(&mut self) -> &mut App { &mut self.0 }
+}
+impl Drop for Game {
+    fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0.folder); }
+}
+fn game(name: &str, screen: [f32; 3]) -> Game {
+    let mut a = App::new();
+    a.dpi = screen[2];
+    a.folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("elektrownia-zapis-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&a.folder);
+    Game(a, screen)
+}
+impl Game {
+    fn step(&mut self, i: Input) {
+        let [w, h, dpi] = self.1;
+        self.0.frame(&Input { touch: dpi > 1.0, ..i }, w, h, 1.0 / 60.0);
+    }
+    fn idle(&mut self, n: usize) {
+        for _ in 0..n { self.step(Input { mouse: AWAY, ..Default::default() }) }
+    }
+    fn click(&mut self, at: [f32; 2]) {
+        self.step(Input { mouse: at, pressed: true, left: true, ..Default::default() });
+        self.step(Input { mouse: at, released: true, tap: true, ..Default::default() });
+        self.idle(1);
+    }
+    /// Ta sama gra po zamknieciu i ponownym otwarciu.
+    fn again(&self) -> Game {
+        let mut a = App::new();
+        a.dpi = self.1[2];
+        // Osobny katalog, zeby koniec jednej gry nie skasowal drugiej.
+        a.folder = self.folder.with_extension("nowa");
+        let _ = std::fs::remove_dir_all(&a.folder);
+        std::fs::create_dir_all(&a.folder).unwrap();
+        for e in std::fs::read_dir(&self.folder).unwrap().flatten() { std::fs::copy(e.path(), a.folder.join(e.file_name())).unwrap(); }
+        Game(a, self.1)
+    }
+    /// Wszystkie pliki z tym tekstem.
+    fn holding(&self, text: &str) -> Vec<String> {
+        let all = std::fs::read_dir(&self.folder).into_iter().flatten().flatten().filter(|e| e.path().is_file());
+        all.filter(|e| std::fs::read_to_string(e.path()).unwrap().contains(text)).map(|e| e.file_name().into_string().unwrap()).collect()
+    }
+    fn holding_file(&self, text: &str) -> bool {
+        self.holding(text).len() == 1
+    }
+    /// Zmiana, ktora latwo znalezc w pliku.
+    fn rework(&mut self, power: f32) {
+        let id = self.plan.first(Kind::Pump).unwrap().id;
+        self.plan.item_mut(id).unwrap().power = power;
+        self.check = self.plan.check();
+        self.step(Input { mouse: AWAY, released: true, ..Default::default() });
+    }
+    /// Prostokaty na ekranie o tej wysokosci.
+    fn boxes(&mut self, high: f32) -> Vec<[f32; 4]> {
+        let s = self.scale;
+        self.paint().shapes.iter().filter(|q| q.geo[0] == 0.0 && (q.ab[3] - q.ab[1] - high * s).abs() < 0.6).map(|q| q.ab).collect()
+    }
+    /// Srodki wszystkich przyciskow z listy projektow, takze tych poza ekranem.
+    fn list(&mut self) -> Vec<[f32; 2]> {
+        // Lista rysuje sie po kartach gotowych reaktorow, ktore sa wysokie na 330 albo 372.
+        let s = self.scale;
+        let all: Vec<_> = self.paint().shapes.iter().filter(|q| q.geo[0] == 0.0).map(|q| q.ab).collect();
+        let tall = |r: &[f32; 4], h: f32| (r[3] - r[1] - h * s).abs() < 0.6;
+        let from = all.iter().rposition(|r| tall(r, 330.0) || tall(r, 372.0)).unwrap();
+        let mut v: Vec<_> = all[from..].iter().filter(|r| tall(r, 48.0)).map(|r| [(r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0]).collect();
+        v.dedup();
+        v
+    }
+    fn file(&self, name: &str) -> String {
+        std::fs::read_to_string(self.folder.join(name)).unwrap()
+    }
+    fn files(&self) -> Vec<String> {
+        let mut v = self.holding("");
+        v.sort();
+        v
+    }
+    /// Tak zapisywala projekty poprzednia wersja gry.
+    fn many(&mut self, n: usize) {
+        std::fs::create_dir_all(&self.folder).unwrap();
+        for n in 1..=n {
+            let p = Plan { name: format!("Projekt {n:02}"), ..Plan::preset(Fuel::Test) };
+            std::fs::write(self.folder.join(format!("Projekt_{n:02}.json")), p.save()).unwrap();
+        }
+    }
+    fn menu(&mut self) {
+        self.menu = true;
+        self.idle(2);
+        self.bottom();
+    }
+    /// Przewija menu na sam dol.
+    fn bottom(&mut self) {
+        let [w, h, _] = self.1;
+        for _ in 0..60 { self.step(Input { mouse: [w / 2.0, h / 2.0], wheel: -5.0, ..Default::default() }) }
+        self.idle(1);
+    }
+}
+fn mine() -> Option<Program> {
+    Some(Program { on: true, text: MINE.into(), own: None })
+}
+
+#[test]
+fn wlasny_program_czeka_na_nastepny_dyzur() {
+    let mut a = game("dyzur", [1600.0, 900.0, 1.0]);
+    a.duty(3);
+    a.set_program(mine());
+    a.run.as_mut().unwrap().plant.time = DAY - 0.05;
+    a.idle(3);
+    assert!(a.run.as_ref().unwrap().shift.as_ref().unwrap().done);
+    // Zakoncz, a potem znowu karta dyzuru.
+    let leave = a.boxes(46.0).into_iter().filter(|r| r[0] > 500.0).min_by(|a, b| a[0].total_cmp(&b[0])).unwrap();
+    a.click([leave[0] + 20.0, leave[1] + 10.0]);
+    assert!(a.run.is_none() && a.menu);
+    a.click([1331.0, 421.0]);
+    assert!(a.run.as_ref().is_some_and(|r| r.shift.is_some()));
+    assert_eq!(a.plan.program.as_ref().and_then(|p| p.mine()), Some(MINE));
+    let mut b = a.again();
+    b.duty(4);
+    assert_eq!(b.plan.program.as_ref().and_then(|p| p.mine()), Some(MINE), "po ponownym otwarciu gry");
+}
+
+#[test]
+fn zapis_nie_nadpisuje_innego_projektu() {
+    let mut a = game("nadpis", PC);
+    a.open(Plan::preset(Fuel::Bwr));
+    a.rework(0.71);
+    a.save();
+    assert_eq!(a.holding("0.71").len(), 1);
+    a.duty(3);
+    a.save();
+    assert_eq!(a.holding("0.71").len(), 1, "przerobiony projekt zniknal");
+}
+
+#[test]
+fn niezapisany_projekt_nie_ginie() {
+    let mut a = game("karta", PC);
+    a.open(Plan::preset(Fuel::Bwr));
+    a.rework(0.71);
+    a.idle(80);
+    assert_eq!(a.holding("0.71").len(), 1, "zamkniecie okna w tej chwili zabiera projekt");
+    a.menu = true;
+    a.idle(1);
+    let card = a.boxes(372.0)[0];
+    a.click([(card[0] + card[2]) / 2.0, card[1] + 20.0]);
+    assert!(!a.menu && a.plan == Plan::preset(Fuel::Pool));
+    assert_eq!(a.holding("0.71").len(), 1);
+}
+
+#[test]
+fn program_zmieniony_w_pracy_trafia_do_zlecenia() {
+    let mut a = game("zlecenie", PC);
+    a.take(TOWN);
+    a.start();
+    a.idle(1);
+    a.set_program(mine());
+    a.idle(80);
+    assert!(a.run.is_some());
+    assert_eq!(a.holding("0.77"), ["zlecenie-1.txt"]);
+}
+
+#[test]
+fn lista_pokazuje_wszystkie_projekty() {
+    for screen in [PC, [2560.0, 1440.0, 1.0], [1080.0, 2340.0, 3.0], [2340.0, 1080.0, 3.0]] {
+        let mut a = game(&format!("lista-{}", screen[0]), screen);
+        a.many(23);
+        a.menu();
+        let all = a.list();
+        assert_eq!(all.len(), 23, "{screen:?}");
+        // Pasek gorny lezy na przewinietej liscie, a na samym dole widac jej koniec.
+        assert!(all[22][1] > 72.0 * a.scale && all[22][1] < screen[1], "{screen:?}: {all:?}");
+        a.click(all[22]);
+        assert_eq!(a.plan.name, "Projekt 23", "{screen:?}");
+        // Pierwszy tez da sie otworzyc: kawalek wyzej.
+        a.menu();
+        let mut at = a.list()[0];
+        while at[1] < 100.0 * a.scale {
+            a.step(Input { mouse: [screen[0] / 2.0, screen[1] / 2.0], wheel: 1.0, ..Default::default() });
+            at = a.list()[0];
+        }
+        a.click(at);
+        assert_eq!(a.plan.name, "Projekt 01", "{screen:?}");
+    }
+}
+
+/// Pasek z boku menu przewija je mysza bez kolka.
+#[test]
+fn menu_przewija_sie_paskiem() {
+    let mut a = game("pasek", PC);
+    a.many(23);
+    a.menu = true;
+    a.idle(2);
+    let was = a.boxes(372.0)[0][1];
+    a.step(Input { mouse: [PC[0] - 10.0, PC[1] - 10.0], pressed: true, left: true, ..Default::default() });
+    a.step(Input { mouse: [PC[0] - 10.0, PC[1] - 10.0], released: true, ..Default::default() });
+    a.idle(1);
+    let now = a.boxes(372.0)[0][1];
+    assert!(a.menu && now < was - 50.0, "{was} {now}");
+}
+
+/// Kopia czeka na liscie takze po zamknieciu gry, a Ctrl+S zapisuje ja do wlasnego pliku.
+#[test]
+fn kopia_wraca_do_swojego_projektu() {
+    let mut a = game("kopia", PC);
+    a.open(Plan { name: "Moja".into(), ..Plan::preset(Fuel::Bwr) });
+    a.rework(0.71);
+    a.save();
+    assert_eq!(a.files(), ["Moja.json"]);
+    // Zmiana bez zapisu i zamkniecie okna.
+    a.rework(0.72);
+    assert!(a.leave());
+    assert_eq!(a.files(), ["Moja.json", "kopia-1.txt"]);
+    let mut b = a.again();
+    b.remind();
+    assert!(b.message.is_some());
+    b.menu();
+    let first = b.list()[1];
+    b.click(first);
+    assert!(b.plan.name == "Moja" && b.plan.save().contains("0.72"), "{}", b.plan.name);
+    b.save();
+    assert!(b.files() == ["Moja.json"] && b.file("Moja.json").contains("0.72"));
+    // Cofniecie zmiany nie zostawia niepotrzebnej kopii.
+    b.rework(0.73);
+    assert!(b.leave() && b.files().len() == 2);
+    b.rework(0.72);
+    assert!(b.leave() && b.files() == ["Moja.json"]);
+}
+
+/// Kazdy porzucony projekt ma wlasna kopie, a kopii nie nadpisuje gotowiec o tej samej nazwie.
+#[test]
+fn kopie_nie_nadpisuja_sie() {
+    let mut a = game("kopie", PC);
+    for power in [0.71, 0.72, 0.73] {
+        a.open(Plan::preset(Fuel::Bwr));
+        a.rework(power);
+    }
+    a.open(Plan::preset(Fuel::Pwr));
+    assert_eq!(a.files(), ["kopia-1.txt", "kopia-2.txt", "kopia-3.txt"]);
+    // Pierwszy na liscie jest najnowszy. Usun dziala dopiero za drugim razem.
+    a.menu();
+    let bin = a.list()[0];
+    a.click(bin);
+    assert_eq!(a.files().len(), 3);
+    a.click(bin);
+    assert!(a.menu && a.files() == ["kopia-1.txt", "kopia-2.txt"] && a.holding("0.73").is_empty());
+    // Usunieta kopia otwartego projektu nie wraca sama.
+    a.open_file("kopia-2.txt");
+    a.menu();
+    let bin = a.list()[0];
+    a.click(bin);
+    a.click(bin);
+    a.open(Plan::preset(Fuel::Pwr));
+    assert_eq!(a.files(), ["kopia-1.txt"]);
+}
+
+#[test]
+fn zajeta_nazwa_dostaje_numer() {
+    let mut a = game("numer", PC);
+    let name = |n: &str| Plan { name: n.into(), ..Plan::preset(Fuel::Bwr) };
+    a.open(name("Moja"));
+    a.rework(0.71);
+    a.save();
+    a.open(name("Moja"));
+    a.rework(0.72);
+    a.save();
+    assert!(a.plan.name == "Moja 2" && a.files() == ["Moja.json", "Moja_2.json"]);
+    // Nastepny zapis trafia juz do tego samego pliku.
+    a.rework(0.73);
+    a.save();
+    assert!(a.files() == ["Moja.json", "Moja_2.json"] && a.file("Moja.json").contains("0.71") && a.file("Moja_2.json").contains("0.73"));
+    // Plik zmieniony poza ta gra, na przyklad w drugiej karcie przegladarki, tez zostaje.
+    std::fs::write(a.folder.join("Moja_2.json"), "cudze").unwrap();
+    a.rework(0.74);
+    a.save();
+    assert!(a.file("Moja_2.json") == "cudze" && a.holding("0.74").len() == 1);
+    // Bez nazwy plik nie trafilby na liste.
+    a.open(name(""));
+    a.rework(0.75);
+    a.save();
+    assert_eq!(a.holding("0.75"), ["Nowy_projekt.json"]);
+    // Zlecenie zachowuje nazwe miasta, a dwa zapisy pod rzad to jeden odpis.
+    a.take(TOWN);
+    std::fs::write(a.folder.join("Miasteczko.json"), "cudze").unwrap();
+    a.rework(0.76);
+    a.save();
+    a.rework(0.77);
+    a.save();
+    assert!(a.plan.name == "Miasteczko" && a.holding("0.76").is_empty());
+    assert_eq!(a.holding("0.77").len(), 2, "odpis i plik zlecenia");
+}
+
+/// Nieudany zapis nie udaje udanego, nie rusza starego pliku i nie pozwala stracic projektu bez ostrzezenia.
+#[test]
+fn nieudany_zapis() {
+    let mut a = game("blad", PC);
+    a.open(Plan { name: "Moja".into(), ..Plan::preset(Fuel::Bwr) });
+    a.rework(0.71);
+    a.save();
+    let old = a.file("Moja.json");
+    // Katalog na miejscu pliku pomocniczego: zapis nie moze sie nawet zaczac.
+    let block = |n: &str| std::path::PathBuf::from(n).with_extension(format!("{}.tmp", std::process::id()));
+    for n in ["Moja", "kopia-1"] { std::fs::create_dir_all(a.folder.join(block(n))).unwrap() }
+    a.rework(0.72);
+    a.save();
+    assert!(a.message.as_ref().unwrap().0.starts_with("Nie udało się zapisać:"), "{:?}", a.message);
+    assert_eq!(a.file("Moja.json"), old);
+    // Karta w menu za pierwszym razem ostrzega.
+    a.menu = true;
+    a.idle(1);
+    let card = a.boxes(372.0)[0];
+    let at = [(card[0] + card[2]) / 2.0, card[1] + 20.0];
+    a.click(at);
+    assert!(a.menu && a.plan.name == "Moja" && a.message.as_ref().unwrap().0.contains("stracisz"), "{:?}", a.message);
+    a.click(at);
+    assert!(!a.menu && a.plan.name != "Moja");
+    // Gdy dysk znow dziala, okno zamyka sie bez pytania.
+    a.open(Plan { name: "Moja".into(), ..Plan::preset(Fuel::Bwr) });
+    a.rework(0.73);
+    assert!(!a.leave());
+    std::fs::remove_dir(a.folder.join(block("kopia-1"))).unwrap();
+    assert!(a.leave() && a.holding_file("0.73"));
+}
+
+/// Lekcja nie zostawia kopii i nie rusza tego, co zapisal gracz.
+#[test]
+fn lekcja_nie_rusza_pracy_gracza() {
+    let mut a = game("lekcja", PC);
+    a.duty(3);
+    a.set_program(mine());
+    a.idle(80);
+    a.open(Plan::preset(Fuel::Bwr));
+    a.rework(0.71);
+    a.learn(0);
+    let was: Vec<_> = a.files().iter().map(|f| a.file(f)).collect();
+    assert_eq!(a.files(), ["dyzur-program.txt", "kopia-1.txt"]);
+    let duties = elektrownia::lesson::COURSES.iter().position(|c| c.order().is_none() && c.steps.len() > 3 && c.fuel == Fuel::Bwr).unwrap();
+    for n in [0, 1, duties] {
+        a.learn(n);
+        a.plan = Plan::preset(Fuel::Bwr);
+        a.set_program(Some(Program { on: true, text: "x = 1\n".into(), own: None }));
+        a.rework(0.72);
+        a.idle(80);
+        // Przerwij albo Zakoncz.
+        let c = a.lesson.as_ref().unwrap().card;
+        a.click([c[0] + 80.0 * 0.75, c[1] + c[3] - 39.0 * 0.75]);
+        assert!(a.lesson.is_none());
+        a.idle(80);
+    }
+    assert!(was == a.files().iter().map(|f| a.file(f)).collect::<Vec<_>>(), "{:?}", a.files());
+    a.duty(4);
+    assert_eq!(a.plan.program.as_ref().and_then(|p| p.mine()), Some(MINE));
+}
+
+/// Elektrownia z dyzuru przerobiona w projekcie to juz praca gracza; sam dyzur nie zostawia kopii.
+#[test]
+fn dyzur_zostawia_kopie_tylko_po_przerobce() {
+    let mut a = game("przerobka", PC);
+    a.duty(3);
+    a.set_program(mine());
+    a.idle(80);
+    a.duty(4);
+    assert!(a.run.as_ref().unwrap().plant.pilot.is_some(), "nastepny dyzur bierze program razem z wlacznikiem");
+    assert_eq!(a.files(), ["dyzur-program.txt"]);
+    a.run = None;
+    a.rework(0.71);
+    a.duty(5);
+    assert_eq!(a.files(), ["dyzur-program.txt", "kopia-1.txt"]);
+    assert!(a.plan.program.as_ref().is_some_and(|p| !p.on && p.mine() == Some(MINE)));
+}
+
+/// Pliku zlecenia, ktorego gra nie umie uzyc, nie zastepuje po cichu gotowiec.
+#[test]
+fn nieczytelny_rysunek_zlecenia_zostaje() {
+    let mut a = game("miasto", PC);
+    std::fs::create_dir_all(&a.folder).unwrap();
+    let mut p = Plan { name: "Bez rdzenia".into(), ..Plan::preset(Fuel::Bwr) };
+    let core = p.first(Kind::Core).unwrap().id;
+    p.remove(core);
+    std::fs::write(a.folder.join("zlecenie-1.txt"), p.save()).unwrap();
+    a.take(TOWN);
+    a.rework(0.71);
+    assert_eq!(a.holding("0.71"), ["zlecenie-1.txt"]);
+    a.menu();
+    let first = a.list()[1];
+    a.click(first);
+    assert!(a.plan == p, "{}", a.plan.name);
+    std::fs::write(a.folder.join("zlecenie-1.txt"), "zepsute").unwrap();
+    a.take(TOWN);
+    assert_eq!(a.holding("zepsute").len(), 2);
+}
+
+/// Numer dochodzi do nazwy w jezyku gry, bo takiej nie ma w tlumaczeniach.
+#[test]
+fn zapis_po_angielsku() {
+    let mut a = game("en", PC);
+    elektrownia::tr::set_english(true);
+    a.open(Plan::preset(Fuel::Bwr));
+    a.rework(0.71);
+    a.save();
+    a.open(Plan::preset(Fuel::Bwr));
+    a.rework(0.72);
+    a.save();
+    let name = a.plan.name.clone();
+    elektrownia::tr::set_english(false);
+    assert_eq!(name, format!("{} 2", elektrownia::tr::table()["BWR, wodny wrzący"]));
+}

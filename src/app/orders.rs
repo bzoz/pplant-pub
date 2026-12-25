@@ -16,11 +16,11 @@ impl App {
         Book::load(&store::read(&self.ledger()).unwrap_or_default())
     }
     /// Projekt zlecenia ma wlasny plik, zeby nie mieszal sie z projektami gracza.
-    fn sheet_of(&self, n: usize) -> std::path::PathBuf {
+    pub(super) fn sheet_of(&self, n: usize) -> std::path::PathBuf {
         self.folder.join(format!("zlecenie-{}.txt", ORDERS[n].slot + 1))
     }
     /// Trwajace zlecenie. To z lekcji jest na niby, wiec niczego nie zapisuje.
-    fn deal(&self) -> Option<usize> {
+    pub(super) fn deal(&self) -> Option<usize> {
         self.order.filter(|_| self.lesson.is_none())
     }
     /// Czemu miasto nie zacznie nawet odbioru.
@@ -32,16 +32,15 @@ impl App {
         let fuel = self.order.map_or(Fuel::Bwr, |n| ORDERS[n].fuel);
         self.plan.first(Kind::Core).is_some_and(|c| c.fuel != fuel).then_some("Miasto zamówiło inny rodzaj reaktora.")
     }
-    /// Zapisuje projekt trwajacego zlecenia.
-    pub(super) fn put_by(&self) {
-        let Some(n) = self.deal() else { return };
-        let _ = store::write(&self.sheet_of(n), &self.plan.save());
-    }
     /// Otwiera zlecenie tam, gdzie gracz skonczyl.
     pub fn take(&mut self, n: usize) {
         // Najpierw stary projekt, bo to moze byc to samo zlecenie.
         self.put_by();
-        let old = store::read(&self.sheet_of(n)).and_then(|t| Plan::load(&t).ok()).filter(|p| p.first(Kind::Core).is_some());
+        let text = store::read(&self.sheet_of(n)).unwrap_or_default();
+        let all = Plan::load(&text);
+        // Rysunek bez rdzenia wraca do gotowca, ale to, co na nim bylo, zostaje w kopii.
+        if !text.is_empty() && all.as_ref().map_or(true, |p| p.first(Kind::Core).is_none() && !p.items.is_empty()) { self.rescue_file(&text) }
+        let old = all.ok().filter(|p| p.first(Kind::Core).is_some());
         self.open(old.unwrap_or_else(|| begin(n)));
         self.order = Some(n);
         self.tool = Tool::Select;

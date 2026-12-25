@@ -116,6 +116,13 @@ pub struct Shift {
     pub done: bool,
 }
 
+/// Bez znalezienia usterki nie da sie zaliczyc dyzuru, chocby pradu nie zabraklo.
+const MISSED: f64 = 45.0;
+/// Kazda nastepna prozna wyprawa kosztuje o 5 punktow wiecej, zeby nie oplacalo sie jezdzic po kolei wszedzie.
+fn waste(n: usize) -> f64 {
+    2.5 * (n * (n + 1)) as f64
+}
+
 /// Mieszanie bitow: losy z jednego ziarna.
 fn roll(seed: &mut u64) -> f64 {
     *seed = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -160,6 +167,11 @@ impl Shift {
         p.time = 4.0 * 3600.0;
         let load = (0..25).map(|h| if (5..=10).contains(&h) { 0.3 } else { 1.0 }).collect();
         Shift { load, from: f64::INFINITY, ..Self::drill(p.electric, Place::Gauge) }
+    }
+    /// Wieczor bez usterki: jest po 21:30, a o 22:00 miasto zasypia i chce juz tylko 55% pradu.
+    pub fn evening(p: &mut Plant) -> Self {
+        p.time = 3.6 * 3600.0;
+        Shift { load: (0..25).map(|h| if h < 4 { 1.0 } else { 0.55 }).collect(), from: f64::INFINITY, ..Self::drill(p.electric, Place::Gauge) }
     }
     /// Czy nic sie nie zepsuje, wiec ekipa jest niepotrzebna.
     pub fn quiet(&self) -> bool {
@@ -256,9 +268,9 @@ impl Shift {
             ("Miastu zabrakło prądu", pct(self.short), (2.0 * part(self.short)).min(60.0)),
             ("Prąd, którego nikt nie chciał", pct(self.over), (2.0 * part(self.over)).min(50.0)),
             ("Wyłączenia reaktora (SCRAM)", self.scrams.to_string(), 10.0 * self.scrams as f64),
-            ("Ekipa wysłana na próżno", self.wrong.to_string(), 5.0 * self.wrong as f64),
+            ("Ekipa wysłana na próżno", self.wrong.to_string(), waste(self.wrong)),
         ];
-        if self.fixed.is_none() { v.push(("Usterka nieznaleziona", String::new(), 25.0)) }
+        if self.fixed.is_none() { v.push(("Usterka nieznaleziona", String::new(), MISSED)) }
         v
     }
     pub fn score(&self) -> u32 {
@@ -315,7 +327,7 @@ mod tests {
                         (good.join().unwrap(), bad)
                     });
                     assert!(good.score() >= 90 && good.scrams == 0 && good.fixed.is_some(), "{f:?} {}", good.score());
-                    assert!(bad.score() + 14 < good.score(), "{f:?} {} {}", bad.score(), good.score());
+                    assert!(bad.score() < crate::order::PASS && bad.score() + 14 < good.score(), "{f:?} {} {}", bad.score(), good.score());
                 });
             }
         });
@@ -355,6 +367,18 @@ mod tests {
         p.time = CHECK;
         s.step(&mut p, 0.01);
         assert!(s.team.is_none() && s.fixed.is_none() && s.wrong == 1);
+    }
+
+    /// Bez skutkow usterki i bez braku pradu tez trzeba ja znalezc. Jedna pomylka kosztuje malo, a jezdzenie po kolei duzo.
+    #[test]
+    fn zgadywanie_sie_nie_oplaca() {
+        let mut s = Shift::new(1, 1385.0);
+        s.need = 1.0;
+        assert_eq!(s.score(), 55);
+        assert!(s.score() < crate::order::PASS);
+        s.fixed = Some(1.0);
+        let after = [0, 1, 2, 3, 4, 5].map(|n| { s.wrong = n; s.score() });
+        assert_eq!(after, [100, 95, 85, 70, 50, 25]);
     }
 
     /// Ten sam los w kazdym reaktorze trafia w jego wlasna usterke, a w BWR w te sama co zawsze.

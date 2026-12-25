@@ -10,7 +10,7 @@ fn click(a: &mut App, at: [f32; 2]) {
 #[test]
 fn dyzur_od_karty_do_oceny() {
     let mut a = App::new();
-    a.folder = std::env::temp_dir().join("elektrownia-dyzur");
+    a.folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("elektrownia-dyzur");
     let _ = std::fs::remove_dir_all(&a.folder);
     let idle = Input { mouse: [-1.0e6; 2], ..Default::default() };
     a.frame(&idle, 1600.0, 900.0, 1.0 / 60.0);
@@ -49,7 +49,7 @@ fn ocena_na_telefonie_ma_przyciski() {
     for (w, h, dpi) in [(2532.0, 1170.0, 3.0), (1600.0, 720.0, 2.0), (1334.0, 750.0, 2.0), (750.0, 1334.0, 2.0)] {
         let mut a = App::new();
         a.dpi = dpi;
-        a.folder = std::env::temp_dir().join(format!("elektrownia-ocena-{w}"));
+        a.folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("elektrownia-ocena-{w}"));
         let frame = |a: &mut App, i: Input| { a.frame(&Input { touch: true, ..i }, w, h, 1.0 / 60.0); };
         a.duty(3);
         frame(&mut a, Input { mouse: [-1.0e6; 2], ..Default::default() });

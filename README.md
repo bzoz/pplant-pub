@@ -26,7 +26,7 @@ cargo run --release
 
 ## Od czego zacząć
 
-Najlepiej od **samouczka** na ekranie startowym. Pięćdziesiąt dziewięć krótkich lekcji podświetla, co kliknąć, i od razu pokazuje skutek. Są w dziewięciu rozdziałach:
+Najlepiej od **samouczka** na ekranie startowym. Sześćdziesiąt jeden krótkich lekcji podświetla, co kliknąć, i od razu pokazuje skutek. Są w dziesięciu rozdziałach:
 
 - **Od czajnika do prądu**: zaczynasz od magicznego źródła ciepła, a kończysz na całej elektrowni i rozruchu od zera.
 - **Części elektrowni**: obudowa bezpieczeństwa, generator i sieć, zawory, zasilanie awaryjne, pompy, próby awarii, własne reguły automatyki i powiększanie elektrowni.
@@ -36,6 +36,7 @@ Najlepiej od **samouczka** na ekranie startowym. Pięćdziesiąt dziewięć kró
 - **Wycieki**: dziura w basenie, pęknięta rura parowa, zasilająca i rurka wytwornicy, duży wyciek, CANDU bez wody w rurach i RBMK bez obudowy.
 - **Awarie**: po czym poznać awarię i co zrobić po kolei. Ratowanie rdzenia, PWR bez prądu, wyrwany pręt, wyciek na okręcie, stopiony rdzeń, skraplacz bez próżni i ćwiczenia przed dyżurem.
 - **Praca dla miasta**: pierwsze zlecenie z ceną i odbiorem, większe z surowszymi próbami oraz noc, w której miasto prawie nie chce prądu.
+- **Programowanie**: pierwszy program w Pythonie i program, który sam prowadzi moc za miastem.
 - **Wielkie wypadki**: Three Mile Island, Fukushima, wybuch wodoru i Czarnobyl.
 
 Trzy lekcje to **warsztaty**: budujesz tylko jeden element, a resztą zajmuje się magia. W warsztacie rdzenia widać, ile neutronów dodają i zabierają pręty, para, temperatura wody, wielkość rdzenia i paliwo. W warsztacie wytwornicy sprawdzasz, ile ciepła przejdzie przez wymiennik. W warsztacie sprawności wyciskasz z tego samego ciepła jak najwięcej prądu. Liczby dają te same wzory, co w całej grze.
@@ -130,9 +131,9 @@ Pęknięta rura z helem też nie niszczy paliwa. Uda się to dopiero wtedy, gdy 
 
 ## Dyżur
 
-Gdy znasz już podstawy, weź **dyżur** z ekranu startowego: jedną dobę w BWR. Miasto chce raz więcej, raz mniej prądu, a Ty prowadzisz moc za żółtą linią na wykresie. Gdy zabraknie prądu, w widoku realistycznym gasną okna w mieście.
+Gdy znasz już podstawy, weź **dyżur** z ekranu startowego: jedną dobę w BWR. Dyżur czeka też na końcu każdego zlecenia, a w PWR, CANDU i HTR psuje się co innego. Miasto chce raz więcej, raz mniej prądu, a Ty prowadzisz moc za żółtą linią na wykresie. Gdy zabraknie prądu, w widoku realistycznym gasną okna w mieście.
 
-W ciągu doby psuje się jedno urządzenie i gra tego nie zapowiada. Panel dalej pokazuje, że wszystko jest w porządku, ale rysunek i pozostałe wskaźniki mówią prawdę. Gdy zgadniesz, co zawiodło, wyślij tam ekipę. Sprawdzenie trwa 20 minut. Na końcu dostajesz ocenę do 100 punktów i wyjaśnienie, po czym można było poznać usterkę.
+W ciągu doby psuje się jedno urządzenie i gra tego nie zapowiada. Panel dalej pokazuje, że wszystko jest w porządku, ale rysunek i pozostałe wskaźniki mówią prawdę. Gdy zgadniesz, co zawiodło, wyślij tam ekipę. Sprawdzenie trwa 20 minut, a każda kolejna wyprawa na próżno kosztuje więcej punktów. Bez znalezienia usterki dyżuru nie zaliczysz. Na końcu dostajesz ocenę do 100 punktów i wyjaśnienie, po czym można było poznać usterkę.
 
 ## Program w Pythonie
 
@@ -140,7 +141,7 @@ Na stronie **Automatyka → Program** wybierzesz gotowy program, który co sekun
 
 ## Zlecenia
 
-Część **Zlecenia** na górze ekranu startowego to budowa coraz większych elektrowni: BWR 450, 1350 i 2000 MW oraz PWR 950 i 1600 MW. Miasto podaje rodzaj reaktora, moc i budżet, a Ty przerabiasz gotowca, aż zmieści się w cenie i zda próby. Tu kosztuje każdy element, nie tylko zabezpieczenia. **Cennik** w panelu projektu zaczyna się od najdroższego: kliknij pozycję, a gra zaznaczy ten element. Gdy zbiornik albo obudowa są o wiele za duże na swój rdzeń, przeczytasz o tym pod cennikiem. Zbyt małej obudowy miasto nie przyjmie: przy awarii rozszczelniłoby ją ciśnienie. Potem **Odbiór** sprawdza pracę pełną mocą i wybrane awarie, a na koniec czeka dyżur we własnej elektrowni. Dobry wynik dyżuru daje premię do następnego budżetu. Porażka nic nie kosztuje.
+Część **Zlecenia** na górze ekranu startowego to budowa coraz większych elektrowni: BWR 450, 1350 i 2000 MW, PWR 950 i 1600 MW, CANDU 650 MW i HTR 150 MW. Miasto podaje rodzaj reaktora, moc i budżet, a Ty przerabiasz gotowca, aż zmieści się w cenie i zda próby. Tu kosztuje każdy element, nie tylko zabezpieczenia. **Cennik** w panelu projektu zaczyna się od najdroższego: kliknij pozycję, a gra zaznaczy ten element. Gdy zbiornik albo obudowa są o wiele za duże na swój rdzeń, przeczytasz o tym pod cennikiem. Zbyt małej obudowy miasto nie przyjmie: przy awarii rozszczelniłoby ją ciśnienie. Potem **Odbiór** sprawdza pracę pełną mocą i wybrane awarie, a na koniec czeka dyżur we własnej elektrowni. Dobry wynik dyżuru daje premię do następnego budżetu. Porażka nic nie kosztuje.
 
 ## Klawisze
 
@@ -154,6 +155,8 @@ Część **Zlecenia** na górze ekranu startowego to budowa coraz większych ele
 | F, R, Del | odwróć, obróć, usuń zaznaczony element |
 | Ctrl+Z, Ctrl+Y, Ctrl+S | cofnij, ponów, zapisz projekt |
 | L, H, F11 | język, HDR, pełny ekran |
+
+Zmiany, których jeszcze nie zapisano, gra sama odkłada na dysk. Czekają na liście „Twoje projekty” z podpisem „niezapisany”.
 
 ## Skąd biorą się liczby
 

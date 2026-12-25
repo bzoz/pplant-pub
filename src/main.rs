@@ -375,6 +375,11 @@ impl ApplicationHandler for Shell {
         wasm_bindgen_futures::spawn_local(make);
     }
 
+    /// Koniec gry inna droga niz przycisk okna, na przyklad Cmd+Q.
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.app.put_by();
+    }
+
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, e: WindowEvent) {
         // Przegladarka pozwala grac dzwiekom dopiero po pierwszym kliknieciu.
         let touched = matches!(e, WindowEvent::Touch(t) if t.phase == TouchPhase::Ended);
@@ -383,7 +388,7 @@ impl ApplicationHandler for Shell {
         }
         let i = &mut self.input;
         match e {
-            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::CloseRequested => if self.app.leave() { el.exit() },
             WindowEvent::Resized(size) => {
                 if let Some(s) = self.s.as_mut().filter(|_| size.width > 0 && size.height > 0) {
                     s.config.width = size.width;
@@ -488,6 +493,7 @@ fn main() {
     app.hdr = hdr_peak();
     app.folder = folder();
     app.field = cfg!(target_arch = "wasm32");
+    app.remind();
     let shell = Shell {
         window: None,
         ready: Default::default(),
