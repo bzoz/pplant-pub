@@ -210,7 +210,7 @@ impl App {
         k.text(x, y, tr("Program"), 30.0, Bold, LINE);
         if k.button([x + wide - 110.0 * s, y - 30.0 * s, 110.0 * s, 42.0 * s], tr("Zamknij"), false) { self.automation(false) }
         if k.button([x + wide - 250.0 * s, y - 30.0 * s, 132.0 * s, 42.0 * s], tr("Automatyka"), false) { self.automation(true) }
-        y = k.p.wrap(x, y + 36.0 * s, wide, tr("Program co sekundę czyta wskaźniki i ustawia moc zadaną, tak jak suwak. Reguły automatyki i SCRAM są od niego ważniejsze."), 17.0 * s, hex(0xB9C9E8)) + 8.0 * s;
+        y = k.p.wrap(x, y + 36.0 * s, wide, tr("Program co sekundę czyta wskaźniki i rusza tym, czym ty: mocą, borem, pompami i ekipą. Reguły automatyki i SCRAM są od niego ważniejsze."), 17.0 * s, hex(0xB9C9E8)) + 8.0 * s;
         let top = y;
 
         // --- wybor i wlacznik ---
@@ -537,7 +537,9 @@ impl App {
         let name = |n: usize| format!("e.{}", FIELDS[n].names[english() as usize]);
         let set = format!("{} = ", name(0));
         let there = (0..FIELDS.len()).filter(|&n| self.run.as_ref().is_none_or(|r| has(&r.plant, n)));
-        ["if |:", "else:", "print(|)", " = ", " < ", " > "].into_iter().map(String::from).chain([set]).chain(there.map(name)).collect()
+        // Na dyzurze takze miejsca, do ktorych mozna wyslac ekipe.
+        let places = self.run.as_ref().and_then(|r| r.shift.as_ref()).filter(|d| !d.quiet()).into_iter().flat_map(|d| d.list.map(|to| format!("\"{}\"", tr(to.name()))));
+        ["if |:", "else:", "print(|)", " = ", " < ", " > "].into_iter().map(String::from).chain([set]).chain(there.map(name)).chain(places).collect()
     }
 }
 

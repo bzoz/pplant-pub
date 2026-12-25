@@ -15,7 +15,7 @@ Program dostaje te same liczby co pulpit. Gdy czujnik kłamie, kłamie też prog
 
 | po polsku | po angielsku | co to jest |
 |---|---|---|
-| `moc_zadana` | `target` | nastawa mocy, od 0.05 do 1; tylko to można ustawić |
+| `moc_zadana` | `target` | nastawa mocy, od 0.05 do 1; można ją ustawić |
 | `moc` | `power` | prąd [MW]; na okręcie moc śruby, w basenie ciepło |
 | `zapotrzebowanie` | `demand` | ile chce miasto [MW]; poza dyżurem tyle, ile `pelna_moc` |
 | `pelna_moc` | `full_power` | `moc` tej elektrowni przy nastawie 1 [MW] |
@@ -40,10 +40,37 @@ Te wskaźniki są tylko w niektórych reaktorach:
 | `skazona_para` | `contaminated_steam` | miernik „skażona para” przy wytwornicy, prawda albo fałsz | z wytwornicą: PWR, CANDU, HTR |
 | `stabilizator` | `pressurizer` | woda w stabilizatorze, od 0 do 1 | PWR, CANDU |
 | `grzalki`, `prysznic` | `heaters`, `spray` | czy świeci się ten przycisk na karcie stabilizatora | PWR, CANDU |
-| `bor`, `bor_zadany` | `boron`, `boron_target` | stężenie boru i jego nastawa [ppm] | PWR z borem |
+| `bor`, `bor_zadany` | `boron`, `boron_target` | stężenie boru i jego nastawa [ppm]; nastawę, od 0 do 2500, można ustawić | PWR z borem |
 | `moderator` | `moderator` | woda w zbiorniku moderatora, od 0 do 1 | CANDU |
 | `temperatura_moderatora` | `moderator_temperature` | temperatura moderatora [°C] | CANDU |
 | `hel` | `helium` | ile helu zostało, od 0 do 1; na pulpicie jest pod „Skąd ta liczba?” przy ciśnieniu | HTR |
+
+## Czym program rusza
+
+| po polsku | po angielsku | co można wpisać |
+|---|---|---|
+| `moc_zadana` | `target` | liczba od 0.05 do 1 |
+| `bor_zadany` | `boron_target` | liczba od 0 do 2500 [ppm]; tylko PWR z borem. Automat boru się wtedy wyłącza, tak jak po ruchu suwakiem |
+| `pompa_obiegowa` | `main_pump` | `True` albo `False`; w HTR to dmuchawa helu |
+| `pompa_zasilajaca` | `feed_pump` | `True` albo `False` |
+| `pompa_chlodzaca` | `cooling_pump` | `True` albo `False` |
+| `ekipa` | `crew` | nazwa z przycisku ekipy, na przykład `"Pompa chłodząca"` |
+
+Pompa rusza się razem z całym swoim obiegiem. Można ją też odczytać: `True` znaczy, że jest włączona. Jak szybko się kręci, mówi `obieg`. W BWR pompa obiegowa puszczona przy pełnej nastawie wymiata parę z rdzenia. Moc wtedy skacze i kończy się to SCRAM-em, więc najpierw zmniejsz moc.
+
+Ekipa działa tylko na dyżurze:
+
+- `e.ekipa` mówi, gdzie ekipa teraz jest. Pusty tekst znaczy, że jest wolna.
+- Zajętej ekipy nie da się przekierować. Poza dyżurem nikt nie słucha.
+- `e.naprawione` (`e.repaired`) to prawda, gdy usterka jest już naprawiona. Poza dyżurem jest tam `None`.
+- W programie z funkcją `krok` nazwy miejsc są po polsku, a w programie z funkcją `step` po angielsku, niezależnie od języka gry.
+- Próżna wyprawa kosztuje tyle samo co wysłana przyciskiem.
+
+```python
+def krok(e):
+    if e.proznia > 8 and e.ekipa == "" and not e.naprawione:
+        e.ekipa = "Pompa chłodząca"
+```
 
 Wskaźnik, którego nie ma w tym reaktorze, to `None`. Można to sprawdzić: `if e.hel is not None:`. Rachunek z `None` zatrzymuje program i gra pisze wtedy, że ten reaktor może nie mieć takiego wskaźnika. Dzięki temu literówka w nazwie jest błędem od razu, a ten sam program działa w każdym reaktorze. Przyciski z kodem na telefonie podpowiadają tylko wskaźniki, które są.
 
@@ -81,8 +108,8 @@ Gotowy program rozpoznaje się po tekście (`known`). Dlatego gdy zmieniasz taki
 
 ## Kto jest ważniejszy
 
-1. Reguły automatyki i SCRAM działają przed programem. Program ustawia tylko moc zadaną, tak jak suwak.
-2. Gracz: ruch suwakiem mocy wyłącza program.
+1. Reguły automatyki i SCRAM działają przed programem. Gdy reguła właśnie każe pompie stać, program jej nie włączy, i odwrotnie.
+2. Gracz: ruch suwakiem mocy wyłącza program. Tak samo działa suwak boru i przełącznik pompy, jeśli program już tym ruszał.
 3. Program rusza, gdy model jest rozgrzany. „Od nowa” zaczyna z nowymi zmiennymi.
 4. Błąd zatrzymuje program, a elektrownia pracuje dalej na ostatniej nastawie. Krok zakończony błędem niczego nie zmienia.
 

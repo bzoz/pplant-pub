@@ -53,7 +53,7 @@ jobs:
             # Nowy plik w tests/ trafia tu sam.
             reszta) co=(--lib --bins); for f in tests/*.rs; do n=$(basename "$f" .rs); [ "$n" = samouczek ] || co+=(--test "$n"); done ;;
           esac
-          cargo test --release --locked --target "$T" "${co[@]}" 2>&1 | tee log.txt || { echo "::error::$(grep -E -A4 'panicked|^error|FAILED' log.txt | head -c 3000 | sed ':a;N;$!ba;s/\n/%0A/g')"; exit 1; }
+          cargo test --release --locked --target "$T" "${co[@]}" 2>&1 | tee log.txt || { echo "::error::$(grep -E -A4 'panicked|^error|FAILED' log.txt | head -c 3000 | perl -0pe 's/\n/%0A/g')"; exit 1; }
           grep -qE 'ok\. [1-9][0-9]* passed' log.txt || { echo "::error::Nie ruszyl zaden test"; exit 1; }
   program:
     needs: testy
@@ -83,7 +83,7 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup target add "$T"
           set -o pipefail
-          cargo build --release --locked --target "$T" --bin elektrownia 2>&1 | tee log.txt || { echo "::error::$(grep -A12 -m3 '^error' log.txt | head -c 3000 | sed ':a;N;$!ba;s/\n/%0A/g')"; exit 1; }
+          cargo build --release --locked --target "$T" --bin elektrownia 2>&1 | tee log.txt || { echo "::error::$(grep -A12 -m3 '^error' log.txt | head -c 3000 | perl -0pe 's/\n/%0A/g')"; exit 1; }
       - name: Czy gra sie uruchamia (Linux, bez karty graficznej)
         if: runner.os == 'Linux'
         run: |

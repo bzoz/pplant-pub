@@ -205,6 +205,10 @@ impl Shift {
         if self.done { return }
         p.wanted = Some(self.demand(p.time));
         self.piloted |= p.pilot.as_ref().is_some_and(|q| q.flies());
+        if let Some(to) = p.crew.and_then(|c| c.ask).filter(|_| self.team.is_none()) {
+            self.send(to, p.time);
+            p.events.push((p.time, "Program wysyła ekipę"));
+        }
         // --- usterka narasta powoli, zeby bylo co zauwazyc ---
         let age = if self.fixed.is_some() { 0.0 } else { (p.time - self.from).max(0.0) / 3600.0 };
         match self.fault {
@@ -239,6 +243,7 @@ impl Shift {
                 }
             }
         }
+        p.crew = (!self.quiet()).then(|| crate::pilot::Crew { at: self.team.map(|t| t.0), fixed: self.fixed.is_some(), ask: None });
         // --- rachunek ---
         let (d, slack, hours) = (self.demand(p.time), SLACK * self.full, dt / 3600.0);
         self.need += d * hours;

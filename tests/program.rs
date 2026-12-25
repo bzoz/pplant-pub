@@ -71,7 +71,9 @@ fn slips() -> Vec<(Slip, u32, String)> {
         (Missing, 3, "def krok(e):\n    pass\nx = None > 5"),
         (Bare, 1, "x = print + 1"), (Args, 3, "def f(a):\n    return a\nf()"), (Zero, 2, "x = 0\ny = 1 / x"), (Big, 1, "x = 9 ** 99"),
         (Huge, 1, "x = 'a' * 2000"), (Step, 1, "for i in range(1, 5, 0):\n    pass"), (Endless, 1, "while True: pass"),
-        (Recursion, 2, "def f():\n    return f()\nf()"), (ReadOnly, 2, "def krok(e):\n    e.poziom = 1"), (NoStep, 1, "x = 1"), (OneArg, 1, "def krok():\n    pass"),
+        (Recursion, 2, "def f():\n    return f()\nf()"), (ReadOnly, 2, "def krok(e):\n    e.poziom = 1"),
+        (Absent, 2, "def krok(e):\n    e.bor_zadany = 900"), (Flag, 2, "def krok(e):\n    e.pompa_zasilajaca = 1"),
+        (Place, 2, "def krok(e):\n    e.ekipa = 'Kuchnia'"), (PlaceNear, 3, "def krok(e):\n    e.ekipa = ''\n    e.ekipa = 'pompa chlodzaca'"), (NoStep, 1, "x = 1"), (OneArg, 1, "def krok():\n    pass"),
     ];
     all.map(|(s, n, t)| (s, n, t.to_string())).into()
 }
@@ -82,14 +84,15 @@ fn kazdy_blad_ma_linie_i_dwa_jezyki() {
     let all = slips();
     for s in Slip::ALL { assert!(all.iter().any(|a| a.0 == *s), "brak przykladu: {s:?}") }
     for (slip, line, text) in all {
-        let f = Pilot::new(&text).fault.unwrap_or_else(|| panic!("{slip:?} przeszedl"));
+        let flown = || { let mut r = go(&text); r.plant.run(1.01); r.plant.pilot.unwrap().fault };
+        let f = Pilot::new(&text).fault.or_else(flown).unwrap_or_else(|| panic!("{slip:?} przeszedl"));
         assert_eq!((f.slip, f.line), (slip, line), "{text:.80}");
         elektrownia::tr::set_english(false);
         let pl = f.text();
         elektrownia::tr::set_english(true);
         let en = f.text();
         for (a, b) in pl.iter().zip(&en) {
-            assert!(a != b && !a.is_empty() && !b.contains(|c| POLISH.contains(c)) && !format!("{a}{b}").contains(['{', '}']), "{slip:?}: {a} / {b}");
+            assert!(a != b && !a.is_empty() && (slip == Slip::PlaceNear || !b.contains(|c| POLISH.contains(c))) && !format!("{a}{b}").contains(['{', '}']), "{slip:?}: {a} / {b}");
         }
     }
     elektrownia::tr::set_english(true);
@@ -351,7 +354,7 @@ fn wskazniki_kazdego_reaktora() {
         assert_eq!(a, b);
         for (n, q) in FIELDS.iter().enumerate().skip(16) {
             let name = q.names[0];
-            let there = own.contains(&name) || name == "obieg" || name == "dawka" || name == "dawka_w_obudowie" && r.plant.spec.contained;
+            let there = own.contains(&name) || name == "ekipa" || name.starts_with("pompa_") || name == "obieg" || name == "dawka" || name == "dawka_w_obudowie" && r.plant.spec.contained;
             assert_eq!(a[n] != "None", there, "{f:?} {name} {}", a[n]);
             assert_eq!(elektrownia::pilot::has(&r.plant, n), there);
         }
@@ -367,6 +370,69 @@ fn wskazniki_kazdego_reaktora() {
     r.plant.run(1.01);
     let q = r.plant.pilot.as_ref().unwrap();
     assert_eq!((q.fault.as_ref().map(|f| (f.slip, f.line)), q.lines()), (Some((Slip::Missing, 4)), &["brak".to_string()][..]));
+}
+
+/// Program na dyzurze sam wysyla ekipe i dowiaduje sie, ze usterka naprawiona. Zajetej nie przekieruje, a po naprawie juz nie wysyla.
+#[test]
+fn program_wysyla_ekipe() {
+    let texts = [
+        "def krok(e):\n    if e.czas > 600 and e.ekipa == '' and not e.naprawione:\n        e.ekipa = 'Pompa chłodząca'\n    elif e.ekipa != '':\n        print(e.ekipa)\n        e.ekipa = 'Zawór obejścia turbiny'\n    if e.naprawione:\n        print('ok')",
+        "def step(e):\n    if e.time > 600 and e.crew == '' and not e.repaired:\n        e.crew = 'Cooling pump'\n    elif e.crew != '':\n        print(e.crew)\n    if e.repaired:\n        print('ok')",
+    ];
+    for (text, name) in texts.into_iter().zip(["Pompa chłodząca", "Cooling pump"]) {
+        let duty = |fault, from, hours: f64| {
+            let mut r = go(text);
+            let mut s = Shift::new(5, r.plant.electric);
+            (s.fault, s.from) = (fault, from);
+            let p = &mut r.plant;
+            while p.time < hours * 3600.0 {
+                p.step();
+                s.step(p, 0.01);
+            }
+            let q = p.pilot.as_ref().unwrap();
+            assert!(q.flies(), "{:?}", q.fault);
+            (s.fixed, s.wrong, q.lines().to_vec(), p.events.iter().filter(|e| e.1 == "Program wysyła ekipę").count())
+        };
+        let (fixed, wrong, lines, sent) = duty(Place::Cooling, 300.0, 0.6);
+        assert!(fixed.is_some_and(|t| t < 1810.0) && wrong == 0 && sent == 1 && lines.last().unwrap() == "ok", "{fixed:?} {wrong} {sent}");
+        // Kto wysyla w kolko w zle miejsce, placi za kazda wyprawe.
+        let (fixed, wrong, lines, sent) = duty(Place::Bypass, 1e9, 0.9);
+        assert!(fixed.is_none() && wrong == 2 && sent >= 2 && lines.last().unwrap() == name, "{wrong} {sent} {:?}", lines.last());
+    }
+    // Poza dyzurem nikt nie slucha, a program leci dalej.
+    let mut r = go("def krok(e):\n    print(e.ekipa == '', e.naprawione)\n    e.ekipa = 'Pompa zasilająca'");
+    r.plant.run(3.01);
+    assert_eq!(r.plant.pilot.as_ref().unwrap().lines().last().unwrap(), "True None");
+}
+
+/// Program rusza pompami i borem tak jak gracz, ale regula automatyki jest wazniejsza.
+#[test]
+fn program_rusza_pompami_i_borem() {
+    use elektrownia::auto::{Act, Rule, Sensor};
+    use elektrownia::plant::{Circle, Trip};
+    // Samo czytanie niczego nie przejmuje.
+    let mut r = go("def krok(e):\n    print(e.pompa_obiegowa, e.pompa_zasilajaca, e.pompa_chlodzaca)\n    e.pompa_zasilajaca = True");
+    r.plant.run(2.01);
+    let q = r.plant.pilot.as_ref().unwrap();
+    assert!(q.lines().last().unwrap() == "True True True" && !q.spins(Circle::Feed));
+    let mut r = go("def krok(e):\n    e.pompa_obiegowa = e.czas > 20");
+    r.plant.run(10.0);
+    assert!(r.plant.spins(Circle::Recirc) == Some(false) && r.plant.recirc < 0.1 && r.plant.pilot.as_ref().unwrap().spins(Circle::Recirc));
+    r.plant.run(25.0);
+    // Pompa puszczona przy pelnej nastawie wymiata pare z rdzenia i moc skacze: program przed tym nie chroni.
+    assert!(r.plant.spins(Circle::Recirc) == Some(true) && r.plant.recirc > 0.9 && matches!(r.plant.scram, Some((Trip::Flux, _))));
+    // Regula kaze pompie stac, wiec program jej nie wlaczy.
+    let mut r = go("def krok(e):\n    e.pompa_obiegowa = True");
+    r.plant.rules.push(Rule::new(Sensor::Flux, true, 0.05, Act::Stop(Circle::Recirc)));
+    r.plant.run(20.0);
+    assert!(r.plant.spins(Circle::Recirc) == Some(false) && r.plant.pilot.as_ref().unwrap().flies());
+    // Bor: automat sie wylacza dopiero wtedy, gdy program cos zmienil.
+    for (text, own) in [("def krok(e):\n    print(e.bor_zadany)", false), ("def krok(e):\n    e.bor_zadany = e.bor_zadany", false), ("def krok(e):\n    e.bor_zadany = 9999", true)] {
+        let plan = Plan { program: Some(Program { on: true, text: text.into(), own: None }), ..Plan::preset(Fuel::Pwr) };
+        let mut r = Run::new(&plan.check(), &plan).unwrap();
+        r.plant.run(3.0);
+        assert!(r.plant.boron_auto != own && r.plant.pilot.as_ref().unwrap().holds(elektrownia::pilot::ACID) == own && (r.plant.boron_set == 2500.0) == own, "{text}");
+    }
 }
 
 /// Ukryta usterka nie wycieka: dwie elektrownie rozne tylko tym, czego pulpit nie pokazuje, wygladaja dla programu tak samo.

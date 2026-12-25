@@ -79,6 +79,10 @@ slips! {
     Step "Krok w range nie może być zerem" "Wpisz 1 albo -1."
     Endless "Program się nie kończy" "Jedno wywołanie ma 10 000 kroków. Sprawdź, czy pętla kiedyś się zatrzyma."
     Recursion "Funkcja {0} bez końca woła samą siebie" "Dodaj warunek, przy którym kończy się przez return."
+    Absent "Ten reaktor nie ma czego ustawić: {0}" "Zapytaj najpierw: if {0} is not None:"
+    Flag "Pompa działa albo stoi: {0}" "Ustaw True albo False."
+    Place "Ekipa nie zna tego miejsca: {0}" "Wpisz nazwę z przycisku ekipy."
+    PlaceNear "Ekipa nie zna tego miejsca: {0}" "Może chodziło o: {1}?"
     ReadOnly "Tego wskaźnika nie da się ustawić: {0}" "Program może ustawić {1}."
     NoStep "Brakuje funkcji krok" "Gra woła ją co sekundę. Napisz: def krok(e):"
     OneArg "Funkcja krok ma mieć jeden parametr" "Napisz: def krok(e):"
@@ -117,10 +121,17 @@ fn bad<T>(line: u32, s: Slip, word: impl Into<String>) -> Result<T, Fault> {
     Err(Oops(s, word.into(), String::new()).at(line))
 }
 
-/// To, co program widzi po kropce: `e.poziom` albo `e.level`. Z zakresem mozna to takze ustawic.
+/// To, co program widzi po kropce: `e.poziom` albo `e.level`. Z `set` mozna to takze ustawic.
 pub struct Field {
     pub names: [&'static str; 2],
-    pub set: Option<[f64; 2]>,
+    pub set: Option<Set>,
+}
+/// Co wolno wpisac: liczbe z zakresu, prawde albo falsz, albo jedno z miejsc z `Memory::places`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Set {
+    Real(f64, f64),
+    Flag,
+    Place,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -166,6 +177,16 @@ impl Value {
     }
     pub fn real(&self) -> Option<f64> {
         if let Value::Float(x) = self { Some(*x) } else { self.int().map(|n| n as f64) }
+    }
+    /// Czy to dokladnie ta sama wartosc.
+    pub fn same(&self, b: &Value) -> bool {
+        match (self, b) {
+            (Value::Float(a), Value::Float(b)) => a.to_bits() == b.to_bits(),
+            (Value::Text(a), Value::Text(b)) => a == b,
+            (Value::Bool(a), Value::Bool(b)) => a == b,
+            (Value::None, Value::None) => true,
+            _ => false,
+        }
     }
     fn truth(&self) -> Result<bool, Oops> {
         Ok(match self {
@@ -431,6 +452,8 @@ pub struct Memory {
     pub out: Vec<String>,
     /// Ile linii wypisal od poczatku.
     pub said: u64,
+    /// Miejsca, do ktorych mozna wyslac ekipe.
+    pub places: Vec<&'static str>,
 }
 
 #[derive(Default)]
@@ -998,9 +1021,24 @@ impl Code {
             Op::Get(n) => match pop() { Value::Plant => seen.get(n).cloned().unwrap_or(Value::None), v => return oops(Slip::Types, format!("{}.{}", self.show(&v), self.fields[n].names[0])) },
             Op::Put(n) => {
                 let (to, v) = (pop(), pop());
-                let field = &self.fields[n];
-                let Some((x, [lo, hi])) = v.real().filter(|x| !x.is_nan() && matches!(to, Value::Plant)).zip(field.set) else { return oops(Slip::Types, format!("{}.{} = {}", self.show(&to), field.names[0], self.show(&v))) };
-                if let Some(s) = seen.get_mut(n) { *s = Value::Float(x.clamp(lo, hi)) }
+                let (field, name) = (&self.fields[n], format!("{}.{}", self.show(&to), self.fields[n].names[0]));
+                let wrong = || oops(Slip::Types, format!("{name} = {}", self.show(&v)));
+                if !matches!(to, Value::Plant) { return wrong() }
+                if matches!(seen.get(n), Some(Value::None)) { return oops(Slip::Absent, name) }
+                let new = match (field.set, &v) {
+                    (Some(Set::Real(lo, hi)), v) => match v.real().filter(|x| !x.is_nan()) { Some(x) => Value::Float(x.clamp(lo, hi)), None => return wrong() },
+                    (Some(Set::Flag), Value::Bool(b)) => Value::Bool(*b),
+                    (Some(Set::Flag), v) => return oops(Slip::Flag, format!("{name} = {}", self.show(v))),
+                    // Pusty tekst znaczy: nigdzie.
+                    (Some(Set::Place), Value::Text(t)) if t.is_empty() || m.places.contains(&&**t) => v.clone(),
+                    (Some(Set::Place), Value::Text(t)) => return Err(match near(t, m.places.iter().copied()) {
+                        Some(q) => Oops(Slip::PlaceNear, self.show(&v), q.into()),
+                        None => Oops(Slip::Place, self.show(&v), String::new()),
+                    }),
+                    (Some(Set::Place), v) => return oops(Slip::Place, self.show(v)),
+                    (None, _) => return wrong(),
+                };
+                if let Some(s) = seen.get_mut(n) { *s = new }
                 return Ok(());
             }
             Op::Two(t) => {

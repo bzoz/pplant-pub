@@ -30,7 +30,11 @@ impl App {
         let from = web_time::Instant::now();
         #[cfg(not(target_arch = "wasm32"))]
         std::thread::scope(|s| for t in all.iter_mut().filter(|t| t.done.is_none()) {
-            s.spawn(move || while t.done.is_none() && from.elapsed().as_millis() < SLICE { t.go(2.0) });
+            // Na zajetym komputerze watek rusza pozno, a proba i tak musi isc do przodu.
+            s.spawn(move || loop {
+                t.go(2.0);
+                if t.done.is_some() || from.elapsed().as_millis() >= SLICE { break }
+            });
         });
         #[cfg(target_arch = "wasm32")]
         while all.iter().any(|t| t.done.is_none()) && from.elapsed().as_millis() < SLICE {

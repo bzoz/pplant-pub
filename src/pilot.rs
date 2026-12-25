@@ -1,8 +1,9 @@
-//! Program gracza za sterami: co sekunde modelu dostaje wskazniki i ustawia moc zadana, tak jak suwak.
+//! Program gracza za sterami: co sekunde modelu dostaje wskazniki i rusza tym, czym gracz: moca, borem, pompami i ekipa.
 //! Dziala po regulach automatyki, wiec SCRAM i zawory sa od niego wazniejsze.
 
 use crate::plant::{Circle, Plant, Spec};
-use crate::script::{Code, Fault, Field, Memory, Slip, Value};
+use crate::script::{Code, Fault, Field, Memory, Set, Slip, Value};
+use crate::shift::Place;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -59,11 +60,14 @@ fn fit<'a>(text: &'a str, k: &Spec) -> &'a str {
     r.fit(k)[r.more.iter().chain([&r.text]).any(|t| t[1] == text) as usize]
 }
 
-/// Nastawa, ktora program moze ruszac.
+/// Nastawy, ktore program moze ruszac: moc, bor, ekipa i pompy.
 const TARGET: usize = 0;
+pub const ACID: usize = 24;
+const TEAM: usize = 28;
+const PUMPS: [(usize, Circle); 3] = [(30, Circle::Recirc), (31, Circle::Feed), (32, Circle::Cool)];
 /// Wskazniki programu, w tej samej kolejnosci co w `read`. Opisy i jednostki sa w docs/program.md.
 pub const FIELDS: &[Field] = &[
-    Field { names: ["moc_zadana", "target"], set: Some([0.05, 1.0]) },
+    Field { names: ["moc_zadana", "target"], set: Some(Set::Real(0.05, 1.0)) },
     Field { names: ["moc", "power"], set: None },
     Field { names: ["zapotrzebowanie", "demand"], set: None },
     Field { names: ["pelna_moc", "full_power"], set: None },
@@ -87,14 +91,32 @@ pub const FIELDS: &[Field] = &[
     Field { names: ["grzalki", "heaters"], set: None },
     Field { names: ["prysznic", "spray"], set: None },
     Field { names: ["bor", "boron"], set: None },
-    Field { names: ["bor_zadany", "boron_target"], set: None },
+    Field { names: ["bor_zadany", "boron_target"], set: Some(Set::Real(0.0, 2500.0)) },
     Field { names: ["moderator", "moderator"], set: None },
     Field { names: ["temperatura_moderatora", "moderator_temperature"], set: None },
     Field { names: ["hel", "helium"], set: None },
+    Field { names: ["ekipa", "crew"], set: Some(Set::Place) },
+    Field { names: ["naprawione", "repaired"], set: None },
+    Field { names: ["pompa_obiegowa", "main_pump"], set: Some(Set::Flag) },
+    Field { names: ["pompa_zasilajaca", "feed_pump"], set: Some(Set::Flag) },
+    Field { names: ["pompa_chlodzaca", "cooling_pump"], set: Some(Set::Flag) },
 ];
 
+/// Ekipa na dyzurze: gdzie teraz jest, czy usterka jest juz naprawiona i dokad wysyla ja program.
+#[derive(Clone, Copy, Debug)]
+pub struct Crew {
+    pub at: Option<Place>,
+    pub fixed: bool,
+    pub ask: Option<Place>,
+}
+/// Nazwa miejsca w jezyku programu, a nie gry.
+fn title(to: Place, english: bool) -> &'static str {
+    let t = to.name();
+    if english { crate::tr::table().get(t).map_or(t, |e| e.as_str()) } else { t }
+}
+
 /// Te same liczby co na pulpicie: klamiacy czujnik klamie takze programowi.
-fn read(p: &Plant) -> Vec<Value> {
+fn read(p: &Plant, english: bool) -> Vec<Value> {
     let v = [
         p.target, output(p), p.wanted.unwrap_or(p.full), p.full, p.power(), (p.time * 100.0).round() / 100.0, p.gauge(), p.pressure(), p.back() * 100.0,
         p.dry.max(p.fuel), p.rods, p.steam, p.feed, p.bypass_shown(),
@@ -110,11 +132,13 @@ fn read(p: &Plant) -> Vec<Value> {
         // Tak samo swieca sie przyciski na karcie stabilizatora.
         lamp(loops, if hand.auto { hand.heating > 0.05 } else { hand.heat }), lamp(loops, if hand.auto { hand.spraying > 0.05 } else { hand.spray }),
         real(acid, p.boron), real(acid, p.boron_set), real(k.heavy, p.bath.level), real(k.heavy, p.bath.t), real(k.gas.is_some(), p.bed.fill),
-    ]).collect()
+        // Poza dyzurem ekipy nie ma, wiec jest wolna i nikt nie slucha.
+        Value::Text(p.crew.and_then(|c| c.at).map_or("", |to| title(to, english)).into()), lamp(p.crew.is_some(), p.crew.is_some_and(|c| c.fixed)),
+    ]).chain(PUMPS.map(|(_, c)| p.spins(c).map_or(Value::None, Value::Bool))).collect()
 }
 /// Czy ten reaktor ma taki wskaznik.
 pub fn has(p: &Plant, field: usize) -> bool {
-    !matches!(read(p)[field], Value::None)
+    !matches!(read(p, false)[field], Value::None)
 }
 
 /// To, co pokazuje duza liczba na pulpicie [MW]: prad, moc sruby okretu albo cieplo w basenie.
@@ -132,12 +156,16 @@ pub struct Pilot {
     pub fault: Option<Fault>,
     /// Gracz juz o nim wie.
     pub told: bool,
+    /// Funkcja nazywa sie `step`, wiec miejsca dla ekipy tez sa po angielsku.
+    english: bool,
+    /// Czym program juz ruszyl.
+    held: [bool; FIELDS.len()],
 }
 
 impl Pilot {
     /// Czyta program od poczatku i wykonuje linie poza funkcjami. Zmienne sa nowe.
     pub fn new(text: &str) -> Self {
-        let mut p = Pilot { code: None, memory: Memory::default(), step: 0, fault: None, told: false };
+        let mut p = Pilot { code: None, memory: Memory::default(), step: 0, fault: None, told: false, english: false, held: [false; FIELDS.len()] };
         p.fault = p.load(text).err();
         p
     }
@@ -145,6 +173,7 @@ impl Pilot {
         let code = Code::new(text, FIELDS)?;
         self.memory = code.memory();
         code.run(&mut self.memory)?;
+        self.english = code.find(&self.memory, &["krok"]).is_none();
         self.step = match code.find(&self.memory, &["krok", "step"]) {
             Some((f, 1, _)) => f,
             Some((.., line)) => return Err(Fault::new(line, Slip::OneArg)),
@@ -156,6 +185,14 @@ impl Pilot {
     /// Czy program teraz steruje.
     pub fn flies(&self) -> bool {
         self.fault.is_none()
+    }
+    /// Czy program sam rusza ta nastawa. Gdy rusza nia gracz, stery sa jego.
+    pub fn holds(&self, field: usize) -> bool {
+        self.flies() && self.held[field]
+    }
+    /// To samo o pompach tego obiegu.
+    pub fn spins(&self, c: Circle) -> bool {
+        PUMPS.iter().any(|q| q.1 == c && self.holds(q.0))
     }
     /// Ostatnie linie z `print`.
     pub fn lines(&self) -> &[String] {
@@ -202,9 +239,25 @@ const STOPPED: &str = "Program się zatrzymał, stery przejmuje gracz";
 pub fn fly(p: &mut Plant) {
     let Some(mut q) = p.pilot.take() else { return };
     if let Some(code) = q.code.clone().filter(|_| q.flies()) {
-        let mut seen = read(p);
+        let was = read(p, q.english);
+        let mut seen = was.clone();
+        let all = Place::list(&p.spec);
+        if q.memory.places.is_empty() { q.memory.places = all.map(|to| title(to, q.english)).to_vec() }
         match code.call(&mut q.memory, q.step, &mut seen) {
-            Ok(()) => p.target = seen[TARGET].real().unwrap_or(p.target),
+            Ok(()) => {
+                // Tylko to, co program zmienil: reszta zostaje przy automacie i graczu.
+                let mut moved = |n: usize| {
+                    let on = !was[n].same(&seen[n]);
+                    q.held[n] |= on;
+                    on
+                };
+                if moved(TARGET) { p.target = seen[TARGET].real().unwrap_or(p.target) }
+                if moved(ACID) { (p.boron_auto, p.boron_set) = (false, seen[ACID].real().unwrap_or(p.boron_set)) }
+                for (n, c) in PUMPS { if moved(n) { p.order(c, matches!(seen[n], Value::Bool(true))) } }
+                if let (true, Value::Text(t), Some(crew)) = (moved(TEAM), &seen[TEAM], &mut p.crew) {
+                    if crew.at.is_none() { crew.ask = all.into_iter().find(|to| title(*to, q.english) == &**t) }
+                }
+            }
             Err(f) => {
                 q.fault = Some(f);
                 p.log(STOPPED);

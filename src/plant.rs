@@ -866,6 +866,8 @@ pub struct Plant {
     pub pilot: Option<Box<crate::pilot::Pilot>>,
     pub full: f64,
     pub wanted: Option<f64>,
+    /// Ekipa, gdy trwa dyzur: laczy program z `Shift`.
+    pub crew: Option<crate::pilot::Crew>,
     /// Czy stezeniem boru steruje automat.
     pub boron_auto: bool,
     pub turbine_on: bool,
@@ -1488,6 +1490,7 @@ impl Plant {
             pilot: None,
             full: k.rated,
             wanted: None,
+            crew: None,
             boron_auto: true,
             turbine_on: true,
             relief: 0.0,
@@ -1926,7 +1929,19 @@ impl Plant {
     }
     /// Automat wlacza albo zatrzymuje caly obieg.
     fn throw(&mut self, c: Circle, on: bool) {
-        if on && self.lost || self.live(c) == on || !self.pumps.iter().any(|p| p.of == c) { return }
+        if self.turn(c, on) { self.log(if on { "Automat włącza pompę" } else { "Automat zatrzymuje pompę" }) }
+    }
+    /// To samo z programu gracza. Regula, ktora wlasnie dziala, jest wazniejsza.
+    pub fn order(&mut self, c: Circle, on: bool) {
+        if wants(self, if on { Act::Stop(c) } else { Act::Start(c) }) > 0.0 || !self.turn(c, on) { return }
+        self.murmur(if on { "Program włącza pompę" } else { "Program zatrzymuje pompę" });
+    }
+    /// Czy obieg ma wlaczona pompe. Brak: nie ma w nim pomp.
+    pub fn spins(&self, c: Circle) -> Option<bool> {
+        self.pumps.iter().any(|p| p.of == c).then(|| (0..self.pumps.len()).any(|n| self.pumps[n].of == c && self.running(n)))
+    }
+    fn turn(&mut self, c: Circle, on: bool) -> bool {
+        if on && self.lost || self.spins(c) != Some(!on) { return false }
         match c {
             Circle::Feed => self.feed_on = on,
             Circle::Cool => self.cooling_set = on as u8 as f64,
@@ -1934,7 +1949,7 @@ impl Plant {
             Circle::Recirc => self.recirc_on = on,
         }
         if on && !self.pumps.iter().any(|p| p.of == c && p.on) { self.pumps.iter_mut().filter(|p| p.of == c).for_each(|p| p.on = true) }
-        self.log(if on { "Automat włącza pompę" } else { "Automat zatrzymuje pompę" });
+        true
     }
     /// Jaka czesc potrzebnego przeplywu daja wlaczone pompy obiegu.
     fn share(&self, c: Circle) -> f64 {

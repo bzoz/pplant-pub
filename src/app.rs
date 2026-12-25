@@ -3207,7 +3207,10 @@ impl App {
             let hit = sw(k, &format!("P{}  {}", x.number, tr(pump_name(x.of, &p.spec))), t, on);
             if !send { k.mark(r, tr(pump_name(x.of, &p.spec))) }
             if k.over(r) { hover = Some(x.id) }
-            if hit { p.press(n) }
+            if hit {
+                seize |= p.pilot.as_ref().is_some_and(|q| q.spins(x.of));
+                p.press(n);
+            }
         }
         if !open && sw(k, "Turbina", tr(if p.grid { "kręci się" } else if p.turbine_on { "nabiera obrotów" } else { "odcięta" }).into(), p.turbine_on) {
             if p.turbine_on { p.stop_turbine("Turbina odcięta ręcznie") } else { p.roll() }
@@ -3230,7 +3233,10 @@ impl App {
         if p.spec.primary.is_some_and(|l| l.boron > 0.0) {
             let e = p.boron_set - p.boron;
             let t = if !p.boron_auto || !p.auto { "wyłączony, sterujesz sam" } else if e > 3.0 { "dodaje bor" } else if e < -3.0 { "rozcieńcza bor" } else { "trzyma stężenie" };
-            if sw(k, "Automat boru", tr(t).into(), p.boron_auto && p.auto) { p.boron_auto = !p.boron_auto || !p.auto }
+            if sw(k, "Automat boru", tr(t).into(), p.boron_auto && p.auto) {
+                p.boron_auto = !p.boron_auto || !p.auto;
+                seize |= p.pilot.as_ref().is_some_and(|q| q.holds(crate::pilot::ACID));
+            }
         }
         if relief && sw(k, "Zawór bezpieczeństwa", tr(if !p.relief_ok { "zablokowany" } else if p.stuck && p.relief > 0.02 && p.primary.p < 152.0 { "lampka mówi: zamknięty" } else if p.relief > 0.02 { "otwarty" } else { "zamknięty, gotowy" }).into(), p.relief_ok) {
             p.relief_ok = !p.relief_ok;
@@ -3294,7 +3300,7 @@ impl App {
             let value = format!("{}{}%", if flies { tr("program: ") } else { "" }, num(p.target * 100.0, 0));
             if let Some(v) = k.slider(20, &mut self.drag, x, y, wide, tr("Moc zadana"), &value, p.target as f32) {
                 p.target = snug("Moc zadana", (v as f64).max(0.05));
-                seize = flies;
+                seize |= flies;
             }
         } else if let Some(v) = k.slider(21, &mut self.drag, x, y, wide, tr("Pręty wsunięte"), &format!("{}%", num(p.rods * 100.0, 0)), r.rods_goal as f32) {
             r.rods_goal = snug("Pręty wsunięte", v as f64);
@@ -3313,6 +3319,7 @@ impl App {
             if let Some(v) = k.slider(22, &mut self.drag, x, y, wide, tr("Zadany bor"), &text, (p.boron_set / 2500.0) as f32) {
                 // Suwak przejmuje bor od automatu i od razu pokazuje, czym on jest.
                 p.boron_auto = false;
+                seize |= p.pilot.as_ref().is_some_and(|q| q.holds(crate::pilot::ACID));
                 self.topic = 8;
                 p.boron_set = snug("Zadany bor", (v as f64 * 250.0).round() * 10.0);
             }
