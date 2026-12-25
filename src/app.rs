@@ -631,6 +631,7 @@ impl App {
         self.layer = 0;
         self.prices &= !l.course().uses(PRICES);
         self.order = l.course().order();
+        if l.course().twins() { self.twin = Some(Box::new(Twin::new(l.sheet()))) }
         self.lesson = Some(l);
     }
     fn diary(&self) -> std::path::PathBuf {
@@ -843,7 +844,7 @@ impl App {
             ("Wróć do elektrowni", _) if small => "Naciśnij na dole:",
             ("Hala paliwa", _) if !small => "Naciśnij po lewej na dole:",
             _ if self.in_hall() && !matches!(name, "1×") => if small { "Naciśnij przycisk:" } else { "Naciśnij po lewej:" },
-            ("Projekt" | "Realistyczny" | "1×" | "10×" | "60×" | "600×", _) => "Naciśnij u góry:",
+            ("Projekt" | "Realistyczny" | "Blok 1" | "Blok 2" | "1×" | "10×" | "60×" | "600×", _) => "Naciśnij u góry:",
             ("Uruchom" | "SCRAM" | "Skasuj SCRAM" | "Włącz źródło", _) if small => "Naciśnij na dole:",
             ("Uruchom", _) => "Naciśnij po prawej na dole:",
             ("Odbiór", _) if small => "Naciśnij u góry:",
@@ -874,7 +875,7 @@ impl App {
                 (false, true) => "Otwórz Sterowanie i przesuń w lewo suwak:",
                 (false, false) => "W panelu po lewej przesuń w lewo suwak:",
             },
-            ("Moc zadana", _) => if small { "Otwórz Sterowanie i przesuń:" } else { "W panelu po lewej przesuń suwak:" },
+            ("Moc zadana" | "Blok 1: moc zadana" | "Blok 2: moc zadana", _) => if small { "Otwórz Sterowanie i przesuń:" } else { "W panelu po lewej przesuń suwak:" },
             ("Otwarcie obejścia", _) => if small { "Otwórz Sterowanie i przesuń w prawo suwak:" } else { "W panelu po lewej przesuń w prawo suwak:" },
             _ => if small { "Otwórz Sterowanie i naciśnij:" } else { "Naciśnij po lewej:" },
         };
@@ -946,6 +947,7 @@ impl App {
             self.topic = if self.check.spec.is_some_and(|k| k.open) { 1 } else { 0 };
         }
         if let Some((r, l)) = self.run.as_mut().zip(self.lesson.as_ref()) { r.shift = l.course().duty(&mut r.plant) }
+        if self.run.is_some() && self.lesson.is_some() && self.twin.is_some() { self.start_lesson_twin() }
     }
     fn field(&self, w: f32, h: f32) -> R {
         let s = self.scale;
@@ -1662,7 +1664,7 @@ impl App {
         let ui = std::mem::replace(&mut k.s, s);
         let (n, at, course) = (l.n, l.at, l.course());
         let mut wide = 500.0 * s;
-        let (mut x0, mut y0) = (w - 394.0 * self.scale - wide, 96.0 * self.scale);
+        let (mut x0, mut y0) = (w - 394.0 * self.scale - wide, 96.0 * self.scale + self.strip());
         if self.small {
             wide = if self.upright { w - 20.0 * s } else { 410.0 * s * self.slim(w) };
             (x0, y0) = (w - wide - 10.0 * s, self.bars().0 + 10.0 * s);
@@ -1778,7 +1780,7 @@ impl App {
         if leave {
             self.lesson = None;
             // Zlecenie z lekcji jest na niby, wiec bez niej zostaje zwykly projekt.
-            if self.order.is_some() { (self.order, self.run, self.trials) = (None, None, None) }
+            if self.order.is_some() || self.twin.is_some() { (self.order, self.run, self.trials, self.twin, self.block) = (None, None, None, None, 0) }
             if done { self.menu = true }
             // Rysunek z lekcji to jeszcze nie praca gracza.
             self.base = self.plan.clone();
@@ -3381,11 +3383,11 @@ impl App {
         let p = &mut r.plant;
         if let Some(d) = shift.as_ref().filter(|_| self.small) {
             // Szuflada zaslania pasek z tymi liczbami.
-            y += 50.0 * s;
+            y += 56.0 * s;
             let far = (d.given(p) - d.demand(p.time)).abs() > crate::shift::SLACK * d.full;
             let t = format!("{} {}, {} {} MW", tr("Miasto chce"), num(d.demand(p.time), 0), tr("dajesz"), num(d.given(p), 0));
             k.text(x, y, &t, 16.0, Medium, if far { RED } else { GREEN });
-            y -= 22.0 * s;
+            y -= 28.0 * s;
         }
         y += 48.0 * s;
         scram(k, p, [14.0 * s, y, 272.0 * s, 58.0 * s]);

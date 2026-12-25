@@ -291,7 +291,7 @@ fn act(a: &mut Bot) {
             // W zadaniu z kilkoma ruchami bywa, ze trzeba juz tylko poczekac.
             if a.spot.is_some() {
                 // Suwak trzeba trafic we wlasciwym miejscu, a przycisk gdziekolwiek.
-                let k = if name == "Wybierz moc na noc" { 0.65 } else { 0.5 };
+                let k = match name { "Wybierz moc na noc" => 0.65, "Uzupełnij brak prądu" => 0.99, "Wybierz porę postoju" => if slip(a) { 0.8 } else { 0.03 }, _ => 0.5 };
                 let r = lit(a, name);
                 if r[2] > 0.0 { click(a, [r[0] + k * r[2], r[1] + r[3] / 2.0]) }
             }
@@ -4169,6 +4169,190 @@ fn jezeli_i_ekipa_wybaczaja_pomylki() {
                 finish(&mut b, &format!("{} {}, {step}, psota {n}", s.0, CODES[k]));
                 assert!(plant(&mut b).melted() < 0.01);
             });
+        }
+    });
+}
+
+/// Lekcja o dwoch blokach.
+const PAIR: &str = "Dwa bloki, jedno miasto";
+/// Blok o tym numerze, takze ten, ktorego nie widac.
+fn unit(b: &mut Bot, n: usize) -> &mut elektrownia::plant::Plant {
+    if b.block == n { plant(b) } else { &mut b.a.twin.as_mut().unwrap().run.as_mut().unwrap().plant }
+}
+fn post(b: &mut Bot) -> &mut elektrownia::shift::Shift {
+    b.a.run.as_mut().unwrap().shift.as_mut().unwrap()
+}
+/// Ekipa jedzie do bloku o tym numerze.
+fn dispatch(b: &mut Bot, n: usize, to: elektrownia::shift::Place) {
+    if b.block != n { b.swap_block() }
+    let now = plant(b).time;
+    post(b).send(to, now);
+    frames(b, 3);
+}
+/// Przyspiesza, az na dyzurze bedzie ta godzina, liczac od 18:00.
+fn later(b: &mut Bot, h: f64) {
+    let r = b.a.run.as_mut().unwrap();
+    (r.speed, r.paused) = (600.0, false);
+    while plant(b).time < h * 3600.0 { frames(b, 5) }
+}
+fn said(b: &Bot) -> &'static str {
+    b.lesson.as_ref().unwrap().step().and_then(|s| s.goal.slip(&b.a)).unwrap_or("")
+}
+#[test]
+fn w_lekcji_o_dwoch_blokach_nie_czeka_sie_dlugo() {
+    clocked(PAIR);
+}
+
+/// Zadna zla odpowiedz nie konczy kroku: kazda dostaje wyjasnienie, a potem lekcje da sie dokonczyc.
+#[test]
+fn zly_wybor_w_dwoch_blokach_nie_wystarcza() {
+    use elektrownia::shift::Place as Spot;
+    type Prank = fn(&mut Bot);
+    let list: Vec<(&str, Prank, &str)> = vec![
+        ("Znajdź chorego", |b| dispatch(b, 0, Spot::Bypass), "W bloku 1 wszystko się zgadza"),
+        ("Znajdź chorego", |b| dispatch(b, 0, Spot::Cooling), "W bloku 1 wszystko się zgadza"),
+        ("Znajdź chorego", |b| dispatch(b, 1, Spot::Cooling), "Gdy słabnie ta pompa"),
+        ("Znajdź chorego", |b| dispatch(b, 1, Spot::Relief), "Ten zawór wypuszcza"),
+        ("Znajdź chorego", |b| dispatch(b, 1, Spot::Feed), "To miejsce nie zabiera"),
+        ("Znajdź chorego", |b| dispatch(b, 1, Spot::Gauge), "To miejsce nie zabiera"),
+        ("Znajdź chorego", |b| unit(b, 0).trip(elektrownia::plant::Trip::Manual), "Jeden z bloków stanął"),
+        ("Znajdź chorego", |b| unit(b, 1).trip(elektrownia::plant::Trip::Manual), "Jeden z bloków stanął"),
+        ("Poczekaj na ekipę", |b| unit(b, 0).auto = false, "drugim bloku automat jest"),
+        ("Uzupełnij brak prądu", |b| unit(b, 1).target = 1.0, "W bloku 2 prawie co trzecia"),
+        ("Uzupełnij brak prądu", |b| unit(b, 0).target = 0.05, "Zatrzymujesz zdrowy blok"),
+        ("Uzupełnij brak prądu", |b| unit(b, 0).target = 0.5, "Gdy prądu jest za dużo"),
+        // Postoj od razu wieczorem: najpierw rada, a po naprawie trzeba zaczac od nowa.
+        ("Wybierz porę postoju", |b| unit(b, 1).target = 0.05, "Za wcześnie. Miasto chce"),
+        ("Wybierz porę postoju", |b| { unit(b, 1).target = 0.05; later(b, 4.6) }, "Postój zaczął się za wcześnie"),
+        ("Wybierz porę postoju", |b| { later(b, 2.0); unit(b, 1).target = 0.05; later(b, 5.2) }, "Postój zaczął się za wcześnie"),
+        ("Wybierz porę postoju", |b| { unit(b, 1).target = 0.05; later(b, 1.0); unit(b, 1).target = 1.0; later(b, 9.0); unit(b, 1).target = 0.05 }, "Za późno"),
+        ("Wybierz porę postoju", |b| later(b, 8.6), "Za późno"),
+        ("Pilnuj naprawy", |b| unit(b, 1).target = 0.8, "Naprawa stoi"),
+        ("Pilnuj naprawy", |b| { unit(b, 0).target = 0.6; frames(b, 300) }, "Miasto żyje teraz"),
+        ("Przygotuj się na ranek", |b| unit(b, 1).target = 0.3, "To jeszcze za mało"),
+        // Za malo na ranek: lekcja wraca do suwaka.
+        ("Poczekaj do ósmej", |b| unit(b, 1).target = 0.2, "To jeszcze za mało"),
+    ];
+    std::thread::scope(|t| {
+        for (n, (step, prank, words)) in list.into_iter().enumerate() {
+            t.spawn(move || {
+                let s = SCREENS[n % 2];
+                let mut b = app(called(PAIR), &format!("bloki-psota-{n}"), s);
+                until(&mut b, step);
+                prank(&mut b);
+                frames(&mut b, 90);
+                let what = format!("{}, {step}, psota {n}", s.0);
+                assert!(title(&b) == if step == "Poczekaj do ósmej" { "Przygotuj się na ranek" } else { step } && said(&b).contains(words), "{what}: {} mowi {:?}", title(&b), said(&b));
+                clear(&b, &what);
+                // Pilnowanie naprawy: suwak trzeba przesunac prawie do zera, a nie na srodek.
+                if words == "Naprawa stoi" { unit(&mut b, 1).target = 0.05 }
+                if words.starts_with("Miasto") { unit(&mut b, 0).target = 1.0 }
+                frames(&mut b, 3);
+                finish(&mut b, &what);
+                assert!(unit(&mut b, 0).melted() < 0.01 && unit(&mut b, 1).melted() < 0.01 && post(&mut b).fixed.is_some());
+            });
+        }
+        // Samo klikanie „Dalej” i czekanie nie wystarcza.
+        t.spawn(|| {
+            let mut b = app(called(PAIR), "bloki-biernie", SCREENS[0]);
+            until(&mut b, "Znajdź chorego");
+            later(&mut b, 14.0);
+            assert_eq!(title(&b), "Znajdź chorego");
+        });
+        // Krotka, naprawiona pomylka nie kaze zaczynac od nowa.
+        t.spawn(|| {
+            let mut b = app(called(PAIR), "bloki-zawrocil", SCREENS[0]);
+            until(&mut b, "Wybierz porę postoju");
+            unit(&mut b, 1).target = 0.05;
+            later(&mut b, 0.5);
+            assert!(said(&b).starts_with("Za wcześnie"));
+            unit(&mut b, 1).target = 0.8;
+            later(&mut b, 6.0);
+            assert_eq!(said(&b), "");
+            unit(&mut b, 1).target = 0.05;
+            frames(&mut b, 120);
+            assert_eq!(title(&b), "Pilnuj naprawy");
+        });
+        // Przerwana lekcja nie zostawia drugiego bloku ani dyzuru.
+        t.spawn(|| {
+            let mut b = app(called(PAIR), "bloki-przerwij", SCREENS[0]);
+            until(&mut b, "Znajdź chorego");
+            b.swap_block();
+            frames(&mut b, 3);
+            let c = b.lesson.as_ref().unwrap().card;
+            click(&mut b, [c[0] + 60.0, c[1] + c[3] - 29.0]);
+            assert!(b.lesson.is_none() && b.twin.is_none() && b.run.is_none() && b.block == 0);
+            b.start();
+            frames(&mut b, 5);
+            assert!(b.run.as_ref().unwrap().shift.is_none());
+        });
+    });
+}
+
+/// Liczby z lekcji o dwoch blokach.
+#[test]
+fn dwa_bloki_mowia_prawde() {
+    use elektrownia::shift::{Shift, CALM, CHECK, MEND};
+    let c = &COURSES[called(PAIR)];
+    let kpa = |b: &mut Bot, n: usize| 100.0 * unit(b, n).back();
+    // Ile MWh zabraknie do 8:00, gdy chory blok stanie o tej godzinie, a zdrowy od poczatku daje wszystko.
+    let night = |stop: f64| {
+        let mut b = app(called(PAIR), &format!("bloki-noc-{stop}"), SCREENS[0]);
+        until(&mut b, "Uzupełnij brak prądu");
+        unit(&mut b, 0).target = 1.0;
+        frames(&mut b, 60);
+        later(&mut b, stop);
+        unit(&mut b, 1).target = 0.05;
+        while post(&mut b).fixed.is_none() { frames(&mut b, 5) }
+        let end = plant(&mut b).time;
+        unit(&mut b, 1).target = 0.8;
+        later(&mut b, 14.0);
+        assert!((0..2).all(|n| unit(&mut b, n).scram.is_none()));
+        let short = post(&mut b).short;
+        println!("postoj {}: koniec {}, zabraklo {short:.0} MWh", Shift::clock(stop * 3600.0), Shift::clock(end));
+        (short, end / 3600.0)
+    };
+    std::thread::scope(|t| {
+        t.spawn(|| {
+            let mut b = app(called(PAIR), "bloki-prawda", SCREENS[0]);
+            until(&mut b, "Zapamiętaj trzy liczby");
+            for (n, mw, back) in [(0, 1100.0, 9.0), (1, 690.0, 11.0)] {
+                let (share, el, p) = { let p = unit(&mut b, n); (p.power() / p.spec.rated, p.electric, kpa(&mut b, n)) };
+                println!("blok {}: {share:.3} {el:.0} MW {p:.1} kPa", n + 1);
+                assert!((share - 0.8).abs() < 0.005 && (el - mw).abs() < 20.0 && (p - back).abs() < 0.5);
+            }
+            let d = unit(&mut b, 0).electric - unit(&mut b, 1).electric;
+            assert!((380.0..430.0).contains(&d) && unit(&mut b, 1).seep == 0.3, "{d}");
+            assert!(c.steps[5].text.contains("poniżej 15%") && c.steps[5].text.contains("4 godzin") && c.steps[4].text.contains("20 minut"));
+            assert!((CALM, MEND, CHECK) == (0.15, 4.0 * 3600.0, 1200.0));
+            until(&mut b, "Uzupełnij brak prądu");
+            let lack = { let e = unit(&mut b, 1).electric + unit(&mut b, 0).electric; post(&mut b).demand(0.0) - e };
+            println!("na poczatku brakuje {lack:.0} MW");
+            assert!((300.0..380.0).contains(&lack));
+            until(&mut b, "Wybierz porę postoju");
+            b.a.run.as_mut().unwrap().speed = 60.0;
+            unit(&mut b, 0).target = 1.0;
+            frames(&mut b, 900);
+            // Zdrowy na pelnej mocy i chory na 80% wystarcza.
+            let full = unit(&mut b, 0).electric;
+            let p = plant(&mut b).clone();
+            println!("pelna moc {full:.0} MW, brakuje {:.0}", post(&mut b).lack(&p));
+            assert!((1380.0..=1390.0).contains(&full) && post(&mut b).lack(&p) == 0.0);
+            // Miasto: osma rano, siodma i noc.
+            let d = |h: f64| b.run.as_ref().unwrap().shift.as_ref().unwrap().demand(h * 3600.0);
+            println!("8:00 {:.0}, 7:00 {:.0}, 6:00 {:.0}, 23:00 {:.0}, 0:00 {:.0}, 3:00 {:.0} MW", d(14.0), d(13.0), d(12.0), d(5.0), d(6.0), d(9.0));
+            assert!((d(14.0) - 1900.0).abs() < 10.0 && d(13.0) > full + 200.0 && d(9.0) < full && d(6.0) < full + 100.0);
+            until(&mut b, "Policz, co dała cierpliwość");
+            println!("robot stracil {:.0} MWh", post(&mut b).short);
+            assert!(post(&mut b).short < 300.0);
+        });
+        let evening = t.spawn(|| night(0.05));
+        let good: Vec<_> = [5.0, 5.5, 6.0, 7.0, 8.4].into_iter().map(|h| t.spawn(move || night(h))).collect();
+        let (short, end) = evening.join().unwrap();
+        assert!((1900.0..2150.0).contains(&short) && (4.0..4.5).contains(&end), "{short} {end}");
+        for g in good {
+            let (s, end) = g.join().unwrap();
+            assert!(10.0 * s < short * 1.5 && end < 13.0, "{s} {end}");
         }
     });
 }

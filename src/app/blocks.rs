@@ -82,6 +82,7 @@ impl App {
         self.block = 1 - self.block;
         // Gaz i woda na rysunku sa teraz z innego bloku.
         self.launched += 1;
+        if let Some(l) = &mut self.lesson { l.launched += 1 }
         self.desk = Desk::default();
         (self.focus, self.slid, self.ask, self.naming) = (false, 0.0, false, false);
         (self.chosen, self.trace, self.hover, self.drag, self.tool) = (None, None, None, Drag::None, Tool::Select);
@@ -102,6 +103,14 @@ impl App {
         let Some(t) = &mut self.twin else { return false };
         (t.run, t.seen) = (Run::new(&t.check, &t.plan), 0);
         t.run.is_some()
+    }
+    /// Lekcja o dwoch blokach: drugi rusza razem z tym na ekranie.
+    pub(super) fn start_lesson_twin(&mut self) {
+        if !self.start_twin() {
+            self.run = None;
+            return self.say(tr("Projekt jest niepełny"));
+        }
+        if let Some((r, o)) = self.run.as_mut().zip(self.twin.as_mut().and_then(|t| t.run.as_mut())) { crate::lesson::settle(r, o, self.block) }
     }
     /// Liczy jedna klatke: sam blok na ekranie albo oba.
     pub(super) fn turn(&mut self, dt: f32) {
@@ -187,6 +196,7 @@ impl App {
                 let t = tr("na ekranie");
                 if k.p.width(t, 15.0 * s, Regular) + k.p.width(&state, 15.0 * s, Medium) < q[2] - 40.0 * s { k.p.right(end, mid + 17.0 * s, t, 15.0 * s, Regular, k.l.sub) }
             }
+            k.mark(q, tr(NAMES[b]));
             if k.hit(q) && !on && !self.menu { return self.swap_block() }
         }
     }

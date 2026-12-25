@@ -48,6 +48,9 @@ mod code;
 mod rods;
 #[path = "lesson_shifts.rs"]
 mod shifts;
+#[path = "lesson_blocks.rs"]
+mod blocks;
+pub use blocks::settle;
 
 /// Przylacze w projekcie: rodzaj elementu i numer przylacza.
 pub type Spot = (Kind, usize);
@@ -206,7 +209,11 @@ impl Course {
     }
     /// Niby-dyzur, jezeli to lekcja o dyzurze.
     pub fn duty(&self, p: &mut Plant) -> Option<Shift> {
-        match self.given { Given::Shift(fault) if shifts::ours(fault) => Some(shifts::post(p, fault)), Given::Shift(fault) => Some(Shift::drill(p.electric, fault)), Given::Night => Some(Shift::night(p)), Given::Evening => Some(Shift::evening(p)), _ => None }
+        match self.given { Given::Shift(fault) if shifts::ours(fault) => Some(shifts::post(p, fault)), Given::Shift(fault) => Some(Shift::drill(p.electric, fault)), Given::Night => Some(Shift::night(p)), Given::Evening => Some(Shift::evening(p)), Given::Twins => Some(blocks::post()), _ => None }
+    }
+    /// Lekcja o dwoch blokach: obok rysunku czeka drugi taki sam.
+    pub fn twins(&self) -> bool {
+        matches!(self.given, Given::Twins)
     }
     /// Lekcja programowania: tylko w niej jest strona programu.
     pub fn codes(&self) -> bool {
@@ -241,6 +248,8 @@ enum Given {
     Night,
     /// Gotowa elektrownia i wieczor, w ktorym miasto zasypia.
     Evening,
+    /// Dwie gotowe elektrownie dla jednego miasta i wspolny dyzur.
+    Twins,
     /// Gotowiec z tego zlecenia.
     Order(usize),
     /// Gotowa elektrownia bez tych elementow i ich rur, a takze bez rur, ktore gracz ma polozyc sam; wzorem jest cala.
@@ -357,7 +366,7 @@ pub const CHAPTERS: [(&str, &[usize]); 10] = [
     ("Paliwo", &[11, 12, 30, 31, 32, 33]),
     ("Wycieki", &[49, 18, 45, 50, 19, 34, 35, 36, 53]),
     ("Awarie", &[4, 47, 48, 54, 61, 62, 51, 23, 46]),
-    ("Praca dla miasta", &[55, 58, 56, 63, 64]),
+    ("Praca dla miasta", &[55, 58, 56, 63, 64, 67]),
     ("Programowanie", &[59, 60, 65, 66]),
     ("Wielkie wypadki", &[20, 21, 29, 22]),
 ];
@@ -366,7 +375,7 @@ pub fn order() -> impl Iterator<Item = usize> {
     CHAPTERS.iter().flat_map(|c| c.1.iter().copied())
 }
 
-pub static COURSES: [Course; 67] = [
+pub static COURSES: [Course; 68] = [
     Course {
         name: "Zbuduj pierwszy reaktor",
         about: "Od pustej kartki do działającego reaktora w basenie.",
@@ -758,6 +767,7 @@ pub static COURSES: [Course; 67] = [
     shifts::TWO_VALVES,
     code::WATCH,
     code::CREW,
+    blocks::TWO,
 ];
 
 pub struct Lesson {
@@ -891,7 +901,7 @@ impl Lesson {
     pub fn sheet(&self) -> Plan {
         let mut p = self.model.clone();
         match self.course().given {
-            Given::All | Given::Shift(_) | Given::Night | Given::Evening | Given::Order(_) | Given::Bench(Rig::Power) => return p,
+            Given::All | Given::Shift(_) | Given::Night | Given::Evening | Given::Twins | Given::Order(_) | Given::Bench(Rig::Power) => return p,
             Given::Fix(_) => return Plan::preset(self.course().fuel),
             Given::Bench(rig) => {
                 p.items.retain(|i| i.kind == Kind::Vessel || rig == Rig::Steam && i.kind == Kind::Core);
@@ -1076,6 +1086,8 @@ impl Goal {
             Do("Odbiór", _) | Try(_) if design && advice(a).is_some() => return advice(a),
             Try(_) if design && a.order.is_none() && a.lesson.as_ref().is_some_and(|l| l.course().guards()) && a.bill().0 > a.bill().1 => ("Zabezpieczenia kosztują za dużo. Da się taniej.", ""),
             Try(_) if design && paused => ("Czas stoi.", "60×"),
+            // Dwa bloki: powod moze byc w tym, ktorego nie widac.
+            Do(..) | Try(_) if a.twin.is_some() && advice(a).is_some() => return advice(a),
             Do(..) | Set(..) | Try(_) | Write(..) | Fly(..) if spoiled(a) => ("Coś się zepsuło i tak tej lekcji nie skończysz. Spróbuj jeszcze raz.", again),
             _ if need(a).is_some() => return need(a),
             Set("Moc zadana", ..) | Do("1×" | "10×" | "60×" | "600×", _) if !bench(a, |_, _| true) && a.lesson.as_ref().is_some_and(|l| !l.course().uses("Automat")) && plant(a, |p| !p.auto && !p.spec.magic && p.spec.gas.is_none()) => ("Mocy pilnuje automat, a teraz jest wyłączony.", "Automat"),
