@@ -37,3 +37,26 @@ fn podpisy_nie_nachodza_na_siebie() {
     }
     elektrownia::tr::set_english(false);
 }
+
+/// Na okrecie nad turbina biegnie rura parowa, a nad nia poszycie.
+#[test]
+fn podpisy_na_okrecie_nie_leza_na_rurach() {
+    let mut a = App::new();
+    a.folder = std::env::temp_dir().join("elektrownia-podpisy-okret");
+    a.open(Plan::preset(Fuel::Sub));
+    a.start();
+    let (w, h) = (2560.0, 1440.0);
+    for _ in 0..3 { a.frame(&Input { mouse: [-1.0e6; 2], ..Default::default() }, w, h, 1.0 / 60.0); }
+    let names = a.paint().names.clone();
+    for (name, kind) in [("Turbina", Kind::Turbine), ("Wytwornica pary", Kind::Boiler)] {
+        let own = names.iter().find(|n| n.1 == name).unwrap().0;
+        for p in &a.plan.pipes {
+            for s in a.plan.path(p).windows(2) {
+                let (q, r) = (a.screen([s[0][0].min(s[1][0]) - 7.0, s[0][1].min(s[1][1]) - 7.0], w, h), a.screen([s[0][0].max(s[1][0]) + 7.0, s[0][1].max(s[1][1]) + 7.0], w, h));
+                assert!(part(own, [q[0], q[1], r[0], r[1]]) < 0.03, "{name} lezy na rurze {}", p.id);
+            }
+        }
+        let b = a.plan.first(kind).unwrap().bounds();
+        assert!(own[1] > a.screen([0.0, a.plan.hull.unwrap()[1]], w, h)[1] && own[1] < a.screen([0.0, b[3]], w, h)[1] + 40.0, "{name} odszedl od elementu");
+    }
+}

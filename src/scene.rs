@@ -573,7 +573,11 @@ impl Scene<'_> {
         // Najpierw te, ktorym nic nie przeszkadza: zostaja tam, gdzie zawsze.
         // Plakietka moze najwyzej musnac brzeg podpisu.
         let hides = |a: [f32; 4], b: [f32; 4]| Some(over(a, grown(b))).filter(|v| *v > 0.03);
-        let calm = |n: usize| !busy.iter().any(|b| hides(usual[n], *b).is_some()) && !(0..usual.len()).any(|m| m != n && near(usual[n], usual[m]));
+        // Na rurze i na poszyciu okretu podpis jest nieczytelny. Rury leza osobno, wiec ich czesci sie dodaja.
+        let mut tubes = self.tubes();
+        if let Some(h) = self.plan.hull { tubes.extend([h[1] - PLATE, h[3]].map(|y| self.frame([h[0] - 9000.0, y, h[2] + 9000.0, y + PLATE]))) }
+        let piped = |a: [f32; 4]| tubes.iter().map(|b| over(a, *b)).sum::<f32>();
+        let calm = |n: usize| piped(usual[n]) < 0.08 && !busy.iter().any(|b| hides(usual[n], *b).is_some()) && !(0..usual.len()).any(|m| m != n && near(usual[n], usual[m]));
         let mut order: Vec<usize> = (0..list.len()).collect();
         order.sort_by_key(|&n| !calm(n));
         let mut bodies: Vec<[f32; 4]> = self.plan.items.iter().filter(|i| !matches!(i.kind, Containment | Wall)).map(|i| self.frame(i.bounds())).collect();
@@ -585,6 +589,7 @@ impl Scene<'_> {
             let (above, below) = (b[1] - 9.0 * self.ui, b[3] + 1.1 * px);
             // Najpierw male przesuniecia, potem inne strony elementu.
             let mut spots: Vec<V2> = [0.0, 0.6, 1.1, 1.6].iter().map(|k| [l.at[0], l.at[1] - k * px]).collect();
+            spots.extend([b[0] - w - 8.0 * self.ui, b[2] + 8.0 * self.ui].map(|x| [x, b[1] + 1.1 * px]));
             for y in [above, below, above - 1.1 * px, below + 1.1 * px, above - 2.2 * px] {
                 spots.extend([b[0], b[2] - w, (b[0] + b[2] - w) / 2.0].map(|x| [x, y]));
             }
@@ -599,13 +604,27 @@ impl Scene<'_> {
                 let r = room(at, w);
                 if self.p.names.iter().any(|q| near(r, q.0)) { return None }
                 let badge = busy.iter().filter_map(|b| hides(r, *b)).map(|v| 1.0 + 3.0 * v).sum::<f32>();
-                let part = if at == l.at { 0.0 } else { bodies.iter().map(|b| over(r, *b)).sum::<f32>() + 0.05 * k as f32 };
+                let part = 3.0 * piped(r) + if at == l.at { 0.0 } else { bodies.iter().map(|b| over(r, *b)).sum::<f32>() + 0.05 * k as f32 };
                 Some((badge + part, at))
             };
             let Some((_, at)) = spots.iter().enumerate().filter_map(cost).min_by(|a, b| a.0.total_cmp(&b.0)) else { continue };
             self.p.names.push((room(at, w), l.text));
             self.p.text(at[0], at[1], l.text, px, Weight::Medium, l.col);
         }
+    }
+    /// Odcinki rur na ekranie, razem z ta do turbiny napedowej.
+    fn tubes(&self) -> Vec<[f32; 4]> {
+        let mut all: Vec<(Vec<V2>, f32)> = self.plan.pipes.iter().map(|p| (self.plan.path(p), pipe_width(self.check.role(p.id).0))).collect();
+        if let Some(h) = self.plan.hull { all.push((self.drive_steam(h).to_vec(), 20.0)) }
+        let sides = |s: &[V2], w: f32| self.frame([s[0][0].min(s[1][0]) - w / 2.0, s[0][1].min(s[1][1]) - w / 2.0, s[0][0].max(s[1][0]) + w / 2.0, s[0][1].max(s[1][1]) + w / 2.0]);
+        all.iter().flat_map(|(q, w)| q.windows(2).map(move |s| sides(s, *w))).collect()
+    }
+    /// Rura parowa do turbiny napedowej odchodzi przed turbina generatora i biegnie pod stropem.
+    fn drive_steam(&self, h: [f32; 4]) -> [V2; 4] {
+        let k = (h[3] - h[1]) / 720.0;
+        let (x, y) = (h[2] + 290.0 * k, |d: f32| h[1] + d * k);
+        let from = self.plan.first(Turbine).map_or([h[2], y(16.0)], |t| t.socket(0).at);
+        [from, [from[0], y(16.0)], [x, y(16.0)], [x, y(116.0)]]
     }
     /// Prostokat rysunku na ekranie.
     fn frame(&self, b: [f32; 4]) -> [f32; 4] {
@@ -891,11 +910,9 @@ impl Scene<'_> {
             self.tube(&[[e[0], e[1] - 30.0 * k], [e[0], y(334.0)]], 40.0, out, density);
         }
         for t in &halves { self.turbine(t) }
-        // Rura parowa odchodzi przed turbina generatora i biegnie pod stropem.
         let full = self.steam_in(Role::Main);
         let live = if self.run.is_some() && full > 0.0 { [STEAM, 1.0, speed(self, 0), self.run.map_or(0.0, |r| r.1.main)] } else { [0.0; 4] };
-        let from = self.plan.first(Turbine).map_or([a(0.0), y(16.0)], |t| t.socket(0).at);
-        self.tube(&[from, [from[0], y(16.0)], [a(290.0), y(16.0)], [a(290.0), y(116.0)]], 20.0, live, full);
+        self.tube(&self.drive_steam(h), 20.0, live, full);
     }
 
     /// Podpisy napedu, ktory nie jest elementem projektu.
