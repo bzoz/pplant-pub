@@ -10,7 +10,18 @@ use std::sync::Arc;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Program {
     pub on: bool,
+    /// Ta wersja steruje.
     pub text: String,
+    /// Tekst gracza, gdy jest inny: jeszcze nie uruchomiony albo odlozony na czas gotowego programu.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own: Option<String>,
+}
+
+impl Program {
+    /// Program gracza, jezeli jakis napisal.
+    pub fn mine(&self) -> Option<&str> {
+        self.own.as_deref().or(Some(&*self.text).filter(|t| !t.is_empty() && known(t).is_none()))
+    }
 }
 
 /// Gotowe programy: nazwa, opis i tekst po polsku i po angielsku.

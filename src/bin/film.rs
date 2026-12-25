@@ -2,7 +2,7 @@
 //! film plik.mp4|plik.png sekundy [--plan szkolny|testowy|bwr|rbmk|plik.json] [--size 2560x1440] [polecenia...]
 //! Polecenie to "czas:nazwa argumenty", np. "3:start" "5:break feed" "8:scram" "2:real" "1:click 200 300" (punkt rysunku).
 
-use elektrownia::app::{App, Input, Key, Tool};
+use elektrownia::app::{App, Input, Key, Stroke, Tool};
 use elektrownia::audio::{Mixer, SR};
 use elektrownia::paint::Press;
 use elektrownia::plan::{Fill, Fuel, Kind, Plan, Role};
@@ -85,6 +85,7 @@ fn main() {
         input.pressed = false;
         input.released = false;
         input.keys.clear();
+        input.strokes.clear();
         input.wheel = 0.0;
         while script.first().is_some_and(|c| c.0 <= t) {
             let c = script.remove(0).1;
@@ -217,12 +218,21 @@ fn main() {
                 "program" => {
                     if num(1) >= 0.0 {
                         let text = elektrownia::pilot::READY[num(1) as usize].text[elektrownia::tr::english() as usize].into();
-                        app.set_program(Some(elektrownia::pilot::Program { on: true, text }));
+                        app.set_program(Some(elektrownia::pilot::Program { on: true, text, own: None }));
                     }
                     app.coding();
                 }
                 // Program z pliku.
-                "code" => { app.set_program(Some(elektrownia::pilot::Program { on: true, text: std::fs::read_to_string(&c[1]).unwrap() })); app.coding() }
+                "code" => { app.set_program(Some(elektrownia::pilot::Program { on: true, text: std::fs::read_to_string(&c[1]).unwrap(), own: None })); app.coding() }
+                // Pisanie w edytorze, gdy ma fokus: "type tekst" albo "stroke down shift"; \n to Enter.
+                "type" => for (n, t) in c[1..].join(" ").split("\\n").enumerate() {
+                    if n > 0 { input.strokes.push(Stroke { key: Some(Key::Enter), ..Default::default() }) }
+                    input.strokes.push(Stroke { text: t.into(), ..Default::default() });
+                }
+                "stroke" => {
+                    let k = match c[1].as_str() { "up" => Key::Up, "down" => Key::Down, "left" => Key::Left, "right" => Key::Right, "home" => Key::Home, "end" => Key::End, "tab" => Key::Tab, "a" => Key::A, "z" => Key::Z, x => panic!("{x}") };
+                    input.strokes.push(Stroke { key: Some(k), ctrl: c.contains(&"ctrl".into()), shift: c.contains(&"shift".into()), ..Default::default() });
+                }
                 "phone" => app.dpi = num(1),
                 "alone" => if let Some(r) = &mut app.run { r.leave_alone() },
                 "tap" => app.run.as_mut().unwrap().plant.tap = true,

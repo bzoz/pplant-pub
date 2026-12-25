@@ -47,7 +47,7 @@ impl App {
     /// Od nowa z gotowca. Cofnij przywraca poprzedni rysunek.
     pub(super) fn restart(&mut self, n: usize) {
         self.mark();
-        self.plan = Plan { name: self.plan.name.clone(), ..begin(n) };
+        self.plan = Plan { name: self.plan.name.clone(), program: self.plan.program.clone(), ..begin(n) };
         (self.chosen, self.trace, self.fit) = (None, None, true);
         self.changed();
         self.put_by();

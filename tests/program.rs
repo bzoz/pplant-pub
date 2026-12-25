@@ -1,8 +1,9 @@
 //! Programy gracza: jezyk zgodny z Pythonem, bezpieczne wykonanie, sterowanie moca i strona na ekranie.
-use elektrownia::app::{App, Input};
+use elektrownia::app::{App, Input, Key, Stroke};
 use elektrownia::auto::{Act, Rule, Sensor};
+use elektrownia::desk::Desk;
 use elektrownia::pilot::{Pilot, Program, FIELDS, READY};
-use elektrownia::plan::{Fuel, Plan};
+use elektrownia::plan::{Fuel, Kind, Plan};
 use elektrownia::run::Run;
 use elektrownia::script::{Code, Fault, Slip, Value, LINES, STEPS, TEXT};
 use elektrownia::shift::{Place, Shift, DAY};
@@ -203,7 +204,7 @@ fn gotowe_programy_w_obu_jezykach() {
 }
 
 fn with(text: &str) -> Plan {
-    Plan { program: Some(Program { on: true, text: text.into() }), ..Plan::preset(Fuel::Bwr) }
+    Plan { program: Some(Program { on: true, text: text.into(), own: None }), ..Plan::preset(Fuel::Bwr) }
 }
 fn go(text: &str) -> Run {
     let plan = with(text);
@@ -336,16 +337,27 @@ fn strona_miesci_sie_wszedzie() {
     for english in [false, true] {
         elektrownia::tr::set_english(english);
         for (w, h, dpi) in SIZES {
-            for (text, run) in [(READY[2].text[english as usize], true), (READY[2].text[english as usize], false), (wide, true)] {
-                let what = format!("{w}x{h} angielski {english} praca {run} {:.12}", text);
+            let ready = READY[2].text[english as usize];
+            // Dlugi kod raz jest pod polem tekstowym strony, a raz w edytorze gry; ostatni raz strona pyta o zastapienie wlasnego.
+            for (text, run, field) in [(ready, true, false), (ready, false, true), (wide, true, true), (wide, true, false), (ready, false, false)] {
+                let what = format!("{w}x{h} angielski {english} praca {run} pole {field} {:.12}", text);
                 let mut a = app("strona", dpi);
                 a.open(with(text));
+                a.field = field;
                 if run {
                     a.start();
                     a.run.as_mut().unwrap().plant.run(8.0);
                 }
                 a.coding();
                 assert!(a.rules && a.program);
+                if text == ready && !run && !field {
+                    a.set_program(Some(Program { on: true, text: text.into(), own: Some("x = ".into()) }));
+                    for _ in 0..2 { a.frame(&Input { mouse: AWAY, touch: true, ..Default::default() }, w, h, 1.0 / 60.0); }
+                    let said = a.sheet().unwrap();
+                    assert!(a.hear(&serde_json::json!({ "text": format!("{} ", said.text), "marks": [0, 0] }).to_string()));
+                    a.frame(&Input { mouse: AWAY, ..Default::default() }, w, h, 1.0 / 60.0);
+                    assert!(a.sheet().unwrap().ask && a.sheet().unwrap().text == said.text, "{what}");
+                }
                 let phone = dpi > 1.0;
                 let mut last = vec![];
                 let mut pages = 0;
@@ -443,7 +455,7 @@ fn dyzur_programu_bez_zapisu() {
     let _g = tongue();
     let mut a = app("dyzur", 1.0);
     a.duty(3);
-    a.set_program(Some(Program { on: true, text: READY[0].text[0].into() }));
+    a.set_program(Some(Program { on: true, text: READY[0].text[0].into(), own: None }));
     a.run.as_mut().unwrap().plant.run(2.0);
     for _ in 0..3 { a.frame(&Input { mouse: AWAY, ..Default::default() }, 1600.0, 900.0, 1.0 / 60.0); }
     a.run.as_mut().unwrap().plant.time = DAY - 0.05;
@@ -458,4 +470,429 @@ fn dyzur_programu_bez_zapisu() {
     a.duty(5);
     assert!(a.run.as_ref().unwrap().plant.pilot.is_none() && a.plan.program.is_none());
     let _ = std::fs::remove_dir_all(&a.folder);
+}
+
+fn key(k: Key) -> Stroke {
+    Stroke { key: Some(k), ..Default::default() }
+}
+fn ctrl(k: Key) -> Stroke {
+    Stroke { key: Some(k), ctrl: true, ..Default::default() }
+}
+fn shift(k: Key) -> Stroke {
+    Stroke { key: Some(k), shift: true, ..Default::default() }
+}
+fn typed(t: &str) -> Vec<Stroke> {
+    t.chars().map(|c| if c == '\n' { key(Key::Enter) } else { Stroke { key: (c == ' ').then_some(Key::Space), text: c.into(), ..Default::default() } }).collect()
+}
+/// Te same klawisze ida do edytora i do gry, a gra ma ich nie sluchac, gdy edytor pisze.
+fn press(a: &mut App, [w, h]: [f32; 2], strokes: Vec<Stroke>) {
+    let keys = strokes.iter().filter_map(|q| q.key).collect();
+    let ctrl = strokes.iter().any(|q| q.ctrl);
+    a.frame(&Input { mouse: AWAY, keys, strokes, ctrl, ..Default::default() }, w, h, 1.0 / 60.0);
+    // Strona przewija sie do kursora w nastepnej klatce.
+    a.frame(&Input { mouse: AWAY, ..Default::default() }, w, h, 1.0 / 60.0);
+}
+/// Punkt w kodzie: linia od zera i odleglosc od lewego brzegu kodu.
+fn code_at(a: &App, line: usize, x: f32) -> [f32; 2] {
+    let q = a.sheet().expect("kod na ekranie");
+    [(q.paper[0]) * a.dpi + x * a.scale, (q.top + (line as f32 + 0.5) * q.row) * a.dpi]
+}
+/// Strona programu z tym tekstem i kursorem na koncu.
+fn editor(name: &str, text: &str, [w, h]: [f32; 2], dpi: f32, run: bool) -> App {
+    let mut a = app(name, dpi);
+    a.open(with(text));
+    if run { a.start() }
+    a.coding();
+    a.frame(&Input { mouse: AWAY, ..Default::default() }, w, h, 1.0 / 60.0);
+    let at = code_at(&a, 0, 60.0);
+    click(&mut a, at, [w, h], dpi > 1.0);
+    assert!(a.writing());
+    press(&mut a, [w, h], vec![ctrl(Key::End)]);
+    a
+}
+
+#[test]
+fn pisanie_wciecia_i_cofanie() {
+    let mut d = Desk::new("");
+    for t in ["def krok(e):", "\n", "if e.moc > 5:  # czy dużo?", "\n", "print(\"zażółć gęślą jaźń\")", "\n", "x = 1"] {
+        if t == "\n" { d.enter() } else { for c in t.chars() { d.write(&c.to_string()) } }
+    }
+    let all = "def krok(e):\n    if e.moc > 5:  # czy dużo?\n        print(\"zażółć gęślą jaźń\")\n        x = 1";
+    assert_eq!(d.text(), all);
+    assert!(d.fault().is_none(), "{:?}", d.fault());
+    // Dwukropek w komentarzu i w tekscie nie robi wciecia.
+    for (row, want) in [("x = 1  # tak:", ""), ("    print(\"a:\")", "    "), ("while x < 5:", "    "), ("    # :", "    ")] {
+        let mut d = Desk::new(row);
+        d.end(false);
+        d.enter();
+        assert_eq!(d.text(), format!("{row}\n{want}"));
+    }
+    // Backspace w wcieciu cofa o caly poziom, a Shift+Tab robi to z kazdego miejsca linii.
+    d.home(false);
+    d.backspace();
+    assert!(d.text().ends_with("\n    x = 1"));
+    d.tab(false);
+    d.end(false);
+    d.tab(true);
+    assert!(d.text().ends_with("\n    x = 1") && d.at() == d.text().len());
+    // Cofanie idzie po slowach i wraca do pustego tekstu, a ponawianie z powrotem.
+    let last = d.text().to_string();
+    let mut n = 0;
+    while !d.text().is_empty() { d.undo(); n += 1; assert!(n < 60) }
+    assert!(n > 15, "{n}");
+    for _ in 0..n { d.redo() }
+    assert_eq!(d.text(), last);
+    // Wciecie wielu linii; pusta zostaje pusta.
+    let mut d = Desk::new("a = 1\n\nb = 2\nc = 3");
+    d.go(2, false);
+    d.go("a = 1\n\nb = 2\n".len(), true);
+    d.tab(false);
+    assert_eq!(d.text(), "    a = 1\n\n    b = 2\nc = 3");
+    d.tab(true);
+    assert_eq!(d.text(), "a = 1\n\nb = 2\nc = 3");
+    // Wklejanie: koniec linii z Windows, tabulatory i znaki sterujace; za dlugi tekst nie wchodzi.
+    d.all();
+    d.paste("if 1:\r\n\tx = 'ż'\u{7}\r\n");
+    assert_eq!(d.text(), "if 1:\n    x = 'ż'\n");
+    d.paste(&"x".repeat(5 * TEXT));
+    assert!(d.full && d.text() == "if 1:\n    x = 'ż'\n");
+    // Przyciski nad klawiatura: Enter przeskakuje wstawiony dwukropek.
+    let mut d = Desk::new("");
+    d.insert("if |:");
+    d.write("e.scram");
+    d.enter();
+    assert_eq!(d.text(), "if e.scram:\n    ");
+}
+
+/// Losowe ruchy w edytorze: kursor nie staje w srodku litery, a cofanie wraca do poczatku.
+#[test]
+fn losowe_pisanie() {
+    let mut d = Dice(11);
+    for n in 0..300 {
+        let first = READY[n % 3].text[0];
+        let mut q = Desk::new(first);
+        for _ in 0..60 {
+            let pick = d.roll(3) == 0;
+            match d.roll(18) {
+                0 => q.write(d.pick(&["a", "ą", "🙂", " ", "1", ":", "漢"])),
+                1 => q.paste(d.pick(&["żółw\n  x", "\n\n", "1.5"])),
+                2 => q.enter(),
+                3 => q.tab(pick),
+                4 => q.backspace(),
+                5 => q.delete(),
+                6 => q.left(pick),
+                7 => q.right(pick),
+                8 => q.home(pick),
+                9 => q.end(pick),
+                10 => q.undo(),
+                11 => q.redo(),
+                12 => q.turn(d.roll(100) as f64 / 99.0),
+                13 => q.insert("if |:"),
+                14 => { let [a, b] = q.marks(); let t = q.text().to_string(); q.sync(&t, [a, b], None) }
+                15 => { let t: String = q.text().chars().filter(|c| *c != 'e' || d.roll(9) > 0).collect(); let len = t.encode_utf16().count(); q.sync(&t, [d.roll(len), d.roll(len)], Some(d.roll(len))) }
+                16 => q.cut(),
+                _ => { let at = d.roll(q.text().len()); if q.text().is_char_boundary(at) { q.go(at, pick) } }
+            }
+            assert!(q.text().is_char_boundary(q.at()) && q.text().is_char_boundary(q.from()));
+        }
+        let last = q.text().to_string();
+        for _ in 0..100 { q.undo() }
+        assert_eq!(q.text(), first);
+        for _ in 0..100 { q.redo() }
+        assert!(q.text() == last || q.text().len() > 0);
+    }
+}
+
+/// Pisanie nie rusza gry ani programu, ktory steruje; dopiero przycisk uruchamia nowa wersje.
+#[test]
+fn edytor_ma_fokus() {
+    let _g = tongue();
+    let z = [1920.0, 1080.0];
+    let text = "n = 0\ndef krok(e):\n    global n\n    n += 1\n    print(n)";
+    let mut a = editor("fokus", text, z, 1.0, true);
+    a.run.as_mut().unwrap().plant.run(5.5);
+    let (speed, items) = (a.run.as_ref().unwrap().speed, a.plan.items.len());
+    let said = |a: &App| a.run.as_ref().unwrap().plant.pilot.as_ref().unwrap().said();
+    let was = said(&a);
+    assert!(was >= 5);
+    // Litery s, v, l, h, cyfry, spacja: kazda jest skrotem gry.
+    press(&mut a, z, typed("\nif n > 4 svlhfr"));
+    let r = a.run.as_ref().unwrap();
+    assert!(!r.paused && r.speed == speed && r.plant.scram.is_none() && !a.real && !elektrownia::tr::english());
+    assert!(a.desk.text().ends_with("    print(n)\n    if n > 4 svlhfr"), "{}", a.desk.text());
+    // Polskie litery z AltGr przychodza bez Ctrl.
+    press(&mut a, z, "ąćęłńóśźż".chars().map(|c| Stroke { key: Some(Key::A), text: c.into(), ..Default::default() }).collect());
+    assert!(a.desk.text().ends_with("svlhfrąćęłńóśźż"));
+    // Blad jest widoczny, a stara wersja dalej liczy na tych samych zmiennych.
+    let q = a.sheet().unwrap();
+    assert!(q.line == 6 && q.note.contains("6"), "{q:?}");
+    let p = a.plan.program.clone().unwrap();
+    assert!(p.on && p.text == text && p.own.as_deref() == Some(a.desk.text()));
+    assert!(a.check.program.as_ref().unwrap().text == text);
+    a.run.as_mut().unwrap().plant.run(2.0);
+    assert!(said(&a) >= was + 2 && a.run.as_ref().unwrap().plant.pilot.as_ref().unwrap().flies());
+    // Z bledem nie da sie uruchomic.
+    a.fly();
+    assert!(a.message.is_some() && a.plan.program.as_ref().unwrap().text == text && said(&a) >= was + 2);
+    // Zamkniecie strony nie gubi tekstu, zapis projektu tez nie.
+    let draft = a.desk.text().to_string();
+    press(&mut a, z, vec![key(Key::Escape)]);
+    assert!(!a.writing() && a.rules, "pierwszy Escape oddaje klawiature");
+    press(&mut a, z, vec![key(Key::Escape)]);
+    assert!(!a.rules);
+    a.coding();
+    press(&mut a, z, vec![]);
+    assert_eq!(a.desk.text(), draft);
+    let plan = Plan::load(&a.plan.save()).unwrap();
+    assert_eq!(plan.program.as_ref().unwrap().own.as_deref(), Some(&*draft));
+    // Bez fokusu spacja znow zatrzymuje gre.
+    press(&mut a, z, vec![key(Key::Space)]);
+    assert!(a.run.as_ref().unwrap().paused && a.desk.text() == draft);
+    // Poprawiony tekst rusza z czystymi zmiennymi.
+    let at = code_at(&a, 0, 60.0);
+    click(&mut a, at, z, false);
+    press(&mut a, z, vec![ctrl(Key::End), shift(Key::Home), key(Key::Backspace)]);
+    press(&mut a, z, typed("e.moc_zadana = 0.9"));
+    assert!(a.sheet().unwrap().line == 0);
+    a.fly();
+    assert_eq!(said(&a), 0);
+    let p = a.plan.program.as_ref().unwrap();
+    assert!(p.on && p.text == a.desk.text() && p.own.is_none() && p.text.ends_with("\n    e.moc_zadana = 0.9"));
+    // Schowek: zaznaczenie wychodzi na zewnatrz, a wklejony tekst przychodzi z klawiszem.
+    press(&mut a, z, vec![ctrl(Key::A), ctrl(Key::C)]);
+    assert_eq!(a.copied.take().as_deref(), Some(a.desk.text()));
+    press(&mut a, z, vec![ctrl(Key::X), Stroke { key: Some(Key::V), text: "x = 1\r\n".into(), ctrl: true, shift: false }]);
+    assert!(a.desk.text() == "x = 1\n" && a.copied.is_some());
+    press(&mut a, z, vec![ctrl(Key::Z), ctrl(Key::Z)]);
+    assert!(a.desk.text().ends_with("0.9"));
+    assert_eq!(a.plan.items.len(), items);
+}
+
+/// W projekcie Backspace, Delete i Ctrl+Z z edytora nie dotykaja rysunku, a cofanie rysunku nie dotyka programu.
+#[test]
+fn edytor_nie_rusza_projektu() {
+    let _g = tongue();
+    let z = [1920.0, 1080.0];
+    let mut a = editor("projekt", READY[0].text[0], z, 1.0, false);
+    a.chosen = a.plan.first(Kind::Turbine).map(|i| i.id);
+    let items = a.plan.items.clone();
+    press(&mut a, z, typed("  # moje"));
+    press(&mut a, z, vec![key(Key::Backspace), key(Key::Delete), key(Key::F), key(Key::R), key(Key::Space), ctrl(Key::Z)]);
+    assert!(a.plan.items == items && a.run.is_none() && a.chosen.is_some());
+    press(&mut a, z, typed("x"));
+    let draft = a.desk.text().to_string();
+    assert!(draft != READY[0].text[0]);
+    // Usuniecie i cofniecie elementu juz bez edytora.
+    a.automation(false);
+    press(&mut a, z, vec![key(Key::Delete)]);
+    assert!(a.plan.items.len() < items.len());
+    press(&mut a, z, vec![ctrl(Key::Z)]);
+    assert!(a.plan.items == items && a.plan.program.as_ref().unwrap().own.as_deref() == Some(&*draft));
+}
+
+#[test]
+fn gotowy_staje_sie_wlasnym_i_wraca() {
+    let _g = tongue();
+    let z = [1920.0, 1080.0];
+    let mut a = editor("wlasny", READY[1].text[0], z, 1.0, true);
+    press(&mut a, z, typed(" # ja"));
+    let mine = a.desk.text().to_string();
+    assert!(a.plan.program.as_ref().unwrap().mine() == Some(&*mine) && mine != READY[1].text[0]);
+    // Cofniecie do gotowego tekstu znaczy, ze wlasnego nie ma.
+    press(&mut a, z, vec![ctrl(Key::Z); 4]);
+    assert!(a.desk.text() == READY[1].text[0] && a.plan.program.as_ref().unwrap().mine().is_none());
+    press(&mut a, z, vec![ctrl(Key::Y); 4]);
+    assert_eq!(a.plan.program.as_ref().unwrap().mine(), Some(&*mine));
+    // Gotowy steruje od razu, a wlasny czeka.
+    a.choose(Some(2));
+    let p = a.plan.program.clone().unwrap();
+    assert!(p.on && p.text == READY[2].text[0] && p.own.as_deref() == Some(&*mine));
+    // Zmiana gotowego skasowalaby wlasny: tekst stoi, a strona pyta.
+    let at = code_at(&a, 0, 60.0);
+    click(&mut a, at, z, false);
+    press(&mut a, z, typed("x"));
+    assert!(a.sheet().unwrap().ask && a.desk.text() == READY[2].text[0] && a.plan.program.as_ref() == Some(&p));
+    a.choose(None);
+    press(&mut a, z, vec![]);
+    let q = a.plan.program.clone().unwrap();
+    assert!(a.desk.text() == mine && q.text == mine && q.own.is_none() && !a.sheet().unwrap().ask);
+    // Swiadome zastapienie: gotowy steruje dalej, a pisac mozna od razu.
+    a.choose(Some(0));
+    a.replace();
+    let p = a.plan.program.clone().unwrap();
+    assert!(p.mine().is_none() && p.text == READY[0].text[0]);
+    // Zmiana jezyka zmienia gotowy program, a wlasnego nie rusza.
+    elektrownia::tr::set_english(true);
+    press(&mut a, z, vec![]);
+    assert_eq!(a.desk.text(), READY[0].text[1]);
+    let q = a.sheet().unwrap();
+    assert!(q.note.is_empty() && q.names[3] == "Run from the start", "{q:?}");
+    elektrownia::tr::set_english(false);
+}
+
+/// Projekt bez programu: pisanie zaczyna sie od pierwszego gotowego i niczego nie wlacza.
+#[test]
+fn pierwszy_wlasny_program() {
+    let _g = tongue();
+    let z = [1920.0, 1080.0];
+    let mut a = app("pierwszy", 1.0);
+    a.open(Plan::preset(Fuel::Bwr));
+    a.start();
+    a.coding();
+    press(&mut a, z, vec![]);
+    let at = code_at(&a, 0, 60.0);
+    click(&mut a, at, z, false);
+    assert!(a.plan.program.is_none(), "samo patrzenie nie zmienia projektu");
+    press(&mut a, z, vec![ctrl(Key::End)]);
+    press(&mut a, z, typed("x"));
+    press(&mut a, z, typed("y"));
+    let p = a.plan.program.clone().unwrap();
+    assert!(!p.on && p.text == READY[0].text[0] && a.desk.text() == format!("{}xy", p.text) && p.own.as_deref() == Some(a.desk.text()));
+    assert!(a.run.as_ref().unwrap().plant.pilot.is_none());
+    // Wlacznik uruchamia to, co widac, wiec z bledem zostaje wylaczony.
+    a.fly();
+    assert!(!a.plan.program.as_ref().unwrap().on);
+    press(&mut a, z, vec![key(Key::Backspace), key(Key::Backspace)]);
+    a.fly();
+    assert!(a.plan.program.as_ref().unwrap().on && a.run.as_ref().unwrap().plant.pilot.is_some());
+}
+
+/// Mysz zaznacza, a kursor nigdy nie wychodzi z ekranu, w pionie ani w poziomie.
+#[test]
+fn zaznaczanie_i_przewijanie() {
+    let _g = tongue();
+    let z = [1920.0, 1080.0];
+    let text: String = (0..120).map(|n| format!("zmienna{n} = {n}\n")).collect();
+    let mut a = editor("mysz", &text, z, 1.0, false);
+    let shown = |a: &mut App, line: usize| {
+        let y = code_at(a, line, 0.0)[1];
+        assert!(y > 80.0 && y < 1070.0, "linia {line}: {y}");
+    };
+    shown(&mut a, 120);
+    press(&mut a, z, vec![key(Key::PageUp)]);
+    let line = |a: &App| a.desk.text()[..a.desk.at()].matches('\n').count();
+    let n = line(&a);
+    assert!((20..90).contains(&n), "{n}");
+    shown(&mut a, n);
+    press(&mut a, z, vec![ctrl(Key::Home)]);
+    shown(&mut a, 0);
+    // Shift ze strzalkami i samo Up na pierwszej linii.
+    press(&mut a, z, vec![shift(Key::Down), shift(Key::Down), shift(Key::Right)]);
+    assert_eq!(a.desk.picked(), "zmienna0 = 0\nzmienna1 = 1\nz");
+    press(&mut a, z, vec![key(Key::Left), key(Key::Up)]);
+    assert!(a.desk.at() == 0 && a.desk.picked().is_empty());
+    // Przeciagniecie mysza od poczatku drugiej linii do trzeciej.
+    let (from, to) = (code_at(&a, 1, 44.0), code_at(&a, 2, 44.0 + 200.0));
+    a.frame(&Input { mouse: from, pressed: true, left: true, ..Default::default() }, z[0], z[1], 1.0 / 60.0);
+    a.frame(&Input { mouse: to, left: true, ..Default::default() }, z[0], z[1], 1.0 / 60.0);
+    a.frame(&Input { mouse: to, released: true, ..Default::default() }, z[0], z[1], 1.0 / 60.0);
+    assert_eq!(a.desk.picked(), "zmienna1 = 1\nzmienna2 = 2");
+    press(&mut a, z, typed("y"));
+    assert!(a.desk.text().starts_with("zmienna0 = 0\ny\nzmienna3"));
+    // Mysz trzymana pod dolnym brzegiem przewija strone.
+    let from = code_at(&a, 3, 60.0);
+    a.frame(&Input { mouse: from, pressed: true, left: true, ..Default::default() }, z[0], z[1], 1.0 / 60.0);
+    for _ in 0..60 { a.frame(&Input { mouse: [from[0], z[1] - 2.0], left: true, ..Default::default() }, z[0], z[1], 1.0 / 60.0); }
+    assert!(line(&a) > 60, "{}", line(&a));
+    // Dluga linia: tekst przesuwa sie w bok, a jego litery nie wychodza z ramki.
+    press(&mut a, z, vec![key(Key::Left)]);
+    press(&mut a, z, typed(&"dlugie_slowo + ".repeat(20)));
+    let right = |a: &mut App| {
+        let (box_, s) = (a.sheet().unwrap().paper, a.scale);
+        let row = code_at(a, line(a), 0.0)[1];
+        let all: Vec<[f32; 4]> = a.paint().shapes.iter().filter(|q| q.geo[0] == 2.0 && (q.ab[1] - row).abs() < 12.0 * s && q.ab[0] > box_[0] + 40.0 * s && q.ab[0] < box_[0] + box_[2]).map(|q| q.ab).collect();
+        assert!(all.iter().all(|r| r[2] <= box_[0] + box_[2]), "{all:?}");
+        all.iter().map(|r| r[2]).fold(0.0, f32::max) - box_[0] - box_[2]
+    };
+    let gap = right(&mut a);
+    assert!((-80.0..0.0).contains(&gap), "{gap}");
+    press(&mut a, z, vec![key(Key::Home)]);
+    assert!(right(&mut a) > -40.0);
+}
+
+/// Palec stuka w liczbe, a pod kodem pojawia sie suwak. Zmiana nie rusza programu, ktory steruje.
+#[test]
+fn liczba_pod_suwakiem() {
+    let _g = tongue();
+    for (text, at, high) in [("x = 0.5", 5, 1.0), ("e.moc_zadana = 1", 15, 1.0), ("x = 1", 5, 10.0), ("x = 60", 4, 200.0), ("x = 1.25", 6, 5.0), ("x = 3600", 8, 10_000.0)] {
+        let mut d = Desk::new(text);
+        d.go(at, false);
+        let q = d.dial().unwrap_or_else(|| panic!("{text}"));
+        assert!((q.high - high).abs() < 1e-9, "{text}: {q:?}");
+        // W czasie ciagniecia zakres stoi, a calosc cofa sie jednym ruchem.
+        for k in [0.0, 1.0, 0.25] { d.turn(k) }
+        let v: f64 = d.text().rsplit(' ').next().unwrap().parse().unwrap();
+        assert!((v - 0.25 * high).abs() < 0.51 && d.dial().unwrap().high == q.high, "{}", d.text());
+        d.loose();
+        d.undo();
+        assert_eq!(d.text(), text);
+    }
+    for (text, at) in [("x1 = y", 2), ("x = 5  # 7", 10), ("x = 'a 7'", 8), ("x = 1.2.3", 6), ("e.moc", 4), ("", 0)] {
+        let mut d = Desk::new(text);
+        d.go(at, false);
+        assert!(d.dial().is_none(), "{text}");
+    }
+    let (w, h) = (1080.0, 2340.0);
+    let text = "def krok(e):\n    e.moc_zadana = 0.5\n";
+    let mut a = editor("suwak-liczby", text, [w, h], 3.0, true);
+    press(&mut a, [w, h], vec![key(Key::Up), key(Key::End)]);
+    a.frame(&Input { mouse: AWAY, touch: true, ..Default::default() }, w, h, 1.0 / 60.0);
+    let y = code_at(&a, 3, 0.0)[1] - 0.5 * 24.0 * a.scale + (10.0 + 12.0 + 22.0 + 24.0) * a.scale;
+    let i = Input { mouse: [w * 0.3, y], pressed: true, left: true, touch: true, ..Default::default() };
+    a.frame(&i, w, h, 1.0 / 60.0);
+    a.frame(&Input { mouse: [w * 0.8, y], pressed: false, ..i.clone() }, w, h, 1.0 / 60.0);
+    a.frame(&Input { mouse: [w * 0.8, y], released: true, touch: true, ..Default::default() }, w, h, 1.0 / 60.0);
+    let v: f64 = a.desk.text().trim().rsplit(' ').next().unwrap().parse().unwrap();
+    assert!((0.75..0.95).contains(&v), "{}", a.desk.text());
+    let p = a.plan.program.as_ref().unwrap();
+    assert!(p.text == text && p.own.as_deref() == Some(a.desk.text()));
+}
+
+/// Rozmowa z polem tekstowym strony: znaki po 16 bitow, wciecie, przyciski, suwak i odmowa.
+#[test]
+fn pole_tekstowe_strony() {
+    let _g = tongue();
+    let (w, h) = (1170.0, 2532.0);
+    let mut a = app("pole", 3.0);
+    a.field = true;
+    a.open(with(READY[0].text[0]));
+    a.start();
+    assert!(a.sheet().is_none() && !a.hear(r#"{"text":"x","marks":[1,1]}"#));
+    a.coding();
+    let frame = |a: &mut App| { a.frame(&Input { mouse: AWAY, touch: true, ..Default::default() }, w, h, 1.0 / 60.0); };
+    frame(&mut a);
+    let q = a.sheet().unwrap();
+    assert!(q.whole && q.text == READY[0].text[0] && q.names.len() == 4 && q.bits.iter().any(|b| b == "e.moc_zadana ="), "{q:?}");
+    let say = |a: &mut App, text: &str, at: usize, more: &str| {
+        let t = format!(r#"{{"text":{},"marks":[{at},{at}]{more}}}"#, serde_json::to_string(text).unwrap());
+        assert!(a.hear(&t), "{t}");
+        frame(a);
+        a.sheet().unwrap()
+    };
+    // Emotka to dwa znaki po 16 bitow. Enter dostaje wciecie, a kursor staje za nim.
+    let q = say(&mut a, "# 🙂ż\ndef krok(e):\n", 19, r#","enter":18"#);
+    assert_eq!((q.text.as_str(), q.marks), ("# 🙂ż\ndef krok(e):\n    ", [23, 23]));
+    let n = q.bits.iter().position(|b| b == "e.moc_zadana =").unwrap();
+    let q = say(&mut a, &q.text, 23, &format!(r#","act":"{n}""#));
+    let q = say(&mut a, &format!("{}1", q.text), q.marks[0] + 1, "");
+    assert!(q.text.ends_with("    e.moc_zadana = 1") && q.line == 0 && q.dial.as_ref().unwrap().1 == 1.0, "{q:?}");
+    // Suwak ciagniety przez kilka klatek cofa sie jednym ruchem.
+    let q = say(&mut a, &q.text, q.marks[0], r#","dial":0.3"#);
+    let q = say(&mut a, &q.text, q.marks[0], r#","dial":0.7"#);
+    let q = say(&mut a, &q.text, q.marks[0], r#","act":"loose""#);
+    let q = say(&mut a, &q.text, q.marks[0], r#","act":"undo""#);
+    assert!(q.text.ends_with("e.moc_zadana = 1"), "{}", q.text);
+    let q = say(&mut a, &q.text, q.marks[0], r#","dial":0.8"#);
+    assert!(q.text.ends_with("= 0.8") && a.plan.program.as_ref().unwrap().text == READY[0].text[0]);
+    let q = say(&mut a, &q.text, q.marks[0], r#","act":"fly""#);
+    assert!(a.plan.program.as_ref().unwrap().text == q.text && a.run.as_ref().unwrap().plant.pilot.as_ref().unwrap().flies());
+    let q = say(&mut a, &format!("{}\n    if", q.text), 0, "");
+    assert!(q.line == 4 && !q.note.is_empty());
+    let undone = say(&mut a, &q.text, 0, r#","act":"undo""#);
+    assert!(undone.text.len() < q.text.len());
+    // Gotowy przy wlasnym: pole dostaje z powrotem stary tekst i pytanie.
+    a.choose(Some(1));
+    let q = say(&mut a, "x", 1, "");
+    assert!(q.ask && q.text == READY[1].text[0]);
+    assert!(!say(&mut a, &q.text, 0, r#","act":"mine""#).ask && a.desk.text().starts_with("# 🙂ż"));
 }

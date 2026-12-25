@@ -1,12 +1,17 @@
-//! Strona programu: gotowe programy, wlacznik, kod, blad i to, co wypisal `print`.
-//! Kazda zmiana programu przechodzi przez `set_program`, a kod rysuje `code_box`, wiec edytor zastapi tylko to drugie.
+//! Strona programu: gotowe programy, wlacznik, edytor, blad i to, co wypisal `print`.
+//! Pisanie zmienia tylko tekst na biurku (`Desk`) i `own` w projekcie. Steruje `text`, a zmienia go dopiero przycisk.
+//! Kazda zmiana programu przechodzi przez `set_program`.
 
 use super::*;
-use crate::pilot::{board, known, Pilot, Program, READY};
-use crate::script::Fault;
+use crate::desk::note;
+use crate::pilot::{board, known, Program, FIELDS, READY};
+use crate::script::{Fault, Slip};
+use serde::{Deserialize, Serialize};
 
 /// Tyle ostatnich linii z `print` widac pod kodem.
 const SEEN: usize = 8;
+/// Wysokosc linii kodu.
+const ROW: f32 = 24.0;
 
 impl App {
     /// Lekcje i magiczne zrodlo obywaja sie bez programow.
@@ -29,15 +34,98 @@ impl App {
         }
     }
 
-    /// Zapisuje program w projekcie i sadza go za sterami pracujacej elektrowni. Zmienne zaczynaja od nowa.
-    pub fn set_program(&mut self, new: Option<Program>) {
+    /// Zapisuje program w projekcie. Nowa wersja siada za sterami pracujacej elektrowni, a samo pisanie jej nie rusza.
+    pub fn set_program(&mut self, mut new: Option<Program>) {
+        // Wlasny tekst, ktory steruje, nie potrzebuje drugiej kopii.
+        if let Some(p) = &mut new { p.own = p.own.take().filter(|t| *t != p.text) }
         if self.plan.program == new { return }
-        if self.run.is_none() { self.mark() }
+        let old = self.script();
         self.saved = false;
         self.plan.program = new.clone();
         self.check.program = new;
+        let new = self.script();
+        // Inny tekst z zewnatrz trafia takze na biurko.
+        if old.text != new.text && self.desk.text() != new.text { self.desk = Desk::default() }
+        if (old.on, old.text) != (new.on, new.text) { self.seat() }
+    }
+    /// Program siada za sterami z czystymi zmiennymi.
+    fn seat(&mut self) {
         self.heard = 0;
         if let Some(r) = &mut self.run { board(&mut r.plant, self.check.program.as_ref()) }
+    }
+    /// Program z projektu, a gdy go nie ma, pierwszy gotowy.
+    fn script(&self) -> Program {
+        self.plan.program.clone().unwrap_or_else(|| Program { text: READY[0].text[english() as usize].into(), ..Default::default() })
+    }
+    /// Uruchamia to, co widac w edytorze, z czystymi zmiennymi. Z bledem dalej steruje poprzednia wersja.
+    pub fn fly(&mut self) {
+        self.unfold();
+        if self.desk.fault().is_some() { return self.say(tr("Najpierw popraw błąd w czerwonej linii.")) }
+        let (p, text) = (self.script(), self.desk.text().to_string());
+        let own = if known(&text).is_some() { p.mine().map(String::from) } else { None };
+        let new = Some(Program { on: true, text, own });
+        if self.plan.program == new { self.seat() } else { self.set_program(new) }
+    }
+    /// Otwiera w edytorze gotowy program albo, bez numeru, wlasny. Dzialajacy tekst od razu zastepuje poprzedni.
+    pub fn choose(&mut self, n: Option<usize>) {
+        let p = self.script();
+        let mine = p.mine().map(String::from);
+        let Some(text) = n.map(|n| READY[n].text[english() as usize].to_string()).or(mine.clone()) else { return };
+        (self.desk, self.slid, self.ask) = (Desk::new(&text), 0.0, false);
+        if self.desk.fault().is_none() { self.set_program(Some(Program { text, own: mine, ..p })) }
+    }
+    /// Klada na biurko tekst z projektu, jezeli lezy tam cos innego. Gotowy program jest w jezyku gry.
+    fn unfold(&mut self) {
+        let p = self.script();
+        let on = known(self.desk.text());
+        if on.is_none() && p.mine() != Some(self.desk.text()) {
+            (self.desk, self.slid, self.ask) = (Desk::new(if known(&p.text).is_some() { &p.text } else { p.mine().unwrap_or(READY[0].text[0]) }), 0.0, false);
+        }
+        if let Some(t) = known(self.desk.text()).map(|n| READY[n].text[english() as usize]).filter(|t| *t != self.desk.text()) { self.desk = Desk::new(t) }
+    }
+    /// Zmiana tekstu, z klawiatury albo z pola na stronie. Gotowy program staje sie przez nia „Twoim”.
+    fn edit_code(&mut self, f: impl FnOnce(&mut Desk)) {
+        let was = self.desk.clone();
+        f(&mut self.desk);
+        if std::mem::take(&mut self.desk.full) { self.say(tr(Slip::TooLong.text()[0])) }
+        if self.desk.text() == was.text() { return }
+        let mut p = self.script();
+        let own = known(self.desk.text()).is_none().then(|| self.desk.text().to_string());
+        // Wlasny program jest jeden, wiec zmiana gotowego skasowalaby ten odlozony.
+        if known(was.text()).is_some() && own.is_some() && p.own.is_some() {
+            (self.desk, self.ask) = (was, true);
+            return;
+        }
+        p.own = own;
+        self.set_program(Some(p));
+    }
+    /// Gracz woli zmieniac gotowy program: wlasny znika.
+    pub fn replace(&mut self) {
+        let mut p = self.script();
+        p.own = None;
+        self.ask = false;
+        self.set_program(Some(p));
+    }
+    /// Czy klawiatura pisze program zamiast sterowac gra.
+    pub fn writing(&self) -> bool {
+        self.focus && self.rules && self.program && !self.menu && self.codes()
+    }
+    /// Blad do pokazania: ten, na ktorym stanal program, albo ten w pisanym tekscie.
+    fn wrong(&self) -> Option<Fault> {
+        let q = self.run.as_ref().and_then(|r| r.plant.pilot.as_ref()).filter(|_| !self.differs());
+        q.and_then(|q| q.fault.clone()).or(self.desk.fault().cloned())
+    }
+    /// Czy w edytorze jest cos innego niz to, co steruje. Gotowy program w drugim jezyku to dalej ten sam.
+    fn differs(&self) -> bool {
+        let (p, n) = (self.script(), known(self.desk.text()));
+        p.text != self.desk.text() && (n.is_none() || n != known(&p.text))
+    }
+    fn fly_name(&self) -> &'static str {
+        let flown = self.run.as_ref().is_some_and(|r| r.plant.pilot.is_some());
+        tr(if self.differs() { "Uruchom zmiany" } else if flown { "Uruchom od nowa" } else { "Uruchom program" })
+    }
+    fn waits(&self) -> &'static str {
+        tr(if self.script().on { "Zmiany jeszcze nie działają. Steruje poprzednia wersja." } else { "Zmiany jeszcze nie działają." })
     }
     /// Gracz zlapal za suwak mocy.
     pub(super) fn seize(&mut self) {
@@ -62,15 +150,14 @@ impl App {
         }
     }
 
-    pub(super) fn program_body(&mut self, k: &mut Ink, x0: f32, w: f32) -> f32 {
+    pub(super) fn program_body(&mut self, k: &mut Ink, x0: f32, w: f32, high: f32) -> f32 {
         let s = self.scale;
         let narrow = w < 1000.0 * s;
         let pad = if narrow { 14.0 } else { 32.0 } * s;
         let (x, wide) = (x0 + pad, w - 2.0 * pad);
-        let old = self.plan.program.clone();
-        let mut new = old.clone().unwrap_or_else(|| Program { on: false, text: READY[0].text[english() as usize].into() });
-        let chosen = known(&new.text);
-        let text = chosen.map_or(new.text.clone(), |n| READY[n].text[english() as usize].into());
+        self.unfold();
+        let p = self.script();
+        let chosen = known(self.desk.text());
 
         // --- naglowek ---
         let mut y = 46.0 * s;
@@ -85,15 +172,17 @@ impl App {
         let pilot = self.run.as_ref().and_then(|r| r.plant.pilot.as_ref());
         let blind = self.run.as_ref().is_some_and(|r| !r.plant.auto);
         let state = match pilot {
-            _ if !new.on => "wyłączony, sterujesz sam",
+            _ if !p.on => "wyłączony, sterujesz sam",
             None => "ruszy razem z elektrownią",
             Some(q) if !q.flies() => "zatrzymał się na błędzie",
             _ if blind => "automat jest wyłączony, więc nic nie rusza",
             _ => "steruje",
         };
-        if k.switch([x, y, list, 56.0 * s], tr("Program steruje mocą"), tr(state), new.on) { new.on = !new.on }
+        if k.switch([x, y, list, 56.0 * s], tr("Program steruje mocą"), tr(state), p.on) {
+            if p.on { self.set_program(Some(Program { on: false, ..p.clone() })) } else { self.fly() }
+        }
         y += 68.0 * s;
-        let mine = chosen.is_none().then_some(("Twój program", "Wczytany razem z projektem."));
+        let mine = p.mine().map(|_| ("Twój program", "Zostaje w projekcie także wtedy, gdy wybierzesz gotowy."));
         for (n, (name, about)) in READY.iter().map(|r| (r.name, r.about)).chain(mine).enumerate() {
             let on = chosen.unwrap_or(READY.len()) == n;
             // Tlo jest pod tekstem, a jego wysokosc znamy dopiero po zlamaniu linii.
@@ -103,22 +192,47 @@ impl App {
             k.text(x + 16.0 * s, y + 27.0 * s, tr(name), 18.5, Bold, if on { ACCENT } else { LINE });
             let end = k.p.wrap(x + 16.0 * s, y + 51.0 * s, list - 32.0 * s, tr(about), 16.0 * s, alpha(LINE, 0.8)) - 8.0 * s;
             for q in &mut k.p.shapes[back..back + 2] { q.ab[3] = end }
-            if k.hit([x, y, list, end - y]) && n < READY.len() { new.text = READY[n].text[english() as usize].into() }
+            if k.hit([x, y, list, end - y]) && !on { self.choose((n < READY.len()).then_some(n)) }
             y = end + 10.0 * s;
         }
         if self.run.as_ref().is_some_and(|r| r.shift.is_some()) {
             y = k.p.wrap(x, y + 18.0 * s, list, tr("Wynik dyżuru, na którym sterował program, nie zapisuje się."), 16.0 * s, ACCENT) - 8.0 * s;
         }
 
-        // --- kod i to, co z niego wyszlo ---
+        // --- uruchamianie ---
         let (cx, cw) = if narrow { (x, wide) } else { (x + list + 32.0 * s, wide - list - 32.0 * s) };
         let mut cy = if narrow { y + 8.0 * s } else { top };
-        let fault = match pilot {
-            Some(q) => q.fault.clone(),
-            None if chosen.is_some() => None,
-            None => Pilot::new(&new.text).fault,
-        };
-        if let Some(f) = &fault {
+        if self.ask {
+            let end = k.p.wrap(cx, cy + 20.0 * s, cw, tr(ASK), 17.0 * s, ACCENT) - 6.0 * s;
+            let half = ((cw - 10.0 * s) / 2.0).min(240.0 * s);
+            if k.button([cx, end, half, 44.0 * s], tr("Zastąp mój"), false) { self.replace() }
+            if k.button([cx + half + 10.0 * s, end, half, 44.0 * s], tr("Otwórz mój"), false) { self.choose(None) }
+            cy = end + 58.0 * s;
+        } else {
+            if k.button([cx, cy, 190.0 * s, 44.0 * s], self.fly_name(), self.differs() && self.desk.fault().is_none()) { self.fly() }
+            let t = if self.differs() { self.waits() } else { tr(if self.touched { "Stuknij w kod, aby go zmienić." } else { "Kliknij w kod, aby go zmienić." }) };
+            k.p.wrap(cx + 204.0 * s, cy + if narrow { 14.0 } else { 27.0 } * s, cw - 204.0 * s, t, 16.0 * s, hex(0xB9C9E8));
+            // Miejsce na trzy wiersze, zeby kod nie skakal w czasie pisania.
+            cy += if narrow { 68.0 } else { 56.0 } * s;
+        }
+
+        // --- kod i to, co z niego wyszlo ---
+        let start = cy;
+        cy = self.code_box(k, [cx, cy, cw], high) + 12.0 * s;
+        self.paper = Some(([cx, start, cw, cy - 12.0 * s - start], start + 10.0 * s));
+        let turning = self.drag == Drag::Slider(DIAL);
+        // Pole tekstowe strony samo mowi, kiedy gracz puscil suwak.
+        if !turning && !self.field { self.desk.loose() }
+        if let Some(d) = self.desk.dial().filter(|_| self.touched && !self.field && (self.focus || turning)) {
+            let r = [cx, cy, cw, 60.0 * s];
+            if k.i.click() && k.over(r) { self.focus = true }
+            let value = self.desk.text()[d.range.clone()].to_string();
+            if let Some(v) = k.slider(DIAL, &mut self.drag, cx + 14.0 * s, cy + 22.0 * s, cw - 28.0 * s, tr("Zmień liczbę"), &value, (d.value / d.high) as f32) {
+                self.edit_code(|d| d.turn(v as f64));
+            }
+            cy += 72.0 * s;
+        }
+        if let Some(f) = self.wrong() {
             let [what, tip] = f.text();
             let back = k.p.shapes.len();
             k.p.rect(cx, cy, cw, 10.0, 8.0 * s, alpha(RED, 0.18));
@@ -128,45 +242,291 @@ impl App {
             for q in &mut k.p.shapes[back..back + 2] { q.ab[3] = end }
             cy = end + 12.0 * s;
         }
-        let view = [self.scroll[3], self.scroll[3] + self.high];
-        cy = code_box(k, &text, fault.as_ref(), [cx, cy, cw], view) + 30.0 * s;
+        cy += 18.0 * s;
         k.text(cx, cy, tr("Co wypisał print"), 17.5, Medium, hex(0xB9C9E8));
-        let lines = pilot.map_or(&[][..], |q| q.lines());
+        let lines = self.printed();
         if lines.is_empty() { cy = k.p.wrap(cx, cy + 28.0 * s, cw, tr("Na razie nic."), 16.5 * s, alpha(LINE, 0.6)) }
         for t in &lines[lines.len().saturating_sub(SEEN)..] { cy = k.p.wrap(cx, cy + 28.0 * s, cw, t, 16.5 * s, LINE) - 23.0 * s }
-        if new != old.clone().unwrap_or_default() && (old.is_some() || new.on || known(&new.text) != Some(0)) { self.set_program(Some(new)) }
         y.max(cy + 24.0 * s)
+    }
+    fn printed(&self) -> &[String] {
+        self.run.as_ref().and_then(|r| r.plant.pilot.as_ref()).map_or(&[], |q| q.lines())
+    }
+
+    /// Kod z numerami linii, kursorem i zaznaczeniem. Zwraca, gdzie sie konczy; `high` to widoczna wysokosc strony.
+    fn code_box(&mut self, k: &mut Ink, [x, y, w]: [f32; 3], high: f32) -> f32 {
+        let s = k.s;
+        let (row, left) = (ROW * s, 44.0 * s);
+        let free = w - left - 14.0 * s;
+        let mut px = (17.0 * s).floor().max(8.0);
+        if self.field {
+            // Pod polem tekstowym strony kod sluzy tylko do czytania, wiec za dlugie linie maleja.
+            let long = self.desk.text().lines().map(|t| *steps(k.p, t, px).last().unwrap()).fold(1.0, f32::max);
+            px = (px * (free / long).clamp(0.7, 1.0)).floor().max(8.0);
+            self.slid = 0.0;
+        } else {
+            let page = ((high / row) as isize - 2).max(1);
+            let spot = [x, y + 10.0 * s, left, row];
+            let count = self.desk.text().split('\n').count();
+            let area = [x, y, w, count as f32 * row + 20.0 * s];
+            let was = (self.desk.at(), self.desk.text().len());
+            let mut moved = false;
+            if k.hit(area) {
+                let to = self.under(k, spot, px);
+                self.desk.go(to, k.i.shift && self.focus);
+                self.focus = true;
+                self.beat = self.time;
+                if !k.i.touch { self.drag = Drag::Text }
+            } else if self.drag == Drag::Text && k.i.left {
+                let to = self.under(k, spot, px);
+                if to != self.desk.at() { self.desk.go(to, true) }
+                // Za brzegiem strona przewija sie, dopoki przycisk jest wcisniety.
+                moved = true;
+            }
+            if self.focus {
+                let i = k.i;
+                for q in &i.strokes { self.stroke(k.p, q, page, px) }
+                moved |= !i.strokes.is_empty();
+            }
+            if was != (self.desk.at(), self.desk.text().len()) { self.beat = self.time }
+            if moved { self.follow(k.p, y + 10.0 * s, row, free, high, px) }
+        }
+        let text = self.desk.text().to_string();
+        let lines: Vec<&str> = text.split('\n').collect();
+        let end = y + lines.len() as f32 * row + 20.0 * s;
+        let fault = self.wrong();
+        let live = self.focus && !self.field;
+        k.p.rect(x, y, w, end - y, 8.0 * s, k.l.deep);
+        if live { k.p.frame(x, y, w, end - y, 8.0 * s, 1.5 * s, ACCENT) }
+        let (picked, view) = (self.desk.span(), [self.scroll[3], self.scroll[3] + self.high]);
+        let (mut from, mut long) = (0, 0.0f32);
+        let brink = x + left + free;
+        for (n, t) in lines.iter().enumerate() {
+            let (start, ly) = (from, y + 10.0 * s + n as f32 * row);
+            from += t.len() + 1;
+            let step = steps(k.p, t, px);
+            long = long.max(*step.last().unwrap());
+            if ly + row < view[0] || ly > view[1] { continue }
+            let bad = fault.as_ref().filter(|f| f.line as usize == n + 1);
+            if bad.is_some() { k.p.rect(x, ly, w, row, 0.0, alpha(RED, 0.35)) }
+            let (base, x0) = (ly + 17.5 * s, x + left - self.slid);
+            let place = |at: usize| x0 + step[t[..at].chars().count()];
+            if !picked.is_empty() && picked.start < from && picked.end > start && !self.field {
+                let a = place(picked.start.max(start) - start);
+                // Zaznaczony koniec wiersza widac jako kawalek za ostatnia litera.
+                let b = if picked.end >= from { place(t.len()) + 0.4 * px } else { place(picked.end - start) };
+                let (a, b) = (a.max(x + left - 2.0 * s), b.min(brink));
+                if b > a { k.p.rect(a, ly, b - a, row, 0.0, alpha(ACCENT, if live { 0.35 } else { 0.18 })) }
+            }
+            k.p.right(x + left - 14.0 * s, base, &(n + 1).to_string(), 14.0 * s, Regular, if bad.is_some() { LINE } else { alpha(LINE, 0.45) });
+            let first = k.p.shapes.len();
+            let green = note(t);
+            let mut at = 0;
+            for word in t.split_inclusive([' ', '\t']) {
+                let code = word.trim_end_matches([' ', '\t']);
+                // Komentarz moze sie zaczac w srodku slowa.
+                let cut = green.clamp(at, at + code.len()) - at;
+                for (from, part, c) in [(at, &code[..cut], LINE), (at + cut, &code[cut..], GREEN)] {
+                    if !part.is_empty() { k.p.text(place(from), base, part, px, Regular, c); }
+                }
+                at += word.len();
+            }
+            let tail = place(t.len()) + 24.0 * s;
+            k.p.crop(first, [x + left - 2.0 * s, ly - row, brink, ly + 2.0 * row]);
+            // Blad miesci sie obok linii tylko na szerokim ekranie; w calosci jest pod kodem.
+            if let Some(what) = bad.map(|f| f.text()[0].clone()) {
+                if k.p.width(&what, 15.0 * s, Regular) < brink - tail { k.p.text(tail, base, &what, 15.0 * s, Regular, alpha(LINE, 0.8)); }
+            }
+            let caret = self.desk.at();
+            if live && caret >= start && caret < from && (self.time - self.beat) % 1.06 < 0.53 {
+                let c = place(caret - start);
+                if c >= x + left - 2.0 * s && c <= brink { k.p.rect(c.round() - s, ly + 2.0 * s, (2.0 * s).max(1.0), row - 4.0 * s, 0.0, ACCENT) }
+            }
+        }
+        // --- pasek do przewijania w bok ---
+        if long > free && !self.field {
+            let long = long + 0.5 * px;
+            let by = end - 7.0 * s;
+            let (part, from) = (free * free / long, x + left);
+            if k.i.pressed && k.over([from, by - 7.0 * s, free, 14.0 * s]) { self.drag = Drag::Slider(ALONG) }
+            if self.drag == Drag::Slider(ALONG) && k.i.left { self.slid = (k.i.mouse[0] - from - part / 2.0) / free * long }
+            self.slid = self.slid.min(long - free).max(0.0);
+            k.p.rect(from, by, free, 3.0 * s, 1.5 * s, k.l.edge);
+            k.p.rect(from + self.slid / long * free, by, part, 3.0 * s, 1.5 * s, ACCENT);
+        } else {
+            self.slid = 0.0;
+        }
+        end
+    }
+    /// Miejsce w tekscie pod mysza; `spot` to numer pierwszej linii.
+    fn under(&self, k: &mut Ink, spot: R, px: f32) -> usize {
+        let m = k.i.mouse;
+        let n = ((m[1] - spot[1]) / spot[3]).floor();
+        if n < 0.0 { return 0 }
+        spot_in(k.p, self.desk.text(), n as usize, m[0] - spot[0] - spot[2] + self.slid, px)
+    }
+    /// Przewija strone i kod tak, zeby bylo widac kursor.
+    fn follow(&mut self, p: &mut Paint, y: f32, row: f32, free: f32, high: f32, px: f32) {
+        let (n, cx) = whereabouts(p, &self.desk, px);
+        let cy = y + n as f32 * row;
+        self.scroll[3] = self.scroll[3].max(cy + 2.0 * row - high).min(cy - row).max(0.0);
+        self.slid = self.slid.max(cx + 2.0 * px - free).min((cx - 2.0 * px).max(0.0));
+    }
+    fn stroke(&mut self, p: &mut Paint, q: &Stroke, page: isize, px: f32) {
+        let (ctrl, pick) = (q.ctrl, q.shift);
+        match q.key {
+            Some(Key::Escape) => (self.focus, self.ask) = (false, false),
+            Some(Key::S) if ctrl => self.save(),
+            Some(Key::A) if ctrl => self.desk.all(),
+            Some(c @ (Key::C | Key::X)) if ctrl => {
+                if self.desk.picked().is_empty() { return }
+                self.copied = Some(self.desk.picked().into());
+                if c == Key::X { self.edit_code(Desk::cut) }
+            }
+            Some(Key::V) if ctrl => self.edit_code(|d| d.paste(&q.text)),
+            Some(Key::Z) if ctrl && !pick => self.edit_code(Desk::undo),
+            Some(Key::Z | Key::Y) if ctrl => self.edit_code(Desk::redo),
+            Some(Key::Enter) => self.edit_code(Desk::enter),
+            Some(Key::Tab) => self.edit_code(|d| d.tab(pick)),
+            Some(Key::Backspace) => self.edit_code(Desk::backspace),
+            Some(Key::Delete) => self.edit_code(Desk::delete),
+            Some(Key::Left) => self.desk.left(pick),
+            Some(Key::Right) => self.desk.right(pick),
+            Some(Key::Home) if ctrl => self.desk.go(0, pick),
+            Some(Key::End) if ctrl => self.desk.go(self.desk.text().len(), pick),
+            Some(Key::Home) => self.desk.home(pick),
+            Some(Key::End) => self.desk.end(pick),
+            Some(c @ (Key::Up | Key::Down | Key::PageUp | Key::PageDown)) => {
+                let by = match c { Key::Up => -1, Key::Down => 1, Key::PageUp => -page, _ => page };
+                let (n, cx) = whereabouts(p, &self.desk, px);
+                let (n, cx) = (n as isize + by, self.desk.column.unwrap_or(cx));
+                self.desk.go(if n < 0 { 0 } else { spot_in(p, self.desk.text(), n as usize, cx, px) }, pick);
+                self.desk.column = Some(cx);
+            }
+            _ if !ctrl => self.edit_code(|d| d.write(&q.text)),
+            _ => {}
+        }
+    }
+
+    // ---------------------------------------------------------------- pole tekstowe w przegladarce
+
+    /// Wszystko, co pokazuje pole tekstowe strony; brak, gdy strona programu jest zamknieta.
+    pub fn sheet(&self) -> Option<Sheet> {
+        let (r, first) = self.paper.filter(|_| self.rules && self.program && !self.menu)?;
+        let d = self.dpi;
+        let low = self.high - if self.small { self.bars().1 } else { 0.0 } - 14.0 * self.scale;
+        let fault = self.wrong();
+        let note = match &fault {
+            _ if self.ask => tr(ASK).to_string(),
+            Some(f) => format!("{} {}: {}. {}", tr("Linia"), f.line, f.text()[0], f.text()[1]),
+            _ if self.differs() => self.waits().into(),
+            _ => self.printed().last().cloned().unwrap_or_default(),
+        };
+        let dial = self.desk.dial().map(|d| (self.desk.text()[d.range.clone()].to_string(), d.value / d.high));
+        Some(Sheet {
+            paper: r.map(|v| v / d),
+            room: [r[0], r[1], r[2], (low - r[1]).max(300.0 * self.scale)].map(|v| v / d),
+            top: first / d,
+            row: ROW * self.scale / d,
+            whole: self.small,
+            text: self.desk.text().into(),
+            marks: self.desk.marks(),
+            line: fault.as_ref().map_or(0, |f| f.line),
+            note,
+            ask: self.ask,
+            dial,
+            bits: bits().iter().map(|t| t.replace("|:", "").replace('|', "").trim().to_string()).collect(),
+            names: ["Gotowe", "Zastąp mój", "Otwórz mój"].map(tr).into_iter().chain([self.fly_name()]).collect(),
+        })
+    }
+    /// Co powiedzialo pole tekstowe strony. Falsz, gdy nic.
+    pub fn hear(&mut self, said: &str) -> bool {
+        let Ok(q) = serde_json::from_str::<Said>(said) else { return false };
+        if self.sheet().is_none() { return false }
+        self.edit_code(|d| d.sync(&q.text, q.marks, q.enter));
+        if let Some(v) = q.dial { self.edit_code(|d| d.turn(v)) }
+        match q.act.as_str() {
+            "" => {}
+            "fly" => self.fly(),
+            "replace" => self.replace(),
+            "mine" => self.choose(None),
+            "undo" => self.edit_code(Desk::undo),
+            "redo" => self.edit_code(Desk::redo),
+            "in" => self.edit_code(|d| d.tab(false)),
+            "out" => self.edit_code(|d| d.tab(true)),
+            "loose" => self.desk.loose(),
+            "save" => self.save(),
+            n => if let Some(t) = n.parse().ok().and_then(|n: usize| bits().into_iter().nth(n)) { self.edit_code(|d| d.insert(&t)) },
+        }
+        true
     }
 }
 
-/// Kod do czytania z numerami linii. Zwraca, gdzie sie konczy. `view` to widoczna czesc strony.
-fn code_box(k: &mut Ink, text: &str, fault: Option<&Fault>, [x, y, w]: [f32; 3], view: [f32; 2]) -> f32 {
-    let s = k.s;
-    let (row, left) = (24.0 * s, 44.0 * s);
-    let lines: Vec<&str> = text.lines().collect();
-    // Spacja w tej czcionce jest za waska na kod: wciecie jest rysowane osobno, a odstepy sa podwojne.
-    let loose = |t: &str| t.trim().replace(' ', "  ");
-    let indent = |t: &str, px: f32| (t.len() - t.trim_start().len()) as f32 * 0.5 * px;
-    let free = w - left - 14.0 * s;
-    let long = lines.iter().map(|t| indent(t, 17.0 * s) + k.p.width(&loose(t), 17.0 * s, Regular)).fold(1.0, f32::max);
-    // Za dlugie linie maleja, a bardzo dlugie sa uciete.
-    let px = (17.0 * s * (free / long).clamp(0.7, 1.0)).floor().max(8.0);
-    let end = y + lines.len() as f32 * row + 20.0 * s;
-    k.p.rect(x, y, w, end - y, 8.0 * s, k.l.deep);
-    for (n, t) in lines.iter().enumerate() {
-        let ly = y + 10.0 * s + n as f32 * row;
-        if ly + row < view[0] || ly > view[1] { continue }
-        let bad = fault.is_some_and(|f| f.line as usize == n + 1);
-        if bad { k.p.rect(x, ly, w, row, 0.0, alpha(RED, 0.35)) }
-        let base = ly + 17.5 * s;
-        k.p.right(x + left - 14.0 * s, base, &(n + 1).to_string(), 14.0 * s, Regular, if bad { LINE } else { alpha(LINE, 0.45) });
-        let (from, mut code) = (x + left + indent(t, px), loose(t));
-        let room = x + w - 14.0 * s - from;
-        if k.p.width(&code, px, Regular) > room {
-            while !code.is_empty() && k.p.width(&format!("{code}…"), px, Regular) > room { code.pop(); }
-            code.push('…');
-        }
-        k.p.text(from, base, &code, px, Regular, if code.starts_with('#') { GREEN } else { LINE });
+const ASK: &str = "Masz już swój program. Zmiana tego gotowego go zastąpi.";
+/// Numery suwakow: liczba w kodzie i przewijanie w bok.
+const DIAL: u32 = 40;
+const ALONG: u32 = 41;
+
+/// Stan pola tekstowego strony [punkty strony].
+#[derive(Serialize, Debug)]
+pub struct Sheet {
+    /// Gdzie widac kod i ile miejsca moze zajac pole.
+    pub paper: R,
+    pub room: R,
+    /// Gdzie zaczyna sie pierwsza linia i jak wysokie sa linie.
+    pub top: f32,
+    pub row: f32,
+    /// Maly ekran: pole zajmuje caly.
+    pub whole: bool,
+    pub text: String,
+    pub marks: [usize; 2],
+    pub line: u32,
+    pub note: String,
+    pub ask: bool,
+    /// Liczba przy kursorze i polozenie jej suwaka.
+    pub dial: Option<(String, f64)>,
+    pub bits: Vec<String>,
+    pub names: Vec<&'static str>,
+}
+/// Co zrobil gracz w polu tekstowym: tekst, zaznaczenie, miejsce nowej linii, suwak i przycisk.
+#[derive(Deserialize)]
+struct Said {
+    text: String,
+    marks: [usize; 2],
+    enter: Option<usize>,
+    dial: Option<f64>,
+    #[serde(default)]
+    act: String,
+}
+
+/// Kawalki kodu nad klawiatura telefonu; `|` to miejsce na kursor.
+fn bits() -> Vec<String> {
+    let name = |n: usize| format!("e.{}", FIELDS[n].names[english() as usize]);
+    let set = format!("{} = ", name(0));
+    ["if |:", "else:", "print(|)", " = ", " < ", " > "].into_iter().map(String::from).chain([set]).chain((0..FIELDS.len()).map(name)).collect()
+}
+
+/// Polozenie kazdego znaku w wierszu. Spacja w tej czcionce jest za waska na kod, wiec ma pol wysokosci litery.
+fn steps(p: &mut Paint, line: &str, px: f32) -> Vec<f32> {
+    let mut at = 0.0;
+    let mut v = vec![0.0];
+    for c in line.chars() {
+        at += match c { ' ' => 0.5 * px, '\t' => 2.0 * px, c => p.width(c.encode_utf8(&mut [0; 4]), px, Regular) };
+        v.push(at);
     }
-    end
+    v
+}
+/// Miejsce w tekscie [bajty] w tej linii i najblizej tego polozenia.
+fn spot_in(p: &mut Paint, text: &str, row: usize, x: f32, px: f32) -> usize {
+    let Some(line) = text.split('\n').nth(row) else { return text.len() };
+    let start = line.as_ptr() as usize - text.as_ptr() as usize;
+    let step = steps(p, line, px);
+    let n = step.windows(2).take_while(|w| (w[0] + w[1]) / 2.0 < x).count();
+    start + line.char_indices().nth(n).map_or(line.len(), |c| c.0)
+}
+/// Linia i polozenie kursora.
+fn whereabouts(p: &mut Paint, d: &Desk, px: f32) -> (usize, f32) {
+    let before = &d.text()[..d.at()];
+    let line = before.rsplit('\n').next().unwrap_or("");
+    (before.matches('\n').count(), *steps(p, line, px).last().unwrap())
 }

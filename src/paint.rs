@@ -192,18 +192,20 @@ impl Paint {
         let wide = self.width(s, px, w);
         self.text(x - wide / 2.0, y, s, px, w, col);
     }
-    /// Przycina litery dodane od `from` do pasa miedzy `top` i `low`.
-    pub fn crop(&mut self, from: usize, top: f32, low: f32) {
+    /// Przycina litery dodane od `from` do prostokata od lewego gornego do prawego dolnego rogu.
+    pub fn crop(&mut self, from: usize, to: [f32; 4]) {
         for q in self.shapes[from..].iter_mut().filter(|q| q.geo[0] == 2.0) {
-            let (a, b) = (q.ab[1], q.ab[3]);
-            let cut = |y: f32| y.clamp(top, low).clamp(a, b);
-            let uv = |y: f32| q.alt[1] + (q.alt[3] - q.alt[1]) * (y - a) / (b - a);
-            let (y0, y1) = (cut(a), cut(b));
-            (q.alt[1], q.alt[3]) = (uv(y0), uv(y1));
-            (q.ab[1], q.ab[3]) = (y0, y1);
+            for n in 0..2 {
+                let (a, b) = (q.ab[n], q.ab[n + 2]);
+                let cut = |y: f32| y.clamp(to[n], to[n + 2]).clamp(a, b);
+                let uv = |y: f32| q.alt[n] + (q.alt[n + 2] - q.alt[n]) * (y - a) / (b - a);
+                let (y0, y1) = (cut(a), cut(b));
+                (q.alt[n], q.alt[n + 2]) = (uv(y0), uv(y1));
+                (q.ab[n], q.ab[n + 2]) = (y0, y1);
+            }
         }
         let mut n = 0;
-        self.shapes.retain(|q| { n += 1; n <= from || q.ab[3] > q.ab[1] });
+        self.shapes.retain(|q| { n += 1; n <= from || q.geo[0] != 2.0 || q.ab[3] > q.ab[1] && q.ab[2] > q.ab[0] });
     }
     /// Tekst lamany do szerokosci; zwraca y pod ostatnim wierszem.
     pub fn wrap(&mut self, x: f32, y: f32, wide: f32, s: &str, px: f32, col: Col) -> f32 {

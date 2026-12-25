@@ -61,6 +61,92 @@ fn folder() -> std::path::PathBuf {
     std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join("projekty"))).unwrap_or(here)
 }
 
+/// Tekst ze schowka systemu. Osobna biblioteka nie jest potrzebna: Windows ma do tego kilka funkcji, a reszta wlasne polecenia.
+#[cfg(windows)]
+mod clipboard {
+    use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND};
+    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData};
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
+    /// CF_UNICODETEXT.
+    const TEXT: u32 = 13;
+
+    /// Schowek jest wspolny, wiec inny program moze go przez chwile trzymac.
+    fn open() -> bool {
+        (0..10).any(|n| { if n > 0 { std::thread::sleep(std::time::Duration::from_millis(5)) } unsafe { OpenClipboard(HWND::default()) }.is_ok() })
+    }
+    pub fn read() -> Option<String> {
+        if !open() { return None }
+        unsafe {
+            let t = GetClipboardData(TEXT).ok().and_then(|h| {
+                let h = HGLOBAL(h.0);
+                let p = GlobalLock(h) as *const u16;
+                if p.is_null() { return None }
+                let all = std::slice::from_raw_parts(p, GlobalSize(h) / 2);
+                let t = String::from_utf16_lossy(all.split(|c| *c == 0).next().unwrap_or(&[]));
+                let _ = GlobalUnlock(h);
+                Some(t)
+            });
+            let _ = CloseClipboard();
+            t
+        }
+    }
+    pub fn write(t: &str) {
+        let all: Vec<u16> = t.replace('\n', "\r\n").encode_utf16().chain([0]).collect();
+        if !open() { return }
+        unsafe {
+            let _ = EmptyClipboard();
+            if let Ok(h) = GlobalAlloc(GMEM_MOVEABLE, all.len() * 2) {
+                let p = GlobalLock(h) as *mut u16;
+                if !p.is_null() {
+                    std::ptr::copy_nonoverlapping(all.as_ptr(), p, all.len());
+                    let _ = GlobalUnlock(h);
+                    // Od tej chwili pamiec nalezy do systemu.
+                    let _ = SetClipboardData(TEXT, HANDLE(h.0));
+                }
+            }
+            let _ = CloseClipboard();
+        }
+    }
+}
+#[cfg(not(any(windows, target_arch = "wasm32")))]
+mod clipboard {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    #[cfg(target_os = "macos")]
+    const TOOLS: [[&[&str]; 2]; 1] = [[&["pbpaste"], &["pbcopy"]]];
+    #[cfg(not(target_os = "macos"))]
+    const TOOLS: [[&[&str]; 2]; 3] = [
+        [&["wl-paste", "-n"], &["wl-copy"]],
+        [&["xclip", "-selection", "clipboard", "-o"], &["xclip", "-selection", "clipboard"]],
+        [&["xsel", "-b", "-o"], &["xsel", "-b", "-i"]],
+    ];
+    fn tool(c: &[&str]) -> Command {
+        let mut t = Command::new(c[0]);
+        // Bez tego Mac gubi polskie litery.
+        t.args(&c[1..]).env("LC_CTYPE", "UTF-8").stderr(Stdio::null());
+        t
+    }
+    pub fn read() -> Option<String> {
+        TOOLS.iter().filter_map(|t| tool(t[0]).stdin(Stdio::null()).output().ok()).find(|o| o.status.success()).and_then(|o| String::from_utf8(o.stdout).ok())
+    }
+    pub fn write(text: &str) {
+        for t in TOOLS {
+            let Ok(mut c) = tool(t[1]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn() else { continue };
+            let sent = c.stdin.take().is_some_and(|mut i| i.write_all(text.as_bytes()).is_ok());
+            if c.wait().is_ok_and(|s| s.success()) && sent { return }
+        }
+    }
+}
+
+/// Pole tekstowe strony (web/index.html): dostaje stan edytora, oddaje to, co zrobil gracz.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(catch, js_namespace = window)]
+    fn kod(state: &str) -> Result<String, wasm_bindgen::JsValue>;
+}
+
 fn start_audio(mix: Arc<Mutex<Mixer>>) -> Option<cpal::Stream> {
     let dev = cpal::default_host().default_output_device()?;
     let cfg = dev.default_output_config().ok()?;
@@ -107,6 +193,9 @@ struct Shell {
     fingers: Fingers,
     app: App,
     input: Input,
+    /// Ostatnio skopiowany tekst, gdyby schowek systemu nie dzialal.
+    #[cfg(not(target_arch = "wasm32"))]
+    copied: String,
     mix: Arc<Mutex<Mixer>>,
     audio: Option<cpal::Stream>,
     last: Instant,
@@ -148,6 +237,17 @@ impl Shell {
             // Prompt przegladarki, bo plotno nie wysunie klawiatury telefonu.
             let name = web_sys::window().and_then(|w| w.prompt_with_message_and_default("", &self.app.plan.name).ok()?);
             self.app.rename(name);
+        }
+        #[cfg(target_arch = "wasm32")]
+        // Odpowiedz na klawisz wraca do pola w tej samej klatce, zeby nie zderzyla sie z nastepnym.
+        for _ in 0..4 {
+            let state = self.app.sheet().and_then(|s| serde_json::to_string(&s).ok()).unwrap_or_default();
+            if !kod(&state).is_ok_and(|said| self.app.hear(&said)) { break }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(t) = self.app.copied.take() {
+            clipboard::write(&t);
+            self.copied = t;
         }
         self.input.settle();
         {
@@ -191,6 +291,14 @@ fn key(c: KeyCode) -> Option<Key> {
         KeyCode::Digit2 => Key::Two,
         KeyCode::Digit3 => Key::Three,
         KeyCode::Digit4 => Key::Four,
+        KeyCode::Home => Key::Home,
+        KeyCode::End => Key::End,
+        KeyCode::PageUp => Key::PageUp,
+        KeyCode::PageDown => Key::PageDown,
+        KeyCode::Tab => Key::Tab,
+        KeyCode::KeyA => Key::A,
+        KeyCode::KeyC => Key::C,
+        KeyCode::KeyX => Key::X,
         _ => return None,
     })
 }
@@ -284,7 +392,12 @@ impl ApplicationHandler for Shell {
                 }
             }
             WindowEvent::RedrawRequested => self.redraw(),
-            WindowEvent::ModifiersChanged(m) => i.ctrl = m.state().control_key() || cfg!(target_os = "macos") && m.state().super_key(),
+            WindowEvent::ModifiersChanged(m) => {
+                // Windows zglasza AltGr jako Ctrl z Alt, a to nim pisze sie polskie litery.
+                let m = m.state();
+                i.ctrl = m.control_key() && !m.alt_key() || cfg!(target_os = "macos") && m.super_key();
+                i.shift = m.shift_key();
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 i.mouse = [position.x as f32, position.y as f32];
                 i.touch = false;
@@ -316,6 +429,13 @@ impl ApplicationHandler for Shell {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
                 };
+            }
+            // W edytorze programu klawisze pisza, a nie steruja gra.
+            #[cfg(not(target_arch = "wasm32"))]
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed && self.app.writing() && event.physical_key != KeyCode::F11 => {
+                let k = if let PhysicalKey::Code(c) = event.physical_key { key(c) } else { None };
+                let text = if i.ctrl && k == Some(Key::V) { clipboard::read().unwrap_or_else(|| self.copied.clone()) } else { event.text.map(|t| t.to_string()).unwrap_or_default() };
+                i.strokes.push(elektrownia::app::Stroke { key: k, text, ctrl: i.ctrl, shift: i.shift });
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 if let Some(t) = &event.text {
@@ -367,6 +487,7 @@ fn main() {
     let mut app = App::new();
     app.hdr = hdr_peak();
     app.folder = folder();
+    app.field = cfg!(target_arch = "wasm32");
     let shell = Shell {
         window: None,
         ready: Default::default(),
@@ -374,6 +495,8 @@ fn main() {
         fingers: Fingers::default(),
         app,
         input: Input::default(),
+        #[cfg(not(target_arch = "wasm32"))]
+        copied: String::new(),
         mix,
         audio,
         last: Instant::now(),

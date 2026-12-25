@@ -13,21 +13,178 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1730; ove
 body { position: fixed; inset: 0; }
 canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 #stan { position: absolute; z-index: 1; inset: 0; display: flex; align-items: center; justify-content: center; padding: 2rem; color: #eef3fc; background: #0b1730; font: 1.1rem system-ui, sans-serif; text-align: center; white-space: pre-wrap; }
-#stan[hidden] { display: none; }
+#stan[hidden], #kod[hidden], #kod [hidden] { display: none !important; }
+/* Edytor programu nad plotnem: tylko prawdziwe pole tekstowe wysuwa klawiature telefonu. */
+#kod { position: absolute; z-index: 1; box-sizing: border-box; display: flex; flex-direction: column; color: #eef3fc; background: #0b1730; font: 16px system-ui, sans-serif; border: 1px solid #ffd23f; border-radius: 8px; overflow: hidden; color-scheme: dark; }
+#kod.caly { border: 0; border-radius: 0; }
+#kod button { font: inherit; color: inherit; background: #101f3f; border: 1px solid #263a63; border-radius: 7px; min-height: 40px; padding: 0 12px; white-space: nowrap; touch-action: manipulation; }
+#kod button.wazny { color: #0b1730; background: #ffd23f; }
+#kod .rzad { display: flex; gap: 6px; padding: 6px; flex: none; }
+#kod .gora { justify-content: space-between; }
+#kod .tekst { position: relative; flex: 1; min-height: 60px; display: flex; overflow: hidden; border: solid #263a63; border-width: 1px 0; }
+#kod pre, #kod textarea { margin: 0; padding: 8px; font: 16px/24px ui-monospace, Menlo, Consolas, monospace; }
+#kod pre { flex: none; min-width: 1.6em; text-align: right; color: #93a5c6; user-select: none; -webkit-user-select: none; }
+#kod pre b { display: inline-block; min-width: 100%; color: #fff; background: #e5484d; font-weight: normal; }
+#kod textarea { flex: 1; min-width: 0; border: 0; outline: 0; resize: none; color: inherit; background: none; white-space: pre; overflow: auto; tab-size: 4; border-radius: 0; }
+#kod .uwaga { flex: none; max-height: 4.2em; overflow: auto; padding: 6px 10px; line-height: 1.35; min-height: 1.35em; }
+#kod .uwaga.zle { background: #e5484d44; }
+#kod .kawalki { overflow-x: auto; }
+#kod .kawalki, #kod textarea { scrollbar-width: thin; }
+/* Telefon na boku z wysunieta klawiatura. */
+#kod.niski button { min-height: 30px; }
+#kod.niski .rzad { padding: 2px 6px; }
+#kod.niski .tekst { min-height: 32px; }
+#kod.niski .uwaga { max-height: 1.35em; padding: 2px 10px; }
+#kod.niski #krecenie { height: 26px; align-items: center; }
+#suwak { flex: 1; position: relative; height: 40px; touch-action: none; cursor: pointer; }
+#suwak::before { content: ''; position: absolute; inset: 18px 0; border-radius: 2px; background: #263a63; }
+#suwak i { position: absolute; top: 9px; width: 22px; height: 22px; margin-left: -11px; border-radius: 50%; background: #ffd23f; }
+#liczba { flex: none; min-width: 4em; line-height: 40px; text-align: right; }
 </style>
 </head>
 <body>
 <div id="stan">Wczytuję… / Loading…</div>
+<div id="kod" hidden>
+  <div class="rzad gora"><button id="gotowe"></button><button id="lec"></button></div>
+  <div class="tekst"><pre aria-hidden="true"></pre><textarea autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Python"></textarea></div>
+  <div class="uwaga"></div>
+  <div class="rzad" id="wybor"><button data-act="replace"></button><button data-act="mine"></button></div>
+  <div class="rzad" id="krecenie"><div id="suwak"><i></i></div><span id="liczba"></span></div>
+  <div class="rzad kawalki"></div>
+</div>
 <script type="module">
 import init from './elektrownia.js';
 const box = document.getElementById('stan');
 // Prawy przycisk przesuwa widok, a Ctrl+S zapisuje projekt w grze.
-addEventListener('contextmenu', e => e.preventDefault());
-addEventListener('wheel', e => e.preventDefault(), { passive: false });
+// W polu z programem klawisze, kolko i menu dzialaja zwyczajnie.
+const panel = document.getElementById('kod');
+const typing = e => panel.contains(e.target);
+addEventListener('contextmenu', e => { if (!typing(e)) e.preventDefault(); });
+addEventListener('wheel', e => { if (!typing(e) || e.ctrlKey) e.preventDefault(); }, { passive: false });
 addEventListener('keydown', e => {
+  if (typing(e)) {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.code === 'KeyS') { e.preventDefault(); acts.push('save'); }
+    return;
+  }
   if ((e.ctrlKey || e.metaKey) && ['KeyS', 'KeyZ', 'KeyY'].includes(e.code)) e.preventDefault();
   if (['Space', 'Backspace'].includes(e.code)) e.preventDefault();
 });
+
+// --- edytor programu ---
+// Tekst, wciecia, cofanie i bledy liczy gra (src/desk.rs), a tu jest samo pole. Gra pyta o zmiany w kazdej klatce.
+const [area, lines, note, bits] = ['textarea', 'pre', '.uwaga', '.kawalki'].map(q => panel.querySelector(q));
+const [ask, turn, knob] = ['wybor', 'krecenie', 'suwak'].map(q => document.getElementById(q));
+let sheet = null, seen = '', last = '', acts = [], enter = null, dial = null, marks = '';
+const at = () => [area.selectionStart, area.selectionEnd];
+// Linia z kursorem zostaje widoczna, gdy klawiatura zmniejszy pole albo gra zmieni tekst.
+const reveal = () => {
+  const y = 24 * (area.value.slice(0, area.selectionEnd).split('\n').length - 1);
+  area.scrollTop = Math.max(Math.min(area.scrollTop, y), y + 48 - area.clientHeight);
+};
+const place = () => {
+  if (!sheet || panel.hidden) return;
+  // Na telefonie pole siega od gory ekranu do klawiatury.
+  const v = visualViewport;
+  const [x, y, w, h] = sheet.whole ? (v ? [v.offsetLeft, v.offsetTop, v.width, v.height] : [0, 0, innerWidth, innerHeight]) : sheet.room;
+  Object.assign(panel.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
+  panel.classList.toggle('caly', sheet.whole);
+  panel.classList.toggle('niski', h < 320);
+};
+const show = () => {
+  place();
+  const n = sheet.text.split('\n').length;
+  lines.innerHTML = Array.from({ length: n }, (_, i) => i + 1 === sheet.line ? `<b>${i + 1}</b>` : i + 1).join('\n');
+  note.textContent = sheet.note;
+  note.classList.toggle('zle', sheet.line > 0 && !sheet.ask);
+  document.getElementById('gotowe').textContent = sheet.names[0];
+  [...ask.children].forEach((b, i) => b.textContent = sheet.names[1 + i]);
+  document.getElementById('lec').textContent = sheet.names[3];
+  document.getElementById('lec').className = sheet.line ? '' : 'wazny';
+  ask.hidden = !sheet.ask;
+  turn.hidden = !sheet.dial;
+  if (sheet.dial) {
+    knob.firstElementChild.style.left = 100 * sheet.dial[1] + '%';
+    document.getElementById('liczba').textContent = sheet.dial[0];
+  }
+  const names = [['↶', 'undo'], ['⇥', 'in'], ['⇤', 'out'], ...sheet.bits.map((t, i) => [t, String(i)])];
+  if (bits.dataset.names !== names.join()) {
+    bits.dataset.names = names.join();
+    bits.replaceChildren(...names.map(([t, act]) => Object.assign(document.createElement('button'), { textContent: t, value: act })));
+    for (const b of bits.children) b.dataset.act = b.value;
+  }
+  lines.style.transform = `translateY(${-area.scrollTop}px)`;
+};
+const close = () => {
+  if (panel.hidden) return;
+  panel.hidden = true;
+  area.blur();
+  document.querySelector('canvas')?.focus();
+};
+// Klikniecie, a nie dotkniecie, bo Safari wysuwa klawiature tylko w odpowiedzi na nie.
+addEventListener('click', e => {
+  if (e.target.tagName !== 'CANVAS' || !sheet || !panel.hidden) return;
+  const [x, y, w, h] = sheet.paper;
+  if (e.clientX < x || e.clientY < y || e.clientX > x + w || e.clientY > y + h) return;
+  panel.hidden = false;
+  area.value = seen = sheet.text;
+  last = '';
+  show();
+  // Kursor staje w dotknietej linii.
+  const row = Math.max(0, Math.floor((e.clientY - sheet.top) / sheet.row));
+  const to = seen.split('\n').slice(0, row + 1).join('\n').length;
+  area.focus({ preventScroll: true });
+  area.setSelectionRange(to, to);
+  marks = '';
+  reveal();
+});
+// Bez tego nacisniecie przycisku albo suwaka chowaloby klawiature.
+panel.addEventListener('mousedown', e => { if (e.target !== area) e.preventDefault(); });
+panel.addEventListener('click', e => { const act = e.target.dataset.act; if (act) acts.push(act); });
+document.getElementById('gotowe').addEventListener('click', close);
+document.getElementById('lec').addEventListener('click', () => acts.push('fly'));
+area.addEventListener('input', e => {
+  if (['insertLineBreak', 'insertParagraph'].includes(e.inputType) || e.inputType === 'insertText' && e.data === '\n') enter = area.selectionStart - 1;
+});
+area.addEventListener('scroll', () => lines.style.transform = `translateY(${-area.scrollTop}px)`);
+area.addEventListener('keydown', e => {
+  if (e.isComposing) return;
+  const ctrl = (e.ctrlKey || e.metaKey) && !e.altKey;
+  const act = ctrl && e.code === 'KeyZ' ? (e.shiftKey ? 'redo' : 'undo') : ctrl && e.code === 'KeyY' ? 'redo' : e.key === 'Tab' && !ctrl ? (e.shiftKey ? 'out' : 'in') : '';
+  if (act) { e.preventDefault(); acts.push(act); }
+  if (e.key === 'Escape') close();
+});
+const slide = e => { const r = knob.getBoundingClientRect(); dial = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); };
+knob.addEventListener('pointerdown', e => { knob.setPointerCapture(e.pointerId); slide(e); });
+knob.addEventListener('pointermove', e => { if (knob.hasPointerCapture(e.pointerId)) slide(e); });
+knob.addEventListener('lostpointercapture', () => acts.push('loose'));
+for (const n of ['resize', 'scroll']) visualViewport?.addEventListener(n, () => { place(); if (n === 'resize' && !panel.hidden) reveal(); });
+// Gra wola to w kazdej klatce: dostaje stan edytora, oddaje jedna zmiane.
+window.kod = state => {
+  if (state !== last) {
+    last = state;
+    sheet = state ? JSON.parse(state) : null;
+    if (!sheet) close();
+    if (!panel.hidden) {
+      // Kursor przestawiony przez gracza od ostatniego pytania jest wazniejszy od tego, ktory zna gra.
+      const was = area.value;
+      const moved = area.value === seen && String(at()) === marks && String(sheet.marks) !== marks;
+      if (sheet.text !== seen || moved) {
+        if (sheet.text !== seen) area.value = sheet.text;
+        area.setSelectionRange(...sheet.marks);
+        marks = String(sheet.marks);
+      }
+      seen = sheet.text;
+      show();
+      if (moved || area.value !== was) reveal();
+    }
+  }
+  if (panel.hidden || !sheet) return '';
+  const now = String(at());
+  if (area.value === seen && now === marks && !acts.length && dial === null) return '';
+  const said = JSON.stringify({ text: area.value, marks: at(), enter, dial, act: dial === null && acts.shift() || '' });
+  [seen, marks, enter, dial] = [area.value, now, null, null];
+  return said;
+};
 // Safari ma wlasny gest powiekszania strony.
 addEventListener('gesturestart', e => e.preventDefault());
 new MutationObserver((_, o) => {

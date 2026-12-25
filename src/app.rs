@@ -6,6 +6,7 @@ use crate::paint::{alpha, hex, Col, Frame, Paint, Weight, V2};
 use crate::paint::blend;
 use crate::lesson::{crack, find, like, pump, weak, Goal, Lesson, To, CHAPTERS, COURSES, PRICES};
 use crate::order::ORDERS;
+use crate::desk::Desk;
 use crate::plan::{dist, route, Check, End, Fill, Fuel, Item, Kind, Level, Plan, Role, Socket, SNAP, WALL};
 use crate::plant::{Circle, Plant, Source, Spec, Trip};
 use crate::run::Run;
@@ -46,6 +47,23 @@ pub enum Key {
     Right,
     Up,
     Down,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Tab,
+    A,
+    C,
+    X,
+}
+
+/// Jeden klawisz dla edytora programu: po kolei i z tym, co bylo wtedy wcisniete. Przy Ctrl+V tekst jest ze schowka.
+#[derive(Clone, Debug, Default)]
+pub struct Stroke {
+    pub key: Option<Key>,
+    pub text: String,
+    pub ctrl: bool,
+    pub shift: bool,
 }
 
 /// Co zrobil uzytkownik od ostatniej klatki.
@@ -61,7 +79,9 @@ pub struct Input {
     pub wheel: f32,
     pub keys: Vec<Key>,
     pub text: String,
+    pub strokes: Vec<Stroke>,
     pub ctrl: bool,
+    pub shift: bool,
     /// Wejscie pochodzi z palcow: przyciski dzialaja dopiero po stuknieciu.
     pub touch: bool,
     /// Palec dotknal i oderwal sie w tym samym miejscu.
@@ -77,6 +97,7 @@ impl Input {
         self.wheel = 0.0;
         self.keys.clear();
         self.text.clear();
+        self.strokes.clear();
         if self.touch && !self.left && !self.pan {
             self.mouse = [-1.0e6; 2];
         }
@@ -112,6 +133,8 @@ enum Drag {
     View(V2),
     /// Rysowanie nowego elementu od tego rogu.
     Draw(V2),
+    /// Zaznaczanie tekstu programu.
+    Text,
 }
 
 /// Wysuwany panel na malym ekranie.
@@ -339,6 +362,19 @@ pub struct App {
     /// Na tej samej stronie jest teraz program, i ile linii z niego gracz juz widzial.
     pub program: bool,
     heard: u64,
+    /// Edytor programu: tekst, czy slucha klawiatury, o ile jest przewiniety w bok, od kiedy miga kursor.
+    pub desk: Desk,
+    focus: bool,
+    slid: f32,
+    beat: f32,
+    /// Zmiana gotowego programu zastapilaby wlasny: gracz ma wybrac.
+    ask: bool,
+    /// Gdzie na ekranie widac kod i na jakiej wysokosci zaczyna sie jego pierwsza linia.
+    paper: Option<(R, f32)>,
+    /// Kod zmienia pole tekstowe strony internetowej, a tu widac tylko wynik.
+    pub field: bool,
+    /// Tekst dla schowka; zabiera go okno.
+    pub copied: Option<String>,
     /// Czy cennik zlecenia jest rozwiniety.
     pub prices: bool,
     /// Ktory to juz rozruch: przy nowym gaz z poprzedniego znika.
@@ -427,6 +463,14 @@ impl App {
             rule: None,
             program: false,
             heard: 0,
+            desk: Desk::default(),
+            focus: false,
+            slid: 0.0,
+            beat: 0.0,
+            ask: false,
+            paper: None,
+            field: false,
+            copied: None,
             prices: false,
             launched: 0,
             bay: 0,
@@ -514,6 +558,7 @@ impl App {
         self.drawer = None;
         self.keeper = false;
         (self.rules, self.rule) = (false, None);
+        self.desk = Desk::default();
     }
     pub fn learn(&mut self, n: usize) {
         let l = Lesson::new(n);
@@ -954,6 +999,7 @@ impl App {
             m.1 -= dt;
             if m.1 <= 0.0 { self.message = None }
         }
+        self.paper = None;
         self.keys(i);
         self.teach(dt);
         let judged = self.judged();
@@ -1190,7 +1236,7 @@ impl App {
                 ink.p.center(f[0] + f[2] / 2.0, y + 29.0 * s, &t, 19.0 * s, Medium, alpha(LINE, k));
             }
         }
-        let drawn = i.released || !i.keys.is_empty();
+        let drawn = i.released || !i.keys.is_empty() || !i.strokes.is_empty();
         if !i.left {
             if matches!(self.drag, Drag::Item(..) | Drag::Size(..) | Drag::Bend(_)) {
                 self.changed();
@@ -1226,13 +1272,17 @@ impl App {
             self.saved = false;
             return;
         }
+        // Klikniecie obok kodu oddaje klawiature grze; klikniecie w kod zabierze ja z powrotem.
+        self.focus &= self.writing() && !i.click();
+        if self.focus { return }
         for k in &i.keys {
             if self.in_hall() && !self.menu && self.steer(*k) { continue }
             match k {
                 Key::Z if i.ctrl && self.run.is_none() => self.back(),
                 Key::Y if i.ctrl && self.run.is_none() => {
                     if let Some(p) = self.redo.pop() {
-                        self.undo.push(std::mem::replace(&mut self.plan, p));
+                        let old = self.swap(p);
+                        self.undo.push(old);
                         self.chosen = None;
                         self.changed();
                     }
@@ -1284,10 +1334,16 @@ impl App {
             }
         }
     }
+    /// Wstawia inny rysunek. Program zostaje, bo ma wlasne cofanie w edytorze.
+    fn swap(&mut self, p: Plan) -> Plan {
+        let program = self.plan.program.clone();
+        std::mem::replace(&mut self.plan, Plan { program, ..p })
+    }
     /// Cofa ostatnia zmiane projektu.
     fn back(&mut self) {
         if let Some(p) = self.undo.pop() {
-            self.redo.push(std::mem::replace(&mut self.plan, p));
+            let old = self.swap(p);
+            self.redo.push(old);
             self.chosen = None;
             self.changed();
         }
@@ -1601,7 +1657,7 @@ impl App {
         let from = k.p.shapes.len();
         body(k, first - self.scroll[4].round(), f);
         if view < long {
-            k.p.crop(from, top, top + view);
+            k.p.crop(from, [x0, top, x0 + wide, top + view]);
             let (bx, part) = (x0 + wide - 12.0 * s, view / long);
             k.p.rect(bx, top, 4.0 * s, view, 2.0 * s, WORK.edge);
             k.p.rect(bx, top + self.scroll[4] * part, 4.0 * s, view * part, 2.0 * s, GREEN);

@@ -34,7 +34,7 @@ impl App {
     }
     pub fn automation(&mut self, on: bool) {
         self.rules = on && self.check.spec.is_some();
-        (self.rule, self.program) = (None, false);
+        (self.rule, self.program, self.focus) = (None, false, false);
         self.scroll[3] = 0.0;
         if on {
             (self.menu, self.drawer, self.breaking) = (false, None, false);
@@ -50,14 +50,19 @@ impl App {
         if matches!(k.point, "Ciśnienie w skraplaczu" | "Próg" | "Włącz pompy chłodzące") { self.rule = self.book().len().checked_sub(1) }
         self.pull(k, 3, area, area[3]);
         let off = [0.0, (area[1] - self.scroll[3]).round()];
-        let held = matches!(self.drag, Drag::Slider(_));
-        let (end, spot) = k.shifted(area, off, true, held, |k| if self.program { self.program_body(k, area[0], area[2]) } else { self.rules_body(k, area[0], area[2]) });
+        let held = matches!(self.drag, Drag::Slider(_) | Drag::Text);
+        let (end, spot) = k.shifted(area, off, true, held, |k| if self.program { self.program_body(k, area[0], area[2], area[3]) } else { self.rules_body(k, area[0], area[2]) });
         if self.led != k.point {
             self.led = k.point;
             if let Some(r) = spot.filter(|r| r[1] < area[1] || r[1] + r[3] > area[1] + area[3]) { self.scroll[3] += r[1] + r[3] / 2.0 - area[1] - area[3] / 2.0 }
         } else if let Some(r) = spot.filter(|r| r[1] >= area[1] && r[1] + r[3] <= area[1] + area[3]) {
             k.spot = Some(r);
         }
+        // Na ekranie widac tylko te czesc kodu, ktora jest miedzy paskami.
+        self.paper = self.paper.map(|(r, first)| {
+            let (y, low) = ((r[1] + off[1]).max(area[1]), (r[1] + r[3] + off[1]).min(area[1] + area[3]));
+            ([r[0], y, r[2], (low - y).max(0.0)], first + off[1])
+        });
         self.tall[3] = end + 24.0 * s;
     }
 

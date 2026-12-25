@@ -136,7 +136,7 @@ W ciągu doby psuje się jedno urządzenie i gra tego nie zapowiada. Panel dalej
 
 ## Program w Pythonie
 
-Na stronie **Automatyka → Program** wybierzesz gotowy program, który co sekundę czyta wskaźniki i ustawia moc. Widać jego kod, błędy i to, co wypisał. Na razie programu nie da się zmieniać w grze. Język i wskaźniki opisuje [docs/program.md](docs/program.md).
+Na stronie **Automatyka → Program** wybierzesz gotowy program, który co sekundę czyta wskaźniki i ustawia moc. Kod zmienisz od razu w grze, na komputerze i na telefonie: błąd widać przy linii, a nowa wersja rusza dopiero po naciśnięciu **Uruchom zmiany**. Twój program zostaje w projekcie, także gdy wybierzesz gotowy. Język i wskaźniki opisuje [docs/program.md](docs/program.md).
 
 ## Zlecenia
 

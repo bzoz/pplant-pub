@@ -152,12 +152,12 @@ fn squeeze(fuel: Fuel, core: f32, [w, h]: [f32; 2]) -> (f64, bool, f64) {
 fn uwaga_o_obudowie_zgadza_sie_z_modelem() {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let shapes = [[1.0, 1.0], [0.86, 1.0], [0.83, 1.0], [0.76, 1.0], [1.0, 0.86], [0.7, 0.9], [0.67, 1.0], [0.6, 1.0]];
-    let all: Vec<_> = [Fuel::Bwr, Fuel::Pwr].into_iter().flat_map(|f| [1.0, 1.15].into_iter().flat_map(move |c| shapes.into_iter().map(move |s| (f, c, s)))).collect();
+    let all: Vec<_> = [Fuel::Bwr, Fuel::Pwr, Fuel::Heavy].into_iter().flat_map(|f| [1.0, 1.15].into_iter().flat_map(move |c| shapes.into_iter().map(move |s| (f, c, s)))).collect();
     let (next, seen) = (AtomicUsize::new(0), Mutex::new(vec![]));
     std::thread::scope(|t| for _ in 0..5 {
         t.spawn(|| while let Some(&(f, c, s)) = all.get(next.fetch_add(1, Relaxed)) { let r = squeeze(f, c, s); seen.lock().unwrap().push((f, r)) });
     });
-    for f in [Fuel::Bwr, Fuel::Pwr] {
+    for f in [Fuel::Bwr, Fuel::Pwr, Fuel::Heavy] {
         let of: Vec<_> = seen.lock().unwrap().iter().filter(|s| s.0 == f).map(|s| s.1).collect();
         let k = f.spec();
         // Przy samej granicy decyduja drobiazgi, na przyklad ile wody mial zbiornik.

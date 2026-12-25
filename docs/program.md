@@ -49,4 +49,13 @@ Wynik dyżuru, na którym choć przez chwilę sterował program, nie zapisuje si
 
 ## W kodzie
 
-Program jest w projekcie w polu `program` (`on`, `text`); projekt bez programu zapisuje się tak jak dawniej. Zmienia go tylko `App::set_program`. `Pilot::new(text).fault` sprawdza tekst bez elektrowni i podaje linię, błąd i radę. Kod rysuje `code_box` w `src/app/program.rs`.
+Program jest w projekcie w polu `program`; projekt bez programu zapisuje się tak jak dawniej. `text` to wersja, która steruje, a `own` to tekst gracza, gdy jest inny: jeszcze nie uruchomiony albo odłożony na czas gotowego programu. Zmienia je tylko `App::set_program`: zmiana samego `own` nie rusza pracującego programu. Cofanie rysunku nie dotyka programu, bo edytor ma własne.
+
+`Pilot::new(text).fault` sprawdza tekst bez elektrowni i podaje linię, błąd i radę.
+
+## Edytor
+
+- **Tekst** trzyma `src/desk.rs`: pisanie, zaznaczenie, wcięcia, cofanie i liczba pod suwakiem. Bez rysowania.
+- **Na komputerze** kod, kursor i zaznaczenie rysuje `code_box` w `src/app/program.rs`. Gdy `App::writing()` jest prawdą, klawisze trafiają do `Input::strokes`, a skróty gry nie działają. Schowek obsługuje `src/main.rs`.
+- **W przeglądarce** pisze się w prawdziwym polu tekstowym nad płótnem, bo tylko ono wysuwa klawiaturę telefonu. W każdej klatce `src/main.rs` woła `window.kod` z `web/index.html`: oddaje stan (`App::sheet`) i dostaje to, co zrobił gracz (`App::hear`). Wcięcia, cofanie i błędy liczy ten sam `desk.rs`.
+- **Gotowy program** po pierwszej zmianie staje się „Twoim”. Własny jest jeden, więc gdy już jakiś jest, strona najpierw pyta, czy go zastąpić.
