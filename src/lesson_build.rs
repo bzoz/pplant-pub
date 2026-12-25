@@ -71,7 +71,7 @@ pub const PEBBLES: Course = Course {
         s("Poczekaj, aż hel ucieknie", "Automat wyłączył reaktor. Gazu ubywa jeszcze przez trzy kwadranse, a nikt go nie dolewa.", Do("600×", |a| plant(a, |p| p.hole.is_some() && p.pressure() < 2.0))).hold(2).show(helium),
         s("Sprawdź dawkę", "Przy ogrodzeniu wzrosła na krótko kilka razy i już wróciła do zwykłej. Sam hel nie robi się promieniotwórczy.", Read).show(helium),
         s("Poczekaj na najgorętszą chwilę", "Paliwo dalej grzeje, a chłodziwa nie ma. Temperatura rośnie. Nic nie rób, potrwa to ok. ośmiu godzin.", Do("600×", |a| plant(a, |p| p.hole.is_some() && p.time > 8.25 * 3600.0 && p.dry < p.bed.top))).hold(3).show(helium),
-        s("Porównaj z granicą", "Otoczki ziarenek wytrzymują 1620 °C, a najgorętsza kula doszła do ok. 900 °C i już stygnie. Ciepło wyszło przez ścianę zbiornika, bo złoże jest wąskie. W o połowę szerszym byłoby ponad 1000 °C.", Read)
+        s("Porównaj z granicą", "Otoczki ziarenek wytrzymują 1620 °C, a najgorętsza kula doszła do ok. 900 °C i już stygnie. Ciepło wyszło przez ścianę zbiornika, bo złoże jest wąskie. W o połowę szerszym, z tą samą dmuchawą, byłoby ponad 1500 °C.", Read)
             .show(|r| vec![("Najgorętsza kula do tej pory", deg(r.plant.bed.top)), ("Granica", deg(1620.0))]),
     ],
     end: "Nie trzeba było robić nic. Dlatego ten reaktor obywa się bez wtrysku i bez obudowy. Ceną jest mała moc: niecałe 100 MW prądu, a BWR daje prawie 1400 MW. W zwykłej grze poszerz złoże i zobacz, kiedy ostrzeże cię Sprawdzenie projektu.",

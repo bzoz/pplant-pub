@@ -16,6 +16,8 @@ const TOUCH: f64 = 0.10;
 /// Wylewanie moderatora trwa pol minuty, a wlewanie z powrotem kwadrans.
 const DUMP: f64 = 30.0;
 const FILL: f64 = 900.0;
+/// Tyle sekund po SCRAM automat czeka, zanim wyleje moderator.
+pub(super) const WAIT: f64 = 5.0;
 /// Czesc rdzenia bez moderatora traci tyle reaktywnosci.
 const LOSS: f64 = 0.35;
 
@@ -83,7 +85,8 @@ impl Plant {
             b.level = (b.level + dt / FILL).min(b.mass);
         }
         b.level = b.level.min(b.mass);
-        let tons = TONS * size * b.level.max(0.02);
+        let whole = TONS * size * self.spec.pond;
+        let tons = whole * b.level.max(0.02);
         let cool = if dark { 0.0 } else { size * STRAY * HEAVY.rated / (COOL - 35.0) * (b.t - 35.0) };
         let net = b.heat + STRAY * power * b.level - cool;
         b.t += net * dt / (tons * HEAT);
@@ -91,7 +94,7 @@ impl Plant {
             // Nadmiar odparowuje, a poziom opada.
             let gone = (b.t - 101.0) * tons * HEAT / BOILS / 1000.0;
             b.t = 101.0;
-            b.mass = (b.mass - gone / (TONS * size)).max(0.0);
+            b.mass = (b.mass - gone / whole).max(0.0);
             b.level = b.level.min(b.mass);
         }
         if was > 0.0 && b.level == 0.0 {

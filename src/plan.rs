@@ -943,6 +943,7 @@ impl Plan {
             if k.tips > 0.0 && e >= 2.4 { say(Good, "Mocniejsze paliwo i dodatkowe pochłaniacze: para dodaje mniej mocy, tak jak w RBMK po 1986 roku") }
         }
         let (rw, rh) = (ratio(home, 0), ratio(home, 1));
+        if k.heavy { k.pond = rw * rw * rh / rc }
         if let Some(l) = &mut k.primary {
             // Woda obiegu jest w zbiorniku reaktora i w wytwornicy, a o odslonieciu rdzenia decyduje sam zbiornik.
             let r = rw * rw * rh;
@@ -1050,7 +1051,7 @@ impl Plan {
             if k.primary.is_some() {
                 let pump = dir(Role::ColdLeg, &c) + dir(Role::HotLeg, &c);
                 let ring = has(Role::HotLeg, &c) && has(Role::ColdLeg, &c);
-                c.ring = self.first(Boiler).filter(|_| ring && pump > 0.0 && k.gas.is_none()).map(|b| [pump, ratio(b, 0).powi(2) * ratio(b, 1)].map(|v| v / rc));
+                c.ring = self.first(Boiler).filter(|_| ring && pump > 0.0).map(|b| [pump, ratio(b, 0).powi(2) * ratio(b, 1)].map(|v| v / rc));
                 if let Some(g) = k.gas {
                     notes.push(match (ring, pump) {
                         (false, _) => (Bad, "Hel z reaktora musi krążyć przez wytwornicę pary: dwie rury"),
@@ -1060,6 +1061,10 @@ impl Plan {
                     });
                     // Liczy sie moc na metr wysokosci. Zmierzone w modelu: przy 1,27 wzorca bez helu wychodzi 1640 C.
                     notes.push(if k.rated / crate::plant::PEBBLE.rated / g.tall > 1.2 { (Warn, "Za szerokie albo za mocne złoże: ciepło nie zdąży wyjść przez ścianę, więc bez helu kule mogą przekroczyć 1620 °C") } else { (Good, "Złoże jest wąskie, więc ciepło samo zdąży wyjść przez ścianę") });
+                    if let Some([pump, boiler]) = c.ring {
+                        if pump < 0.9 { notes.push((Warn, "Dmuchawa za słaba dla tego rdzenia: hel i kule będą za gorące")) }
+                        if boiler < 0.9 { notes.push((Warn, "Wytwornica pary za mała dla tego rdzenia: hel wróci do reaktora za gorący")) }
+                    }
                     if self.items.iter().any(|i| matches!(i.kind, Pressurizer | Injection | Accumulator | Lid)) { notes.push((Warn, "Ten reaktor nie używa wody awaryjnej, stabilizatora ani pokrywy: te elementy nic tu nie robią")) }
                 } else {
                 notes.push(match (ring, pump) {
@@ -1196,7 +1201,7 @@ impl Plan {
             };
             let power = if fwd != i.flip { i.power } else { -i.power } as f64;
             // Pompa daje tyle samo wody, a wiekszy rdzen potrzebuje jej wiecej.
-            let power = if of == Circle::Recirc && k.gas.is_none() { power / rc } else { power };
+            let power = if of == Circle::Recirc { power / rc } else { power };
             let need = needs.iter().find(|n| n.0 == i.id).map_or(0.0, |n| n.1);
             if need > if of == Circle::Basin { k.level } else { 1.0 } {
                 dry.push(of);

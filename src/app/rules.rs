@@ -254,7 +254,7 @@ impl App {
             Act::Relief | Act::Blow => gear(Role::Relief, Kind::Relief),
             Act::Isolate => gear(Role::Main, Kind::Valve),
             Act::Inject => one(Kind::Injection),
-            Act::Scram => one(Kind::Core),
+            Act::Scram | Act::Dump => one(Kind::Core),
             Act::StopTurbine => one(Kind::Turbine),
             Act::Start(c) | Act::Stop(c) => self.check.pumps.iter().filter(|p| p.of == c).filter_map(|p| self.chip_at(p.id)).collect(),
         }

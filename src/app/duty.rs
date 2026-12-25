@@ -1,7 +1,7 @@
 //! Dyzur na ekranie: pasek zapotrzebowania, wysylanie ekipy i ocena na koncu.
 
 use super::*;
-use crate::shift::{Place, Shift, CHECK, DAY};
+use crate::shift::{Shift, CHECK, DAY};
 
 const WANT: Col = ACCENT;
 
@@ -36,7 +36,7 @@ impl App {
     pub(super) fn crew(k: &mut Ink, s: f32, y: f32, shift: &mut Shift, now: f64, lit: bool) -> f32 {
         let (mut y, point) = (y, k.point);
         if !lit { k.point = "" }
-        for to in Place::ALL {
+        for to in shift.list {
             let busy = shift.team.filter(|t| t.0 == to);
             let left = busy.map(|t| (100.0 * (1.0 - (t.1 - now) / CHECK)).clamp(0.0, 100.0));
             let r = [14.0 * s, y, 272.0 * s, 42.0 * s];

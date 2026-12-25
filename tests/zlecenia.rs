@@ -1,6 +1,6 @@
 //! Zlecenie od karty w menu, przez odbior i dyzur, do nastepnego zlecenia.
 use elektrownia::app::{App, Input};
-use elektrownia::order::{begin, cost, Book, CITY, ORDERS};
+use elektrownia::order::{begin, cost, Book, CITY, ORDERS, TOWN};
 use elektrownia::plan::{Kind, Plan};
 use elektrownia::shift::DAY;
 
@@ -36,34 +36,34 @@ fn zlecenie_od_karty_do_premii() {
     a.folder = std::env::temp_dir().join("elektrownia-zlecenia");
     let _ = std::fs::remove_dir_all(&a.folder);
     idle(&mut a, 1);
-    a.take(0);
-    assert!(a.order == Some(0) && !a.menu && a.plan == begin(0));
+    a.take(TOWN);
+    assert!(a.order == Some(TOWN) && !a.menu && a.plan == begin(TOWN));
 
     // Gotowiec daje dosc pradu, ale jest za drogi.
-    assert!(cost(&a.plan) > a.deals().budget(0));
+    assert!(cost(&a.plan) > a.deals().budget(TOWN));
     shrink(&mut a.plan);
     a.check = a.plan.check();
     let good = examine(&mut a);
-    assert!(good.iter().all(|g| *g) && cost(&a.plan) <= a.deals().budget(0), "{good:?} {} {:?}", cost(&a.plan), a.check.notes);
+    assert!(good.iter().all(|g| *g) && cost(&a.plan) <= a.deals().budget(TOWN), "{good:?} {} {:?}", cost(&a.plan), a.check.notes);
     idle(&mut a, 2);
 
     // Wyjscie do innego projektu i powrot: rysunek zostaje, ale poza zleceniem nie obowiazuje.
     let mine = a.plan.clone();
     a.open(Plan::preset(elektrownia::plan::Fuel::Pwr));
     assert!(a.order.is_none());
-    a.take(0);
+    a.take(TOWN);
     assert_eq!(a.plan, mine);
 
     a.order_duty(5);
     let r = a.run.as_ref().expect("dyzur");
     let d = r.shift.as_ref().unwrap();
-    assert!(d.full == ORDERS[0].mw && (r.plant.target * r.plant.electric - 450.0).abs() < 1.0, "{} {}", r.plant.target, r.plant.electric);
+    assert!(d.full == ORDERS[TOWN].mw && (r.plant.target * r.plant.electric - 450.0).abs() < 1.0, "{} {}", r.plant.target, r.plant.electric);
     a.run.as_mut().unwrap().plant.time = DAY - 0.05;
     idle(&mut a, 3);
     let score = a.run.as_ref().unwrap().shift.as_ref().unwrap().score();
     assert!(score >= 60, "{score}");
     let b = a.deals();
-    assert!(b == Book([score, 0, 0, 0, 0]) && b.open(1) && b.open(CITY) && !b.open(4) && b.budget(1) > ORDERS[1].budget);
+    assert!(b == Book::load(&score.to_string()) && (0..=CITY).all(|n| b.open(n)) && !b.open(5) && !b.open(6) && b.budget(0) > ORDERS[0].budget);
     assert!(!a.folder.join("dyzur.txt").exists(), "wynik zlecenia nie jest rekordem zwyklego dyzuru");
 
     // Gorszy wynik nie psuje lepszego.
@@ -71,35 +71,35 @@ fn zlecenie_od_karty_do_premii() {
     a.order_duty(5);
     a.run.as_mut().unwrap().plant.time = DAY - 0.05;
     idle(&mut a, 3);
-    assert_eq!(a.deals().0[0], 95);
+    assert_eq!(a.deals().0[TOWN], 95);
 
     // Wyniki odbioru nie przechodza na nastepne zlecenie, a rysunek bez rdzenia wraca do gotowca.
-    a.take(0);
+    a.take(TOWN);
     examine(&mut a);
-    a.take(1);
-    assert!(a.trials.is_none() && a.plan == begin(1));
+    a.take(3);
+    assert!(a.trials.is_none() && a.plan == begin(3));
     a.plan.items.clear();
-    a.take(1);
-    assert_eq!(a.plan, begin(1));
+    a.take(3);
+    assert_eq!(a.plan, begin(3));
     // Kazdy ruch mysza zapisuje rysunek, wiec zamkniecie okna nic nie zabiera.
     a.plan.name = "Moje".into();
     a.frame(&Input { mouse: [-1.0e6; 2], released: true, ..Default::default() }, 1600.0, 900.0, 1.0 / 60.0);
     let mut b = App::new();
     b.folder = a.folder.clone();
-    b.take(1);
+    b.take(3);
     assert_eq!(b.plan.name, "Moje");
 
     // Inny reaktor niz zamowiony nie przejdzie, a w kazdym zleceniu zamowiony jest ten z gotowca.
     for n in 0..ORDERS.len() {
         a.take(n);
         assert!(a.refusal().is_none(), "{n}");
-        a.plan = begin(if ORDERS[n].fuel == ORDERS[0].fuel { 1 } else { 0 });
+        a.plan = begin(if ORDERS[n].fuel == ORDERS[TOWN].fuel { 3 } else { TOWN });
         a.check = a.plan.check();
         assert!(a.refusal().is_some_and(|w| w.contains("inny rodzaj")), "{n}");
     }
 
     // Zwykly projekt po zleceniu ma zwykle proby.
-    a.open(begin(0));
+    a.open(begin(TOWN));
     a.try_out();
     assert_eq!(a.trials.as_ref().unwrap().len(), 5);
     std::fs::remove_dir_all(&a.folder).unwrap();
@@ -125,31 +125,33 @@ fn stary_zapis_otwiera_te_same_zlecenia() {
         assert_eq!(a.plan.name, format!("Stare {n}"));
     }
     // Nowe zlecenie zaczyna sie od gotowca, a jego wynik nie rusza starych.
-    a.take(1);
-    assert_eq!(a.plan, begin(1));
+    a.take(3);
+    assert_eq!(a.plan, begin(3));
     a.order_duty(5);
     a.run.as_mut().unwrap().plant.time = DAY - 0.05;
     idle(&mut a, 3);
     let now = a.deals();
-    assert!(now.done(1) && mw.iter().all(|&n| now.0[n] == b.0[n]), "{now:?}");
+    assert!(now.done(3) && mw.iter().all(|&n| now.0[n] == b.0[n]), "{now:?}");
     assert!(std::fs::read_to_string(a.folder.join("zlecenia.txt")).unwrap().starts_with("90 61 0 "));
     std::fs::remove_dir_all(&a.folder).unwrap();
 }
-/// Karta zlecenia ma miejsce na nazwe z wynikiem i dwa wiersze opisu; najwezsza jest na komputerze.
+/// Karta zlecenia ma miejsce na nazwe i opis; najwezsza jest na komputerze, bo tam siedem stoi w jednym rzedzie.
 #[test]
 fn karty_zlecen_mieszcza_tekst() {
     use elektrownia::paint::{hex, Paint, Weight};
-    // 1920x1080: piec kart po 300 punktow przy skali 0,75.
-    let (s, inner) = (0.75, 300.0 - 48.0 * 0.75);
+    // 1920x1080 przy skali 0,75: siedem kart po 215 punktow, a pod opis zostaja cztery wiersze.
+    let (s, inner) = (0.75, 215.0 - 36.0 * 0.75);
     let mut p = Paint::new();
-    let mut all: Vec<(&str, bool)> = vec![];
-    for o in &ORDERS { for (t, name) in [(o.name, true), (o.about, false)] { all.extend([(t, name), (elektrownia::tr::table()[t].as_str(), name)]) } }
-    for (t, name) in all {
-        if name {
-            assert!(p.width(t, 21.0 * s, Weight::Bold) + p.width("  100", 17.0 * s, Weight::Bold) < inner, "{t}");
-        } else {
+    let both = |t: &'static str| [t.to_string(), elektrownia::tr::table()[t].to_string()];
+    for o in &ORDERS {
+        for t in both(o.name) {
+            let (city, mw) = t.split_once(": ").unwrap();
+            assert!(p.width(city, 18.0 * s, Weight::Bold) < inner, "{t}");
+            assert!(p.width(mw, 21.0 * s, Weight::Bold) + p.width("  100", 17.0 * s, Weight::Bold) < inner, "{t}");
+        }
+        for t in both(o.about) {
             let px = 16.5 * s;
-            assert!(p.wrap(0.0, 0.0, inner, t, px, hex(0xFFFFFF)) <= 2.0 * (px * 1.4).round(), "{t}");
+            assert!(p.wrap(0.0, 0.0, inner, &t, px, hex(0xFFFFFF)) <= 4.0 * (px * 1.4).round(), "{t}");
         }
     }
 }

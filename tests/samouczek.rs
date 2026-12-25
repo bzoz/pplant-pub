@@ -2505,7 +2505,7 @@ fn lekcje_o_budowaniu_mowia_prawde() {
             let q = p.pipes.iter().find(|q| c.role(q.id).0 == Role::HotLeg).unwrap();
             r.burst(p.path(q)[0], [0.0, -1.0], q.id, &c, &p, 4.8);
             r.plant.run(16.0 * 3600.0);
-            assert!((1000.0..1150.0).contains(&r.plant.bed.top), "{}", r.plant.bed.top);
+            assert!((1500.0..1620.0).contains(&r.plant.bed.top), "{}", r.plant.bed.top);
         });
         // Wylaczony reaktor gotuje wode 30 razy wolniej.
         t.spawn(|| {
@@ -3118,7 +3118,7 @@ fn lekcja_nie_psuje_zlecen_gracza() {
     b.save();
     same(&b);
     // Zapis z lekcji nie trafia do pliku prawdziwego zlecenia.
-    b.take(0);
+    b.take(elektrownia::order::TOWN);
     b.save();
     let mine_too = std::fs::read_to_string(b.folder.join("Miasteczko.json")).unwrap();
     b.learn(called(CITY[0]));
@@ -3164,15 +3164,15 @@ fn lekcja_nie_psuje_zlecen_gracza() {
 /// Liczby i obietnice z lekcji o pracy dla miasta.
 #[test]
 fn lekcje_o_miescie_mowia_prawde() {
-    use elektrownia::order::{cost, worth, Book, CITY as BIG, ORDERS, PASS};
+    use elektrownia::order::{cost, worth, Book, CITY as BIG, ORDERS, PASS, TOWN};
     use elektrownia::plan::{Fuel, Plan};
     let says = |k: usize, step: &str, words: &str| { let c = &COURSES[called(CITY[k])]; assert!(c.steps.iter().any(|s| s.title == step && s.text.contains(words)) || step == "koniec" && c.end.contains(words), "{step}: {words}") };
     let full = |b: &Bot| b.trials.as_ref().unwrap()[0].done.unwrap().mw;
     std::thread::scope(|t| {
         t.spawn(move || {
             let mut b = app(called(CITY[0]), "prawda-zlecenie", SCREENS[0]);
-            says(0, "Przeczytaj zamówienie", &format!("{:.0} mln", ORDERS[0].budget));
-            assert!(cost(&b.plan) > ORDERS[0].budget);
+            says(0, "Przeczytaj zamówienie", &format!("{:.0} mln", ORDERS[TOWN].budget));
+            assert!(cost(&b.plan) > ORDERS[TOWN].budget);
             until(&mut b, "Przeczytaj wynik");
             says(0, "Przeczytaj wynik", "1385 MW");
             assert!((full(&b) - 1385.0).abs() < 1.0 && b.trials.as_ref().unwrap().iter().all(|t| t.done.unwrap().good));
@@ -3196,18 +3196,18 @@ fn lekcje_o_miescie_mowia_prawde() {
             assert!(full(&b) >= 450.0);
             b.plan = plan;
             resize(&mut b, Kind::Condenser, 1, 80.0);
-            assert!(b.check.room[1] > 1.0 && cost(&b.plan) <= ORDERS[0].budget);
+            assert!(b.check.room[1] > 1.0 && cost(&b.plan) <= ORDERS[TOWN].budget);
             until(&mut b, "Zobacz, co cię czeka");
             says(0, "Zobacz, co cię czeka", &format!("Od {PASS} punktów"));
-            says(0, "Zobacz, co cię czeka", &format!("{:.0} mln", Book([PASS + 1, 0, 0, 0, 0]).bonus(1)));
-            for o in &ORDERS[1..] { says(0, "koniec", &format!("{:.0} MW", o.mw)) }
-            // Po miasteczku otwieraja sie dokladnie te dwa, a gotowiec wystarcza moca tylko w nich.
-            let book = Book([PASS, 0, 0, 0, 0]);
-            for (n, o) in ORDERS.iter().enumerate().skip(1) {
+            says(0, "Zobacz, co cię czeka", &format!("{:.0} mln", Book::load(&(PASS + 1).to_string()).bonus(BIG)));
+            for o in ORDERS.iter().filter(|o| o.mw != 450.0) { says(0, "koniec", &format!("{:.0} MW", o.mw)) }
+            // Po miasteczku otwieraja sie dokladnie te cztery, a gotowiec wystarcza moca tylko w nich, bez HTR.
+            let book = Book::load(&PASS.to_string());
+            for (n, o) in ORDERS.iter().enumerate().filter(|x| x.0 != TOWN) {
                 let model = Plan::preset(o.fuel).check();
                 let mut p = model.plant().unwrap();
                 p.run(60.0);
-                assert!(book.open(n) == (p.electric >= o.mw) && book.open(n) == (n <= 2), "{}", o.name);
+                assert!(book.open(n) == (n <= BIG) && (p.electric >= o.mw) == (book.open(n) && o.fuel != Fuel::Pebble), "{}", o.name);
                 if book.open(n) { says(0, "koniec", &format!("{:.0} MW z {}", o.mw, model.spec.unwrap().name)) }
             }
         });
@@ -3265,7 +3265,7 @@ fn lekcje_o_miescie_mowia_prawde() {
             until(&mut b, "Porównaj diesla z akumulatorami");
             assert_eq!(good(&b), [true, true, false, true]);
             assert_eq!(worth(&b.plan, b.plan.first(Kind::Battery).unwrap()), 40.0);
-            assert!(ORDERS[3..].iter().all(|o| o.cases.contains(&Case::Wave) && o.cases.contains(&Case::Worst)));
+            assert!(ORDERS[BIG + 1..].iter().all(|o| o.cases.contains(&Case::Wave) && o.cases.contains(&Case::Worst)));
         });
         // Granica, o ktorej mowi podpowiedz, i cena przetrwania.
         for low in [0.59, 0.60, 0.65, 0.75] {

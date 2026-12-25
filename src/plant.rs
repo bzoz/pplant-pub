@@ -118,6 +118,8 @@ pub struct Spec {
     pub clad: Clad,
     /// Ciezka woda: moderator stoi w osobnym zbiorniku, a nie plynie z chlodziwem.
     pub heavy: bool,
+    /// Ile moderatora przypada na megawat wzgledem gotowca: mniejszy zbiornik szybciej sie zagotuje.
+    pub pond: f64,
     /// Ile razy na krok liczy sie ksztalt strumienia. W szerokim rdzeniu jeden raz nie nadaza za para i moc sama sie kolysze.
     pub sweeps: usize,
     /// Jaka czesc ciepla ponad temperature powietrza zabiera wodzie chlodnia.
@@ -252,6 +254,7 @@ pub const BWR: Spec = Spec {
     gas: None,
     clad: Clad::Zircon,
     heavy: false,
+    pond: 1.0,
     sweeps: 1,
     draft: DRAFT,
 };
@@ -308,6 +311,7 @@ pub const POOL: Spec = Spec {
     gas: None,
     clad: Clad::Zircon,
     heavy: false,
+    pond: 1.0,
     sweeps: 1,
     draft: DRAFT,
 };
@@ -365,6 +369,7 @@ pub const LIDDED: Spec = Spec {
     gas: None,
     clad: Clad::Zircon,
     heavy: false,
+    pond: 1.0,
     sweeps: 1,
     draft: DRAFT,
 };
@@ -422,6 +427,7 @@ pub const RBMK: Spec = Spec {
     gas: None,
     clad: Clad::Zircon,
     heavy: false,
+    pond: 1.0,
     sweeps: 1,
     draft: DRAFT,
 };
@@ -479,6 +485,7 @@ pub const PWR: Spec = Spec {
     gas: None,
     clad: Clad::Zircon,
     heavy: false,
+    pond: 1.0,
     sweeps: 1,
     draft: DRAFT,
 };
@@ -772,6 +779,19 @@ pub struct Primary {
     calm: f64,
 }
 
+/// Ukryte usterki PWR i jego krewnych, 0..1. Panel o nich nie mowi.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Flaw {
+    /// Rurka wytwornicy: jaka czesc przecieku przy calkiem peknietej.
+    pub tube: f64,
+    /// Prysznic stabilizatora: na ile sie nie domyka.
+    pub spray: f64,
+    /// Zawor, ktorym wplywa stezony roztwor boru.
+    pub acid: f64,
+    /// Jaka czesc przeplywu stracila pompa obiegowa albo dmuchawa.
+    pub blower: f64,
+}
+
 /// Stabilizator: automat sam trzyma cisnienie i poziom, a bez niego robi to operator czterema przyciskami.
 #[derive(Clone, Copy, Debug)]
 pub struct Keeper {
@@ -976,6 +996,7 @@ pub struct Plant {
     pub drift: f64,
     pub seep: f64,
     pub worn: f64,
+    pub flaw: Flaw,
     /// Doby pracy na pelnej mocy; kolumna, w ktorej maszyna wymienia paliwo: numer, dawne wypalenie i postep.
     pub days: f64,
     pub changing: Option<(usize, f64, f64)>,
@@ -1144,6 +1165,12 @@ impl Plant {
         if self.fallen { self.containment } else if self.spec.primary.is_some() { self.primary.p } else { self.vessel.s.p }
     }
 
+    /// Ile wody przecieka rurkami wytwornicy do pary [kg/s].
+    pub fn seeping(&self) -> f64 {
+        let part = if self.tube { 1.0 } else { self.flaw.tube };
+        self.spec.primary.map_or(0.0, |l| part * 3.0 * l.scale * (self.primary.p - self.vessel.s.p).max(0.0).sqrt())
+    }
+
     /// Obieg pierwotny. `heat` to cieplo z paliwa [MW]. Zwraca, co wpadlo do obudowy: pare i wode [kg/s] oraz ich energie [kW].
     fn circuit(&mut self, heat: f64, inject: f64, dt: f64) -> [f64; 3] {
         let k = self.spec;
@@ -1174,7 +1201,7 @@ impl Plant {
             _ => 0.0,
         };
         let hh = if c.void < 0.6 { liquid } else { sat.hg };
-        let tube = if self.tube { 3.0 * l.scale * (c.p - sg.p).max(0.0).sqrt() } else { 0.0 };
+        let tube = self.seeping();
         self.vessel.add(tube, liquid, dt);
         // Uklad uzupelniania trzyma poziom w stabilizatorze; po uruchomieniu wtrysku stoi.
         // Bez automatu tyle, ile daja zawory otwarte przez operatora; pompa doplywu potrzebuje pradu.
@@ -1213,7 +1240,8 @@ impl Plant {
             hand.spraying = if hand.auto { ((c.p - l.pressure - 1.0) / 3.0).clamp(0.0, 1.0) } else { hand.spray as u8 as f64 } * self.recirc;
             let heater = 1.8 * l.scale * hand.heating;
             // Operator otwiera prysznic do konca, automat tylko uchyla.
-            let spray = if hand.auto { 12.0 } else { 30.0 } * l.scale * hand.spraying;
+            let spray = (if hand.auto { 12.0 } else { 30.0 } * hand.spraying).max(30.0 * self.flaw.spray * self.recirc) * l.scale;
+            hand.spraying = hand.spraying.max(self.flaw.spray * self.recirc);
             c.cushion.u += (heater * 1000.0 - spray * (sat.hf - liquid)) * dt;
             c.loop_.u += spray * (sat.hf - liquid) * dt;
             c.cushion.settle();
@@ -1535,6 +1563,7 @@ impl Plant {
             drift: 0.0,
             seep: 0.0,
             worn: 0.0,
+            flaw: Flaw::default(),
             days: 0.0,
             changing: None,
             mix: vec![],
@@ -2017,7 +2046,7 @@ impl Plant {
         toward(&mut self.air, if self.air_leak { 0.9 } else { 0.0 }, 0.02);
         // Dmuchawa helu zwalnia razem z moca, zeby hel za rdzeniem byl zawsze tak samo goracy.
         let pace = if k.gas.is_none() || !self.auto { 1.0 } else if self.scram.is_some() { 0.3 } else { self.demand.clamp(0.3, 1.0) };
-        toward(&mut self.recirc, if self.recirc_on { recirc * pace } else { 0.0 }, 0.12);
+        toward(&mut self.recirc, if self.recirc_on { recirc * pace * (1.0 - self.flaw.blower) } else { 0.0 }, 0.12);
         let want = if self.grid {
             k.throttle(p)
         } else if self.turbine_on {
@@ -2092,6 +2121,8 @@ impl Plant {
             self.isolate = true;
             self.log("Automat zamyka zawór na rurze parowej");
         }
+        // Najpierw prety: maja kilka sekund, zeby wpasc.
+        if k.heavy && !self.bath.open && wants(self, Act::Dump) > 0.0 && self.scram.is_none_or(|s| self.time - s.1 > heavy::WAIT) { self.dump() }
         let cold = self.starting;
         for n in 0..self.rules.len() {
             let r = self.rules[n];
@@ -2379,6 +2410,7 @@ impl Plant {
                 c
             };
         }
+        self.boric += 12.0 * l.volume / 290.0 * self.flaw.acid * ACID * 1.0e-6 * dt;
         if self.primary.boiling { return }
         // Wymiana wody jest powolna: 12 kg/s na caly obieg.
         let w = 12.0 * l.volume / 290.0;

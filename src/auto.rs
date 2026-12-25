@@ -115,14 +115,16 @@ pub enum Act {
     Isolate,
     Inject,
     Scram,
+    /// CANDU: druga droga wylaczenia, gdy prety nie wpadna.
+    Dump,
     StopTurbine,
     Start(Circle),
     Stop(Circle),
 }
 
 impl Act {
-    pub const ALL: [Act; 15] = [
-        Act::Scram, Act::Bypass, Act::Relief, Act::Blow, Act::Isolate, Act::Inject, Act::StopTurbine,
+    pub const ALL: [Act; 16] = [
+        Act::Scram, Act::Dump, Act::Bypass, Act::Relief, Act::Blow, Act::Isolate, Act::Inject, Act::StopTurbine,
         Act::Start(Circle::Feed), Act::Stop(Circle::Feed), Act::Start(Circle::Cool), Act::Stop(Circle::Cool),
         Act::Start(Circle::Basin), Act::Stop(Circle::Basin), Act::Start(Circle::Recirc), Act::Stop(Circle::Recirc),
     ];
@@ -134,6 +136,7 @@ impl Act {
             Act::Isolate => "Zamknij rurę parową",
             Act::Inject => "Włącz wtrysk awaryjny",
             Act::Scram => "Wsuń pręty (SCRAM)",
+            Act::Dump => "Wylej moderator",
             Act::StopTurbine => "Odetnij turbinę",
             Act::Start(Circle::Feed) => "Włącz pompy zasilające",
             Act::Stop(Circle::Feed) => "Zatrzymaj pompy zasilające",
@@ -162,6 +165,7 @@ impl Act {
             Act::Blow => c.relief && !k.open && k.primary.is_none(),
             Act::Isolate => c.valve && !k.open,
             Act::Inject => c.injection && !k.open,
+            Act::Dump => k.heavy,
             Act::StopTurbine => k.turbine,
             Act::Start(of) | Act::Stop(of) => c.pumps.iter().any(|p| p.of == of),
         }

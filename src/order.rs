@@ -19,11 +19,20 @@ pub struct Order {
     pub cases: &'static [Case],
 }
 
-/// Zlecenia z lekcji.
-pub const TOWN: usize = 0;
-pub const CITY: usize = 2;
+/// Zlecenia z lekcji. Pierwsze otwiera wszystkie reaktory.
+pub const TOWN: usize = 1;
+pub const CITY: usize = 4;
 /// Od najmniejszej mocy.
-pub const ORDERS: [Order; 5] = [
+pub const ORDERS: [Order; 7] = [
+    Order {
+        name: "Wyspa: 150 MW",
+        about: "HTR z kulami. Gdy ucieknie hel i zgaśnie prąd, ma ostygnąć sam.",
+        fuel: Fuel::Pebble,
+        slot: 6,
+        mw: 150.0,
+        budget: 1090.0,
+        cases: &[Case::Full, Case::Wave, Case::Helium],
+    },
     Order {
         name: "Miasteczko: 450 MW",
         about: "Małe miasto, mały budżet. Zmniejsz gotowy BWR, aż zmieści się w cenie.",
@@ -32,6 +41,15 @@ pub const ORDERS: [Order; 5] = [
         mw: 450.0,
         budget: 1900.0,
         cases: &[Case::Full, Case::Grid],
+    },
+    Order {
+        name: "Kopalnia uranu: 650 MW",
+        about: "CANDU na uranie prosto z kopalni. Ma zgasnąć nawet wtedy, gdy zatną się pręty.",
+        fuel: Fuel::Heavy,
+        slot: 5,
+        mw: 650.0,
+        budget: 2100.0,
+        cases: &[Case::Full, Case::Grid, Case::Pumps, Case::Jam],
     },
     Order {
         name: "Nadmorskie miasto: 950 MW",
@@ -92,9 +110,9 @@ impl Book {
     pub fn done(&self, n: usize) -> bool {
         self.0[n] >= PASS
     }
-    /// Po ktorym zleceniu przychodzi to: poprzednim na ten sam reaktor, a pierwszy PWR po zleceniu, ktore stoi przed nim.
+    /// Po ktorym zleceniu przychodzi to: poprzednim na ten sam reaktor, a pierwsze na inny reaktor po miasteczku.
     pub fn before(n: usize) -> Option<usize> {
-        (0..n).rev().find(|&m| ORDERS[m].fuel == ORDERS[n].fuel).or(n.checked_sub(1))
+        (0..n).rev().find(|&m| ORDERS[m].fuel == ORDERS[n].fuel).or((n != TOWN).then_some(TOWN))
     }
     pub fn open(&self, n: usize) -> bool {
         self.done(n) || Book::before(n).is_none_or(|m| self.done(m))
@@ -116,10 +134,16 @@ pub fn worth(plan: &Plan, i: &Item) -> f64 {
     let (w, h) = ((i.size[0] / std[0]) as f64, (i.size[1] / std[1]) as f64);
     // Rdzen i maszyny tej samej wielkosci na rysunku maja w PWR mniejsza moc, a placi sie za moc.
     let double = plan.first(Kind::Boiler).is_some();
-    let g = plan.first(Kind::Core).filter(|_| double).map_or(1.0, |c| c.fuel.spec().rated / 3926.0);
+    let fuel = plan.first(Kind::Core).map_or(Fuel::Bwr, |c| c.fuel);
+    let g = if double { fuel.spec().rated / 3926.0 } else { 1.0 };
     let own = match i.kind {
-        Kind::Core => 700.0 * w * w * h * g,
-        Kind::Vessel => 450.0 * w * w * h,
+        Kind::Core => {
+            // Placi sie za moc, a te rdzenie maja w gotowcu inne wymiary. Kule z paliwem sa cztery razy drozsze.
+            let (full, dear) = match i.fuel { Fuel::Heavy => (3.549, 1.0), Fuel::Pebble => (2.173, 4.0), _ => (1.0, 1.0) };
+            700.0 * w * w * h / full * dear * i.fuel.spec().rated / 3926.0
+        }
+        // W CANDU wiekszosc tej ceny to ciezka woda, a zbiornik z helem ma dwa razy nizsze cisnienie niz PWR.
+        Kind::Vessel => (match fuel { Fuel::Heavy => 560.0, Fuel::Pebble => 250.0, _ => 450.0 }) * w * w * h,
         // Obudowa PWR jest wieksza, ale prosta, wiec metr szescienny kosztuje mniej.
         Kind::Containment => (if double { 170.0 } else { 400.0 }) * w * w * h,
         Kind::Turbine => 450.0 * w * h * g,
@@ -128,7 +152,7 @@ pub fn worth(plan: &Plan, i: &Item) -> f64 {
         Kind::Condenser | Kind::Exchanger => 150.0 * w * h * g,
         Kind::Tower => 220.0 * w * w * h.sqrt() * g,
         Kind::Sea => 100.0 * w * h,
-        Kind::Boiler => 200.0 * w * w * h,
+        Kind::Boiler => (if fuel == Fuel::Pebble { 100.0 } else { 200.0 }) * w * w * h,
         Kind::Pressurizer => 40.0 * w * w * h,
         // Pompa obiegowa pcha dziesiec razy wiecej wody niz zasilajaca i to pod cisnieniem 150 barow.
         Kind::Pump => (if double && plan.chains().iter().any(|c| matches!(c.role, Role::HotLeg | Role::ColdLeg) && c.gear.iter().any(|x| x.0 == i.id)) { 60.0 } else { 40.0 * g }) * i.power as f64,
@@ -142,8 +166,9 @@ pub fn worth(plan: &Plan, i: &Item) -> f64 {
 /// Cena takiego elementu, jaki daje lista: zwyklej wielkosci i nisko nad ziemia.
 pub fn fresh(k: Kind, f: Fuel) -> f64 {
     let mut p = Plan { unit: 20.0, ..Default::default() };
-    p.add(k, [0.0; 2]);
-    cost(&p) * if k == Kind::Core { f.spec().rated / 3926.0 } else { 1.0 }
+    let id = p.add(k, [0.0; 2]);
+    if let Some(i) = p.item_mut(id) { i.fuel = f }
+    cost(&p)
 }
 pub fn cost(plan: &Plan) -> f64 {
     plan.items.iter().map(|i| worth(plan, i)).sum()
@@ -171,7 +196,7 @@ pub fn waste(plan: &Plan) -> Vec<&'static str> {
     let ratio = |k: Kind| plan.first(k).zip(model.first(k)).map_or(0.0, |(i, was)| (i.size[0] / was.size[0]).powi(2) * i.size[1] / was.size[1]);
     let over = |k: Kind| ratio(k) > ROOMY * ratio(Kind::Core) && ratio(Kind::Core) > 0.0;
     [
-        (Kind::Vessel, "Zbiornik jest o wiele za duży na ten rdzeń. Węższy kosztuje mniej, ale ma też mniej wody na czas awarii."),
+        (Kind::Vessel, if plan.pebbles() { "Zbiornik jest o wiele za duży na to złoże. Mniejszy kosztuje mniej." } else { "Zbiornik jest o wiele za duży na ten rdzeń. Węższy kosztuje mniej, ale ma też mniej wody na czas awarii." }),
         (Kind::Containment, "Obudowa jest o wiele za duża na ten rdzeń. Możesz ją zmniejszać, dopóki Sprawdzenie projektu nie ostrzega."),
     ].into_iter().filter(|w| over(w.0)).map(|w| w.1).collect()
 }
@@ -184,22 +209,27 @@ pub fn begin(n: usize) -> Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::auto::{defaults, Act, Rule, Sensor, When};
     use crate::trial::Trial;
 
     /// Tak projektuje rozsadny gracz: rdzen i to, co odbiera cieplo, dobrane do mocy, a do tego potrzebne zabezpieczenia.
     pub fn solved(n: usize) -> Plan {
         let mut p = begin(n);
-        let pwr = ORDERS[n].fuel == Fuel::Pwr;
-        let want = ORDERS[n].mw as f32 * 1.013 / if pwr { 963.0 } else { 1385.0 };
-        // Najmniejszy wystarczajacy rdzen z siatki co pol metra; `r` to jego moc wzgledem gotowca.
-        let sizes = (4..=14).flat_map(|w| (4..=9).map(move |h| [w as f32 * 10.0, h as f32 * 10.0]));
-        let power = |c: [f32; 2]| (c[0] / 90.0).powi(2) * c[1] / 80.0;
+        let fuel = ORDERS[n].fuel;
+        let (pwr, htr) = (fuel == Fuel::Pwr, fuel == Fuel::Pebble);
+        let was = p.first(Kind::Core).unwrap().size;
+        let want = ORDERS[n].mw as f32 * 1.013 / match fuel { Fuel::Pwr => 963.0, Fuel::Pebble => 96.3, Fuel::Heavy => 686.0, _ => 1385.0 };
+        // Najmniejszy wystarczajacy rdzen z siatki co pol metra; `r` to jego moc wzgledem gotowca. Zloze kul rosnie tylko w gore, a CANDU juz wystarcza.
+        let sizes = (4..=14).flat_map(|w| (4..=40).map(move |h| [w as f32 * 10.0, h as f32 * 10.0])).filter(|c| if htr { c[0] == was[0] } else { c[1] <= 90.0 }).chain([was]);
+        let power = |c: [f32; 2]| (c[0] / was[0]).powi(2) * c[1] / was[1];
         let core = sizes.filter(|&c| power(c) >= want).min_by(|&a, &b| power(a).total_cmp(&power(b))).unwrap();
         let r = power(core);
         let up = |v: f32| (v / 10.0 - 0.01).ceil() * 10.0;
         for i in &mut p.items {
             let new = match i.kind {
                 Kind::Core => core,
+                Kind::Vessel if htr => [i.size[0], i.size[1] + core[1] - was[1]],
+                Kind::Vessel if fuel == Fuel::Heavy => [170.0; 2],
                 // Mala turbina jest tez nizsza, bo krotkiej nie da sie juz skrocic.
                 Kind::Turbine if r < 1.0 => [up(180.0 * r.sqrt()), up(110.0 * r.sqrt())],
                 Kind::Turbine => [up(180.0 * r), 110.0],
@@ -211,7 +241,7 @@ mod tests {
             };
             match i.kind {
                 Kind::Boiler | Kind::Pressurizer => i.at[0] -= (new[0] - i.size[0]) / 2.0,
-                Kind::Core => i.at = [i.at[0] - (new[0] - i.size[0]) / 2.0, i.at[1] - (new[1] - i.size[1])],
+                Kind::Core | Kind::Vessel => i.at = [i.at[0] - (new[0] - i.size[0]) / 2.0, i.at[1] - (new[1] - i.size[1])],
                 // Dno zostaje, bo pompa zasilajaca musi stac ponizej lustra wody.
                 Kind::Condenser => i.at[1] -= new[1] - i.size[1],
                 // Wal konczy sie tam, gdzie przedtem, czyli przy generatorze.
@@ -221,8 +251,12 @@ mod tests {
             i.size = new;
             if i.kind == Kind::Pump { i.power = r.max(0.8) }
         }
-        let asks = |c: Case| ORDERS[n].cases.contains(&c);
-        if asks(Case::Pumps) { p.equip(Kind::Injection, 0.0); }
+        let asks = |c: Case| ORDERS[n].cases.contains(&c) && !htr;
+        if asks(Case::Jam) {
+            let mut r = defaults(&fuel.spec());
+            r.push(Rule { when: When::AfterScram, ..Rule::new(Sensor::Flux, true, 0.2, Act::Dump) });
+            p.rules = Some((fuel, r));
+        } else if asks(Case::Pumps) { p.equip(Kind::Injection, 0.0); }
         if asks(Case::Worst) && !pwr { p.equip(Kind::Filter, 0.0); }
         if asks(Case::Wave) {
             let foot = p.extent()[3];
@@ -247,6 +281,7 @@ mod tests {
             let (n, paid) = (*n, cost(p));
             println!("{}: {paid:.0} z {:.0}, {r:?} {:?}", ORDERS[n].name, ORDERS[n].budget, p.check().notes.iter().filter(|n| n.0 != crate::plan::Level::Good).collect::<Vec<_>>());
             assert!(r.iter().all(|o| o.1.good), "{n}: {r:?}");
+            assert!(!p.check().spec.unwrap().cramped(), "{n}: miasto nie przyjmie takiej obudowy");
         }
         for (n, p, _) in &all {
             let (n, paid) = (*n, cost(p));
@@ -254,18 +289,20 @@ mod tests {
             assert!((0.85..0.98).contains(&(paid / ORDERS[n].budget)), "{n}: {paid}");
         }
     }
-    /// Dyzur na wlasnym PWR da sie zaliczyc z kazda usterka, a kto jej nie znajdzie, dostaje wyraznie mniej.
+    /// Wzorce z PWR, CANDU i HTR: kto w godzine znajdzie usterke, dostaje duzo, a kto jej nie szuka, nie zalicza.
     #[test]
-    fn dyzur_na_pwr_jest_uczciwy() {
+    fn dyzur_ma_usterki_tego_reaktora() {
         use crate::shift::{Place, Shift};
         let play = |n: usize, fault: Place, find: bool| {
             let mut p = solved(n).check().plant().unwrap();
-            let mut s = Shift::new(7, ORDERS[n].mw);
-            (s.fault, s.from) = (fault, 4.0 * 3600.0);
+            let mut s = Shift::new(7, ORDERS[n].mw).fit(&p.spec);
+            assert!(Place::faults(&p.spec).contains(&fault));
+            (s.fault, s.from) = (fault, 3600.0);
             p.run(1.0);
             p.target = (s.full / p.electric).min(1.0);
             p.time = 0.0;
-            while !s.done && s.wreck.is_none() {
+            // Pol doby wystarcza, zeby bylo widac skutki.
+            while p.time < 12.0 * 3600.0 && s.wreck.is_none() {
                 if p.scram.is_none() && (p.time * 100.0).round() as u64 % 6000 == 0 { p.target = (p.target + 0.5 * (s.demand(p.time) - p.electric) / s.full).clamp(0.05, 1.0) }
                 if find && p.time > s.from + 3600.0 && s.fixed.is_none() { s.send(fault, p.time) }
                 p.step();
@@ -274,11 +311,10 @@ mod tests {
             println!("{n} {fault:?} {find}: {} pkt {:?} {:?} {:?}", s.score(), s.lines(), s.wreck, p.events);
             s.score()
         };
-        // Jeden dyzur to kilkadziesiat sekund liczenia, wiec kazda usterka jest tylko w jednym zleceniu.
-        for some in [&[(1, Place::Bypass), (3, Place::Gauge)][..], &[(3, Place::Cooling)]] {
-            std::thread::scope(|t| for &(n, f) in some { t.spawn(move || {
+        for some in [[(3, Place::Tube), (3, Place::Spray)], [(3, Place::Acid), (2, Place::Bath)], [(0, Place::Helium), (0, Place::Blower)]] {
+            std::thread::scope(|t| for (n, f) in some { t.spawn(move || {
                 let (good, bad) = std::thread::scope(|t| { let good = t.spawn(|| play(n, f, true)); let bad = play(n, f, false); (good.join().unwrap(), bad) });
-                assert!(good >= 85 && bad + 14 < good, "{n} {f:?} {good} {bad}");
+                assert!(good >= 90 && bad < PASS, "{n} {f:?} {good} {bad}");
             }); });
         }
     }
@@ -292,17 +328,17 @@ mod tests {
     }
     #[test]
     fn cennik_zgadza_sie_z_suma() {
-        for p in [begin(0), solved(0), solved(4), begin(1), solved(3)] {
+        for p in (0..ORDERS.len()).flat_map(|n| [begin(n), solved(n)]) {
             let l = prices(&p);
             assert!((l.iter().map(|a| a.2).sum::<f64>() - cost(&p)).abs() < 1.0e-6 && l.windows(2).all(|w| w[0].2 >= w[1].2), "{l:?}");
             assert_eq!(l.iter().find(|a| a.0 == Kind::Pump).unwrap().1, p.items.iter().filter(|i| i.kind == Kind::Pump).count());
         }
-        assert!(waste(&begin(0)).is_empty() && (1..ORDERS.len()).all(|n| waste(&solved(n)).is_empty()));
+        assert!(waste(&begin(TOWN)).is_empty() && (0..ORDERS.len()).filter(|&n| n != TOWN).all(|n| waste(&solved(n)).is_empty()));
     }
     /// Po zmniejszeniu rdzenia gra wypomina zbiornik i obudowe, i ma racje: mniejsze sa o wiele tansze, a miasto je przyjmuje.
     #[test]
     fn uwaga_o_zbiorniku_mowi_prawde() {
-        let mut p = solved(0);
+        let mut p = solved(TOWN);
         assert_eq!(waste(&p).len(), 2);
         let was = cost(&p);
         for (k, w, h) in [(Kind::Vessel, 110.0, 380.0), (Kind::Containment, 210.0, 560.0)] {
@@ -313,17 +349,18 @@ mod tests {
         }
         assert!(waste(&p).is_empty() && cost(&p) < was - 500.0, "{was} {}", cost(&p));
         assert!(!p.check().spec.unwrap().cramped());
-        assert!(judge(0, &p).iter().all(|o| o.1.good));
+        assert!(judge(TOWN, &p).iter().all(|o| o.1.good));
         // Mniej wody naprawde skraca czas: ta sama usterka, ktorej w tym zleceniu miasto nie sprawdza.
         let last = |p: &Plan| { let mut t = Trial::new(Case::Pumps, &p.check()).unwrap(); while t.done.is_none() { t.go(60.0) } t.done.unwrap() };
-        assert!(last(&solved(0)).good && !last(&p).good);
+        assert!(last(&solved(TOWN)).good && !last(&p).good);
     }
     /// Rada o za duzej obudowie nie prowadzi do za malej, a na najciasniejszej dozwolonej oszczedza sie najwyzej ok. polowe jej ceny.
     #[test]
     fn obudowa_ma_swoja_granice() {
         for n in 0..ORDERS.len() {
             let mut p = begin(n);
-            let id = p.first(Kind::Containment).unwrap().id;
+            // HTR nie ma obudowy i miasto jej nie wymaga.
+            let Some(id) = p.first(Kind::Containment).map(|i| i.id) else { assert!(ORDERS[n].fuel == Fuel::Pebble); continue };
             let (full, mut last) = (worth(&p, p.item(id).unwrap()), 0.0);
             assert!(!p.check().spec.unwrap().cramped());
             while !p.check().spec.unwrap().cramped() {
@@ -356,32 +393,39 @@ mod tests {
     #[test]
     fn premia_i_kolejnosc() {
         assert!(ORDERS.windows(2).all(|w| w[0].mw < w[1].mw && w[0].budget < w[1].budget));
-        assert!(ORDERS[TOWN].slot == 0 && ORDERS[CITY].slot == 1);
+        assert!(ORDERS[TOWN].slot == 0 && ORDERS[CITY].slot == 1 && ORDERS[TOWN].mw == 450.0 && ORDERS[CITY].mw == 1350.0);
         // Kazde zlecenie ma wlasne miejsce w pliku.
         let mut slots = ORDERS.map(|o| o.slot);
         slots.sort();
         assert_eq!(slots, std::array::from_fn(|n| n));
         let mut b = Book::default();
-        assert!(b.open(0) && (1..ORDERS.len()).all(|n| !b.open(n)) && b.count() == 0);
-        // Miasteczko otwiera pierwszy PWR i nastepny BWR.
-        b.0[0] = 90;
-        assert!(b.open(1) && b.open(2) && !b.open(3) && !b.open(4));
-        assert!(b.bonus(1) == 150.0 && b.budget(2) == ORDERS[2].budget + 150.0 && b.bonus(3) == 0.0);
-        b.0[1] = 70;
-        assert!(b.open(3) && !b.open(4) && b.bonus(3) == 50.0);
+        let open = |b: &Book| (0..ORDERS.len()).filter(|&n| b.open(n)).collect::<Vec<_>>();
+        assert!(open(&b) == [TOWN] && b.count() == 0);
+        // Miasteczko otwiera pierwsze zlecenie na kazdy inny reaktor i nastepny BWR.
+        b.0[TOWN] = 90;
+        assert_eq!(open(&b), [0, 1, 2, 3, 4]);
+        assert!([0, 2, 3, 4].iter().all(|&n| b.bonus(n) == 150.0) && b.budget(CITY) == ORDERS[CITY].budget + 150.0 && b.bonus(TOWN) == 0.0 && b.bonus(5) == 0.0);
+        // HTR i CANDU niczego nie blokuja ani nie otwieraja.
+        (b.0[0], b.0[2]) = (100, 100);
+        assert_eq!(open(&b), [0, 1, 2, 3, 4]);
+        b.0[3] = 70;
+        assert!(b.open(5) && !b.open(6) && b.bonus(5) == 50.0);
+        assert_eq!(b.save(), "90 0 0 70 0 100 100");
         assert_eq!(Book::load(&b.save()), b);
-        assert_eq!(Book::load("smieci 500"), Book([0, 0, 100, 0, 0]));
+        assert_eq!(Book::load("smieci 500"), Book([0, 0, 0, 0, 100, 0, 0]));
     }
-    /// Zapis z czasow, gdy zlecenia byly trzy: 450, 1350 i 2000 MW.
+    /// Zapisy z czasow, gdy zlecenia byly trzy (450, 1350 i 2000 MW) albo piec, z PWR na koncu.
     #[test]
     fn stary_zapis_zostaje() {
         let mw = |n: usize| ORDERS[n].mw;
         for (text, done, open) in [
             ("0 0 0", vec![], vec![450.0]),
             ("59 0 0", vec![], vec![450.0]),
-            ("72 0 0", vec![450.0], vec![450.0, 950.0, 1350.0]),
-            ("90 61 0", vec![450.0, 1350.0], vec![450.0, 950.0, 1350.0, 2000.0]),
-            ("90 80 60", vec![450.0, 1350.0, 2000.0], vec![450.0, 950.0, 1350.0, 2000.0]),
+            ("72 0 0", vec![450.0], vec![150.0, 450.0, 650.0, 950.0, 1350.0]),
+            ("90 61 0", vec![450.0, 1350.0], vec![150.0, 450.0, 650.0, 950.0, 1350.0, 2000.0]),
+            ("90 80 60", vec![450.0, 1350.0, 2000.0], vec![150.0, 450.0, 650.0, 950.0, 1350.0, 2000.0]),
+            ("72 0 0 81 0", vec![450.0, 950.0], vec![150.0, 450.0, 650.0, 950.0, 1350.0, 1600.0]),
+            ("90 80 60 75 65", vec![450.0, 950.0, 1350.0, 1600.0, 2000.0], ORDERS.map(|o| o.mw).to_vec()),
         ] {
             let b = Book::load(text);
             let list = |f: &dyn Fn(usize) -> bool| (0..ORDERS.len()).filter(|&n| f(n)).map(mw).collect::<Vec<_>>();
@@ -389,6 +433,6 @@ mod tests {
             assert!(b.save().starts_with(text), "stara gra tez go przeczyta: {}", b.save());
         }
         let b = Book::load("90 80 60");
-        assert!(b.budget(2) == 2950.0 + 150.0 && b.budget(4) == 3900.0 + 100.0);
+        assert!(b.budget(CITY) == 2950.0 + 150.0 && b.budget(6) == 3900.0 + 100.0);
     }
 }

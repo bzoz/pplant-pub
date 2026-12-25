@@ -2759,7 +2759,7 @@ impl App {
         if self.check.room.iter().chain(self.check.ring.iter().flatten()).any(|v| (v - 1.0).abs() > 0.05) {
             // Najmniejsza z tych liczb mowi, ile mocy rdzenia zamieni sie w prad.
             k.text(x, y, tr("Ile ciepła rdzenia odbiorą:"), 17.5, Regular, l.sub);
-            let ring = self.check.ring.into_iter().flatten().zip(["Pompa obiegowa", "Wytwornica pary"]);
+            let ring = self.check.ring.into_iter().flatten().zip([pump_name(Circle::Recirc, &self.check.spec.unwrap_or(crate::plant::PWR)), "Wytwornica pary"]);
             for (v, name) in ring.chain(self.check.room.into_iter().zip(["Turbina", "Skraplacz", "Pompa chłodząca", "Chłodnia"])) {
                 if name == "Chłodnia" && self.plan.first(Kind::Tower).is_none() { continue }
                 y += 28.0 * s;
@@ -3261,7 +3261,9 @@ impl App {
         if !duty && !rescue && !(magic && open) && act(k, "Brak prądu", p.lost) {
             if p.lost { p.restore() } else { p.blackout() }
         }
-        if p.spec.gas.is_some() {
+        if duty {
+            // Na dyzurze psuje sie samo.
+        } else if p.spec.gas.is_some() {
             if act(k, "Wyłącz wszystko", p.lost && !p.auto) {
                 alone = true;
                 self.message = Some((tr("Stoją dmuchawa, pompy i automat, a prętów nikt nie wsunął. Patrz na najgorętszą kulę. Najcieplej będzie po kilkunastu godzinach.").into(), 12.0));
@@ -3634,11 +3636,14 @@ impl App {
         let book = self.deals();
         let e = k.text(x0, 168.0 * s, tr("Zlecenia"), 38.0, Bold, LINE);
         k.text(e + 24.0 * s, 166.0 * s, tr(if wide { "Zaprojektuj elektrownię dla miasta w budżecie, przejdź odbiór i dyżur. Każda następna jest większa." } else { "Coraz większe elektrownie dla miast." }), if self.small { 15.5 } else { 19.0 }, Regular, hex(0xB9C9E8));
-        let shut = (0..ORDERS.len()).find(|&n| !book.open(n));
+        let shut = (crate::order::TOWN..ORDERS.len()).find(|&n| !book.open(n));
         let mut order = None;
         let mut low = 200.0 * s;
         for (at, n) in (0..ORDERS.len()).filter(|&n| wide || book.open(n) || shut == Some(n)).enumerate() {
-            let r = [x0 + (at % cols) as f32 * (cw + gap), 200.0 * s + (at / cols) as f32 * (116.0 * s + gap), cw, 116.0 * s];
+            // Na komputerze wszystkie zlecenia stoja w jednym rzedzie, wiec ich karty sa wezsze i wyzsze niz lekcje.
+            let (row, step, high) = if wide { (ORDERS.len(), 16.0 * s, orders::TALL * s) } else { (cols, gap, 116.0 * s) };
+            let cw = (w - 2.0 * x0 + step) / row as f32 - step;
+            let r = [x0 + (at % row) as f32 * (cw + step), 200.0 * s + (at / row) as f32 * (high + step), cw, high];
             low = r[1] + r[3];
             if self.order_card(k, n, &book, r) { order = Some(n) }
         }

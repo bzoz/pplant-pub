@@ -1,7 +1,7 @@
 //! Proby awarii: ta sama elektrownia przechodzi piec wypadkow, a gracz placi za kazde zabezpieczenie.
 
 use crate::plan::{Check, Plan};
-use crate::plant::{Break, Plant};
+use crate::plant::{Break, Plant, TRISO};
 
 /// Tyle mozna wydac na zabezpieczenia [mln zl]. Ceny i budzet sa przyjete dla gry.
 pub const BUDGET: f64 = 350.0;
@@ -19,6 +19,10 @@ pub enum Case {
     Break,
     Pumps,
     Worst,
+    /// CANDU: SCRAM nie dziala, bo prety utknely.
+    Jam,
+    /// HTR: hel ucieka, dmuchawa stoi i nikt nie chlodzi kul.
+    Helium,
 }
 
 impl Case {
@@ -31,6 +35,8 @@ impl Case {
             Case::Break => "Pęknięta rura i brak sieci",
             Case::Pumps => "Zawodzi główny wtrysk",
             Case::Worst => "Rdzeń się stopił: ile wyjdzie na zewnątrz",
+            Case::Jam => "Brak sieci i zacięte pręty",
+            Case::Helium => "Ucieka hel i nie ma prądu",
         }
     }
     /// Co zwykle pomaga.
@@ -42,6 +48,8 @@ impl Case {
             Case::Break => "Woda ucieka szybko, więc trzeba ją szybko uzupełnić. Akumulatory nie uciągną dużych pomp.",
             Case::Pumps => "Wody ubywa, a wtrysk nie rusza. Pomoże drugi wtrysk albo zbiornik pod azotem.",
             Case::Worst => "Potrzebna jest obudowa, a na niej filtr upustu, żeby gaz jej nie rozerwał.",
+            Case::Jam => "Reakcja trwa bez chłodzenia. W Automatyce dodaj regułę: gdy po SCRAM moc z rozszczepień jest powyżej 20%, wylej moderator.",
+            Case::Helium => "Ciepło musi samo dojść z kul do ściany. Pomoże węższe złoże, a mocy doda mu wysokość.",
         }
     }
     fn hours(self) -> f64 {
@@ -53,6 +61,8 @@ impl Case {
             Case::Break => 2.0,
             Case::Pumps => 2.0,
             Case::Worst => 4.0,
+            Case::Jam => 2.0,
+            Case::Helium => 36.0,
         }
     }
 }
@@ -103,6 +113,14 @@ impl Trial {
                 if p.spec.primary.is_some() { p.hole = Some(hole) } else { p.feed_on = false }
                 p.injection_ok = false;
             }
+            Case::Jam => {
+                p.jam();
+                p.blackout();
+            }
+            Case::Helium => {
+                p.hole = Some(Break::Loop(5.0e-4));
+                p.blackout();
+            }
             Case::Worst => {
                 // Nie dziala nic, co dolewa wode.
                 p.hole = Some(hole);
@@ -127,9 +145,11 @@ impl Trial {
         if self.done.is_some() { return }
         let p = &mut self.plant;
         if self.case == Case::Wave && !p.backup.flooded && p.time > WAVE { p.drown() }
-        p.run(secs);
-        let melted = (p.melted() > 0.0 || p.shattered).then_some(p.time);
-        let over = p.time >= 3600.0 * self.case.hours();
+        if !p.coast(secs) { p.run(secs) }
+        // Kule sie nie topia, ale ponad granica otoczki ziaren przepuszczaja.
+        let melted = (p.melted() > 0.0 || p.shattered || p.spec.gas.is_some() && p.bed.top > TRISO).then_some(p.time);
+        // Kule, ktore juz stygna, goretsze nie beda.
+        let over = p.time >= 3600.0 * self.case.hours() || self.case == Case::Helium && p.time > 4.0 * 3600.0 && p.dry < p.bed.top - 2.0;
         let worst = self.case == Case::Worst;
         let burst = p.ruptured || p.lid[0] > 0.0;
         let split = p.spec.contained && p.strain() > 0.0;

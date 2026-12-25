@@ -5,6 +5,9 @@ use crate::order::{begin, Book, PASS};
 use crate::shift::{Place, Shift};
 use crate::trial::Trial;
 
+/// Wysokosc waskiej karty zlecenia na komputerze.
+pub const TALL: f32 = 172.0;
+
 impl App {
     fn ledger(&self) -> std::path::PathBuf {
         self.folder.join("zlecenia.txt")
@@ -23,7 +26,8 @@ impl App {
     /// Czemu miasto nie zacznie nawet odbioru.
     pub fn refusal(&self) -> Option<&'static str> {
         if !self.check.ready() { return Some("Projekt jest niepełny") }
-        if !self.check.spec.is_some_and(|s| s.contained) { return Some("Miasto wymaga szczelnej obudowy wokół całego zbiornika.") }
+        // Hel nie rozsadzi budynku, a promieniotworczosc trzymaja same kule.
+        if !self.check.spec.is_some_and(|s| s.contained || s.gas.is_some()) { return Some("Miasto wymaga szczelnej obudowy wokół całego zbiornika.") }
         if self.check.spec.is_some_and(|s| s.cramped()) { return Some("Obudowa jest za mała na ten rdzeń. Miasto chce takiej, której ciśnienie nie rozszczelni.") }
         let fuel = self.order.map_or(Fuel::Bwr, |n| ORDERS[n].fuel);
         self.plan.first(Kind::Core).is_some_and(|c| c.fuel != fuel).then_some("Miasto zamówiło inny rodzaj reaktora.")
@@ -105,7 +109,7 @@ impl App {
         self.start();
         let bypass = self.check.bypass;
         let Some(r) = &mut self.run else { return };
-        let mut d = Shift::new(seed, ORDERS[n].mw);
+        let mut d = Shift::new(seed, ORDERS[n].mw).fit(&r.plant.spec);
         // Nie moze przeciekac zawor, ktorego nie ma.
         if d.fault == Place::Bypass && !bypass { d.fault = Place::Gauge }
         r.plant.target = (d.full / r.plant.electric.max(1.0)).clamp(0.05, 1.0);
@@ -147,9 +151,14 @@ impl App {
             Some(m) => format!("{} {} MW.", tr("Najpierw wykonaj zlecenie na"), num(ORDERS[m].mw, 0)),
             None => tr(o.about).into(),
         };
-        k.text(r[0] + 24.0 * s, r[1] + 43.0 * s, tr(o.name), 21.0, Bold, dim(LINE));
-        if book.0[n] > 0 { k.p.right(r[0] + r[2] - 24.0 * s, r[1] + 43.0 * s, &book.0[n].to_string(), 17.0 * s, Bold, if done { GREEN } else { ACCENT }) }
-        k.p.wrap(r[0] + 24.0 * s, r[1] + 78.0 * s, r[2] - 48.0 * s, &about, 16.5 * s, dim(hex(0xC5D4F0)));
+        // Na waskiej karcie moc stoi nad nazwa miasta.
+        let slim = tr(o.name).split_once(": ").filter(|_| r[3] > 116.5 * s);
+        let (pad, low, head) = slim.map_or((24.0 * s, 78.0 * s, tr(o.name)), |v| (18.0 * s, 94.0 * s, v.1));
+        let base = r[1] + if slim.is_some() { 36.0 } else { 43.0 } * s;
+        k.text(r[0] + pad, base, head, 21.0, Bold, dim(LINE));
+        if let Some((city, _)) = slim { k.text(r[0] + pad, base + 27.0 * s, city, 18.0, Bold, dim(LINE)); }
+        if book.0[n] > 0 { k.p.right(r[0] + r[2] - pad, base, &book.0[n].to_string(), 17.0 * s, Bold, if done { GREEN } else { ACCENT }) }
+        k.p.wrap(r[0] + pad, r[1] + low, r[2] - 2.0 * pad, &about, 16.5 * s, dim(hex(0xC5D4F0)));
         k.hit(r) && open
     }
 }

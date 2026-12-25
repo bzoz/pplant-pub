@@ -15,7 +15,7 @@ fn dyzur_od_karty_do_oceny() {
     let idle = Input { mouse: [-1.0e6; 2], ..Default::default() };
     a.frame(&idle, 1600.0, 900.0, 1.0 / 60.0);
     // Dyzur jest dziesiata karta, w kazdym rozdziale w tym samym miejscu.
-    click(&mut a, [1341.0, 386.0]);
+    click(&mut a, [1331.0, 421.0]);
     let r = a.run.as_ref().expect("karta uruchamia elektrownie");
     assert!(r.shift.is_some() && !a.menu);
 

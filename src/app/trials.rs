@@ -73,7 +73,9 @@ impl App {
                 Some(d) => {
                     k.p.right(x + inner, y, tr(if d.good { "zdana" } else { "niezdana" }), 18.5 * s, Bold, if d.good { GREEN } else { RED });
                     y += 26.0 * s;
-                    let what = if let Some(t) = d.melted {
+                    let what = if let Some(t) = d.melted.filter(|_| t.plant.spec.gas.is_some()) {
+                        format!("{} {} {}", tr("Kule przekroczyły 1620 °C po"), num(t / 3600.0, 1), tr("godz."))
+                    } else if let Some(t) = d.melted {
                         format!("{} {} {}", tr("Rdzeń zaczął się topić po"), num(t / 3600.0, 1), tr("godz."))
                     } else if d.burst {
                         tr("Pękł zbiornik reaktora: nic nie spuściło ciśnienia.").into()
@@ -83,6 +85,8 @@ impl App {
                         if d.mw > 0.0 { format!("{} {} MW.", tr("Elektrownia utrzymała:"), num(d.mw, 0)) } else { tr("Reaktor się wyłączył.").into() }
                     } else if t.case == Case::Worst {
                         format!("{} {}%", tr("Na zewnątrz wyszło jodu:"), num(100.0 * d.out, if d.out < 0.0001 { 4 } else if d.out < 0.01 { 2 } else { 0 }))
+                    } else if t.plant.spec.gas.is_some() {
+                        format!("{} {} °C.", tr("Najgorętsza kula miała"), num(t.plant.bed.top, 0))
                     } else {
                         tr("Rdzeń jest cały.").into()
                     };

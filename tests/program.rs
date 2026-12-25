@@ -291,7 +291,7 @@ fn dyzur_z_programem() {
     };
     let words = [["czujnik poziomu wody", "water level sensor"], ["zawór obejścia turbiny", "turbine bypass valve"], ["pompa chłodząca", "cooling pump"]];
     std::thread::scope(|t| {
-        for (n, f) in Place::FAULTS.into_iter().enumerate() {
+        for (n, f) in Place::faults(&elektrownia::plant::BWR).into_iter().enumerate() {
             t.spawn(move || {
                 let (time, lines, ..) = duty(f, 900.0, n % 2, 8.0);
                 println!("{f:?}: {:.2} h {lines:?}", time / 3600.0);

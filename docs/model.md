@@ -103,7 +103,7 @@ Kod: `src/backup.rs` (urządzenia) i `src/trial.rs` (próby).
 - **Filtr upustu** otwiera się przy 3,8 bar w obudowie i przepuszcza jedną tysięczną lotnych produktów rozpadu.
 - **Fala** zalewa diesle i akumulatory stojące niżej niż 7,5 m nad ziemią.
 
-Próby liczy ten sam model co zwykłą grę: brak sieci (4 h), trzęsienie ziemi i fala (10 h), pęknięta rura bez sieci (2 h), awaria głównego wtrysku (2 h) i stopiony rdzeń, do którego nikt nie dolewa wody (4 h). W czterech pierwszych rdzeń i zbiornik muszą przetrwać, a obudowa musi pozostać szczelna. W ostatniej na zewnątrz może wyjść najwyżej 0,1% jodu. Nikt nie steruje reaktorem ręcznie, działa tylko automatyka projektu.
+Próby liczy ten sam model co zwykłą grę: brak sieci (4 h), trzęsienie ziemi i fala (10 h), pęknięta rura bez sieci (2 h), awaria głównego wtrysku (2 h) i stopiony rdzeń, do którego nikt nie dolewa wody (4 h). W czterech pierwszych rdzeń i zbiornik muszą przetrwać, a obudowa musi pozostać szczelna. W ostatniej na zewnątrz może wyjść najwyżej 0,1% jodu. Zlecenia mają jeszcze dwie próby: w CANDU brak sieci z zaciętymi prętami (2 h), a w HTR ucieczkę helu bez prądu (do 36 h, krócej, gdy kule już stygną). W HTR zdana próba znaczy, że żadna kula nie przekroczyła 1620 °C. Nikt nie steruje reaktorem ręcznie, działa tylko automatyka projektu.
 
 Ceny, budżet, pojemności, wydajności i skuteczność filtra są przyjęte dla gry. Diesle nie zużywają paliwa, a woda dla wytwornicy PWR się nie kończy.
 
@@ -154,7 +154,9 @@ Wzorem jest CANDU 6: [2064 MW ciepła, 728 MW prądu brutto, 380 rur z paliwem, 
 
 Zacięte pręty i wylewanie moderatora wzięto z awarii NRX z 12 grudnia 1952 roku. [Pręty nie wpadły do końca, moc doszła do ok. 100 MW i spadła dopiero wtedy, gdy opadł poziom ciężkiej wody](https://en.wikipedia.org/wiki/NRX). CANDU 6 nie wylewa moderatora: ma dwa niezależne systemy, pręty i wtrysk gadolinu. Wylewanie dodano do gry, żeby pokazać pierwsze reaktory. Najstarszym był [Chicago Pile-3 z 1944 roku](https://en.wikipedia.org/wiki/Chicago_Pile-3).
 
-Przyjęte są też: 260 t moderatora, tempo oddawania mu ciepła, czas wylewania (30 s) i napełniania (15 min). Gra nie liczy pary, która z wrzącego moderatora trafia do obudowy, ani zbiornika osłonowego wokół reaktora, który w prawdziwym CANDU daje dodatkowy czas. Rury na rysunku są widziane od czoła, a pręty wchodzą z góry.
+Reguła w Automatyce może wylać moderator sama, najwcześniej 5 s po SCRAM. Gdy znika sieć i zacinają się pręty, bez niej zbiornik pęka po ok. 75 s, a paliwo topi się po ok. 90 s. Z nią nic się nie psuje. Zapas moderatora zależy od objętości zbiornika na megawat (`Spec::pond`), więc w mniejszym szybciej się grzeje.
+
+Przyjęte są też: 260 t moderatora w gotowcu, tempo oddawania mu ciepła, czas wylewania (30 s) i napełniania (15 min). Gra nie liczy pary, która z wrzącego moderatora trafia do obudowy, ani zbiornika osłonowego wokół reaktora, który w prawdziwym CANDU daje dodatkowy czas. Rury na rysunku są widziane od czoła, a pręty wchodzą z góry.
 
 ## Reaktor z kulami
 
@@ -169,6 +171,8 @@ Model liczy temperaturę kul na siatce rdzenia oraz grafitowy mur i ścianę zbi
 | Hel uciekł, pręty wsunięte | 1467 °C po 20 h | [1449 °C po 26 h](https://www.sciencedirect.com/science/article/abs/pii/S0306454922001323), [średnio 1493 °C po 20–30 h](https://onlinelibrary.wiley.com/doi/10.1155/2020/9235783) |
 | Staje wszystko, prętów nikt nie wsuwa | reakcja gaśnie po 4 min, 1212 °C po 12,5 h | – |
 | Złoże szersze o 1/8, hel uciekł | 1640 °C | granica otoczek paliwa: 1620 °C |
+
+Złoże wyższe zamiast szerszego pozostaje bezpieczne: 4 × 17,5 m (153 MW prądu) dochodzi bez helu do 1519 °C, a 5 × 11,5 m (157 MW) przekracza 1620 °C po 13 h. Dmuchawa i wytwornica muszą rosnąć razem z mocą złoża. Dmuchawa gotowca w tym wyższym złożu to za mało: hel wychodzi z niego o ok. 245 °C za gorący.
 
 Porównywane liczby to także obliczenia. W 2023 roku próbę zrobiono naprawdę: [oba reaktory, każdy przy 200 MW, wystygły bez awaryjnego chłodzenia](https://www.cell.com/joule/fulltext/S2542-4351(24)00290-3).
 
@@ -230,7 +234,20 @@ Kod: `src/shift.rs`. Każda narasta powoli i zmienia model, a nie tylko obraz:
 
 - **Czujnik poziomu** zawyża do 5,8 m w ciągu 5 godzin. Regulator wody i zabezpieczenia znają tylko jego wskazanie, więc wody naprawdę ubywa i nic nie wyłącza reaktora.
 - **Zawór obejścia** nie domyka się do 30% w ciągu półtorej godziny. Para omija turbinę.
-- **Pompa chłodząca** traci do 75% wydajności w ciągu 3 godzin. Psuje się próżnia, a przy dużej mocy automat odcina turbinę.
+- **Pompa chłodząca** (każdy reaktor) traci do 75% wydajności w ciągu 3 godzin. Psuje się próżnia, a przy dużej mocy automat odcina turbinę.
+
+Czujnik i zawór obejścia psują się tylko w BWR. Inne reaktory mają własne usterki (`Place::list`, `plant::Flaw`). Wyniki to gotowce prowadzone za zapotrzebowaniem, z usterką od 22:00. Kto naprawi ją po godzinie albo dwóch, ma 100 punktów.
+
+| Usterka | Po czym ją widać | Nikt jej nie znalazł |
+|---|---|---|
+| PWR, CANDU: rurka wytwornicy, do 40% przecieku jednej całkiem pękniętej w 4 h | alarm promieniowania w parze po kwadransie, rośnie dawka, po 2 h ubywa wody w stabilizatorze | SCRAM po 3–4 h, 5 punktów |
+| PWR, CANDU: prysznic stabilizatora, do 15 kg/s w 6 h | w karcie stabilizatora świeci prysznic razem z grzałkami, po 3 h spada ciśnienie | w PWR SCRAM po niecałych 4 h, 5 punktów |
+| PWR: roztwór boru, do 2 kg/s w 3 h | przybywa boru, automat go rozcieńcza i wyciąga pręty | po 3 h moc spada, 15 punktów |
+| CANDU: moderator, 3,5% na godzinę | wskaźnik moderatora opada | przy 90% automat wsuwa pręty, 15 punktów |
+| HTR: hel, 4% na godzinę | ciśnienie helu opada szybciej niż moc | SCRAM po niecałych 3 h, 5 punktów |
+| HTR: dmuchawa, do połowy przepływu w 4 h | kule coraz gorętsze przy tej samej albo mniejszej mocy | SCRAM po niecałych 4 h, 5 punktów |
+
+Prawdziwej rurki nie da się naprawić w czasie pracy: trzeba wyłączyć i schłodzić reaktor. W grze ekipa robi to od razu, a uciekły hel i ciężką wodę powoli dolewa.
 
 Tempo usterek, krzywa zapotrzebowania i punktacja są przyjęte dla gry. W prawdziwym reaktorze poziom mierzy kilka niezależnych czujników, więc jeden zepsuty nie oszukałby zabezpieczeń.
 

@@ -152,6 +152,23 @@ impl Plant {
         heat
     }
 
+    /// Dlugie stygniecie: reaktor zgasl, a hel stoi albo uciekl, wiec wystarczy krok sekundy zamiast setnej. Mowi, czy bylo mozna.
+    pub fn coast(&mut self, secs: f64) -> bool {
+        // Uciekajacy hel i zawor bezpieczenstwa sa na to za szybkie.
+        let calm = self.bed.empty || self.hole.is_none() && self.relief < 1.0e-3 && self.spec.primary.is_some_and(|l| self.primary.p < 0.98 * l.opens);
+        if self.spec.gas.is_none() || !calm || self.scram.is_none() || self.neutrons > 1.0e-6 || self.recirc > 1.0e-3 { return false }
+        for _ in 0..secs.ceil() as usize {
+            self.time += 1.0;
+            self.ticks += 1;
+            for (d, c) in self.decay.iter_mut().zip(self.spec.after()) { *d *= (-c[1]).exp() }
+            self.pebbles(1.0);
+            // Para z wytwornicy ma dokad uciec, wiec jej stan zostaje.
+            let u = self.vessel.u;
+            self.helium_loop(1.0);
+            self.vessel.u = u;
+        }
+        true
+    }
     /// Cieplo przechodzi z kuli na kule, do grafitu, przez stal i do szybu.
     fn soak(&mut self, flow: f64, dt: f64) {
         let k = self.spec;
@@ -327,6 +344,22 @@ mod tests {
         p.run(18.0 * 3600.0);
         println!("{:.0} C, {:?}", p.bed.top, p.dose);
         assert!(p.bed.top > 1650.0 && p.dose.alarm[1] && p.melted() == 0.0);
+    }
+    /// Dlugi krok daje to samo, co zwykly.
+    #[test]
+    fn dlugie_stygniecie_liczy_sie_szybko() {
+        for hole in [None, Some(Break::Loop(5.0e-4))] {
+            let mut p = Plant::new(PEBBLE);
+            p.run(60.0);
+            p.hole = hole;
+            p.blackout();
+            while !p.coast(1.0) { p.run(60.0) }
+            let (mut q, from) = (p.clone(), p.time);
+            p.run(2.0 * 3600.0);
+            assert!(q.coast(2.0 * 3600.0));
+            println!("{hole:?} od {from:.0} s: {:.1} i {:.1} C, sciana {:.1} i {:.1}, {:.2} i {:.2} bar", p.dry, q.dry, p.bed.shell, q.bed.shell, p.primary.p, q.primary.p);
+            assert!((p.dry - q.dry).abs() < 3.0 && (p.bed.shell - q.bed.shell).abs() < 2.0 && (p.primary.p - q.primary.p).abs() < 0.5 && (p.time - q.time).abs() < 0.1);
+        }
     }
     #[test]
     fn wyrwany_pret_nie_szkodzi() {
