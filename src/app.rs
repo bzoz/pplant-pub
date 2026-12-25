@@ -18,6 +18,7 @@ use Weight::*;
 mod bench;
 mod duty;
 mod hall;
+mod program;
 mod rules;
 mod trials;
 mod orders;
@@ -335,6 +336,9 @@ pub struct App {
     /// Otwarta strona automatyki i wybrana regula.
     pub rules: bool,
     pub rule: Option<usize>,
+    /// Na tej samej stronie jest teraz program, i ile linii z niego gracz juz widzial.
+    pub program: bool,
+    heard: u64,
     /// Czy cennik zlecenia jest rozwiniety.
     pub prices: bool,
     /// Ktory to juz rozruch: przy nowym gaz z poprzedniego znika.
@@ -421,6 +425,8 @@ impl App {
             fill: false,
             rules: false,
             rule: None,
+            program: false,
+            heard: 0,
             prices: false,
             launched: 0,
             bay: 0,
@@ -974,6 +980,7 @@ impl App {
             self.loops = [0.0; LOOPS];
         }
         self.bulletin();
+        self.overhear();
         self.reshape();
         self.record(judged);
         self.attempt();
@@ -2513,7 +2520,7 @@ impl App {
             if col > 0.0 { y += 62.0 * s }
             y += 12.0 * s;
         }
-        if k.button([14.0 * s, y, 272.0 * s, 44.0 * s], tr("Automatyka"), self.rules) { self.automation(!self.rules) }
+        self.page_buttons(k, y);
         y += 56.0 * s;
         let end = y;
         if let Some((t, y)) = about.filter(|_| !self.menu && !self.small) {
@@ -3015,7 +3022,7 @@ impl App {
         let bypass = self.check.bypass;
         let mut hover = None;
         let (mut night, mut tmi, mut fuku, mut alone) = (false, false, false, false);
-        let mut dull = false;
+        let (mut dull, mut seize) = (false, false);
         let rescue = r.fuku;
         let mut shift = r.shift.take();
         let duty = shift.is_some();
@@ -3134,8 +3141,11 @@ impl App {
                 y += 18.0 * s;
             }
         } else if p.auto && p.scram.is_none() {
-            if let Some(v) = k.slider(20, &mut self.drag, x, y, wide, tr("Moc zadana"), &format!("{}%", num(p.target * 100.0, 0)), p.target as f32) {
+            let flies = p.pilot.as_ref().is_some_and(|q| q.flies());
+            let value = format!("{}{}%", if flies { tr("program: ") } else { "" }, num(p.target * 100.0, 0));
+            if let Some(v) = k.slider(20, &mut self.drag, x, y, wide, tr("Moc zadana"), &value, p.target as f32) {
                 p.target = snug("Moc zadana", (v as f64).max(0.05));
+                seize = flies;
             }
         } else if let Some(v) = k.slider(21, &mut self.drag, x, y, wide, tr("Pręty wsunięte"), &format!("{}%", num(p.rods * 100.0, 0)), r.rods_goal as f32) {
             r.rods_goal = snug("Pręty wsunięte", v as f64);
@@ -3220,8 +3230,9 @@ impl App {
         if alone { r.leave_alone() }
         r.shift = shift;
         self.hover = hover;
+        if seize { self.seize() }
         if self.small {
-            if k.button([14.0 * s, y + 10.0 * s, 272.0 * s, 44.0 * s], tr("Automatyka"), false) { self.automation(true) }
+            self.page_buttons(k, y + 10.0 * s);
             y += 64.0 * s;
         }
         let (door, busy) = self.run.as_ref().map_or((false, false), |r| (r.hall.is_some() && r.calm() && self.lesson.as_ref().is_none_or(|l| l.course().crane()), r.plant.outage));

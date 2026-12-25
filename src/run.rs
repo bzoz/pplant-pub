@@ -64,7 +64,7 @@ const WAVE: f64 = 51.0 * 60.0;
 impl Run {
     pub fn new(check: &Check, plan: &Plan) -> Option<Self> {
         let mut plant = check.plant()?;
-        let raw = Box::new(plant.clone());
+        let mut raw = Box::new(plant.clone());
         // Chwila na ustalenie wskazan.
         let mut bench = plan.bench.map(|rig| Bench::new(rig, plant.spec));
         match &mut bench {
@@ -74,6 +74,9 @@ impl Run {
         plant.events.clear();
         plant.time = 0.0;
         plant.peak = 0.0;
+        crate::pilot::measure(&mut plant);
+        crate::pilot::board(&mut plant, check.program.as_ref());
+        (raw.full, raw.pilot) = (plant.full, plant.pilot.clone());
         let hall = Hall::new(&plant).filter(|_| bench.is_none());
         let mut fx = Fx::default();
         fx.floor = plan.floor() - 2.0;

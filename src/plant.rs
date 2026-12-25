@@ -837,10 +837,13 @@ pub struct Plant {
     pub pumps: Vec<Pump>,
     pub basin_on: bool,
     /// Ktoras wlaczona pompa nie siega wody.
-    gasps: bool,
     /// Reguly automatu i to, jak mocno kazda teraz dziala (0..1).
     pub rules: Vec<Rule>,
     pub acts: Vec<f64>,
+    /// Program gracza, pelna moc tej elektrowni [MW] i ile teraz chce miasto; brak: pelnej mocy.
+    pub pilot: Option<Box<crate::pilot::Pilot>>,
+    pub full: f64,
+    pub wanted: Option<f64>,
     /// Czy stezeniem boru steruje automat.
     pub boron_auto: bool,
     pub turbine_on: bool,
@@ -883,6 +886,8 @@ pub struct Plant {
     pub rejected: f64,
     pub scram: Option<(Trip, f64)>,
     pub events: Vec<(f64, &'static str)>,
+    /// Kiedy ostatnio trwalo to, co potrafi migac: [`Plant::murmur`].
+    murmurs: Vec<(f64, &'static str)>,
     hf: f64,
     bias: f64,
     fbias: f64,
@@ -1445,9 +1450,11 @@ impl Plant {
             around: 0.0,
             pumps: vec![],
             basin_on: true,
-            gasps: false,
             rules: defaults(&k),
             acts: vec![],
+            pilot: None,
+            full: k.rated,
+            wanted: None,
             boron_auto: true,
             turbine_on: true,
             relief: 0.0,
@@ -1480,6 +1487,7 @@ impl Plant {
             rejected: 0.0,
             scram: None,
             events: vec![],
+            murmurs: vec![],
             hf: 0.0,
             bias: 0.0,
             fbias: 0.0,
@@ -1652,7 +1660,7 @@ impl Plant {
     /// Ustala elektrownie na podanej czesci mocy z pretami w zadanym miejscu. Reszte reaktywnosci
     /// bierze na siebie ksenon i wypalenie, tak jak po godzinach pracy na tej mocy.
     pub fn hold(&mut self, part: f64, rods: f64, secs: f64) {
-        let auto = std::mem::replace(&mut self.auto, false);
+        let (auto, pilot) = (std::mem::replace(&mut self.auto, false), self.pilot.take());
         self.rods = rods;
         self.align();
         for _ in 0..(secs / DT) as usize {
@@ -1664,9 +1672,10 @@ impl Plant {
                 self.groups[i] = BETA[i] / (LAMBDA[i] * self.spec.life) * n;
             }
         }
-        self.auto = auto;
+        (self.auto, self.pilot) = (auto, pilot);
         self.target = part;
         self.events.clear();
+        self.murmurs.clear();
         self.peak = 0.0;
     }
 
@@ -1717,6 +1726,7 @@ impl Plant {
         self.warming = 0.0;
         self.scram = None;
         self.events.clear();
+        self.murmurs.clear();
         self.time = 0.0;
         self.peak = 0.0;
     }
@@ -1812,6 +1822,22 @@ impl Plant {
         }
     }
 
+    /// Zapisuje cos, co moze ustawac i wracac w kolko. Drugi wpis powstaje dopiero po kwadransie zupelnego spokoju.
+    fn murmur(&mut self, s: &'static str) {
+        let now = self.time;
+        match self.murmurs.iter_mut().find(|e| e.1 == s) {
+            Some(e) => {
+                let calm = now - e.0 >= 900.0;
+                e.0 = now;
+                if calm { self.events.push((now, s)) }
+            }
+            None => {
+                self.murmurs.push((now, s));
+                self.events.push((now, s));
+            }
+        }
+    }
+
     /// Trzesienie ziemi: SCRAM, siec znika, zawor na rurze parowej sie zamyka. Diesle zasilaja tylko wtrysk.
     pub fn quake(&mut self) {
         self.trip(Trip::Quake);
@@ -1904,6 +1930,8 @@ impl Plant {
         self.time += dt;
         let before = self.vessel.s.t;
         self.control(dt);
+        // Po regulach, wiec zabezpieczenia zawsze maja pierwszenstwo. Pierwsze wskazania bywaja zerami, wiec czeka sekunde.
+        if self.pilot.is_some() && self.ticks % 100 == 0 && self.time > 0.5 { crate::pilot::fly(self) }
         self.rotor(dt);
         if !self.spec.magic { self.neutronics(dt) }
         // Ksenon zmienia sie godzinami, wiec wystarczy liczyc go co pol sekundy.
@@ -1975,13 +2003,12 @@ impl Plant {
             match r.act {
                 Act::Start(c) => self.throw(c, true),
                 Act::Stop(c) => self.throw(c, false),
-                Act::Blow if self.relief_ok => self.log("Automat spuszcza ciśnienie zaworami"),
+                Act::Blow if self.relief_ok => self.murmur("Automat spuszcza ciśnienie zaworami"),
                 _ => {}
             }
         }
         let gasps = (0..self.pumps.len()).any(|n| self.running(n) && !self.primed(n));
-        if gasps && !self.gasps { self.log("Pompa stoi nad wodą i zasysa powietrze") }
-        self.gasps = gasps;
+        if gasps { self.murmur("Pompa stoi nad wodą i zasysa powietrze") }
         let (cool, recirc, feed) = (self.share(Circle::Cool), self.share(Circle::Recirc), self.share(Circle::Feed));
         let toward = |x: &mut f64, goal: f64, rate: f64| *x += (goal - *x).clamp(-rate * dt, rate * dt);
         toward(&mut self.cooling, if self.cooling_ok { self.cooling_set * cool * (1.0 - self.worn) } else { 0.0 }, 0.12);
@@ -2740,15 +2767,13 @@ impl Plant {
             let need = wants(self, Act::Inject) > 0.0 && !cool || (self.injection > 0.0 && !cool);
             if motor && need && !self.starting {
                 inject = self.might() * k.rated / 2772.0 * (70.0 * (1.0 - (now / 200.0).powi(2)).max(0.0) + 400.0 * (1.0 - now / 40.0).clamp(0.0, 1.0));
-                if self.injection == 0.0 { self.log("Rusza wtrysk awaryjny") }
+                self.murmur("Rusza wtrysk awaryjny");
             }
             inject += self.gush(now, !cool && !self.starting && (self.primary.boiling || self.primary.level < 0.3), dt);
         } else if (motor || turbo && v.p > 8.0) && wants(self, Act::Inject) > 0.0 {
             // Male cisnienie: dochodza mocne pompy na prad. Bez pradu zostaje pompa, ktora napedza para.
             inject = k.rated / 3926.0 * if v.p > 12.0 || !motor { 36.3 } else { 36.3 + 253.8 * 3.0 * self.might() };
-            if self.injection == 0.0 {
-                self.log("Rusza wtrysk awaryjny");
-            }
+            self.murmur("Rusza wtrysk awaryjny");
         }
         self.pool_mass -= (inject - if k.primary.is_some() { self.backup.gush } else { 0.0 }) * dt;
         if k.primary.is_none() {
@@ -2783,6 +2808,21 @@ mod tests {
     }
     fn near(a: f64, b: f64, rel: f64) {
         assert!((a / b - 1.0).abs() < rel, "{a} zamiast {b}");
+    }
+
+    /// Stan, ktory miga bez przerwy, daje jeden wpis. Po kwadransie spokoju daje nastepny.
+    #[test]
+    fn migajacy_stan_zapisuje_sie_raz() {
+        let mut p = Plant::new(BWR);
+        p.events.clear();
+        for n in 0..100 {
+            p.time = n as f64 * 60.0;
+            p.murmur("miga");
+        }
+        assert_eq!(p.events.len(), 1, "{:?}", p.events);
+        p.time += 900.0;
+        p.murmur("miga");
+        assert_eq!(p.events.len(), 2, "{:?}", p.events);
     }
 
     /// Stan pelnej mocy z TCS-23, s. 88-90.

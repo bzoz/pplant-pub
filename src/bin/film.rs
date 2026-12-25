@@ -213,6 +213,16 @@ fn main() {
                 "refit" => app.refit(if c[1] == "rbmk" { Fuel::Rbmk } else { Fuel::Bwr }),
                 "earlier" => app.lesson.as_mut().unwrap().back = num(1) as usize,
                 "rules" => { app.automation(true); app.rule = c.get(1).map(|n| n.parse().unwrap()) }
+                // Gotowy program (0-2) za stery i strona z nim; "program -1" otwiera sama strone.
+                "program" => {
+                    if num(1) >= 0.0 {
+                        let text = elektrownia::pilot::READY[num(1) as usize].text[elektrownia::tr::english() as usize].into();
+                        app.set_program(Some(elektrownia::pilot::Program { on: true, text }));
+                    }
+                    app.coding();
+                }
+                // Program z pliku.
+                "code" => { app.set_program(Some(elektrownia::pilot::Program { on: true, text: std::fs::read_to_string(&c[1]).unwrap() })); app.coding() }
                 "phone" => app.dpi = num(1),
                 "alone" => if let Some(r) = &mut app.run { r.leave_alone() },
                 "tap" => app.run.as_mut().unwrap().plant.tap = true,

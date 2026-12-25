@@ -15,7 +15,9 @@ impl App {
     }
     /// Nowy dyzur w fabrycznym BWR. To samo ziarno daje ten sam dyzur.
     pub fn duty(&mut self, seed: u64) {
-        self.open(Plan::preset(Fuel::Bwr));
+        // Program zostaje, gdy gracz bierze nastepny dyzur.
+        let program = self.plan.program.clone().filter(|_| self.run.as_ref().is_some_and(|r| r.shift.is_some()));
+        self.open(Plan { program, ..Plan::preset(Fuel::Bwr) });
         self.start();
         let Some(r) = &mut self.run else { return };
         r.shift = Some(Shift::new(seed, r.plant.electric));
@@ -136,7 +138,9 @@ impl App {
             k.text(x, y, &when, 19.0, Bold, ACCENT);
             y = k.p.wrap(x, y + 30.0 * s, inner, tr(d.fault.truth()), 18.0 * s, hex(0xC9D5EA));
         }
-        if let Some(t) = self.outcome(score) {
+        if d.piloted {
+            y = k.p.wrap(x, y + 8.0 * s, inner, tr("Sterował program, więc ten wynik się nie zapisuje."), 19.0 * s, ACCENT) + 6.0 * s;
+        } else if let Some(t) = self.outcome(score) {
             y = k.p.wrap(x, y + 8.0 * s, inner, &t, 19.0 * s, if score >= crate::order::PASS { GREEN } else { ACCENT }) + 6.0 * s;
         }
         y += 4.0 * s;
@@ -171,7 +175,9 @@ impl App {
         self.drawer = None;
         self.rules = false;
         self.breaking = false;
-        let score = self.run.as_ref().and_then(|r| r.shift.as_ref()).map_or(0, |d| d.score());
+        // Programy beda mialy wlasne wyniki, wiec na razie nie mieszaja sie z wynikami gracza.
+        let Some(d) = self.run.as_ref().and_then(|r| r.shift.as_ref()).filter(|d| !d.piloted) else { return };
+        let score = d.score();
         if let Some(n) = self.order { return self.settle(n, score) }
         if self.best().is_none_or(|b| score > b) {
             if let Err(e) = store::write(&self.medals(), &score.to_string()) { self.say(format!("{} {e}", tr("Nie udało się zapisać:"))) }

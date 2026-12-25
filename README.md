@@ -134,6 +134,10 @@ Gdy znasz już podstawy, weź **dyżur** z ekranu startowego: jedną dobę w BWR
 
 W ciągu doby psuje się jedno urządzenie i gra tego nie zapowiada. Panel dalej pokazuje, że wszystko jest w porządku, ale rysunek i pozostałe wskaźniki mówią prawdę. Gdy zgadniesz, co zawiodło, wyślij tam ekipę. Sprawdzenie trwa 20 minut. Na końcu dostajesz ocenę do 100 punktów i wyjaśnienie, po czym można było poznać usterkę.
 
+## Program w Pythonie
+
+Na stronie **Automatyka → Program** wybierzesz gotowy program, który co sekundę czyta wskaźniki i ustawia moc. Widać jego kod, błędy i to, co wypisał. Na razie programu nie da się zmieniać w grze. Język i wskaźniki opisuje [docs/program.md](docs/program.md).
+
 ## Zlecenia
 
 Część **Zlecenia** na górze ekranu startowego to budowa coraz większych elektrowni: BWR 450, 1350 i 2000 MW oraz PWR 950 i 1600 MW. Miasto podaje rodzaj reaktora, moc i budżet, a Ty przerabiasz gotowca, aż zmieści się w cenie i zda próby. Tu kosztuje każdy element, nie tylko zabezpieczenia. **Cennik** w panelu projektu zaczyna się od najdroższego: kliknij pozycję, a gra zaznaczy ten element. Gdy zbiornik albo obudowa są o wiele za duże na swój rdzeń, przeczytasz o tym pod cennikiem. Zbyt małej obudowy miasto nie przyjmie: przy awarii rozszczelniłoby ją ciśnienie. Potem **Odbiór** sprawdza pracę pełną mocą i wybrane awarie, a na koniec czeka dyżur we własnej elektrowni. Dobry wynik dyżuru daje premię do następnego budżetu. Porażka nic nie kosztuje.

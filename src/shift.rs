@@ -75,6 +75,8 @@ pub struct Shift {
     down: bool,
     bare: bool,
     pub trace: Vec<f32>,
+    /// Przez jakis czas steruje program.
+    pub piloted: bool,
     /// Reaktor zniszczony: ile sekund przed ekranem juz na to patrzymy.
     pub wreck: Option<f32>,
     pub done: bool,
@@ -101,7 +103,7 @@ impl Shift {
             fixed: None, team: None, wrong: 0,
             need: 0.0, short: 0.0, over: 0.0,
             scrams: 0, down: false, bare: false,
-            trace: vec![], wreck: None, done: false,
+            trace: vec![], piloted: false, wreck: None, done: false,
         }
     }
 
@@ -147,6 +149,8 @@ impl Shift {
     /// Krok razem z krokiem modelu.
     pub fn step(&mut self, p: &mut Plant, dt: f64) {
         if self.done { return }
+        p.wanted = Some(self.demand(p.time));
+        self.piloted |= p.pilot.as_ref().is_some_and(|q| q.flies());
         // --- usterka narasta powoli, zeby bylo co zauwazyc ---
         let age = if self.fixed.is_some() { 0.0 } else { (p.time - self.from).max(0.0) / 3600.0 };
         match self.fault {

@@ -87,6 +87,8 @@ impl Trial {
         p.run(10.0);
         p.time = 0.0;
         p.events.clear();
+        crate::pilot::measure(&mut p);
+        crate::pilot::board(&mut p, check.program.as_ref());
         let hole = if p.spec.primary.is_some() { Break::Loop(0.01) } else { Break::Water(0.05 * p.spec.rated / 3926.0) };
         match case {
             Case::Full => {}

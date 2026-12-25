@@ -3,6 +3,7 @@
 
 use crate::clad::Clad;
 use crate::auto::Rule;
+use crate::pilot::Program;
 use crate::plant::bench::Rig;
 use crate::plant::{Circle, Fit, Plant, Pump as Motor, Source, Spec, Unit, BWR, DRAFT, HEAVY, KETTLE, LIDDED, MAGIC, PEBBLE, POOL, PWR, RBMK, SUB};
 use serde::{Deserialize, Serialize};
@@ -388,6 +389,9 @@ pub struct Plan {
     /// Zmieniona automatyka i paliwo, dla ktorego ja ulozono. Brak oznacza ustawienia fabryczne.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rules: Option<(Fuel, Vec<Rule>)>,
+    /// Program gracza.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<Program>,
     /// Okret: przedzial miedzy grodziami [lewo, gora, prawo, dol], w ktorym ma sie zmiescic elektrownia.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hull: Option<[f32; 4]>,
@@ -475,6 +479,7 @@ pub struct Check {
     pub spare: bool,
     /// Automatyka ulozona przez gracza.
     pub rules: Option<Vec<Rule>>,
+    pub program: Option<Program>,
 }
 
 impl Check {
@@ -884,7 +889,7 @@ impl Plan {
     /// Sprawdza polaczenia i przelicza wymiary z rysunku na liczby dla modelu.
     pub fn check(&self) -> Check {
         let chains = self.chains();
-        let mut c = Check { chains, notes: vec![], spec: None, cooling: 0.0, top: false, feed: false, relief: false, bypass: false, injection: false, generator: false, valve: false, room: [1.0; 4], ring: None, pumps: vec![], units: vec![], spare: false, rules: None };
+        let mut c = Check { chains, notes: vec![], spec: None, cooling: 0.0, top: false, feed: false, relief: false, bypass: false, injection: false, generator: false, valve: false, room: [1.0; 4], ring: None, pumps: vec![], units: vec![], spare: false, rules: None, program: self.program.clone() };
         let mut say = |l: Level, s: &str| c.notes.push((l, s.to_string()));
         use Level::*;
         if self.first(Wall).is_some() { say(Warn, "Ściany nie trzymają jeszcze wody: potrzebne jest dno i dwa boki, które się stykają") }

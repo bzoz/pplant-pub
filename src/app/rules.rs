@@ -34,7 +34,7 @@ impl App {
     }
     pub fn automation(&mut self, on: bool) {
         self.rules = on && self.check.spec.is_some();
-        self.rule = None;
+        (self.rule, self.program) = (None, false);
         self.scroll[3] = 0.0;
         if on {
             (self.menu, self.drawer, self.breaking) = (false, None, false);
@@ -51,7 +51,7 @@ impl App {
         self.pull(k, 3, area, area[3]);
         let off = [0.0, (area[1] - self.scroll[3]).round()];
         let held = matches!(self.drag, Drag::Slider(_));
-        let (end, spot) = k.shifted(area, off, true, held, |k| self.rules_body(k, area[0], area[2]));
+        let (end, spot) = k.shifted(area, off, true, held, |k| if self.program { self.program_body(k, area[0], area[2]) } else { self.rules_body(k, area[0], area[2]) });
         if self.led != k.point {
             self.led = k.point;
             if let Some(r) = spot.filter(|r| r[1] < area[1] || r[1] + r[3] > area[1] + area[3]) { self.scroll[3] += r[1] + r[3] / 2.0 - area[1] - area[3] / 2.0 }
@@ -76,6 +76,7 @@ impl App {
         let mut y = 46.0 * s;
         k.text(x, y, tr("Automatyka"), 30.0, Bold, LINE);
         if k.button([x + wide - 110.0 * s, y - 30.0 * s, 110.0 * s, 42.0 * s], tr("Zamknij"), false) { self.rules = false }
+        if self.codes() && k.button([x + wide - 250.0 * s, y - 30.0 * s, 132.0 * s, 42.0 * s], tr("Program"), false) { self.coding() }
         y = k.p.wrap(x, y + 36.0 * s, wide, tr("Czujnik mierzy, a gdy wartość przekroczy próg, automat coś robi. Tu ustawiasz, kiedy i co."), 17.0 * s, hex(0xB9C9E8)) + 14.0 * s;
 
         let list = if narrow { wide } else { (wide * 0.56).min(1000.0 * s) };

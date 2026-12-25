@@ -5,6 +5,8 @@ pub mod hall;
 pub mod lattice;
 pub mod lesson;
 pub mod scene;
+pub mod pilot;
+pub mod script;
 pub mod shift;
 pub mod clad;
 pub mod dose;
