@@ -41,7 +41,19 @@ impl App {
     /// Pierwszy powod, dla ktorego miasto nie zacznie odbioru, z numerem bloku.
     pub(super) fn barred(&self) -> Option<String> {
         let other = self.twin.as_ref().and_then(|t| self.turned_down(&t.plan, &t.check));
-        self.refusal().map(|w| self.told(self.block, tr(w))).or(other.map(|w| self.told(1 - self.block, tr(w))))
+        self.refusal().map(|w| self.told(self.block, tr(w))).or(other.map(|w| self.told(1 - self.block, tr(w)))).or_else(|| self.puny())
+    }
+    /// Ktory blok da za malo pradu, zeby miasto uznalo go za polowe elektrowni.
+    pub(super) fn puny(&self) -> Option<String> {
+        let (n, t) = (self.order?, self.twin.as_ref()?);
+        let floor = ORDERS[n].floor();
+        [(self.block, &self.check), (1 - self.block, &t.check)].into_iter().find_map(|(b, c)| {
+            let mw = c.output()?.mw;
+            (mw < floor).then(|| format!("{} {} {} MW. {}", tr(NAMES[b]), tr("da tylko"), num(mw, 0), self.quota(n)))
+        })
+    }
+    pub(super) fn quota(&self, n: usize) -> String {
+        format!("{} {} MW.", tr("Każdy blok musi dać co najmniej"), num(ORDERS[n].floor(), 0))
     }
     /// Przewidywany prad drugiego bloku [MW]; zero, gdy go nie ma.
     pub(super) fn rest(&self) -> f64 {
@@ -280,6 +292,36 @@ mod tests {
         assert_eq!(a.deals().0[METRO], d.score());
         assert_eq!(a.deals().done(METRO), d.score() >= PASS);
         assert!(Book::load(&store::read(&a.folder.join("zlecenia.txt")).unwrap()).0[METRO] > 0);
+        let _ = std::fs::remove_dir_all(&a.folder);
+    }
+
+    /// Malutki blok obok wielkiego: panel i odmowa podaja liczbe z obu zakladek, a sama proba tez by go nie przepuscila.
+    #[test]
+    fn malutki_blok_nie_przechodzi() {
+        use crate::trial::Case;
+        let mut a = game("malutki");
+        idle(&mut a, 1);
+        a.take(METRO);
+        a.plan = Plan { name: a.plan.name.clone(), ..solved(crate::order::TOWN) };
+        a.changed();
+        for block in [0, 1] {
+            assert_eq!(a.block, block);
+            let (_, level, why) = a.forecast();
+            let why = why.unwrap();
+            assert!(level == Level::Bad && why.starts_with("Blok 1 da tylko 4") && why.contains("Każdy blok musi dać co najmniej 1200 MW."), "{why}");
+            a.message = None;
+            a.try_out();
+            assert!(a.trials.is_none() && why.starts_with(&a.message.as_ref().unwrap().0), "{:?}", a.message);
+            a.swap_block();
+        }
+        let mut t = a.exams().into_iter().find(|t| t.case == Case::Full && t.block == 0).unwrap();
+        while t.done.is_none() { t.go(60.0) }
+        let d = t.done.unwrap();
+        assert!(!d.good && d.mw > 440.0, "{d:?}");
+        // Dwa gotowce sa za slabe razem, ale kazdy z osobna wystarcza.
+        a.plan = sheet(METRO, 0);
+        a.changed();
+        assert!(a.puny().is_none() && a.barred().is_none());
         let _ = std::fs::remove_dir_all(&a.folder);
     }
 

@@ -237,16 +237,16 @@ Kod: `src/shift.rs`. Każda narasta powoli i zmienia model, a nie tylko obraz:
 - **Zawór obejścia** nie domyka się do 30% w ciągu półtorej godziny. Para omija turbinę.
 - **Pompa chłodząca** (każdy reaktor) traci do 75% wydajności w ciągu 3 godzin. Psuje się próżnia, a przy dużej mocy automat odcina turbinę.
 
-Czujnik i zawór obejścia psują się tylko w BWR. Inne reaktory mają własne usterki (`Place::list`, `plant::Flaw`). Wyniki to gotowce prowadzone za zapotrzebowaniem, z usterką od 22:00. Kto naprawi ją po godzinie albo dwóch, ma 100 punktów. Nieznaleziona usterka kosztuje 45 punktów, więc bez niej nie da się dostać progowych 60. Próżne wyprawy ekipy kosztują kolejno 5, 10, 15, 20 punktów i tak dalej.
+Czujnik i zawór obejścia psują się tylko w BWR. Inne reaktory mają własne usterki (`Place::list`, `plant::Flaw`). Wyniki to gotowce prowadzone za zapotrzebowaniem, z usterką od 22:00. Kto naprawi ją po godzinie albo dwóch, ma 100 punktów. Nieznaleziona usterka kosztuje 45 punktów, więc bez niej nie da się dostać progowych 60. Próżne wyprawy ekipy kosztują kolejno 10, 35, 60 punktów i tak dalej: po jednej można mieć jeszcze 90 punktów, po dwóch najwyżej 55.
 
 | Usterka | Po czym ją widać | Nikt jej nie znalazł |
 |---|---|---|
 | PWR, CANDU: rurka wytwornicy, do 40% przecieku jednej całkiem pękniętej w 4 h | alarm promieniowania w parze po kwadransie, rośnie dawka, po 2 h ubywa wody w stabilizatorze | SCRAM po 3–4 h |
-| PWR, CANDU: prysznic stabilizatora, do 15 kg/s w 6 h | w karcie stabilizatora świeci prysznic razem z grzałkami, po 3 h spada ciśnienie | w PWR SCRAM po niecałych 4 h |
+| PWR, CANDU: prysznic stabilizatora, w 6 h do 15 kg/s w PWR i do 22 kg/s w CANDU | w karcie stabilizatora świeci prysznic razem z grzałkami, po 3 h spada ciśnienie | SCRAM: w PWR po niecałych 4 h, w CANDU po 3–4,5 h |
 | PWR: roztwór boru, do 2 kg/s w 3 h | przybywa boru, automat go rozcieńcza i wyciąga pręty | po 3 h moc spada |
 | CANDU: moderator, 3,5% na godzinę | wskaźnik moderatora opada | przy 90% automat wsuwa pręty |
 | HTR: hel, 4% na godzinę | ciśnienie helu opada szybciej niż moc | SCRAM po niecałych 3 h |
-| HTR: dmuchawa, do połowy przepływu w 4 h | kule coraz gorętsze przy tej samej albo mniejszej mocy | SCRAM po niecałych 4 h |
+| HTR: dmuchawa, do połowy przepływu w 4 h, staje po 8 h | kule coraz gorętsze przy tej samej albo mniejszej mocy | za dnia SCRAM po niecałych 4 h; w nocy, przy małej mocy, prąd zanika po 5–6 h, a SCRAM przychodzi po 8 h |
 
 Prawdziwej rurki nie da się naprawić w czasie pracy: trzeba wyłączyć i schłodzić reaktor. W grze ekipa robi to od razu, a uciekły hel i ciężką wodę powoli dolewa.
 

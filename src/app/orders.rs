@@ -4,7 +4,7 @@ use super::*;
 use crate::order::{Book, PASS};
 use crate::plan::Brake;
 use crate::shift::{Place, Shift};
-use crate::trial::Trial;
+use crate::trial::{Case, Trial};
 
 /// Wysokosc waskiej karty zlecenia na komputerze.
 pub const TALL: f32 = 172.0;
@@ -51,7 +51,7 @@ impl App {
         self.tool = Tool::Select;
         self.real = false;
         self.message = Some((tr("Zaprojektuj elektrownię o zamówionej mocy i zmieść się w cenie. Gdy będzie gotowa, naciśnij Odbiór.").into(), 14.0));
-        if self.twin.is_some() { self.message = Some((tr("Zaprojektuj dwa bloki, które razem dadzą zamówioną moc. Między blokami przełączasz się u góry. Gdy oba będą gotowe, naciśnij Odbiór.").into(), 14.0)) }
+        if self.twin.is_some() { self.message = Some((tr("Zaprojektuj dwa bloki, które razem dadzą zamówioną moc. Między blokami przełączasz się u góry. Gdy oba będą gotowe, naciśnij Odbiór.").to_string() + " " + &self.quota(n), 14.0)) }
     }
     /// Zapisany rysunek bloku albo gotowiec.
     fn drawn_up(&mut self, n: usize, block: usize) -> Plan {
@@ -125,13 +125,15 @@ impl App {
         let sign = if o.brake == Brake::Fuel { "< " } else { "" };
         let mw = format!("{sign}{} MW", num(o.mw, 0));
         if self.twin.is_some() {
-            // Tu liczy sie suma, a jeden blok moze byc slabszy.
+            // Tu liczy sie suma, a jeden blok moze byc slabszy, byle nie za bardzo.
             let all = o.mw + self.rest();
             let weak = (o.brake != Brake::Core && o.mw < 0.97 * o.best).then(|| tr(o.brake.why(gas)));
             let lack = (all < want).then(|| format!("{} {} MW.", tr("Oba bloki razem dadzą za mało prądu. Brakuje:"), num((want - all).max(1.0), 0)));
             let tight = (lack.is_none() && all < 1.01 * want).then(|| tr("Mocy jest na styk. Mały zapas się przyda.").to_string());
-            let why = [lack, tight, weak.map(String::from)].into_iter().flatten().collect::<Vec<_>>().join(" ");
-            return (mw, if all < want { Level::Bad } else if why.is_empty() { Level::Good } else { Level::Warn }, Some(why).filter(|t| !t.is_empty()));
+            let puny = self.puny();
+            let bad = all < want || puny.is_some();
+            let why = [puny, lack, tight, weak.map(String::from)].into_iter().flatten().collect::<Vec<_>>().join(" ");
+            return (mw, if bad { Level::Bad } else if why.is_empty() { Level::Good } else { Level::Warn }, Some(why).filter(|t| !t.is_empty()));
         }
         let bare = matches!(o.brake, Brake::Generator | Brake::Fuel);
         if !bare && o.mw >= want {
@@ -173,19 +175,20 @@ impl App {
         for c in ORDERS[n].cases {
             y += EXAM * s;
             k.p.disc(x + 7.0 * s, y - 5.5 * s, 3.5 * s, k.l.sub);
-            k.text(x + 26.0 * s, y, tr(c.name()), 16.5, Regular, k.l.text);
+            let least = if self.twin.is_some() && *c == Case::Full { format!(", min. {} MW", num(ORDERS[n].floor(), 0)) } else { String::new() };
+            k.text(x + 26.0 * s, y, &format!("{}{least}", tr(c.name())), 16.5, Regular, k.l.text);
         }
         y
     }
     pub(super) fn exams(&self) -> Vec<Trial> {
         match self.order {
-            // Kazdy blok zdaje osobno, a miasto patrzy na ich wspolna moc.
+            // Kazdy blok zdaje osobno i ma dac swoja czesc, a miasto patrzy na ich wspolna moc.
             Some(n) if self.twin.is_some() => {
                 let t = self.twin.as_ref().unwrap();
                 let (a, b) = if self.block == 0 { (&self.check, &t.check) } else { (&t.check, &self.check) };
-                let mut second = Trial::some(b, ORDERS[n].cases, 0.0);
+                let mut second = Trial::some(b, ORDERS[n].cases, ORDERS[n].floor());
                 for t in &mut second { t.block = 1 }
-                Trial::some(a, ORDERS[n].cases, 0.0).into_iter().chain(second).collect()
+                Trial::some(a, ORDERS[n].cases, ORDERS[n].floor()).into_iter().chain(second).collect()
             }
             Some(n) => Trial::some(&self.check, ORDERS[n].cases, ORDERS[n].mw),
             None => Trial::all(&self.check),

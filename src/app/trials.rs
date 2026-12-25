@@ -110,6 +110,7 @@ impl App {
                     let help = match t.case {
                         _ if d.split => tr("Większa ma więcej miejsca na parę i więcej wody na dnie.").into(),
                         Case::Full if short.is_some() => short.clone().unwrap(),
+                        Case::Full if d.mw > 0.0 && self.twin.is_some() => self.order.map_or(String::new(), |n| self.quota(n)),
                         c => tr(c.answer().filter(|_| self.flunked > 1).unwrap_or(c.hint())).into(),
                     };
                     let what = if d.good { what } else { format!("{} {help}", if what.ends_with('.') { what } else { what + "." }) };

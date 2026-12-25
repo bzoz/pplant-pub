@@ -90,6 +90,7 @@ impl App {
             y += 48.0 * s;
         }
         if away && shift.team.is_some() { y = k.p.wrap(14.0 * s, y + 16.0 * s, 272.0 * s, tr("Ekipa sprawdza teraz drugi blok."), 17.0 * s, ACCENT) + 4.0 * s }
+        if let Some(v) = shift.stake() { y = k.p.wrap(14.0 * s, y + 16.0 * s, 272.0 * s, &format!("{} {}.", tr("Punkty, które zabierze następna próżna wyprawa:"), num(v, 0)), 17.0 * s, ACCENT) + 4.0 * s }
         k.point = point;
         y
     }

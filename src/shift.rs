@@ -141,9 +141,10 @@ pub struct Shift {
 
 /// Bez znalezienia usterki nie da sie zaliczyc dyzuru, chocby pradu nie zabraklo.
 const MISSED: f64 = 45.0;
-/// Kazda nastepna prozna wyprawa kosztuje o 5 punktow wiecej, zeby nie oplacalo sie jezdzic po kolei wszedzie.
+/// Prozne wyprawy kosztuja kolejno 10, 35, 60 punktow i tak dalej: jedna pomylke da sie odrobic,
+/// a kto jezdzi po kolei wszedzie, traci po dwoch tyle samo co bez znalezienia usterki.
 fn waste(n: usize) -> f64 {
-    2.5 * (n * (n + 1)) as f64
+    12.5 * (n * n) as f64 - 2.5 * n as f64
 }
 
 /// Mieszanie bitow: losy z jednego ziarna.
@@ -333,9 +334,11 @@ impl Shift {
             Place::Gauge => p.drift = (p.drift + 0.43 * p.spec.level * dt / 900.0).min(0.43 * p.spec.level * (age / 5.0).min(1.0)),
             Place::Bypass => p.seep = 0.30 * (age / 1.5).min(1.0),
             Place::Tube => p.flaw.tube = 0.4 * (age / 4.0).min(1.0),
-            Place::Spray => p.flaw.spray = 0.5 * (age / 6.0).min(1.0),
+            // W CANDU cisnienie moze spasc nizej, zanim automat wylaczy reaktor, wiec przy polowie otwarcia nic by sie nie stalo.
+            Place::Spray => p.flaw.spray = (age / if p.spec.heavy { 6.0 } else { 12.0 }).min(1.0),
             Place::Acid => p.flaw.acid = 0.18 * (age / 3.0).min(1.0),
-            Place::Blower => p.flaw.blower = 0.5 * (age / 4.0).min(1.0),
+            // Staje calkiem: na sama noc polowa przeplywu wystarcza.
+            Place::Blower => p.flaw.blower = (age / 8.0).min(1.0),
             // Po naprawie ekipa dolewa to, co ucieklo.
             Place::Bath if well => p.bath.mass = (p.bath.mass + dt / 3600.0).min(1.0),
             Place::Bath => p.bath.mass = p.bath.mass.min(1.0 - 0.035 * age).max(0.0),
@@ -370,6 +373,11 @@ impl Shift {
             *t += dt;
             if *t > 8.0 && !self.drill { self.done = true }
         }
+    }
+
+    /// Ile punktow zabierze nastepna prozna wyprawa. Na cwiczeniach nic nie kosztuje, wiec tam nie ma o czym mowic.
+    pub fn stake(&self) -> Option<f64> {
+        (self.wrong > 0 && !self.drill && self.fixed.is_none()).then(|| waste(self.wrong + 1) - waste(self.wrong))
     }
 
     pub fn lines(&self) -> Vec<Line> {
@@ -488,8 +496,31 @@ mod tests {
         assert_eq!(s.score(), 55);
         assert!(s.score() < crate::order::PASS);
         s.fixed = Some(1.0);
-        let after = [0, 1, 2, 3, 4, 5].map(|n| { s.wrong = n; s.score() });
-        assert_eq!(after, [100, 95, 85, 70, 50, 25]);
+        let after = [0, 1, 2, 3, 4].map(|n| { s.wrong = n; s.score() });
+        assert_eq!(after, [100, 90, 55, 0, 0]);
+    }
+    /// Ekipa jedzie po kolei wszedzie tam, gdzie cos sie psuje, a usterka trwa od poczatku i nie zdazyla zaszkodzic.
+    /// Zalicza tylko ten, kto trafi od razu albo za drugim razem.
+    #[test]
+    fn slepa_runda_nie_zalicza() {
+        for f in [Fuel::Bwr, Fuel::Pwr, Fuel::Heavy, Fuel::Pebble] {
+            let base = Plan::preset(f).check().plant().unwrap();
+            let all = Place::faults(&base.spec);
+            for (n, &fault) in all.iter().enumerate() {
+                let (mut p, mut s) = (base.clone(), Shift::new(1, base.electric).fit(&base.spec));
+                (s.fault, s.from) = (fault, 0.0);
+                for &to in &all {
+                    assert!(s.stake().is_none_or(|v| v == [35.0, 60.0, 85.0][s.wrong - 1]));
+                    s.send(to, p.time);
+                    p.time += CHECK;
+                    s.step(&mut p, 0.01);
+                    if s.fixed.is_some() { break }
+                }
+                (s.need, s.short, s.over) = (1.0, 0.0, 0.0);
+                assert!(s.fixed.is_some() && s.wrong == n);
+                assert_eq!(s.score() >= crate::order::PASS, n < 2, "{f:?} {fault:?}: {} pkt", s.score());
+            }
+        }
     }
 
     /// Ten sam los w kazdym reaktorze trafia w jego wlasna usterke, a w BWR w te sama co zawsze.

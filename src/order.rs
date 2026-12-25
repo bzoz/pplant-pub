@@ -21,6 +21,16 @@ pub struct Order {
     pub cases: &'static [Case],
 }
 
+/// Taka czesc zamowionej mocy musi dac kazdy z dwoch blokow. Inaczej drugi moglby byc atrapa, ktora przy usterce wystarczy zatrzymac.
+const SHARE: f64 = 0.4;
+
+impl Order {
+    /// Tyle pradu ma utrzymac na odbiorze kazdy blok [MW].
+    pub fn floor(&self) -> f64 {
+        if self.blocks > 1 { SHARE * self.mw } else { self.mw }
+    }
+}
+
 /// Zlecenia z lekcji. Pierwsze otwiera wszystkie reaktory.
 pub const TOWN: usize = 1;
 pub const CITY: usize = 4;
@@ -392,6 +402,30 @@ pub(crate) mod tests {
                 assert!(good >= 90 && bad < PASS, "{n} {f:?} {good} {bad}");
             }); });
         }
+    }
+    /// Dmuchawa w HTR i prysznic w CANDU bez naprawy zabieraja tyle pradu, ze dyzuru nie zaliczylby nawet ktos,
+    /// komu nie odjeto by punktow za nieznaleziona usterke: takze noca i wtedy, gdy zaczynaja sie najpozniej, jak moga.
+    #[test]
+    fn pozna_usterka_tez_szkodzi() {
+        use crate::shift::{Place, Shift, DAY};
+        std::thread::scope(|t| for (n, fault) in [(0, Place::Blower), (2, Place::Spray)] { for from in [7.6, 14.0] { t.spawn(move || {
+            let mut p = solved(n).check().plant().unwrap();
+            let mut s = Shift::new(7, ORDERS[n].mw).fit(&p.spec);
+            (s.fault, s.from) = (fault, from * 3600.0);
+            let need: f64 = (0..24).map(|h| s.demand((h as f64 + 0.5) * 3600.0)).sum();
+            p.run(1.0);
+            // Do usterki nic sie nie dzieje.
+            p.time = s.from - 900.0;
+            p.target = (s.demand(p.time) / p.electric).min(1.0);
+            let harm = |s: &Shift| (200.0 * s.short / need).min(60.0) + 10.0 * s.scrams as f64;
+            while p.time < DAY && harm(&s) <= (100 - PASS) as f64 {
+                if p.scram.is_none() && (p.time * 100.0).round() as u64 % 6000 == 0 { p.target = (p.target + 0.5 * (s.demand(p.time) - p.electric) / s.full).clamp(0.05, 1.0) }
+                p.step();
+                s.step(&mut p, 0.01);
+            }
+            println!("{n} {fault:?} od {from}: szkoda {:.0} o {} {:?}", harm(&s), Shift::clock(p.time), p.events);
+            assert!(harm(&s) > (100 - PASS) as f64, "{n} {fault:?} od {from}: {}", harm(&s));
+        }); } });
     }
     /// Przewidywany prad to ten, ktory elektrownia naprawde utrzymuje, a winny jest ten element, ktory nie dorasta do rdzenia.
     #[test]
