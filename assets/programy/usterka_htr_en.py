@@ -1,0 +1,30 @@
+# Runs the power and looks for the fault.
+# The first minute of work is the reference.
+
+seconds = 0
+normal_vacuum = 0
+guilty = ""
+
+def search(e):
+    global normal_vacuum, guilty
+    vacuum = e.vacuum / e.reactor_power
+    if normal_vacuum == 0:
+        normal_vacuum = vacuum
+    if e.helium < 0.98:
+        guilty = "Helium pipes"
+    # The blower turns as fast as the power target says.
+    elif e.circulation < 0.95 * e.target:
+        guilty = "Helium blower"
+    elif vacuum > 1.25 * normal_vacuum:
+        guilty = "Cooling pump"
+    if guilty != "":
+        print("Send the crew:", guilty)
+
+def step(e):
+    global seconds
+    seconds += 1
+    if seconds % 60 == 0:
+        if guilty == "" and e.power > 0.5 * e.full_power:
+            search(e)
+        missing = e.demand - e.power
+        e.target += 0.5 * missing / e.full_power

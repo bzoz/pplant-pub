@@ -24,11 +24,30 @@ Program dostaje te same liczby co pulpit. Gdy czujnik kłamie, kłamie też prog
 | `poziom` | `level` | poziom wody [m] |
 | `cisnienie` | `pressure` | ciśnienie w reaktorze [bar] |
 | `proznia` | `vacuum` | ciśnienie w skraplaczu [kPa] |
-| `temperatura_paliwa` | `fuel_temperature` | najgorętsze paliwo [°C] |
+| `temperatura_paliwa` | `fuel_temperature` | najgorętsze paliwo [°C]; w HTR najgorętsza kula |
 | `prety` | `rods` | jak głęboko są pręty, od 0 do 1 |
 | `para`, `woda` | `steam`, `feedwater` | przepływ pary i wody zasilającej [kg/s] |
 | `obejscie` | `bypass` | otwarcie obejścia turbiny, od 0 do 1 |
 | `siec`, `scram` | `grid`, `scram` | prawda albo fałsz |
+| `obieg` | `circulation` | obroty pompy obiegowej albo dmuchawy helu, od 0 do 1; przełącznik pompy pokazuje je w % |
+| `dawka` | `dose` | promieniowanie na zewnątrz [µSv/h] |
+
+Te wskaźniki są tylko w niektórych reaktorach:
+
+| po polsku | po angielsku | co to jest | gdzie |
+|---|---|---|---|
+| `dawka_w_obudowie` | `dose_inside` | promieniowanie w obudowie [µSv/h] | z obudową bezpieczeństwa |
+| `skazona_para` | `contaminated_steam` | miernik „skażona para” przy wytwornicy, prawda albo fałsz | z wytwornicą: PWR, CANDU, HTR |
+| `stabilizator` | `pressurizer` | woda w stabilizatorze, od 0 do 1 | PWR, CANDU |
+| `grzalki`, `prysznic` | `heaters`, `spray` | czy świeci się ten przycisk na karcie stabilizatora | PWR, CANDU |
+| `bor`, `bor_zadany` | `boron`, `boron_target` | stężenie boru i jego nastawa [ppm] | PWR z borem |
+| `moderator` | `moderator` | woda w zbiorniku moderatora, od 0 do 1 | CANDU |
+| `temperatura_moderatora` | `moderator_temperature` | temperatura moderatora [°C] | CANDU |
+| `hel` | `helium` | ile helu zostało, od 0 do 1; na pulpicie jest pod „Skąd ta liczba?” przy ciśnieniu | HTR |
+
+Wskaźnik, którego nie ma w tym reaktorze, to `None`. Można to sprawdzić: `if e.hel is not None:`. Rachunek z `None` zatrzymuje program i gra pisze wtedy, że ten reaktor może nie mieć takiego wskaźnika. Dzięki temu literówka w nazwie jest błędem od razu, a ten sam program działa w każdym reaktorze. Przyciski z kodem na telefonie podpowiadają tylko wskaźniki, które są.
+
+Ukrytych usterek (`plant.flaw`, `worn`, `seep`, `shift.fault`) program nie widzi. Pilnuje tego test `program_nie_widzi_usterki`.
 
 ## Język
 
@@ -38,12 +57,36 @@ Program, który tu działa, daje w Pythonie 3 to samo. Gra może tylko odmówić
 
 Granice jednego wywołania to 10 000 kroków i 100 zagnieżdżonych funkcji. Program ma najwyżej 8192 bajty, a tekst 1000. Z `print` zostaje 50 ostatnich linii. Kroki liczy licznik, a nie zegar, więc program staje na każdym komputerze w tym samym miejscu.
 
+## Gotowe programy
+
+Są trzy: „Za miastem”, „Z poprawką” i „Szuka usterki” (`READY` w `src/pilot.rs`, teksty w `assets/programy/`). Ostatni ma osobny tekst do BWR, PWR, CANDU i HTR, bo w każdym psuje się co innego. Gracz widzi tylko ten do swojego reaktora. Reszta reaktorów dostaje tekst do BWR.
+
+Program podaje miejsce taką nazwą, jaką ma przycisk ekipy. Po czym je poznaje:
+
+| usterka | znak |
+|---|---|
+| Czujnik poziomu wody | przez godzinę ubyło ponad 10 t wody: wypływa więcej pary, niż wpływa wody |
+| Zawór obejścia turbiny | z tego samego ciepła jest o 7% mniej prądu |
+| Pompa chłodząca | próżnia na megawat ciepła jest o 25% gorsza |
+| Rurki wytwornicy pary | miernik skażonej pary |
+| Prysznic stabilizatora | grzałki i prysznic działają naraz |
+| Zawór z roztworem boru | boru przybywa, choć pręty są płytko, więc automat go nie dodaje |
+| Zbiornik moderatora | ubyło 2% moderatora |
+| Rury z helem | ubyło 2% helu |
+| Dmuchawa helu | kręci się o 5% wolniej, niż każe moc zadana |
+
+Wzorem jest pierwsza minuta pracy. Program uruchomiony dopiero po początku usterki bierze zepsuty wskaźnik za wzór, więc gorszej próżni, utraty prądu i nadmiaru boru może nie zauważyć.
+
+Gotowy program rozpoznaje się po tekście (`known`). Dlatego gdy zmieniasz taki tekst, dopisz dawny na koniec `more`: projekty graczy mają go w środku. Za sterami i w edytorze i tak pojawi się nowa wersja do tego reaktora (`Ready::fit`), a program gracza zostaje nietknięty.
+
 ## Kto jest ważniejszy
 
 1. Reguły automatyki i SCRAM działają przed programem. Program ustawia tylko moc zadaną, tak jak suwak.
 2. Gracz: ruch suwakiem mocy wyłącza program.
 3. Program rusza, gdy model jest rozgrzany. „Od nowa” zaczyna z nowymi zmiennymi.
 4. Błąd zatrzymuje program, a elektrownia pracuje dalej na ostatniej nastawie. Krok zakończony błędem niczego nie zmienia.
+
+Czas stoi, gdy gracz pisze: od pierwszej zmiany tekstu do uruchomienia zmian, cofnięcia ich albo zamknięcia strony. Świeci się wtedy „Pauza”, a strona mówi, dlaczego. Potem czas idzie w tym samym tempie co przedtem. Pauza włączona wcześniej przez gracza zostaje. Samo patrzenie na kod i na `print` niczego nie zatrzymuje.
 
 Wynik dyżuru, na którym choć przez chwilę sterował program, nie zapisuje się. Przy magicznym źródle i w lekcjach o czymś innym programów nie ma.
 
@@ -52,6 +95,8 @@ Wynik dyżuru, na którym choć przez chwilę sterował program, nie zapisuje si
 Program jest w projekcie w polu `program`; projekt bez programu zapisuje się tak jak dawniej. `text` to wersja, która steruje, a `own` to tekst gracza, gdy jest inny: jeszcze nie uruchomiony albo odłożony na czas gotowego programu. Zmienia je tylko `App::set_program`: zmiana samego `own` nie rusza pracującego programu. Cofanie rysunku nie dotyka programu, bo edytor ma własne. Własny program z dyżuru w gotowym BWR leży w `dyzur-program.txt` i wraca, wyłączony, na następnym dyżurze.
 
 `Pilot::new(text).fault` sprawdza tekst bez elektrowni i podaje linię, błąd i radę.
+
+`App::still` znaczy, że czas zatrzymało pisanie, a nie gracz: ustawia je `hold`, a zdejmuje `resume` w każdej klatce.
 
 ## Lekcje
 

@@ -97,7 +97,8 @@ fn lit(b: &mut Bot, what: &str) -> [f32; 4] {
         if !b.touch || b.drawn() || b.run.as_ref().is_some_and(|r| r.bench.is_some()) { return r }
         click(b, [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0]);
         if !b.drawn() { return [0.0; 4] }
-        frames(b, 3);
+        // Komunikat na dole szuflady potrafi przewinac ja drugi raz.
+        frames(b, 5);
     }
     b.spot.unwrap_or_else(|| panic!("{what}: w panelu nic nie jest podswietlone"))
 }

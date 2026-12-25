@@ -363,6 +363,8 @@ pub struct App {
     shelf: Option<Vec<keep::Saved>>,
     doomed: String,
     pub message: Option<(String, f32)>,
+    /// Tyle miejsca na dole otwartej strony albo szuflady zajmuje komunikat.
+    tray: f32,
     pub time: f32,
     pub sounds: Vec<(Snd, f32, f32)>,
     pub loops: [f32; LOOPS],
@@ -386,6 +388,8 @@ pub struct App {
     beat: f32,
     /// Zmiana gotowego programu zastapilaby wlasny: gracz ma wybrac.
     ask: bool,
+    /// Czas stoi, bo gracz pisze; bez tego `paused` jest pauza gracza.
+    still: bool,
     /// Gdzie na ekranie widac kod i na jakiej wysokosci zaczyna sie jego pierwsza linia.
     paper: Option<(R, f32)>,
     /// Kod zmienia pole tekstowe strony internetowej, a tu widac tylko wynik.
@@ -482,6 +486,7 @@ impl App {
             shelf: None,
             doomed: String::new(),
             message: None,
+            tray: 0.0,
             time: 0.0,
             sounds: vec![],
             loops: [0.0; LOOPS],
@@ -499,6 +504,7 @@ impl App {
             slid: 0.0,
             beat: 0.0,
             ask: false,
+            still: false,
             paper: None,
             field: false,
             copied: None,
@@ -966,7 +972,7 @@ impl App {
     /// Miejsce na cala strone albo tabele obok karty lekcji.
     fn aside(&self, w: f32, h: f32) -> R {
         let f = self.field(w, h);
-        match &self.lesson {
+        let r = match &self.lesson {
             Some(_) if self.small => {
                 let c = self.clear(w, h);
                 [c[0], c[1], c[2] - if self.upright { 0.0 } else { 10.0 * self.scale }, c[3]]
@@ -974,7 +980,43 @@ impl App {
             // Zaraz po zmianie okna karta lezy jeszcze po staremu, na przyklad tam, gdzie na pionowym telefonie.
             Some(l) if l.card[2] > 0.0 => [f[0], f[1], (l.card[0] - 12.0 * self.scale - f[0]).max(300.0 * self.scale), f[3]],
             _ => f,
+        };
+        [r[0], r[1], r[2], r[3] - self.tray]
+    }
+    /// Komunikat. Na rysunku lezy u gory, obok otwartych kart. Strona i szuflada maja u gory przyciski,
+    /// wiec tam dostaje wlasny pasek na dole, a tresc konczy sie nad nim.
+    fn notice(&mut self, k: &mut Ink, w: f32, h: f32) {
+        let was = std::mem::take(&mut self.tray);
+        let Some((t, left)) = self.message.clone() else { return };
+        let (s, fade) = (self.scale, left.min(1.0));
+        let page = self.small && (self.menu || self.drawer.is_some());
+        // W hali u gory jezdzi suwnica.
+        let hall = self.in_hall() && !self.menu;
+        let low = page || hall || !self.menu && (self.rules || self.tried());
+        let f = if self.menu && self.small { [0.0, self.bars().0, w, h - self.bars().0] } else if page || self.menu { self.field(w, h) } else if hall { self.stage(w, h).0 } else { self.aside(w, h) };
+        let one = k.p.width(&t, 19.0 * s, Medium) + 40.0 * s;
+        let wide = one.min(f[2] - 24.0 * s);
+        // Najpierw poza ekranem, zeby poznac wysokosc.
+        let tall = if one <= wide { 44.0 * s } else { k.p.wrap(0.0, -1.0e5, wide - 36.0 * s, &t, 19.0 * s, LINE) + 1.0e5 + 22.0 * s };
+        let x = f[0] + (f[2] - wide) / 2.0;
+        let mut y = f[1] + 24.0 * s;
+        if low {
+            y = f[1] + f[3] - tall - 12.0 * s;
+            if !hall {
+                self.tray = tall + 24.0 * s;
+                // Komunikat mogl zaslonic kontrolke, o ktora prosi lekcja: szuflada przewinie sie do niej jeszcze raz.
+                if self.tray > was { self.led = "" }
+                // Na telefonie tresc konczy sie dopiero na krawedzi ekranu. Dwa piksele zachodza na dolny pasek, zeby nie bylo szpary.
+                k.p.rect(f[0], y - 12.0 * s, f[2], self.tray + 2.0, 0.0, INK);
+            }
+        } else {
+            for c in [self.held, self.map_card(h)].into_iter().flatten() {
+                if x < c[0] + c[2] && c[0] < x + wide && y < c[1] + c[3] && c[1] < y + tall { y = c[1] + c[3] + 10.0 * s }
+            }
         }
+        k.p.rect(x, y, wide, tall, 8.0 * s, alpha(INK, 0.95 * fade));
+        if low { k.p.frame(x, y, wide, tall, 8.0 * s, 1.5 * s, alpha(k.l.edge, fade)) }
+        if one <= wide { k.p.center(x + wide / 2.0, y + 29.0 * s, &t, 19.0 * s, Medium, alpha(LINE, fade)) } else { k.p.wrap(x + 18.0 * s, y + 30.0 * s, wide - 36.0 * s, &t, 19.0 * s, alpha(LINE, fade)); }
     }
     /// Co zostaje obok wynikow i suwakow warsztatu, gdy sa na rysunku.
     fn beside(&self, f: R, w: f32, h: f32) -> R {
@@ -1029,6 +1071,7 @@ impl App {
         }
         self.paper = None;
         self.keys(i);
+        self.resume();
         self.teach(dt);
         let judged = self.judged();
         if let Some(r) = &mut self.run {
@@ -1246,24 +1289,7 @@ impl App {
             if menu && self.menu { self.menu_page(&mut ink, w, h) }
         }
         self.spot = ink.spot;
-        if let Some((t, left)) = self.message.clone() {
-            let s = self.scale;
-            let wide = ink.p.width(&t, 19.0 * s, Medium) + 40.0 * s;
-            // W hali u gory jezdzi suwnica, wiec napis schodzi na dol.
-            let f = if self.in_hall() { self.stage(w, h).0 } else { f };
-            let y = f[1] + if self.in_hall() { f[3] - (44.0 + 26.0 * (wide / (f[2] - 60.0 * s)).ceil()) * s } else { 24.0 * s };
-            let x = f[0] + (f[2] - wide) / 2.0;
-            let k = left.min(1.0);
-            if wide > f[2] - 20.0 * s {
-                let back = ink.p.shapes.len();
-                ink.p.rect(f[0] + 12.0 * s, y, f[2] - 24.0 * s, 44.0 * s, 8.0 * s, alpha(INK, 0.95 * k));
-                let end = ink.p.wrap(f[0] + 30.0 * s, y + 30.0 * s, f[2] - 60.0 * s, &t, 19.0 * s, alpha(LINE, k));
-                ink.p.shapes[back].ab[3] = end - 8.0 * s;
-            } else {
-                ink.p.rect(x, y, wide, 44.0 * s, 8.0 * s, alpha(INK, 0.92 * k));
-                ink.p.center(f[0] + f[2] / 2.0, y + 29.0 * s, &t, 19.0 * s, Medium, alpha(LINE, k));
-            }
-        }
+        self.notice(&mut ink, w, h);
         let typed = !i.keys.is_empty() || !i.strokes.is_empty();
         if !i.left {
             if matches!(self.drag, Drag::Item(..) | Drag::Size(..) | Drag::Bend(_)) {
@@ -2901,7 +2927,7 @@ impl App {
         }
         if menu && self.menu {
             k.p.rect(0.0, 0.0, w, h, 0.0, alpha(INK, 0.96));
-            let area = [0.0, top, w, h - top];
+            let area = [0.0, top, w, h - top - self.tray];
             self.pull(k, 2, area, area[3]);
             let off = [0.0, (top - 130.0 * s - self.scroll[2]).round()];
             k.shifted(area, off, true, false, |k| self.projects(k, w));
@@ -3026,7 +3052,7 @@ impl App {
         let open = self.drawer == Some(side);
         let (top, low) = self.bars();
         let wide = if side == Side::Left { 300.0 } else { 370.0 } * s;
-        let area = [if side == Side::Left { 0.0 } else { w - wide }, top, wide, h - top - low];
+        let area = [if side == Side::Left { 0.0 } else { w - wide }, top, wide, h - top - low - self.tray];
         if open {
             if k.i.click() && !k.over(area) && k.i.mouse[1] > top && k.i.mouse[1] < h - low { self.drawer = None }
             self.pull(k, n, area, area[3]);

@@ -5,7 +5,7 @@
 use super::*;
 use crate::desk::note;
 use crate::lesson::Dry;
-use crate::pilot::{board, known, Program, FIELDS, READY};
+use crate::pilot::{board, has, known, Program, FIELDS, READY};
 use crate::script::{Fault, Slip};
 use serde::{Deserialize, Serialize};
 
@@ -56,7 +56,11 @@ impl App {
     }
     /// Program z projektu, a gdy go nie ma, pierwszy gotowy.
     fn script(&self) -> Program {
-        self.plan.program.clone().unwrap_or_else(|| Program { text: READY[0].text[english() as usize].into(), ..Default::default() })
+        self.plan.program.clone().unwrap_or_else(|| Program { text: self.ready(0).into(), ..Default::default() })
+    }
+    /// Gotowy program do reaktora z rysunku, w jezyku gry.
+    fn ready(&self, n: usize) -> &'static str {
+        READY[n].fit(self.check.spec.as_ref().unwrap_or(&crate::plant::BWR))[english() as usize]
     }
     /// Uruchamia to, co widac w edytorze, z czystymi zmiennymi. Z bledem dalej steruje poprzednia wersja.
     pub fn fly(&mut self) {
@@ -95,7 +99,7 @@ impl App {
     pub fn choose(&mut self, n: Option<usize>) {
         let p = self.script();
         let mine = p.mine().map(String::from);
-        let Some(text) = n.map(|n| READY[n].text[english() as usize].to_string()).or(mine.clone()) else { return };
+        let Some(text) = n.map(|n| self.ready(n).to_string()).or(mine.clone()) else { return };
         (self.desk, self.slid, self.ask) = (Desk::new(&text), 0.0, false);
         if self.desk.fault().is_none() { self.set_program(Some(Program { text, own: mine, ..p })) }
     }
@@ -104,9 +108,9 @@ impl App {
         let p = self.script();
         let on = known(self.desk.text());
         if on.is_none() && p.mine() != Some(self.desk.text()) {
-            (self.desk, self.slid, self.ask) = (Desk::new(if known(&p.text).is_some() { &p.text } else { p.mine().unwrap_or(READY[0].text[0]) }), 0.0, false);
+            (self.desk, self.slid, self.ask) = (Desk::new(if known(&p.text).is_some() { &p.text } else { p.mine().unwrap_or(self.ready(0)) }), 0.0, false);
         }
-        if let Some(t) = known(self.desk.text()).map(|n| READY[n].text[english() as usize]).filter(|t| *t != self.desk.text()) { self.desk = Desk::new(t) }
+        if let Some(t) = known(self.desk.text()).map(|n| self.ready(n)).filter(|t| *t != self.desk.text()) { self.desk = Desk::new(t) }
     }
     /// Zmiana tekstu, z klawiatury albo z pola na stronie. Gotowy program staje sie przez nia „Twoim”.
     fn edit_code(&mut self, f: impl FnOnce(&mut Desk)) {
@@ -123,6 +127,19 @@ impl App {
         }
         p.own = own;
         self.set_program(Some(p));
+        self.hold();
+    }
+    /// Pisanie trwa, a przy 60x minuta to godzina dyzuru, wiec czas na ten czas staje.
+    fn hold(&mut self) {
+        if !self.differs() { return }
+        if let Some(r) = self.run.as_mut().filter(|r| self.rules && self.program && !r.paused) { (r.paused, self.still) = (true, true) }
+    }
+    /// Czas rusza dawnym tempem, gdy zmiany juz dzialaja albo strona jest zamknieta. Pauzy gracza to nie dotyczy.
+    pub(super) fn resume(&mut self) {
+        self.still &= self.run.as_ref().is_some_and(|r| r.paused);
+        if !self.still || self.rules && self.program && self.differs() { return }
+        self.still = false;
+        if let Some(r) = &mut self.run { r.paused = false }
     }
     /// Gracz woli zmieniac gotowy program: wlasny znika.
     pub fn replace(&mut self) {
@@ -140,7 +157,7 @@ impl App {
         let q = self.run.as_ref().and_then(|r| r.plant.pilot.as_ref()).filter(|_| !self.differs());
         q.and_then(|q| q.fault.clone()).or(self.desk.fault().cloned())
     }
-    /// Czy w edytorze jest cos innego niz to, co steruje. Gotowy program w drugim jezyku to dalej ten sam.
+    /// Czy w edytorze jest cos innego niz to, co steruje. Gotowy program w drugim jezyku i do innego reaktora to dalej ten sam.
     fn differs(&self) -> bool {
         let (p, n) = (self.script(), known(self.desk.text()));
         p.text != self.desk.text() && (n.is_none() || n != known(&p.text))
@@ -149,8 +166,11 @@ impl App {
         let flown = self.run.as_ref().is_some_and(|r| r.plant.pilot.is_some());
         tr(if self.differs() { "Uruchom zmiany" } else if flown { "Uruchom od nowa" } else { "Uruchom program" })
     }
-    fn waits(&self) -> &'static str {
-        tr(if self.script().on { "Zmiany jeszcze nie działają. Steruje poprzednia wersja." } else { "Zmiany jeszcze nie działają." })
+    fn waits(&self) -> String {
+        self.halt().unwrap_or_else(|| tr(if self.script().on { "Zmiany jeszcze nie działają. Steruje poprzednia wersja." } else { "Zmiany jeszcze nie działają." }).into())
+    }
+    fn halt(&self) -> Option<String> {
+        self.still.then(|| tr("Czas stoi, gdy piszesz. Uruchom zmiany, a ruszy.").into())
     }
     /// Gracz zlapal za suwak mocy.
     pub(super) fn seize(&mut self) {
@@ -225,8 +245,8 @@ impl App {
             cy = end + 58.0 * s;
         } else {
             if k.button([cx, cy, 190.0 * s, 44.0 * s], self.fly_name(), self.differs() && self.desk.fault().is_none()) { self.fly() }
-            let t = if self.differs() { self.waits() } else { tr(if self.touched { "Stuknij w kod, aby go zmienić." } else { "Kliknij w kod, aby go zmienić." }) };
-            k.p.wrap(cx + 204.0 * s, cy + if narrow { 14.0 } else { 27.0 } * s, cw - 204.0 * s, t, 16.0 * s, hex(0xB9C9E8));
+            let t = if self.differs() { self.waits() } else { tr(if self.touched { "Stuknij w kod, aby go zmienić." } else { "Kliknij w kod, aby go zmienić." }).into() };
+            k.p.wrap(cx + 204.0 * s, cy + if narrow { 14.0 } else { 27.0 } * s, cw - 204.0 * s, &t, 16.0 * s, if self.still { ACCENT } else { hex(0xB9C9E8) });
             // Miejsce na trzy wiersze, zeby kod nie skakal w czasie pisania.
             cy += if narrow { 68.0 } else { 56.0 } * s;
         }
@@ -279,6 +299,8 @@ impl App {
             }
             cy += 72.0 * s;
         }
+        // Poza lekcja mowi to napis obok przycisku.
+        if let Some(t) = self.halt().filter(|_| self.lesson.is_some()) { cy = k.p.wrap(cx, cy + 18.0 * s, cw, &t, 17.0 * s, ACCENT) - 8.0 * s }
         if let Some(f) = self.wrong() {
             let [what, tip] = f.text();
             let back = k.p.shapes.len();
@@ -465,10 +487,10 @@ impl App {
         let fault = self.wrong();
         let note = match &fault {
             _ if self.ask => tr(ASK).to_string(),
-            Some(f) => format!("{} {}: {}. {}", tr("Linia"), f.line, f.text()[0], f.text()[1]),
+            Some(f) => [format!("{} {}: {}. {}", tr("Linia"), f.line, f.text()[0], f.text()[1])].into_iter().chain(self.halt()).collect::<Vec<_>>().join("\n"),
             // Pole na telefonie zaslania karte lekcji, wiec powtarza jej polecenie.
-            _ if self.lesson.is_some() => self.lesson.as_ref().and_then(|l| l.step()?.goal.slip(self)).map(|t| tr(t).to_string()).into_iter().chain(self.cue()).chain(self.printed().last().cloned()).collect::<Vec<_>>().join("\n"),
-            _ if self.differs() => self.waits().into(),
+            _ if self.lesson.is_some() => self.lesson.as_ref().and_then(|l| l.step()?.goal.slip(self)).map(|t| tr(t).to_string()).into_iter().chain(self.cue()).chain(self.halt()).chain(self.printed().last().cloned()).collect::<Vec<_>>().join("\n"),
+            _ if self.differs() => self.waits(),
             _ => self.printed().last().cloned().unwrap_or_default(),
         };
         let dial = self.desk.dial().map(|d| (self.desk.text()[d.range.clone()].to_string(), d.value / d.high));
@@ -485,7 +507,7 @@ impl App {
             ask: self.ask,
             flights: self.lesson.as_ref().map_or(0, |l| l.flights),
             dial,
-            bits: bits().iter().map(|t| t.replace("|:", "").replace('|', "").trim().to_string()).collect(),
+            bits: self.bits().iter().map(|t| t.replace("|:", "").replace('|', "").trim().to_string()).collect(),
             names: ["Gotowe", "Zastąp mój", "Otwórz mój"].map(tr).into_iter().chain([self.fly_name()]).collect(),
         })
     }
@@ -506,9 +528,16 @@ impl App {
             "out" => self.edit_code(|d| d.tab(true)),
             "loose" => self.desk.loose(),
             "save" => self.save(),
-            n => if let Some(t) = n.parse().ok().and_then(|n: usize| bits().into_iter().nth(n)) { self.edit_code(|d| d.insert(&t)) },
+            n => if let Some(t) = n.parse().ok().and_then(|n: usize| self.bits().into_iter().nth(n)) { self.edit_code(|d| d.insert(&t)) },
         }
         true
+    }
+    /// Kawalki kodu nad klawiatura telefonu; `|` to miejsce na kursor. Wskaznikow, ktorych ten reaktor nie ma, nie proponuje.
+    fn bits(&self) -> Vec<String> {
+        let name = |n: usize| format!("e.{}", FIELDS[n].names[english() as usize]);
+        let set = format!("{} = ", name(0));
+        let there = (0..FIELDS.len()).filter(|&n| self.run.as_ref().is_none_or(|r| has(&r.plant, n)));
+        ["if |:", "else:", "print(|)", " = ", " < ", " > "].into_iter().map(String::from).chain([set]).chain(there.map(name)).collect()
     }
 }
 
@@ -549,13 +578,6 @@ struct Said {
     dial: Option<f64>,
     #[serde(default)]
     act: String,
-}
-
-/// Kawalki kodu nad klawiatura telefonu; `|` to miejsce na kursor.
-fn bits() -> Vec<String> {
-    let name = |n: usize| format!("e.{}", FIELDS[n].names[english() as usize]);
-    let set = format!("{} = ", name(0));
-    ["if |:", "else:", "print(|)", " = ", " < ", " > "].into_iter().map(String::from).chain([set]).chain((0..FIELDS.len()).map(name)).collect()
 }
 
 /// Polozenie kazdego znaku w wierszu. Spacja w tej czcionce jest za waska na kod, wiec ma pol wysokosci litery.

@@ -70,6 +70,7 @@ slips! {
     Early "Zmienna {0} nie ma jeszcze wartości" "Ustaw ją wcześniej, na przykład na początku programu."
     Local "Zmienna {0} nie ma jeszcze wartości w tej funkcji" "Jeśli ma ją pamiętać między krokami, zacznij funkcję od: global {0}"
     Types "Tego nie da się policzyć: {0}" "Działania wymagają liczb. Tekst i liczbę wypiszesz razem: print('moc', x)."
+    Missing "Tego nie da się policzyć: {0}" "None to brak wartości. Może ten reaktor nie ma takiego wskaźnika?"
     Bare "To jest funkcja, a nie jej wynik: {0}" "Dopisz nawiasy z argumentami."
     Args "Funkcja {0} dostała złą liczbę argumentów" "Powinno ich być: {1}."
     Zero "Dzielenie przez zero" "Sprawdź dzielnik przez if, zanim podzielisz."
@@ -104,7 +105,8 @@ impl Fault {
 /// Blad bez linii; dopisuje ja ten, kto wie, gdzie jest.
 struct Oops(Slip, String, String);
 impl Oops {
-    fn at(self, line: u32) -> Fault {
+    fn at(mut self, line: u32) -> Fault {
+        if self.0 == Slip::Types && self.1.split(|c: char| !c.is_alphanumeric()).any(|w| w == "None") { self.0 = Slip::Missing }
         Fault { line, slip: self.0, words: [self.1, self.2] }
     }
 }

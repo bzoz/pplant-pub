@@ -1,7 +1,7 @@
 //! Program gracza za sterami: co sekunde modelu dostaje wskazniki i ustawia moc zadana, tak jak suwak.
 //! Dziala po regulach automatyki, wiec SCRAM i zawory sa od niego wazniejsze.
 
-use crate::plant::Plant;
+use crate::plant::{Circle, Plant, Spec};
 use crate::script::{Code, Fault, Field, Memory, Slip, Value};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -29,19 +29,34 @@ pub struct Ready {
     pub name: &'static str,
     pub about: &'static str,
     pub text: [&'static str; 2],
+    /// Teksty do PWR, CANDU i HTR, a za nimi dawne, ktore moga byc w projektach graczy. Bez nich kazdy reaktor ma ten sam.
+    pub more: &'static [[&'static str; 2]],
+}
+impl Ready {
+    /// Tekst do tego reaktora.
+    pub fn fit(&self, k: &Spec) -> [&'static str; 2] {
+        let n = if k.gas.is_some() { 3 } else if k.heavy { 2 } else { k.primary.is_some_and(|l| l.boron > 0.0) as usize };
+        if n == 0 { self.text } else { self.more.get(n - 1).copied().unwrap_or(self.text) }
+    }
 }
 macro_rules! text {
     ($f:literal) => { [include_str!(concat!("../assets/programy/", $f, ".py")), include_str!(concat!("../assets/programy/", $f, "_en.py"))] };
 }
 pub const READY: [Ready; 3] = [
-    Ready { name: "Za miastem", about: "Jedna linia: moc taka, jakiej chce miasto. Poza dyżurem miasto chce pełnej mocy.", text: text!("miasto") },
-    Ready { name: "Z poprawką", about: "Co minutę mierzy, ile prądu brakuje, i dodaje połowę tej różnicy. Radzi sobie też wtedy, gdy turbina słabnie.", text: text!("poprawka") },
-    Ready { name: "Szuka usterki", about: "Prowadzi moc i porównuje wskaźniki. Gdy coś się nie zgadza, pisze, dokąd wysłać ekipę.", text: text!("usterka") },
+    Ready { name: "Za miastem", about: "Jedna linia: moc taka, jakiej chce miasto. Poza dyżurem miasto chce pełnej mocy.", text: text!("miasto"), more: &[] },
+    Ready { name: "Z poprawką", about: "Co minutę mierzy, ile prądu brakuje, i dodaje połowę tej różnicy. Radzi sobie też wtedy, gdy turbina słabnie.", text: text!("poprawka"), more: &[] },
+    Ready { name: "Szuka usterki", about: "Prowadzi moc i porównuje wskaźniki. Gdy coś się nie zgadza, pisze, dokąd wysłać ekipę.",
+        text: text!("usterka_bwr"), more: &[text!("usterka_pwr"), text!("usterka_candu"), text!("usterka_htr"), text!("usterka")] },
 ];
 
-/// Ktory to gotowy program, w dowolnym jezyku.
+/// Ktory to gotowy program, w dowolnym jezyku i do dowolnego reaktora.
 pub fn known(text: &str) -> Option<usize> {
-    READY.iter().position(|r| r.text.contains(&text))
+    READY.iter().position(|r| r.more.iter().chain([&r.text]).any(|t| t.contains(&text)))
+}
+/// To, co naprawde usiadzie za sterami: gotowy program w wersji do tego reaktora i w tym samym jezyku, a kazdy inny bez zmian.
+fn fit<'a>(text: &'a str, k: &Spec) -> &'a str {
+    let Some(r) = known(text).map(|n| &READY[n]) else { return text };
+    r.fit(k)[r.more.iter().chain([&r.text]).any(|t| t[1] == text) as usize]
 }
 
 /// Nastawa, ktora program moze ruszac.
@@ -64,6 +79,18 @@ pub const FIELDS: &[Field] = &[
     Field { names: ["obejscie", "bypass"], set: None },
     Field { names: ["siec", "grid"], set: None },
     Field { names: ["scram", "scram"], set: None },
+    Field { names: ["obieg", "circulation"], set: None },
+    Field { names: ["dawka", "dose"], set: None },
+    Field { names: ["dawka_w_obudowie", "dose_inside"], set: None },
+    Field { names: ["skazona_para", "contaminated_steam"], set: None },
+    Field { names: ["stabilizator", "pressurizer"], set: None },
+    Field { names: ["grzalki", "heaters"], set: None },
+    Field { names: ["prysznic", "spray"], set: None },
+    Field { names: ["bor", "boron"], set: None },
+    Field { names: ["bor_zadany", "boron_target"], set: None },
+    Field { names: ["moderator", "moderator"], set: None },
+    Field { names: ["temperatura_moderatora", "moderator_temperature"], set: None },
+    Field { names: ["hel", "helium"], set: None },
 ];
 
 /// Te same liczby co na pulpicie: klamiacy czujnik klamie takze programowi.
@@ -72,7 +99,22 @@ fn read(p: &Plant) -> Vec<Value> {
         p.target, output(p), p.wanted.unwrap_or(p.full), p.full, p.power(), (p.time * 100.0).round() / 100.0, p.gauge(), p.pressure(), p.back() * 100.0,
         p.dry.max(p.fuel), p.rods, p.steam, p.feed, p.bypass_shown(),
     ];
-    v.into_iter().map(Value::Float).chain([p.grid, p.scram.is_some()].map(Value::Bool)).collect()
+    let (k, hand) = (&p.spec, &p.keeper);
+    // Wskaznik, ktorego nie ma w tym reaktorze, to None.
+    let real = |on: bool, x: f64| if on { Value::Float(x) } else { Value::None };
+    let lamp = |on: bool, x: bool| if on { Value::Bool(x) } else { Value::None };
+    let (loops, acid) = (k.primary.is_some() && k.gas.is_none(), k.primary.is_some_and(|l| l.boron > 0.0));
+    v.into_iter().map(Value::Float).chain([p.grid, p.scram.is_some()].map(Value::Bool)).chain([
+        real(p.pumps.iter().any(|x| x.of == Circle::Recirc), p.recirc), real(!k.magic, p.dose.outside), real(k.contained, p.dose.inside),
+        lamp(k.primary.is_some(), p.dose.alarm[2]), real(loops, p.primary.level),
+        // Tak samo swieca sie przyciski na karcie stabilizatora.
+        lamp(loops, if hand.auto { hand.heating > 0.05 } else { hand.heat }), lamp(loops, if hand.auto { hand.spraying > 0.05 } else { hand.spray }),
+        real(acid, p.boron), real(acid, p.boron_set), real(k.heavy, p.bath.level), real(k.heavy, p.bath.t), real(k.gas.is_some(), p.bed.fill),
+    ]).collect()
+}
+/// Czy ten reaktor ma taki wskaznik.
+pub fn has(p: &Plant, field: usize) -> bool {
+    !matches!(read(p)[field], Value::None)
 }
 
 /// To, co pokazuje duza liczba na pulpicie [MW]: prad, moc sruby okretu albo cieplo w basenie.
@@ -126,7 +168,7 @@ impl Pilot {
 
 /// Sadza program za sterami, gdy model jest juz rozgrzany i widac pelna moc. Magicznego zrodla nie prowadzi.
 pub fn board(p: &mut Plant, program: Option<&Program>) {
-    p.pilot = program.filter(|q| q.on && !p.spec.magic).map(|q| Box::new(Pilot::new(&q.text)));
+    p.pilot = program.filter(|q| q.on && !p.spec.magic).map(|q| Box::new(Pilot::new(fit(&q.text, &p.spec))));
     if p.pilot.as_ref().is_some_and(|q| !q.flies()) { p.log(STOPPED) }
 }
 /// Zapamietuje pelna moc tej elektrowni.

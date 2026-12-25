@@ -68,6 +68,7 @@ fn slips() -> Vec<(Slip, u32, String)> {
         (Named, 1, "print(x=1)"), (Taken, 1, "range = 3"), (Deep, 1, deep.as_str()), (Field, 2, "def krok(e):\n    x = e.smok"),
         (FieldNear, 2, "def krok(e):\n    x = e.pozim"), (Method, 2, "def krok(e):\n    x = e.moc()"), (Unknown, 1, "x = kwiatek"),
         (UnknownNear, 2, "licznik = 0\nx = liczik"), (Early, 1, "x = y\ny = 1"), (Local, 3, "x = 0\ndef f():\n    x += 1\nf()"), (Types, 1, "x = 'a' + 1"),
+        (Missing, 3, "def krok(e):\n    pass\nx = None > 5"),
         (Bare, 1, "x = print + 1"), (Args, 3, "def f(a):\n    return a\nf()"), (Zero, 2, "x = 0\ny = 1 / x"), (Big, 1, "x = 9 ** 99"),
         (Huge, 1, "x = 'a' * 2000"), (Step, 1, "for i in range(1, 5, 0):\n    pass"), (Endless, 1, "while True: pass"),
         (Recursion, 2, "def f():\n    return f()\nf()"), (ReadOnly, 2, "def krok(e):\n    e.poziom = 1"), (NoStep, 1, "x = 1"), (OneArg, 1, "def krok():\n    pass"),
@@ -145,7 +146,7 @@ fn smieci_nie_wywracaja_gry() {
         "0", "1", "-1", "0.5", "1e308", "9223372036854775807", "9" , "#", "\n", "\n", "\n    ", "\n    ", "\n        ", "\n\t", "\r", "\0", "ż", "漢", "\u{202e}", "🙂",
     ];
     let real: Vec<Real> = serde_json::from_str(include_str!("python.json")).unwrap();
-    let good: Vec<&str> = real.iter().map(|r| r.program.as_str()).chain(READY.iter().flat_map(|r| r.text)).collect();
+    let good: Vec<&str> = real.iter().map(|r| r.program.as_str()).chain(texts().into_iter().flat_map(|(_, t)| t)).collect();
     let odd = [f64::NAN, f64::INFINITY, -0.0, 0.0, 1e-320, -1e300, 0.7];
     let mut d = Dice(7);
     let (mut fine, mut flown) = (0, 0);
@@ -183,23 +184,28 @@ fn smieci_nie_wywracaja_gry() {
     assert!(fine > 1_500 && flown > 100, "{fine} {flown}");
 }
 
+/// Teksty gotowych programow do wszystkich reaktorow, razem z dawnymi.
+fn texts() -> Vec<(&'static str, [&'static str; 2])> {
+    READY.iter().flat_map(|r| r.more.iter().chain([&r.text]).map(|t| (r.name, *t))).collect()
+}
+
 /// Polska i angielska wersja gotowego programu robia to samo.
 #[test]
 fn gotowe_programy_w_obu_jezykach() {
     let mut d = Dice(3);
-    for r in &READY {
-        let codes = r.text.map(|t| Code::new(t, FIELDS).unwrap());
+    for (name, text) in texts() {
+        let codes = text.map(|t| Code::new(t, FIELDS).unwrap());
         let mut mem = [0, 1].map(|n| { let mut m = codes[n].memory(); codes[n].run(&mut m).unwrap(); m });
         let step = [0, 1].map(|n| codes[n].find(&mem[n], &["krok", "step"]).unwrap().0);
         let mut target = Value::Float(1.0);
         for _ in 0..8000 {
             let seen: Vec<Value> = std::iter::once(target.clone()).chain((1..FIELDS.len()).map(|_| Value::Float(800.0 + d.roll(400) as f64))).collect();
             let got = [0, 1].map(|n| { let mut s = seen.clone(); codes[n].call(&mut mem[n], step[n], &mut s).unwrap(); s[0].real().unwrap() });
-            assert_eq!(got[0].to_bits(), got[1].to_bits(), "{}", r.name);
+            assert_eq!(got[0].to_bits(), got[1].to_bits(), "{}", name);
             target = Value::Float(got[0]);
         }
-        assert_eq!(mem[0].said, mem[1].said, "{}", r.name);
-        assert!(r.text.iter().all(|t| !t.contains('\r')) && !r.text[1].contains(|c| POLISH.contains(c)));
+        assert_eq!(mem[0].said, mem[1].said, "{}", name);
+        assert!(text.iter().all(|t| !t.contains('\r')) && !text[1].contains(|c| POLISH.contains(c)));
     }
 }
 
@@ -273,37 +279,137 @@ fn blad_zatrzymuje_program_a_nie_elektrownie() {
     assert_eq!(r.plant.target, 1.0);
 }
 
-/// Ten sam dyzur daje dwa razy to samo, a program z kursu znajduje kazda usterke i nie myli sie bez niej.
+/// Dyzur z gotowym programem „Szuka usterki”, az cos wypisze albo minie `hours`.
+fn hunt(fuel: Fuel, fault: Place, from: f64, lang: usize, hours: f64, load: Option<Vec<f64>>) -> (f64, Vec<String>, u64, u64) {
+    // W projekcie zawsze lezy tekst do BWR: wersje do tego reaktora wybiera gra.
+    let plan = Plan { program: Some(Program { on: true, text: READY[2].text[lang].into(), own: None }), ..Plan::preset(fuel) };
+    let mut r = Run::new(&plan.check(), &plan).unwrap();
+    let mut s = Shift::new(5, r.plant.electric).fit(&r.plant.spec);
+    (s.fault, s.from) = (fault, from);
+    if let Some(load) = load { s.load = load }
+    let p = &mut r.plant;
+    while p.time < hours * 3600.0 && p.pilot.as_ref().unwrap().lines().is_empty() {
+        p.step();
+        s.step(p, 0.01);
+    }
+    let q = p.pilot.as_ref().unwrap();
+    assert!(q.flies() && s.piloted && p.scram.is_none(), "{fuel:?} {fault:?}: {:?} {:?}", q.fault, p.scram);
+    (p.time, q.lines().to_vec(), p.power().to_bits(), s.short.to_bits())
+}
+const FOUR: [Fuel; 4] = [Fuel::Bwr, Fuel::Pwr, Fuel::Heavy, Fuel::Pebble];
+
+/// Gotowy program wskazuje kazda usterke w kazdym reaktorze i nazywa ja tak jak przycisk ekipy.
 #[test]
-fn dyzur_z_programem() {
-    let duty = |fault: Place, from: f64, lang: usize, hours: f64| {
-        let mut r = go(READY[2].text[lang]);
-        let mut s = Shift::new(5, r.plant.electric);
-        (s.fault, s.from) = (fault, from);
-        let p = &mut r.plant;
-        while p.time < hours * 3600.0 && p.pilot.as_ref().unwrap().lines().is_empty() {
-            p.step();
-            s.step(p, 0.01);
-        }
-        let q = p.pilot.as_ref().unwrap();
-        assert!(q.flies() && s.piloted && p.scram.is_none());
-        (p.time, q.lines().to_vec(), p.power().to_bits(), s.short.to_bits())
-    };
-    let words = [["czujnik poziomu wody", "water level sensor"], ["zawór obejścia turbiny", "turbine bypass valve"], ["pompa chłodząca", "cooling pump"]];
-    std::thread::scope(|t| {
-        for (n, f) in Place::faults(&elektrownia::plant::BWR).into_iter().enumerate() {
-            t.spawn(move || {
-                let (time, lines, ..) = duty(f, 900.0, n % 2, 8.0);
-                println!("{f:?}: {:.2} h {lines:?}", time / 3600.0);
-                let word = words.iter().position(|w| lines.first().is_some_and(|l| l.contains(w[n % 2])));
-                assert_eq!(word, Some([Place::Gauge, Place::Bypass, Place::Cooling].iter().position(|p| *p == f).unwrap()), "{f:?}: {lines:?}");
-            });
-        }
-        t.spawn(move || {
-            let (a, b) = (duty(Place::Gauge, 1e9, 0, 1.0), duty(Place::Gauge, 1e9, 0, 1.0));
-            assert!(a == b && a.1.is_empty(), "{a:?} {b:?}");
+fn program_wskazuje_kazda_usterke() {
+    let _g = tongue();
+    let jobs = Mutex::new(FOUR.into_iter().flat_map(|f| Place::faults(&Plan::preset(f).check().spec.unwrap()).into_iter().map(move |g| (f, g))).enumerate().collect::<Vec<_>>());
+    let english = |t| { elektrownia::tr::set_english(true); let e = elektrownia::tr::tr(t); elektrownia::tr::set_english(false); e };
+    let names: Vec<_> = jobs.lock().unwrap().iter().map(|(_, (_, g))| [g.name(), english(g.name())]).collect();
+    assert_eq!(names.len(), 14);
+    std::thread::scope(|t| for _ in 0..4 {
+        t.spawn(|| loop {
+            let Some((n, (f, g))) = jobs.lock().unwrap().pop() else { break };
+            let (time, lines, ..) = hunt(f, g, 900.0, n % 2, 4.0, None);
+            println!("{f:?} {g:?}: {:.2} h od poczatku usterki", time / 3600.0 - 0.25);
+            assert_eq!(lines, [format!("{} {}", ["Wyślij ekipę:", "Send the crew:"][n % 2], names[n][n % 2])], "{f:?} {g:?}");
         });
     });
+}
+
+/// Bez usterki program milczy, choc miasto zmienia zdanie szybciej niz na prawdziwym dyzurze. Dwa razy wychodzi to samo.
+#[test]
+fn program_nie_oskarza_bez_usterki() {
+    let load = vec![1.0, 0.8, 0.6, 0.8, 1.0, 1.0];
+    std::thread::scope(|t| {
+        for f in FOUR {
+            let load = load.clone();
+            t.spawn(move || {
+                let (time, lines, ..) = hunt(f, Place::Cooling, 1e9, 0, 4.5, Some(load));
+                assert!(lines.is_empty(), "{f:?} {} {lines:?}", time / 3600.0)
+            });
+        }
+        t.spawn(|| assert_eq!(hunt(Fuel::Bwr, Place::Gauge, 1e9, 0, 0.5, None), hunt(Fuel::Bwr, Place::Gauge, 1e9, 0, 0.5, None)));
+    });
+}
+
+/// Wskaznik ma te sama liczbe co pulpit, w obu jezykach. Gdzie go nie ma, jest None, a rachunek z nim konczy sie zrozumialym bledem.
+#[test]
+fn wskazniki_kazdego_reaktora() {
+    let all = |f: Fuel, lang: usize| {
+        let names: Vec<_> = FIELDS.iter().map(|q| format!("e.{}", q.names[lang])).collect();
+        let text = format!("def krok(e):\n{}", names.iter().map(|n| format!("    print({n})\n")).collect::<String>());
+        let plan = Plan { program: Some(Program { on: true, text, own: None }), ..Plan::preset(f) };
+        let mut r = Run::new(&plan.check(), &plan).unwrap();
+        r.plant.run(1.01);
+        let out = r.plant.pilot.as_ref().unwrap().lines().to_vec();
+        assert_eq!(out.len(), FIELDS.len());
+        (out, r)
+    };
+    let pwr = ["stabilizator", "grzalki", "prysznic", "skazona_para"];
+    for (f, own) in [(Fuel::Bwr, vec![]), (Fuel::Pwr, [&pwr[..], &["bor", "bor_zadany"]].concat()), (Fuel::Heavy, [&pwr[..], &["moderator", "temperatura_moderatora"]].concat()), (Fuel::Pebble, vec!["skazona_para", "hel"])] {
+        let ((a, r), (b, _)) = (all(f, 0), all(f, 1));
+        assert_eq!(a, b);
+        for (n, q) in FIELDS.iter().enumerate().skip(16) {
+            let name = q.names[0];
+            let there = own.contains(&name) || name == "obieg" || name == "dawka" || name == "dawka_w_obudowie" && r.plant.spec.contained;
+            assert_eq!(a[n] != "None", there, "{f:?} {name} {}", a[n]);
+            assert_eq!(elektrownia::pilot::has(&r.plant, n), there);
+        }
+        let see = |name: &str| a[FIELDS.iter().position(|q| q.names[0] == name).unwrap()].parse::<f64>().unwrap();
+        let p = &r.plant;
+        let near = |name: &str, x: f64| assert!((see(name) - x).abs() < 0.01 * x.abs().max(0.1), "{f:?} {name} {} {x}", see(name));
+        near("obieg", p.recirc);
+        if p.spec.gas.is_some() { near("hel", p.bed.fill) } else if p.spec.primary.is_some() { near("stabilizator", p.primary.level) }
+        if p.spec.heavy { near("moderator", p.bath.level); near("temperatura_moderatora", p.bath.t) }
+        if own.contains(&"bor") { near("bor", p.boron); near("bor_zadany", p.boron_set) }
+    }
+    let mut r = go("def krok(e):\n    if e.hel is None:\n        print('brak')\n    if e.hel < 1:\n        pass");
+    r.plant.run(1.01);
+    let q = r.plant.pilot.as_ref().unwrap();
+    assert_eq!((q.fault.as_ref().map(|f| (f.slip, f.line)), q.lines()), (Some((Slip::Missing, 4)), &["brak".to_string()][..]));
+}
+
+/// Ukryta usterka nie wycieka: dwie elektrownie rozne tylko tym, czego pulpit nie pokazuje, wygladaja dla programu tak samo.
+#[test]
+fn program_nie_widzi_usterki() {
+    for f in FOUR {
+        let text = format!("def krok(e):\n{}", FIELDS.iter().map(|q| format!("    print(e.{})\n", q.names[0])).collect::<String>());
+        let plan = Plan { program: Some(Program { on: true, text, own: None }), ..Plan::preset(f) };
+        let mut r = Run::new(&plan.check(), &plan).unwrap();
+        r.plant.run(0.5);
+        let see = |change: fn(&mut elektrownia::plant::Plant)| {
+            let mut p = r.plant.clone();
+            change(&mut p);
+            elektrownia::pilot::fly(&mut p);
+            p.pilot.unwrap().lines().to_vec()
+        };
+        let sound = see(|_| ());
+        assert!(sound == see(|p| (p.flaw.tube, p.flaw.spray, p.flaw.acid, p.flaw.blower) = (0.4, 0.5, 0.2, 0.5)) && sound == see(|p| (p.worn, p.seep) = (0.7, 0.3)), "{f:?}");
+        // Klamiacy czujnik klamie takze programowi.
+        assert!(sound != see(|p| p.drift = 1.0), "{f:?}");
+    }
+}
+
+/// Dawny tekst gotowego programu to dalej gotowy program, a za sterami siada wersja do tego reaktora.
+#[test]
+fn dawny_program_dostaje_nowa_wersje() {
+    let _g = tongue();
+    let old = READY[2].more.last().unwrap();
+    for (n, f) in FOUR.into_iter().enumerate() {
+        let new = if n == 0 { READY[2].text } else { READY[2].more[n - 1] };
+        for lang in [0, 1] {
+            elektrownia::tr::set_english(lang == 1);
+            let mut a = app("dawny", 1.0);
+            a.open(Plan::load(&Plan { program: Some(Program { on: true, text: old[1 - lang].into(), own: Some("x = 1".into()) }), ..Plan::preset(f) }.save()).unwrap());
+            a.start();
+            a.coding();
+            a.frame(&Input { mouse: AWAY, ..Default::default() }, 1920.0, 1080.0, 1.0 / 60.0);
+            let q = a.sheet().unwrap();
+            assert!(q.text == new[lang] && q.note.is_empty() && !a.run.as_ref().unwrap().paused, "{f:?} {q:?}");
+            assert_eq!(a.plan.program.as_ref().unwrap().mine(), Some("x = 1"));
+        }
+    }
+    elektrownia::tr::set_english(false);
 }
 
 const AWAY: [f32; 2] = [-1.0e6; 2];
@@ -618,7 +724,8 @@ fn edytor_ma_fokus() {
     // Litery s, v, l, h, cyfry, spacja: kazda jest skrotem gry.
     press(&mut a, z, typed("\nif n > 4 svlhfr"));
     let r = a.run.as_ref().unwrap();
-    assert!(!r.paused && r.speed == speed && r.plant.scram.is_none() && !a.real && !elektrownia::tr::english());
+    // Czas stoi od pisania, a nie od spacji.
+    assert!(r.paused && a.sheet().unwrap().note.contains("Czas stoi") && r.speed == speed && r.plant.scram.is_none() && !a.real && !elektrownia::tr::english());
     assert!(a.desk.text().ends_with("    print(n)\n    if n > 4 svlhfr"), "{}", a.desk.text());
     // Polskie litery z AltGr przychodza bez Ctrl.
     press(&mut a, z, "ąćęłńóśźż".chars().map(|c| Stroke { key: Some(Key::A), text: c.into(), ..Default::default() }).collect());
@@ -639,7 +746,7 @@ fn edytor_ma_fokus() {
     press(&mut a, z, vec![key(Key::Escape)]);
     assert!(!a.writing() && a.rules, "pierwszy Escape oddaje klawiature");
     press(&mut a, z, vec![key(Key::Escape)]);
-    assert!(!a.rules);
+    assert!(!a.rules && !a.run.as_ref().unwrap().paused);
     a.coding();
     press(&mut a, z, vec![]);
     assert_eq!(a.desk.text(), draft);
@@ -666,6 +773,105 @@ fn edytor_ma_fokus() {
     press(&mut a, z, vec![ctrl(Key::Z), ctrl(Key::Z)]);
     assert!(a.desk.text().ends_with("0.9"));
     assert_eq!(a.plan.items.len(), items);
+}
+
+/// Czas stoi od pierwszej zmiany tekstu do uruchomienia, cofniecia zmian albo zamkniecia strony. Pauza gracza zostaje.
+#[test]
+fn czas_stoi_gdy_gracz_pisze() {
+    let _g = tongue();
+    let z = [1920.0, 1080.0];
+    let mut a = editor("czas", "def krok(e):\n    print(e.czas)", z, 1.0, true);
+    a.run.as_mut().unwrap().speed = 60.0;
+    // Czy czas idzie: kilka klatek bez niczego.
+    let goes = |a: &mut App| {
+        let was = a.run.as_ref().unwrap().plant.time;
+        for _ in 0..3 { a.frame(&Input { mouse: AWAY, ..Default::default() }, z[0], z[1], 1.0 / 60.0); }
+        let r = a.run.as_ref().unwrap();
+        assert!(r.speed == 60.0 && r.paused == (r.plant.time == was));
+        !r.paused
+    };
+    let note = |a: &App| a.sheet().unwrap().note.contains("Czas stoi");
+    // Patrzenie, stukanie w kod i chodzenie kursorem niczego nie zatrzymuja.
+    let at = code_at(&a, 0, 90.0);
+    click(&mut a, at, z, false);
+    press(&mut a, z, vec![key(Key::Down), key(Key::End), ctrl(Key::A), ctrl(Key::C), ctrl(Key::End)]);
+    assert!(goes(&mut a) && !note(&a));
+    press(&mut a, z, typed(" # a"));
+    assert!(!goes(&mut a) && note(&a));
+    a.fly();
+    assert!(goes(&mut a) && !note(&a), "uruchomienie");
+    press(&mut a, z, typed("b"));
+    assert!(!goes(&mut a));
+    press(&mut a, z, vec![key(Key::Backspace)]);
+    assert!(goes(&mut a), "cofniecie");
+    press(&mut a, z, typed("c"));
+    assert!(!goes(&mut a));
+    a.automation(true);
+    assert!(goes(&mut a), "inna karta");
+    // Porzucone zmiany czekaja, a patrzenie na nie nie zatrzymuje czasu.
+    a.coding();
+    assert!(goes(&mut a) && !note(&a));
+    press(&mut a, z, vec![]);
+    let at = code_at(&a, 0, 60.0);
+    click(&mut a, at, z, false);
+    press(&mut a, z, typed("d"));
+    assert!(!goes(&mut a));
+    a.choose(Some(1));
+    assert!(goes(&mut a), "gotowy program");
+    // Pauza gracza zostaje po uruchomieniu i po zamknieciu.
+    a.replace();
+    a.run.as_mut().unwrap().paused = true;
+    press(&mut a, z, vec![]);
+    let at = code_at(&a, 0, 60.0);
+    click(&mut a, at, z, false);
+    press(&mut a, z, typed("#"));
+    assert!(!goes(&mut a) && !note(&a));
+    a.fly();
+    assert!(!goes(&mut a));
+    press(&mut a, z, typed("#"));
+    a.automation(false);
+    assert!(!goes(&mut a));
+}
+
+/// Na stronach i w szufladach telefonu komunikat lezy na dole: przyciski u gory widac, a strone da sie doczytac do konca.
+#[test]
+fn komunikat_nie_zaslania_przyciskow() {
+    let _g = tongue();
+    for (w, h, dpi) in SIZES {
+        for page in 0..5 {
+            if dpi == 1.0 && page > 2 { continue }
+            let mut a = app("komunikat", dpi);
+            a.duty(3);
+            let what = format!("{w}x{h} strona {page}");
+            let still = Input { mouse: AWAY, ..Default::default() };
+            a.frame(&still, w, h, 1.0 / 60.0);
+            match page {
+                0 => a.coding(),
+                1 => a.automation(true),
+                2 => a.menu = true,
+                // Szuflady otwieraja przyciski na dolnym pasku.
+                n => {
+                    let at = [if n == 3 { 60.0 * a.scale } else { w - 60.0 * a.scale }, h - 30.0 * a.scale];
+                    click(&mut a, at, [w, h], true)
+                }
+            }
+            for _ in 0..3 { a.frame(&still, w, h, 1.0 / 600.0); }
+            let text = a.message.clone().expect("komunikat").0;
+            // Komunikat jest rysowany na koncu, wiec jego litery sa ostatnie.
+            let n = text.chars().filter(|c| *c != ' ').count();
+            let all: Vec<_> = a.paint().shapes.iter().map(|q| (q.geo[0], q.ab)).collect();
+            let tail = &all[all.len() - n..];
+            assert!(tail.iter().all(|q| q.0 == 2.0), "{what}");
+            let (top, low) = (tail.iter().map(|q| q.1[1]).fold(h, f32::min), tail.iter().map(|q| q.1[3]).fold(0.0, f32::max));
+            assert!(low < h && (page == 2 && dpi == 1.0 || top > 0.5 * h), "{what}: {top} {low}");
+            if page < 2 {
+                let shut = button(&mut a, 110.0, None).unwrap();
+                assert!(shut[1] + 21.0 * a.scale < top, "{what}");
+                click(&mut a, shut, [w, h], dpi > 1.0);
+                assert!(!a.rules && a.message.is_some(), "{what}");
+            }
+        }
+    }
 }
 
 /// W projekcie Backspace, Delete i Ctrl+Z z edytora nie dotykaja rysunku, a cofanie rysunku nie dotyka programu.
@@ -875,6 +1081,7 @@ fn pole_tekstowe_strony() {
     let n = q.bits.iter().position(|b| b == "e.moc_zadana =").unwrap();
     let q = say(&mut a, &q.text, 23, &format!(r#","act":"{n}""#));
     let q = say(&mut a, &format!("{}1", q.text), q.marks[0] + 1, "");
+    assert!(a.run.as_ref().unwrap().paused && q.note.contains("Czas stoi"));
     assert!(q.text.ends_with("    e.moc_zadana = 1") && q.line == 0 && q.dial.as_ref().unwrap().1 == 1.0, "{q:?}");
     // Suwak ciagniety przez kilka klatek cofa sie jednym ruchem.
     let q = say(&mut a, &q.text, q.marks[0], r#","dial":0.3"#);
@@ -886,6 +1093,7 @@ fn pole_tekstowe_strony() {
     assert!(q.text.ends_with("= 0.8") && a.plan.program.as_ref().unwrap().text == READY[0].text[0]);
     let q = say(&mut a, &q.text, q.marks[0], r#","act":"fly""#);
     assert!(a.plan.program.as_ref().unwrap().text == q.text && a.run.as_ref().unwrap().plant.pilot.as_ref().unwrap().flies());
+    assert!(!a.run.as_ref().unwrap().paused && !q.bits.iter().any(|b| b == "e.hel" || b == "e.bor") && q.bits.iter().any(|b| b == "e.obieg"));
     let q = say(&mut a, &format!("{}\n    if", q.text), 0, "");
     assert!(q.line == 4 && !q.note.is_empty());
     let undone = say(&mut a, &q.text, 0, r#","act":"undo""#);

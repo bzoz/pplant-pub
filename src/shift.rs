@@ -86,7 +86,8 @@ impl Place {
 pub type Line = (&'static str, String, f64);
 
 pub struct Shift {
-    load: Vec<f64>,
+    /// Jakiej czesci pradu chce miasto o kazdej godzinie.
+    pub load: Vec<f64>,
     /// Prad przy pelnej mocy [MW].
     pub full: f64,
     pub fault: Place,
