@@ -446,6 +446,10 @@ pub struct App {
     led: &'static str,
     /// Karta stabilizatora na rysunku: czy otwarta i gdzie lezy.
     keeper: bool,
+    /// Dokad przewinac lewa szuflade, zeby widac bylo przyciski ekipy.
+    crews: f32,
+    /// Szuflada otwarta wlasnie tym kliknieciem, wiec ono jej nie zamyka.
+    summoned: bool,
     pub held: Option<R>,
 }
 
@@ -537,6 +541,8 @@ impl App {
             drawer: None,
             scroll: [0.0; 5],
             tall: [0.0; 5],
+            crews: 0.0,
+            summoned: false,
             grip: None,
             page: Default::default(),
             led: "",
@@ -1130,6 +1136,8 @@ impl App {
             let close = self.keeper_box(w, h).filter(|_| self.small).and_then(|_| self.plan.first(Kind::Containment).or(self.plan.first(Kind::Pressurizer))).map(|i| i.bounds());
             if let Some(b) = close { e = b }
             let room = match &self.run { _ if close.is_some() => 20.0, Some(r) if r.bench.is_some() => 40.0, Some(r) if r.steps.is_some() || r.shift.is_some() => 280.0, Some(_) => 150.0, None => 60.0 } * self.scale * if self.small { 0.5 } else { 1.0 };
+            // Pasek dyzuru na telefonie nie moze zaslaniac dolu rysunku.
+            let room = self.helm(w, h).map_or(room, |b| b[3] + if self.upright { 12.0 } else { 28.0 } * self.scale);
             let pad = if self.small { 30.0 } else { 70.0 };
             // Nad chlodnia zostaje miejsce na pare, a na pokrywe miejsce na lot. Z okretu nic nie leci w gore.
             let mut head = if self.small { if self.plan.hull.is_some() { 10.0 } else if self.rig() == Some(crate::plant::bench::Rig::Core) { 0.0 } else if self.run.is_some() && self.rig().is_none_or(|r| r == crate::plant::bench::Rig::Power) { 110.0 } else { 60.0 } } else if self.run.is_some() && self.map || self.lesson.is_some() { 250.0 } else if self.run.is_some() { 170.0 } else { 40.0 };
@@ -1150,7 +1158,7 @@ impl App {
             self.cam = [(e[0] + e[2]) / 2.0 + off[0], (e[1] - head + e[3] + pad) / 2.0 + room / 2.0 / self.zoom + off[1]];
         }
         let map = self.ship_map(w, h).filter(|_| !self.in_hall());
-        let inside = !map.is_some_and(|r| i.mouse[0] > r[0] && i.mouse[1] > r[1] && i.mouse[0] < r[0] + r[2] && i.mouse[1] < r[1] + r[3]) && i.mouse[0] > f[0] && i.mouse[0] < f[0] + f[2] && i.mouse[1] > f[1] && i.mouse[1] < f[1] + f[3] && self.drawer.is_none() && !self.console(w, h).is_some_and(|c| i.mouse[0] > c[0] && i.mouse[1] > c[1] && i.mouse[0] < c[0] + c[2] && i.mouse[1] < c[1] + c[3]) && !self.held.is_some_and(|c| i.mouse[0] > c[0] && i.mouse[1] > c[1] && i.mouse[0] < c[0] + c[2] && i.mouse[1] < c[1] + c[3]) && !self.map_card(h).is_some_and(|c| i.mouse[0] > c[0] && i.mouse[1] > c[1] && i.mouse[0] < c[0] + c[2] && i.mouse[1] < c[1] + c[3]) && !self.rules && !self.judged() && !self.tried() && !self.lesson.as_ref().is_some_and(|l| {
+        let inside = !map.is_some_and(|r| i.mouse[0] > r[0] && i.mouse[1] > r[1] && i.mouse[0] < r[0] + r[2] && i.mouse[1] < r[1] + r[3]) && i.mouse[0] > f[0] && i.mouse[0] < f[0] + f[2] && i.mouse[1] > f[1] && i.mouse[1] < f[1] + f[3] && self.drawer.is_none() && !self.console(w, h).is_some_and(|c| i.mouse[0] > c[0] && i.mouse[1] > c[1] && i.mouse[0] < c[0] + c[2] && i.mouse[1] < c[1] + c[3]) && !self.held.is_some_and(|c| i.mouse[0] > c[0] && i.mouse[1] > c[1] && i.mouse[0] < c[0] + c[2] && i.mouse[1] < c[1] + c[3]) && !self.map_card(h).is_some_and(|c| i.mouse[0] > c[0] && i.mouse[1] > c[1] && i.mouse[0] < c[0] + c[2] && i.mouse[1] < c[1] + c[3]) && !self.rules && !self.judged() && !self.tried() && !self.helm(w, h).is_some_and(|c| i.mouse[1] > c[1]) && !self.lesson.as_ref().is_some_and(|l| {
             let c = l.card;
             i.mouse[0] > c[0] && i.mouse[0] < c[0] + c[2] && i.mouse[1] > c[1] && i.mouse[1] < c[1] + c[3]
         });
@@ -3090,8 +3098,10 @@ impl App {
         let (top, low) = self.bars();
         let wide = if side == Side::Left { 300.0 } else { 370.0 } * s;
         let area = [if side == Side::Left { 0.0 } else { w - wide }, top, wide, h - top - low - self.tray];
+        // Otwarta przyciskiem ekipy: to samo dotkniecie jej nie zamyka.
+        let called = open && std::mem::take(&mut self.summoned);
         if open {
-            if k.i.click() && !k.over(area) && k.i.mouse[1] > top && k.i.mouse[1] < h - low { self.drawer = None }
+            if !called && k.i.click() && !k.over(area) && k.i.mouse[1] > top && k.i.mouse[1] < h - low { self.drawer = None }
             self.pull(k, n, area, area[3]);
             k.p.rect(area[0], area[1], area[2], area[3], 0.0, k.l.panel);
         }
@@ -3108,6 +3118,8 @@ impl App {
         });
         let foot = if side == Side::Left && !work || side == Side::Right && work { 20.0 } else { 100.0 };
         self.tall[n] = end - 72.0 * s + foot * s;
+        // Dopiero teraz wiadomo, gdzie jest lista miejsc: zamknieta szuflada nie jest ukladana.
+        if called { self.scroll[n] = self.crews.min(self.tall[n] - area[3]).max(0.0) }
         if open && self.led != k.point {
             self.led = k.point;
             if let Some(r) = spot.filter(|r| r[1] < area[1] || r[1] + r[3] > area[1] + area[3]) {
@@ -3378,6 +3390,7 @@ impl App {
         y += 48.0 * s;
         scram(k, p, [14.0 * s, y, 272.0 * s, 58.0 * s]);
         y += 92.0 * s;
+        if duty { self.crews = y - 110.0 * s }
         if !(magic && open) && !quiet { k.text(28.0 * s, y, tr(if shift.as_ref().is_some_and(|d| d.mending().is_some()) { "Naprawa" } else if own != "Moc zadana" { "Wyślij ekipę do tego bloku" } else if duty { "Wyślij ekipę" } else if rescue { "Ratunek" } else { "Wywołaj awarię" }), 17.0, Medium, k.l.sub); }
         y += 14.0 * s;
         if let Some(d) = shift.as_mut().filter(|_| !quiet) { y = Self::crew(k, s, y, d, p.time, send) }

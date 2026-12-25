@@ -94,8 +94,61 @@ impl App {
         y
     }
 
+    /// Na telefonie pasek dyzuru ma tez suwak mocy i przycisk ekipy, zeby nie szukac ich w szufladzie. W lekcji prowadzi karta.
+    pub(super) fn helm(&self, w: f32, h: f32) -> Option<R> {
+        let s = self.scale;
+        let on = self.small && self.lesson.is_none() && !self.keeper && self.run.as_ref().and_then(|r| r.shift.as_ref()).is_some_and(|d| !d.done);
+        // Lezacy telefon jest niski, wiec wszystko stoi obok siebie.
+        let tall = if self.upright { 208.0 } else { 92.0 } * s;
+        on.then(|| [10.0 * s, h - 82.0 * s - tall, w - 20.0 * s, tall])
+    }
+    /// Suwak mocy tego bloku i przycisk ekipy na pasku dyzuru.
+    fn steer_duty(&mut self, k: &mut Ink, x: f32, y: f32, wide: f32) {
+        let s = self.scale;
+        let Some(r) = &mut self.run else { return };
+        let Some(d) = &r.shift else { return };
+        let p = &mut r.plant;
+        let name = if self.twin.is_some() { ["Blok 1: moc zadana", "Blok 2: moc zadana"][self.block] } else { "Moc zadana" };
+        let one = 142.0 * s;
+        let room = wide - if d.quiet() { 0.0 } else { one + 26.0 * s };
+        let mut seize = false;
+        if p.auto && p.scram.is_none() {
+            let flies = p.pilot.as_ref().is_some_and(|q| q.flies());
+            let value = format!("{}{}%", if flies { tr("program: ") } else { "" }, num(p.target * 100.0, 0));
+            if let Some(v) = k.slider(20, &mut self.drag, x, y, room, tr(name), &value, p.target as f32) {
+                p.target = (v as f64).max(0.05);
+                seize = flies;
+            }
+        } else {
+            k.p.wrap(x, y + 12.0 * s, room, tr(if p.scram.is_some() { "reaktor wyłączony" } else { "automat wyłączony" }), 18.0 * s, RED);
+        }
+        let text = match (d.mending(), d.team) {
+            (Some(_), _) => tr("Naprawa").to_string(),
+            (_, Some(t)) => format!("{} {}%", tr("Sprawdzają:"), num((100.0 * (1.0 - (t.1 - p.time) / CHECK)).clamp(0.0, 100.0), 0)),
+            _ => tr("Wyślij ekipę").into(),
+        };
+        if !d.quiet() && k.button([x + wide - one, y - 18.0 * s, one, 52.0 * s], &text, d.team.is_some() || d.mending().is_some()) && !self.menu {
+            // Lista miejsc jest w szufladzie, prawie na samym dole.
+            (self.drawer, self.summoned) = (Some(Side::Left), true);
+        }
+        if seize { self.seize() }
+    }
+
     /// Pasek pod rysunkiem: ile miasto chce, ile dostaje i co bylo dotad.
-    pub(super) fn demand(&self, k: &mut Ink, w: f32, h: f32) {
+    pub(super) fn demand(&mut self, k: &mut Ink, w: f32, h: f32) {
+        let helm = self.helm(w, h);
+        self.chart(k, w, h, helm);
+        // Pod otwarta szuflada suwak jest w niej.
+        let Some(b) = helm.filter(|_| self.drawer.is_none()) else { return };
+        let s = self.scale;
+        if self.upright {
+            self.steer_duty(k, b[0] + 18.0 * s, b[1] + 164.0 * s, b[2] - 32.0 * s);
+        } else {
+            let x = b[0] + b[2] * 0.52;
+            self.steer_duty(k, x, b[1] + 38.0 * s, b[0] + b[2] - 14.0 * s - x);
+        }
+    }
+    fn chart(&self, k: &mut Ink, w: f32, h: f32, helm: Option<R>) {
         let s = self.scale;
         let Some(r) = &self.run else { return };
         let Some(d) = &r.shift else { return };
@@ -103,22 +156,27 @@ impl App {
         // Na lezacym telefonie wykres konczy sie przed karta lekcji; zaraz po obroceniu karta ma jeszcze stare miejsce.
         let edge = self.lesson.as_ref().filter(|l| !self.upright && l.card[2] > 0.0).map_or(w, |l| l.card[0].max(w * 0.5));
         let (x0, x1, y0, tall) = if self.small { (10.0 * s, edge - 10.0 * s, h - 224.0 * s, 142.0 * s) } else { (324.0 * s, w - 394.0 * s, h - 270.0 * s, 142.0 * s) };
+        let (y0, tall) = helm.map_or((y0, tall), |b| (b[1], b[3]));
         k.p.rect(x0, y0, x1 - x0, tall, 10.0 * s, WORK.panel);
+        // Na lezacym telefonie obok wykresu jest suwak, a godzina jest na gornym pasku.
+        let flat = helm.is_some() && !self.upright;
+        let x1 = if flat { x0 + (x1 - x0) * 0.52 - 4.0 * s } else { x1 };
         let (x, side) = (x0 + 18.0 * s, if self.small { 178.0 } else { 250.0 } * s);
-        k.text(x, y0 + 36.0 * s, &Shift::clock(p.time), 26.0, Bold, LINE);
+        if !flat { k.text(x, y0 + 36.0 * s, &Shift::clock(p.time), 26.0, Bold, LINE); }
+        let (first, gap_y) = if flat { (28.0, 24.0) } else { (72.0, 28.0) };
         let want = d.demand(p.time);
         let given = d.given(p);
         let gap = (given - want) / d.full;
         let far = gap.abs() > crate::shift::SLACK;
         for (n, (name, v, c)) in [("Miasto chce", want, WANT), (if d.pair.is_some() { "Oba bloki" } else { "Dajesz" }, given, if far { RED } else { LINE })].into_iter().enumerate() {
-            let y = y0 + (72.0 + 28.0 * n as f32) * s;
+            let y = y0 + (first + gap_y * n as f32) * s;
             k.text(x, y, tr(name), 17.0, Medium, WORK.sub);
             k.p.right(x + side - 14.0 * s, y, &format!("{} MW", num(v, 0)), 18.0 * s, Bold, c);
         }
         let state = if !far { "W sam raz" } else if gap < 0.0 { "Za mało prądu" } else { "Za dużo prądu" };
-        k.text(x, y0 + 128.0 * s, tr(state), 17.0, Bold, if far { RED } else { GREEN });
+        k.text(x, y0 + (first + 2.0 * gap_y + if flat { 4.0 } else { 0.0 }) * s, tr(state), 17.0, Bold, if far { RED } else { GREEN });
         // --- wykres calej doby ---
-        let (gx, gw, top, low) = (x + side + 8.0 * s, x1 - 18.0 * s - x - side - 8.0 * s, y0 + 16.0 * s, y0 + 108.0 * s);
+        let (gx, gw, top, low) = (x + side + 8.0 * s, x1 - 18.0 * s - x - side - 8.0 * s, y0 + if flat { 10.0 } else { 16.0 } * s, y0 + if flat { 62.0 } else { 108.0 } * s);
         let foot = if d.quiet() { 0.0 } else { 0.4 };
         let at = |t: f64, v: f64| [gx + gw * (t / DAY).clamp(0.0, 1.0) as f32, low - (low - top) * ((v - foot) / (1.05 - foot)).clamp(0.0, 1.0) as f32];
         for n in 0..=4 {
