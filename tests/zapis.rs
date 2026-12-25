@@ -418,3 +418,80 @@ fn zapis_po_angielsku() {
     elektrownia::tr::set_english(false);
     assert_eq!(name, format!("{} 2", elektrownia::tr::table()["BWR, wodny wrzący"]));
 }
+
+/// Jedno klikniecie nie kasuje doby pracy: ani "Od nowa", ani "Projekt", ani karta w menu, ani zamkniecie okna.
+#[test]
+fn dyzur_nie_ginie_od_jednego_klikniecia() {
+    for screen in [PC, [1080.0, 2340.0, 3.0]] {
+        for order in [None, Some(TOWN), Some(elektrownia::order::METRO)] {
+            let mut a = game(&format!("przerwa-{}-{order:?}", screen[0]), screen);
+            let small = screen[2] > 1.0;
+            match order {
+                Some(n) => { a.take(n); a.order_duty(5) }
+                None => a.duty(3),
+            }
+            a.idle(1);
+            let s = a.scale;
+            let project = if small { [140.0 * s, 36.0 * s] } else { [screen[0] / 2.0 - 75.0 * s, 36.0 * s] };
+            let alive = |a: &Game| a.run.as_ref().is_some_and(|r| r.shift.is_some() && r.plant.time >= 3000.0);
+            // Na samym poczatku nie ma czego zalowac.
+            assert!(a.leave());
+            a.run.as_mut().unwrap().plant.time = 3000.0;
+            a.click(project);
+            assert!(alive(&a) && a.message.as_ref().unwrap().0.contains("przepadnie"), "{screen:?} {order:?}");
+            // Podwojne klikniecie to nie jest odpowiedz.
+            a.click(project);
+            assert!(alive(&a), "{screen:?} {order:?}");
+            // Pytanie po chwili wygasa.
+            a.idle(60 * 9);
+            a.click(project);
+            assert!(alive(&a));
+            a.idle(40);
+            a.click(project);
+            assert!(a.run.is_none(), "{screen:?} {order:?}");
+
+            match order {
+                Some(_) => a.order_duty(5),
+                None => a.duty(3),
+            }
+            a.run.as_mut().unwrap().plant.time = 3000.0;
+            a.idle(1);
+            assert!(!a.leave() && alive(&a), "zamkniecie okna");
+            a.idle(60 * 9);
+            if small { continue }
+            let again = [80.0 * s, screen[1] - 44.0 * s];
+            a.click(again);
+            assert!(alive(&a), "{order:?}");
+            a.idle(40);
+            a.click(again);
+            assert!(a.run.as_ref().unwrap().plant.time < 1000.0, "{order:?}");
+        }
+    }
+}
+
+/// Pod otwartym menu dyzur czeka, a po zamknieciu idzie dalej. Pauza gracza zostaje pauza.
+#[test]
+fn pod_menu_czas_stoi() {
+    for order in [None, Some(elektrownia::order::METRO)] {
+        let mut a = game(&format!("menu-{order:?}"), PC);
+        match order {
+            Some(n) => { a.take(n); a.order_duty(5) }
+            None => a.duty(3),
+        }
+        a.idle(5);
+        let now = |a: &Game| a.run.as_ref().unwrap().plant.time;
+        a.menu = true;
+        let was = now(&a);
+        a.idle(30);
+        assert!(now(&a) == was && !a.run.as_ref().unwrap().paused);
+        a.menu = false;
+        a.idle(5);
+        assert!(now(&a) > was);
+        a.run.as_mut().unwrap().paused = true;
+        a.menu = true;
+        a.idle(2);
+        a.menu = false;
+        a.idle(2);
+        assert!(a.run.as_ref().unwrap().paused);
+    }
+}

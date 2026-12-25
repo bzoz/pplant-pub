@@ -110,12 +110,14 @@ pub struct Dry {
     /// Czy `print` wypisuje zapotrzebowanie i czy wypisuje to, ile brakuje [MW].
     pub asks: bool,
     pub lacks: bool,
+    /// Co robi z ukladem chlodzenia skraplacza i kiedy wzywa ekipe: do lekcji o `if`.
+    pub eyes: code::Eyes,
 }
 impl Dry {
     pub fn new(text: &str, p: &Plant) -> Self {
         let [a, b, c] = [(0.5, 1.0), (0.8, 1.0), (0.55, WEAK)].map(|(want, yields)| rehearse(text, p, want, yields).unwrap_or_default());
         let says = |lines: &[String], mw: f64| lines.iter().flat_map(|t| t.split_whitespace()).filter_map(|w| w.parse::<f64>().ok()).any(|v| (v - mw * p.full).abs() < 0.01 * p.full);
-        Dry { text: text.into(), gives: [a.0, b.0, c.0], sways: a.1.max(b.1).max(c.1) > SLACK, asks: says(&a.2, 0.5) && says(&b.2, 0.8), lacks: says(&c.2, 0.55 - c.0) }
+        Dry { text: text.into(), gives: [a.0, b.0, c.0], sways: a.1.max(b.1).max(c.1) > SLACK, asks: says(&a.2, 0.5) && says(&b.2, 0.8), lacks: says(&c.2, 0.55 - c.0), eyes: code::Eyes::new(text, p) }
     }
 }
 /// Tyle pradu zostaje, gdy zawor obejscia sie nie domyka, tak jak w lekcji.
@@ -356,7 +358,7 @@ pub const CHAPTERS: [(&str, &[usize]); 10] = [
     ("Wycieki", &[49, 18, 45, 50, 19, 34, 35, 36, 53]),
     ("Awarie", &[4, 47, 48, 54, 61, 62, 51, 23, 46]),
     ("Praca dla miasta", &[55, 58, 56, 63, 64]),
-    ("Programowanie", &[59, 60]),
+    ("Programowanie", &[59, 60, 65, 66]),
     ("Wielkie wypadki", &[20, 21, 29, 22]),
 ];
 /// Wszystkie lekcje w kolejnosci z listy.
@@ -364,7 +366,7 @@ pub fn order() -> impl Iterator<Item = usize> {
     CHAPTERS.iter().flat_map(|c| c.1.iter().copied())
 }
 
-pub static COURSES: [Course; 65] = [
+pub static COURSES: [Course; 67] = [
     Course {
         name: "Zbuduj pierwszy reaktor",
         about: "Od pustej kartki do działającego reaktora w basenie.",
@@ -754,6 +756,8 @@ pub static COURSES: [Course; 65] = [
     rods::BALL_ROD,
     shifts::HOT_BALLS,
     shifts::TWO_VALVES,
+    code::WATCH,
+    code::CREW,
 ];
 
 pub struct Lesson {

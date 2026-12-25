@@ -166,6 +166,7 @@ impl App {
     }
     /// Czy mozna zostawic ten projekt. Gdy nie ma go na dysku, za pierwszym razem ostrzega.
     pub fn leave(&mut self) -> bool {
+        if !self.forsake() { return false }
         if self.put_by() || self.warned > self.time { return true }
         self.warned = self.time + 10.0;
         self.message = Some((tr("Nie udało się zapisać tego projektu. Zrób to jeszcze raz, a go stracisz.").into(), 10.0));

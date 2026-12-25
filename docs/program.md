@@ -128,12 +128,20 @@ Program jest w projekcie w polu `program`; projekt bez programu zapisuje się ta
 
 ## Lekcje
 
-Dwie lekcje z rozdziału „Programowanie” są w `src/lesson_code.rs`. Krok może mieć swój początkowy program (`code`) i jeden z dwóch celów:
+Cztery lekcje z rozdziału „Programowanie” są w `src/lesson_code.rs`. Krok może mieć swój początkowy program (`code`) i jeden z dwóch celów:
 
 - **`Write`**: zmień tekst w edytorze.
 - **`Fly`**: zmień go i uruchom.
 
 Lekcja nie porównuje tekstu, tylko skutek. Każda nowa wersja jedzie najpierw na sucho (`pilot::rehearse`): po dwadzieścia minut modelu z miastem, które chce 50%, potem 80%, a na koniec 55% przy przeciekającym zaworze. Wynik jest w `Dry`: ile prądu dostało miasto, czy moc się nie waha i co wypisał `print`. Zalicza więc każdy program, który robi to, o co prosi krok.
+
+Lekcje „Jeżeli” i „Program wzywa ekipę” patrzą na drugą próbę (`Eyes`, liczy ją `pilot::show`). Prawie siedem minut sztucznych wskaźników: pompa chłodząca staje, ciśnienie w skraplaczu rośnie do 35 kPa, potem spada tylko wtedy, gdy moc jest mniejsza niż 70%, a na koniec wraca do normy. Potem dwa razy po osiem minut: pompa słabnie albo cieknie obejście, a po wezwaniu ekipy usterka znika. Zapisuje się:
+
+- **`wakes`**: przy jakim ciśnieniu program włącza pompę. Dobrze jest powyżej 12 i najwyżej 30 kPa.
+- **`sets`**: moc zadana przy dobrym ciśnieniu, średnio przy złym i gdy znów jest dobre.
+- **`calls`**: dokąd i kiedy jedzie ekipa: w zdrowej elektrowni, przy każdej usterce i tuż po naprawie.
+
+Próg wybiera gracz, dlatego w poleceniu stoi „?”. Teksty z polskimi literami, od których zaczynają się kroki, są w `assets/programy/lekcja_*.py`, bez nowej linii na końcu.
 
 Przycisk „Kod z lekcji” wraca do programu, od którego zaczął się krok. Projekt z lekcji ma w nazwie „(lekcja)”, więc zapis nie nadpisuje projektu gracza.
 

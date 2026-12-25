@@ -364,6 +364,8 @@ pub struct App {
     /// Ostatni zapis w tle sie nie udal; do kiedy wazne jest ostrzezenie o tym.
     stuck: bool,
     warned: f32,
+    /// Kiedy gra zapytala, czy przerwac dyzur.
+    parting: f32,
     /// Lista projektow, dopoki menu jest otwarte, i kopia, o ktorej usuniecie gra pyta.
     shelf: Option<Vec<keep::Saved>>,
     doomed: String,
@@ -490,6 +492,7 @@ impl App {
             put_at: -1.0e6,
             stuck: false,
             warned: 0.0,
+            parting: f32::NEG_INFINITY,
             shelf: None,
             doomed: String::new(),
             message: None,
@@ -1084,7 +1087,10 @@ impl App {
         self.resume();
         self.teach(dt);
         let judged = self.judged();
+        // Pod otwartym menu nie widac elektrowni, wiec czas w niej stoi. Pauza gracza zostaje.
+        let paused = self.run.as_mut().filter(|_| self.menu).map(|r| std::mem::replace(&mut r.paused, true));
         self.turn(dt);
+        if let Some((r, was)) = self.run.as_mut().zip(paused) { r.paused = was }
         if let Some(r) = &mut self.run {
             if r.news && r.speed > 1.0 && (r.plant.exploded || r.plant.ruptured || r.plant.lid[0] > 0.0) {
                 r.speed = 1.0;
@@ -1688,7 +1694,12 @@ impl App {
             if let Some(t) = slip { y = k.p.wrap(x, y + 6.0 * s, inner, tr(t), 18.0 * f * s, ACCENT) }
             y
         };
-        let order = |k: &mut Ink, y: f32, f: f32| cue.iter().flat_map(|t| t.split('\n')).enumerate().fold(y, |y, (n, t)| k.p.wrap(x, y + if n == 0 { 6.0 * s } else { 0.0 }, inner, t, 18.0 * f * s, GREEN));
+        let order = |k: &mut Ink, y: f32, f: f32| cue.iter().flat_map(|t| t.split('\n')).enumerate().fold(y, |y, (n, t)| {
+            // Kod do przepisania zachowuje wciecie.
+            let code = t.trim_start_matches(' ');
+            let left = 7.0 * f * s * (t.len() - code.len()) as f32;
+            k.p.wrap(x + left, y + if n == 0 { 6.0 * s } else { 0.0 }, inner - left, code, 18.0 * f * s, GREEN)
+        });
         // Najpierw sama wysokosc: tekst rysuje sie na probe.
         let room = self.sill(w, h) - y0;
         let mut size = |f: f32| {
@@ -2588,7 +2599,7 @@ impl App {
         k.p.center(cx - tw / 2.0, 43.0 * s, tr("Projekt"), 20.0 * s, Bold, if on { l.text } else { INK });
         k.p.center(cx + tw / 2.0, 43.0 * s, tr("Praca"), 20.0 * s, Bold, if on { INK } else { l.text });
         if on { k.mark([cx - tw, 14.0 * s, tw, 44.0 * s], tr("Projekt")) }
-        if k.hit([cx - tw, 14.0 * s, tw, 44.0 * s]) && on {
+        if k.hit([cx - tw, 14.0 * s, tw, 44.0 * s]) && on && self.forsake() {
             self.run = None;
             self.breaking = false;
             self.fit = true;
@@ -2970,7 +2981,7 @@ impl App {
         k.p.center(x + half / 2.0, y + 28.0 * s, tr("Projekt"), 19.0 * s, Bold, if on { l.text } else { INK });
         k.p.center(x + 1.5 * half, y + 28.0 * s, tr("Praca"), 19.0 * s, Bold, if on { INK } else { l.text });
         if on { k.mark([x, y, half, tall], tr("Projekt")) }
-        if k.hit([x, y, half, tall]) && on {
+        if k.hit([x, y, half, tall]) && on && self.forsake() {
             self.run = None;
             self.breaking = false;
             self.fit = true;
@@ -3431,7 +3442,8 @@ impl App {
             self.enter(true);
             return end;
         }
-        let again = k.button([14.0 * s, h - 66.0 * s, 132.0 * s, 44.0 * s], tr("Od nowa"), false);
+        let ask = duty && self.asking();
+        let again = k.button([14.0 * s, h - 66.0 * s, 132.0 * s, 44.0 * s], tr(if ask { "Na pewno?" } else { "Od nowa" }), ask) && self.forsake();
         let cold = !magic && !duty && self.lesson.as_ref().is_none_or(|l| l.course().uses("Rozruch")) && k.button([154.0 * s, h - 66.0 * s, 132.0 * s, 44.0 * s], tr("Rozruch"), false);
         if dull {
             for i in self.plan.items.iter_mut().filter(|i| i.kind == Kind::Core) { i.blunt = true }

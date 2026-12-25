@@ -90,6 +90,8 @@ fn furnish(b: &mut Bot, k: Kind) {
 /// Miejsce podswietlonej kontrolki. Na telefonie moze najpierw trzeba wysunac panel, w ktorym jest.
 fn lit(b: &mut Bot, what: &str) -> [f32; 4] {
     for _ in 0..2 {
+        // Komunikat, ktory wlasnie wyskoczyl na dole szuflady, przewija ja dopiero w nastepnej klatce.
+        if b.spot.is_none() { frames(b, 5) }
         let r = b.spot.unwrap_or_else(|| panic!("{what}: nic nie jest podswietlone na ekranie {}x{}, {:?}", b.w, b.h, b.lesson.as_ref().and_then(|l| l.step()?.goal.slip(&b.a))));
         assert!(r[0] >= 0.0 && r[1] >= 0.0 && r[0] + r[2] <= b.w && r[1] + r[3] <= b.h, "{what}: poza ekranem {r:?}");
         // Przycisk panelu lezy w dolnym pasku, a przyciski z paska dzialaja od razu.
@@ -438,6 +440,13 @@ fn rewrite(b: &mut Bot, name: &str) {
         "Zamień megawaty na część" => vec![end(), vec![key(Key::Backspace)], typed(pick("chce / e.pelna_moc", "wants / e.full_power"))],
         "Policz, ile brakuje" => vec![end(), vec![key(Key::Home)], typed(pick("brak = chce - e.moc\nprint(brak)\n", "missing = wants - e.power\nprint(missing)\n"))],
         "Dodawaj po trochu" => vec![end(), vec![Stroke { shift: true, ..key(Key::Home) }], typed(pick("e.moc_zadana += 0.01 * brak / e.pelna_moc", "e.target += 0.01 * missing / e.full_power"))],
+        "Postaw warunek" => vec![end(), typed(pick("\nif e.proznia > 20:\ne.pompa_chlodzaca = True", "\nif e.vacuum > 20:\ne.cooling_pump = True"))],
+        "Zmniejsz moc" => vec![end(), typed(pick("\ne.moc_zadana = 0.7", "\ne.target = 0.7"))],
+        // Nowa linia ma wciecie z poprzedniej, wiec przed else trzeba je skrocic.
+        "Dopisz, co w przeciwnym razie" => vec![end(), typed("\n"), vec![key(Key::Backspace)], typed(pick("else:\ne.moc_zadana = 1", "else:\ne.target = 1"))],
+        "Każ programowi wezwać ekipę" => vec![end(), typed(pick("\nif e.proznia > 14:\ne.ekipa = \"Pompa chłodząca\"", "\nif e.vacuum > 14:\ne.crew = \"Cooling pump\""))],
+        "Zatrzymaj drugi wyjazd" => vec![end(), vec![key(Key::Up), key(Key::End), key(Key::Left)], typed(pick(" and not e.naprawione", " and not e.repaired"))],
+        "Dopisz drugi ślad" => vec![end(), typed("\n"), vec![key(Key::Backspace)], typed(pick("elif brak > 60 and not e.naprawione:\ne.ekipa = \"Zawór obejścia turbiny\"", "elif missing > 60 and not e.repaired:\ne.crew = \"Turbine bypass valve\""))],
         _ => panic!("{name}"),
     };
     strokes(b, keys.concat());
@@ -459,10 +468,13 @@ fn into_code(b: &mut Bot) {
     for _ in 0..3 { if b.sheet().is_none() && b.spot.is_some() { spot(b, title(b)) } }
     // Gracz moze tam tez zajrzec, gdy lekcja o to nie prosi.
     if b.sheet().is_none() { b.a.coding(); frames(b, 3) }
+    // Karta nowego kroku ma inna wysokosc, wiec strona pod nia jeszcze sie przesuwa.
+    frames(b, 3);
     let q = b.sheet().unwrap_or_else(|| panic!("{}: strona programu sie nie otworzyla", title(b)));
     let (p, d) = (q.paper, b.dpi);
-    click(b, [(p[0] + 0.6 * p[2]) * d, (q.top + 0.5 * q.row) * d]);
-    assert!(b.writing(), "{}: klikniecie w kod nie daje pisac", title(b));
+    // Pierwsza linia moze byc przewinieta za brzeg.
+    click(b, [(p[0] + 0.6 * p[2]) * d, (q.top + 0.5 * q.row).max(p[1] + 0.5 * q.row) * d]);
+    assert!(b.writing(), "{}: klikniecie w kod nie daje pisac", b.lesson.as_ref().map_or("bez lekcji", |l| l.step().map_or("koniec", |s| s.title)));
 }
 /// Przycisk „Kod z lekcji”, tuz nad kodem.
 fn rescue(b: &mut Bot) {
@@ -477,12 +489,16 @@ fn power_off(b: &mut Bot) {
     for _ in 0..3 { b.a.frame(&Input { mouse: at, wheel: -9.0, touch: b.touch, ..Default::default() }, b.w, b.h, 1.0 / 60.0); }
     frames(b, 2);
     let p = b.sheet().unwrap().paper.map(|v| v * b.dpi);
-    let mut y = b.h - if b.small() { 86.0 * b.scale } else { 10.0 };
-    while b.plan.program.as_ref().unwrap().on {
-        assert!(y > p[1] + p[3], "{}: nie ma wlacznika programu", title(b));
-        click(b, [p[0] + 0.2 * p[2], y]);
-        y -= 20.0 * b.scale;
+    // Komunikat na dole i suwak liczby pod kodem moga w tym czasie zniknac i przesunac strone, wiec robot szuka drugi raz.
+    let low = b.h - if b.small() { 86.0 * b.scale } else { 10.0 };
+    for _ in 0..2 {
+        let mut y = low;
+        while b.plan.program.as_ref().unwrap().on && y > p[1] + p[3] {
+            click(b, [p[0] + 0.2 * p[2], y]);
+            y -= 20.0 * b.scale;
+        }
     }
+    assert!(!b.plan.program.as_ref().unwrap().on, "{}: nie ma wlacznika programu", title(b));
 }
 /// Gracz lapie suwak mocy mimo programu.
 fn grab(b: &mut Bot) {
@@ -3795,7 +3811,7 @@ fn lekcja_o_wiekszym_pwr_mowi_prawde() {
     assert!((0.25..0.33).contains(&level) && (0.25..0.4).contains(&seen) && press > 125.0 && !help, "{level} {seen} {press} {help}");
 }
 
-const CODES: [&str; 2] = ["Pierwszy program", "Za miastem"];
+const CODES: [&str; 4] = ["Pierwszy program", "Za miastem", "Jeżeli", "Program wzywa ekipę"];
 /// Bledy, z ktorymi kazdy krok ma sobie poradzic.
 const BAD: [(&str, &str); 9] = [
     ("nic", ""),
@@ -3861,6 +3877,11 @@ fn lekcje_programowania_oceniaja_skutek() {
     let own = |t: &str| format!("{head}{t}");
     let ask = "Zapytaj miasto";
     let (part, count, add) = ("Zamień megawaty na część", "Policz, ile brakuje", "Dodawaj po trochu");
+    let (when, less, back) = ("Postaw warunek", "Zmniejsz moc", "Dopisz, co w przeciwnym razie");
+    let (call, twice, other) = ("Każ programowi wezwać ekipę", "Zatrzymaj drugi wyjazd", "Dopisz drugi ślad");
+    let look = |v: &str, more: &str| format!("def krok(e):\n    if e.proznia > {v}:\n        e.pompa_chlodzaca = True{more}");
+    let team = |when: &str, to: &str| format!("def krok(e):\n    brak = e.zapotrzebowanie - e.moc\n    e.moc_zadana = e.zapotrzebowanie / e.pelna_moc\n    if {when}:\n        e.ekipa = \"{to}\"");
+    let duo = |when: &str, to: &str| format!("{}\n    elif {when} and not e.naprawione:\n        e.ekipa = \"{to}\"", team("e.proznia > 14 and not e.naprawione", "Pompa chłodząca"));
     let good: Vec<(usize, &str, String)> = vec![
         (0, "Uruchom zmiany", "def step(e):\n    e.target = 60 / 100".into()),
         (0, "Uruchom zmiany", "def krok(e):\n    e.moc_zadana = max(0.6, e.moc_zadana - 0.01)  # powoli".into()),
@@ -3877,6 +3898,20 @@ fn lekcje_programowania_oceniaja_skutek() {
         (1, add, own("if brak > 0:\n        e.moc_zadana += 0.001\n    else:\n        e.moc_zadana -= 0.001")),
         (1, add, READY[1].text[0].into()),
         (1, add, READY[2].text[0].into()),
+        (2, when, "def krok(e):\n    if e.proznia >= 30:\n        e.pompa_chlodzaca = True".into()),
+        (2, when, "def krok(e):\n    if e.proznia > 13:\n        e.pompa_chlodzaca = True".into()),
+        (2, when, "def step(e):\n    if not e.cooling_pump and e.vacuum > 15:\n        e.cooling_pump = True".into()),
+        (2, less, look("20", "\n        e.moc_zadana = 0.5")),
+        (2, less, "def krok(e):\n    if e.proznia > 16:\n        e.pompa_chlodzaca = True\n    if e.proznia > 25:\n        e.moc_zadana = 0.6".into()),
+        // Kto od razu pomysli o powrocie, ma krok z else za soba.
+        (2, less, look("28", "\n        e.moc_zadana = 0.75\n    else:\n        e.moc_zadana = 1")),
+        (2, back, look("13", "\n        e.moc_zadana = 0.7\n    elif e.proznia < 12:\n        e.moc_zadana = 1")),
+        (2, back, "def krok(e):\n    if e.proznia > 20:\n        e.pompa_chlodzaca = True\n        e.moc_zadana -= 0.01\n    else:\n        e.moc_zadana += 0.01".into()),
+        (3, call, team("e.proznia > 20", "Pompa chłodząca")),
+        (3, call, team("e.proznia > 12 and e.ekipa == '' and not e.naprawione", "Pompa chłodząca")),
+        (3, twice, "def krok(e):\n    e.moc_zadana = e.zapotrzebowanie / e.pelna_moc\n    if e.naprawione:\n        return\n    if e.proznia > 13:\n        e.ekipa = 'Pompa chłodząca'".into()),
+        (3, other, duo("e.zapotrzebowanie - e.moc > 100", "Zawór obejścia turbiny")),
+        (3, other, duo("e.moc < 0.95 * e.zapotrzebowanie", "Zawór obejścia turbiny")),
     ];
     let bad: Vec<(usize, &str, String, &str)> = vec![
         (0, "Uruchom zmiany", "def krok(e):\n    e.moc_zadana = 0.3".into(), "Program działa, ale"),
@@ -3891,6 +3926,28 @@ fn lekcje_programowania_oceniaja_skutek() {
         (1, add, own("e.moc_zadana += 0.5 * brak / e.pelna_moc"), "Moc skacze"),
         (1, add, own("e.moc_zadana = chce / e.pelna_moc"), "jeszcze nie dodaje go"),
         (1, add, own("e.moc_zadana = chce / e.pelna_moc + 0.8 * brak / e.pelna_moc"), "dalej brakuje"),
+        (2, when, look("34", ""), "za późno"),
+        (2, when, look("40", ""), "nie włączył"),
+        (2, when, look("5", ""), "jeszcze dobre"),
+        (2, when, look("12", ""), "większą niż 12"),
+        (2, less, look("20", "\n        e.moc_zadana = 0.8"), "za duża"),
+        (2, when, "def krok(e):\n    e.pompa_chlodzaca = True".into(), "jeszcze dobre"),
+        (2, less, look("20", "\n    e.moc_zadana = 0.7"), "zawsze"),
+        (2, less, look("20", "\n        e.moc_zadana = 0.95"), "za duża"),
+        (2, less, look("20", "\n        e.moc_zadana = 0"), "za mało mocy"),
+        (2, less, "def krok(e):\n    if e.proznia > 20:\n        e.moc_zadana = 0.7".into(), "nie włączył"),
+        (2, back, look("20", "\n        e.moc_zadana = 0.7\n    else:\n        e.moc_zadana = 0.7"), "zawsze"),
+        (2, back, look("20", "\n        e.moc_zadana = 0.7\n        if e.proznia < 12:\n            e.moc_zadana = 1"), "nie podnosi"),
+        (3, call, team("e.proznia > 5", "Pompa chłodząca"), "zdrowej"),
+        (3, call, team("e.proznia > 60", "Pompa chłodząca"), "nie wzywa"),
+        (3, call, team("e.proznia > 21 - 0.5", "Pompa chłodząca"), "bliżej 12"),
+        (3, call, team("e.proznia > 14", "Pompa zasilająca"), "złe miejsce"),
+        (3, twice, team("e.proznia > 14 and e.ekipa == ''", "Pompa chłodząca"), "jeszcze raz"),
+        (3, call, "def krok(e):\n    e.moc_zadana = 0.3\n    if e.proznia > 14:\n        e.ekipa = 'Pompa chłodząca'".into(), "za miastem"),
+        (3, other, duo("brak > 5", "Zawór obejścia turbiny"), "zdrowej"),
+        (3, other, duo("brak > 900", "Zawór obejścia turbiny"), "Brakuje ponad 100"),
+        (3, other, duo("brak > 60", "Zawór bezpieczeństwa"), "omija turbinę"),
+        (3, other, duo("brak > 60", "Zawór obejścia turbiny").replace("elif brak > 60 and not e.naprawione", "elif brak > 60"), "przy elif"),
     ];
     std::thread::scope(|t| {
         for (n, step, text) in &good { t.spawn(move || {
@@ -3954,4 +4011,164 @@ fn lekcja_programowania_nie_psuje_programu_gracza() {
         assert!(b.sheet().is_none() && b.plan.program.is_none() && !b.program, "{}", COURSES[n].name);
     }
     std::fs::remove_dir_all(&b.folder).unwrap();
+}
+
+/// Liczby z lekcji „Jeżeli” i „Program wzywa ekipę” zgadzaja sie z modelem, a prog gracza dziala w calym zakresie, ktory lekcja przyjmuje.
+#[test]
+fn jezeli_i_ekipa_mowia_prawde() {
+    use elektrownia::pilot::{board, Program};
+    use elektrownia::plan::{Fuel, Plan};
+    use elektrownia::plant::{Circle, Plant};
+    use elektrownia::shift::{Place as Spot, CHECK};
+    let ready = |code: &str| { let p = Plan::preset(Fuel::Bwr); let mut p = elektrownia::run::Run::new(&p.check(), &p).unwrap().plant; if !code.is_empty() { board(&mut p, Some(&Program { on: true, text: code.into(), own: None })) } p };
+    let kpa = |p: &Plant| 100.0 * p.back();
+    let says = |n: usize, title: &str, words: &str| {
+        let c = &COURSES[called(CODES[n])];
+        let text = if title == "koniec" { c.end } else { c.steps.iter().find(|s| s.title == title).unwrap_or_else(|| panic!("nie ma kroku {title}")).text };
+        assert!(text.contains(words), "{title}: nie ma {words}");
+    };
+    std::thread::scope(|t| {
+        t.spawn(|| {
+            // Bez programu: 12 kPa, pol minuty i turbina odcieta przy 34.
+            let mut p = ready("");
+            p.run(30.0);
+            assert!((11.5..12.4).contains(&kpa(&p)), "{}", kpa(&p));
+            p.order(Circle::Cool, false);
+            let from = p.time;
+            while p.turbine_on { p.run(0.1) }
+            println!("bez pompy turbina staje po {:.0} s przy {:.1} kPa", p.time - from, kpa(&p));
+            says(2, "Zapamiętaj dwie liczby", "ok. 12 kPa. Przy ok. 34 automat odciął turbinę");
+            says(2, "Zapamiętaj dwie liczby", "pół minuty");
+            assert!((27.0..36.0).contains(&(p.time - from)) && (33.0..35.5).contains(&kpa(&p)));
+        });
+        t.spawn(|| {
+            // Zuzyta pompa przy pelnej mocy.
+            let mut p = ready("");
+            p.run(30.0);
+            p.worn = 0.6;
+            let from = p.time;
+            while p.turbine_on { p.run(0.1) }
+            println!("ze zuzyta pompa turbina staje po {:.0} s", p.time - from);
+            says(2, "Patrz, czy turbina wytrzyma", "niecałych trzech minutach");
+            says(2, "Zobacz gorszą awarię", "mniej niż połowę");
+            assert!((145.0..180.0).contains(&(p.time - from)) && p.cooling < 0.5);
+        });
+        // Kazdy prog i kazda moc, ktore lekcja przyjmuje, ratuja turbine: stojaca pompa, pol godziny ze zuzyta i powrot po naprawie.
+        for th in [12.5, 13.0, 20.0, 30.0] { for cut in [0.3, 0.7, 0.75] { t.spawn(move || {
+            let what = format!("prog {th}, moc {cut}");
+            let mut p = ready(&format!("def krok(e):\n    if e.proznia > {th}:\n        e.pompa_chlodzaca = True\n        e.moc_zadana = {cut}\n    else:\n        e.moc_zadana = 1"));
+            p.order(Circle::Cool, false);
+            p.run(240.0);
+            assert!(p.cooling_set > 0.0 && p.turbine_on && kpa(&p) < 13.0, "{what}: po stojacej pompie {} kPa", kpa(&p));
+            p.worn = 0.6;
+            p.run(1800.0);
+            assert!(p.turbine_on && p.scram.is_none(), "{what}: ze zuzyta pompa {} kPa", kpa(&p));
+            p.worn = 0.0;
+            p.run(600.0);
+            assert!(p.electric > 0.95 * p.full && p.scram.is_none(), "{what}: po naprawie {} MW", p.electric);
+        }); } }
+        t.spawn(|| {
+            let mut b = app(called(CODES[2]), "jezeli-prawda", SCREENS[0]);
+            until(&mut b, "Zmniejsz moc");
+            says(2, "Zmniejsz moc", "Czas stoi");
+            assert!(b.run.as_ref().unwrap().paused);
+            until(&mut b, "Dopisz, co w przeciwnym razie");
+            says(2, "Dopisz, co w przeciwnym razie", "stoi na 70%");
+            let p = plant(&mut b);
+            assert!((0.67..0.73).contains(&(p.power() / p.spec.rated)) && kpa(p) < 12.5, "{} {}", p.power(), kpa(p));
+        });
+        t.spawn(|| {
+            let mut b = app(called(CODES[3]), "ekipa-prawda", SCREENS[0]);
+            // Zdrowy skraplacz przy 80%.
+            let mut p = ready("");
+            p.target = 0.8;
+            p.run(900.0);
+            says(3, "Znajdź ślad", "80% prądu. Zdrowy skraplacz ma przy tej mocy ok. 9 kPa");
+            assert!((8.5..9.5).contains(&kpa(&p)), "{}", kpa(&p));
+            until(&mut b, "Każ programowi wezwać ekipę");
+            says(3, "Każ programowi wezwać ekipę", "teraz ma już 15");
+            assert!((15.0..16.0).contains(&kpa(plant(&mut b))) && plant(&mut b).cooling_set > 0.0);
+            says(3, "Poczekaj na ekipę", "20 minut");
+            assert_eq!(CHECK, 1200.0);
+            // Program z tego kroku naprawde wysyla ekipe drugi raz.
+            until(&mut b, "Zatrzymaj drugi wyjazd");
+            says(3, "Zatrzymaj drugi wyjazd", "od razu wysyła ekipę drugi raz");
+            frames(&mut b, 120);
+            let d = b.run.as_ref().unwrap().shift.as_ref().unwrap();
+            assert!(d.fixed.is_some() && d.team.is_some_and(|t| t.0 == Spot::Cooling), "{:?}", d.team);
+            until(&mut b, "Dopisz drugi ślad");
+            says(3, "Znajdź drugi ślad", "w skraplaczu jest dobre");
+            let p = plant(&mut b);
+            assert!(kpa(p) < 11.0 && p.wanted.unwrap() - p.electric > 100.0, "{} {}", kpa(p), p.electric);
+            until(&mut b, "Porównaj oba ślady");
+            // Drugiego wyjazdu juz nie ma, takze pozniej.
+            b.a.run.as_mut().unwrap().speed = 60.0;
+            frames(&mut b, 1800);
+            let r = b.run.as_ref().unwrap();
+            let d = r.shift.as_ref().unwrap();
+            assert!(d.fixed.is_some() && d.team.is_none() && d.wrong == 0 && r.plant.scram.is_none(), "{:?} {}", d.team, d.wrong);
+        });
+    });
+}
+
+/// Gracz sam rusza pompa, wysyla ekipe gdzie indziej albo wylacza turbine: kazda taka lekcja da sie dokonczyc.
+#[test]
+fn jezeli_i_ekipa_wybaczaja_pomylki() {
+    use elektrownia::plant::{Circle, Trip};
+    use elektrownia::shift::Place as Spot;
+    type Prank = fn(&mut Bot);
+    let pump: Prank = |b| { let p = plant(b); let on = p.cooling_set > 0.0; p.order(Circle::Cool, !on) };
+    let turbine: Prank = |b| plant(b).stop_turbine("Turbina odcięta ręcznie");
+    let stop: Prank = |b| plant(b).trip(Trip::Manual);
+    let anew: Prank = |b| b.start();
+    let fast: Prank = |b| { let r = b.a.run.as_mut().unwrap(); (r.speed, r.paused) = (600.0, false); frames(b, 600) };
+    fn send(b: &mut Bot, to: Spot) { let now = plant(b).time; b.a.run.as_mut().unwrap().shift.as_mut().unwrap().send(to, now) }
+    let list: Vec<(usize, &str, Prank)> = vec![
+        (2, "Zatrzymaj pompę chłodzącą", stop),
+        (2, "Patrz, co się stanie", pump),
+        (2, "Patrz, co się stanie", stop),
+        (2, "Postaw warunek", pump),
+        (2, "Postaw warunek", turbine),
+        (2, "Znowu zatrzymaj pompę", turbine),
+        (2, "Patrz, co zrobi program", pump),
+        (2, "Patrz, co zrobi program", anew),
+        (2, "Zobacz gorszą awarię", pump),
+        (2, "Zmniejsz moc", pump),
+        (2, "Zmniejsz moc", fast),
+        (2, "Zmniejsz moc", anew),
+        (2, "Patrz, czy turbina wytrzyma", pump),
+        (2, "Patrz, czy turbina wytrzyma", turbine),
+        (2, "Patrz, co będzie po naprawie", pump),
+        (2, "Patrz, jak moc wraca", anew),
+        (2, "Patrz, jak moc wraca", stop),
+        (3, "Znajdź ślad", |b| send(b, Spot::Cooling)),
+        (3, "Znajdź ślad", |b| send(b, Spot::Feed)),
+        (3, "Każ programowi wezwać ekipę", |b| send(b, Spot::Cooling)),
+        (3, "Każ programowi wezwać ekipę", |b| send(b, Spot::Feed)),
+        (3, "Każ programowi wezwać ekipę", fast),
+        (3, "Poczekaj na ekipę", pump),
+        (3, "Zatrzymaj drugi wyjazd", anew),
+        (3, "Zatrzymaj drugi wyjazd", fast),
+        (3, "Znajdź drugi ślad", |b| send(b, Spot::Bypass)),
+        (3, "Znajdź drugi ślad", anew),
+        (3, "Znajdź drugi ślad", turbine),
+        (3, "Dopisz drugi ślad", |b| send(b, Spot::Relief)),
+        (3, "Dopisz drugi ślad", |b| send(b, Spot::Bypass)),
+        (3, "Dopisz drugi ślad", fast),
+        (3, "Dopisz drugi ślad", |b| fly(b, "def krok(e):\n    e.ekipa = \"?\"")),
+        (3, "Patrz, jak wraca prąd", anew),
+        (3, "Patrz, jak wraca prąd", stop),
+    ];
+    std::thread::scope(|t| {
+        for (n, (k, step, prank)) in list.into_iter().enumerate() {
+            t.spawn(move || for s in &SCREENS[..2] {
+                let mut b = app(called(CODES[k]), &format!("program-psota-{n}-{}", s.0), *s);
+                until(&mut b, step);
+                prank(&mut b);
+                frames(&mut b, 3);
+                finish(&mut b, &format!("{} {}, {step}, psota {n}", s.0, CODES[k]));
+                assert!(plant(&mut b).melted() < 0.01);
+            });
+        }
+    });
 }

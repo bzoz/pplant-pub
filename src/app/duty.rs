@@ -4,6 +4,8 @@ use super::*;
 use crate::shift::{Shift, CHECK, DAY};
 
 const WANT: Col = ACCENT;
+/// Tyle sekund gra czeka na potwierdzenie.
+const ASK: f32 = 8.0;
 
 /// Za kazdym razem inny dyzur.
 pub(super) fn seed() -> u64 {
@@ -37,6 +39,24 @@ impl App {
     pub(super) fn new_duty(&mut self) {
         let t = seed();
         if self.order.is_some() { self.order_duty(t) } else { self.duty(t) }
+    }
+    /// Trwa dyzur, w ktorym jest juz co stracic: minelo wiecej niz kwadrans, a reaktor jest caly.
+    fn at_stake(&self) -> bool {
+        self.lesson.is_none() && self.run.as_ref().is_some_and(|r| r.plant.time > 900.0 && r.shift.as_ref().is_some_and(|s| !s.done && s.wreck.is_none()))
+    }
+    /// Gra pyta, czy przerwac dyzur, i czeka na drugie klikniecie.
+    pub(super) fn asking(&self) -> bool {
+        self.at_stake() && self.time - self.parting < ASK
+    }
+    /// Czy mozna przerwac dyzur. Pierwsze klikniecie tylko pyta, a drugie z tego samego podwojnego klikniecia sie nie liczy.
+    pub(super) fn forsake(&mut self) -> bool {
+        if !self.at_stake() || self.asking() && self.time - self.parting > 0.4 {
+            self.parting = f32::NEG_INFINITY;
+            return true;
+        }
+        if !self.asking() { self.parting = self.time }
+        self.message = Some((tr("Dyżur trwa i przepadnie bez oceny. Naciśnij jeszcze raz, żeby go przerwać.").into(), ASK));
+        false
     }
     pub(super) fn judged(&self) -> bool {
         self.run.as_ref().and_then(|r| r.shift.as_ref()).is_some_and(|s| s.done)

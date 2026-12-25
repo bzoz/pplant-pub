@@ -233,6 +233,19 @@ pub fn rehearse(text: &str, p: &Plant, want: f64, yields: f64) -> Option<(f64, f
     Some((p.electric / p.full, (high - low) / p.full, p.pilot.take()?.lines().to_vec()))
 }
 
+/// Druga proba na sucho: co sekunde `each` ustawia wskazniki i patrzy, co program zrobil przed chwila. Falsz, gdy stanal na bledzie.
+pub fn show(text: &str, p: &Plant, seconds: usize, mut each: impl FnMut(&mut Plant, usize)) -> bool {
+    let mut p = p.clone();
+    p.pilot = Some(Box::new(Pilot::new(text)));
+    for n in 0..seconds {
+        p.time += 1.0;
+        each(&mut p, n);
+        fly(&mut p);
+        if p.pilot.as_ref().is_none_or(|q| !q.flies()) { return false }
+    }
+    true
+}
+
 const STOPPED: &str = "Program się zatrzymał, stery przejmuje gracz";
 
 /// Jedno wywolanie programu, co sekunde modelu. Krok, ktory skonczyl sie bledem, niczego nie zmienia.

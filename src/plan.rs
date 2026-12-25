@@ -406,6 +406,8 @@ pub const SHIP: [f32; 4] = [120.0, 145.0, 620.0, 60.0];
 /// Razem 170 m, tyle co prawdziwy okret typu Ohio.
 pub const LONG: [f32; 4] = [6020.0, 440.0, 2870.0, 60.0];
 /// Jaka czesc wody obiegu pierwotnego jest w rurkach i komorach wytwornicy; reszta w zbiorniku i rurach. Przyjete.
+/// Przy malej mocy woda w skraplaczu BWR opada o ok. 7%. Pompa zasilajaca, ktora potrzebuje wiecej niz tyle zapasu, wtedy zassie powietrze.
+const LOW: f64 = 0.92;
 const SHARE: f64 = 0.4;
 /// Grubosc kadluba.
 pub const PLATE: f32 = 18.0;
@@ -1287,6 +1289,8 @@ impl Plan {
                     Circle::Feed => "Pompa zasilająca stoi wyżej niż lustro wody w skraplaczu, więc zassie powietrze. Przesuń ją niżej",
                     _ => "Pompa basenu stoi wyżej niż lustro wody, więc zassie powietrze. Przesuń ją niżej",
                 }));
+            } else if of == Circle::Feed && need > LOW {
+                notes.push((Warn, "Pompa zasilająca stoi tuż pod lustrem wody w skraplaczu. Przy małej mocy woda opada i pompa zassie powietrze. Przesuń ją niżej"));
             }
             c.pumps.push(Motor { id: i.id, number: self.number(i.id), of, power, on: true, inside: false, need });
         }
@@ -1865,6 +1869,16 @@ mod tests {
         let mut m = c.plant().unwrap();
         m.run(30.0);
         assert!(m.cooling < 1.0e-6 && m.events.iter().any(|e| e.1.starts_with("Pompa stoi nad wodą")), "{} {:?}", m.cooling, m.events);
+        // Tuz pod lustrem pompa dziala przy pelnej mocy, ale przy malej juz nie: projekt ma o tym uprzedzic.
+        let near = (0..110).map(|up| lift(Role::Feed, up as f32)).find(|c| c.pumps.iter().any(|p| p.of == Circle::Feed && (0.96..1.0).contains(&p.need))).expect("wysokosc tuz pod lustrem");
+        assert!(near.notes.iter().any(|n| n.1.starts_with("Pompa zasilająca stoi tuż pod")));
+        let mut m = near.plant().unwrap();
+        m.run(30.0);
+        let gasps = |m: &crate::plant::Plant| m.events.iter().any(|e| e.1.starts_with("Pompa stoi nad wodą"));
+        assert!(!gasps(&m), "{:?}", m.events);
+        m.target = 0.3;
+        m.run(900.0);
+        assert!(gasps(&m), "{}", m.hotwell());
         // Bez pompy zasilajacej woda zostaje w skraplaczu i jej lustro sie podnosi.
         let c = lift(Role::Feed, 110.0);
         let mut m = c.plant().unwrap();
