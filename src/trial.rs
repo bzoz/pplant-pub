@@ -79,6 +79,9 @@ pub struct Trial {
     /// Ile pradu zamowiono i najmniej, ile bylo w ostatnich dziesieciu minutach [MW].
     want: f64,
     least: f64,
+    /// Ile sekund rdzen wystawal z wody i do jakiej czesci granicy doszlo cisnienie w obudowie.
+    pub dry: f64,
+    pub tight: f64,
     /// Wynik: czy sie udalo, kiedy stopil sie rdzen, czy pekl zbiornik albo obudowa i jaka czesc wyszla na zewnatrz.
     pub done: Option<Outcome>,
 }
@@ -134,7 +137,7 @@ impl Trial {
                 for u in &mut p.backup.units { if u.kind != crate::plant::Source::Filter { (u.left, u.wet) = (0.0, true) } }
             }
         }
-        Some(Trial { case, block: 0, plant: p, want, least: f64::MAX, done: None })
+        Some(Trial { case, block: 0, plant: p, want, least: f64::MAX, dry: 0.0, tight: 0.0, done: None })
     }
     pub fn all(check: &Check) -> Vec<Trial> {
         Case::ALL.iter().filter_map(|&c| Trial::new(c, check)).collect()
@@ -152,6 +155,8 @@ impl Trial {
         let p = &mut self.plant;
         if self.case == Case::Wave && !p.backup.flooded && p.time > WAVE { p.drown() }
         if !p.coast(secs) { p.run(secs) }
+        if p.bare() > 0.02 { self.dry += secs }
+        if p.spec.contained { self.tight = self.tight.max(p.containment / p.spec.limit()) }
         // Kule sie nie topia, ale ponad granica otoczki ziaren przepuszczaja.
         let melted = (p.melted() > 0.0 || p.shattered || p.spec.gas.is_some() && p.bed.top > TRISO).then_some(p.time);
         // Kule, ktore juz stygna, goretsze nie beda.

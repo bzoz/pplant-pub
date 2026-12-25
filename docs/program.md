@@ -17,7 +17,7 @@ Program dostaje te same liczby co pulpit. Gdy czujnik kłamie, kłamie też prog
 |---|---|---|
 | `moc_zadana` | `target` | nastawa mocy, od 0.05 do 1; można ją ustawić |
 | `moc` | `power` | prąd [MW]; na okręcie moc śruby, w basenie ciepło |
-| `zapotrzebowanie` | `demand` | ile chce miasto [MW]; poza dyżurem tyle, ile `pelna_moc`, a przy dwóch blokach tyle, ile zostaje po odjęciu prądu z drugiego |
+| `zapotrzebowanie` | `demand` | ile naprawdę chce miasto [MW], także wtedy, gdy różni się to od prognozy na wykresie; poza dyżurem tyle, ile `pelna_moc`, a przy dwóch blokach tyle, ile zostaje po odjęciu prądu z drugiego |
 | `pelna_moc` | `full_power` | `moc` tej elektrowni przy nastawie 1 [MW] |
 | `moc_reaktora` | `reactor_power` | ciepło z rdzenia [MW] |
 | `czas` | `time` | sekundy od początku |

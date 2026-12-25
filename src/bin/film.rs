@@ -137,6 +137,22 @@ fn main() {
                     d.send(d.fault, r.plant.time);
                     if let Some(q) = &mut d.pair { q.here = was.unwrap() }
                 }
+                // Nagla awaria za sekunde: "strike siec|rura|woda".
+                "strike" => {
+                    use elektrownia::shift::Mishap::*;
+                    let r = app.run.as_mut().unwrap();
+                    let kind = match c[1].as_str() { "siec" => Grid, "rura" => Rupture, _ => Water };
+                    let d = r.shift.take().unwrap();
+                    r.shift = Some(d.struck(kind, r.plant.time + 1.0));
+                }
+                // Za sekunde staje jedna pompa: "halt woda|chlodzenie|obieg".
+                "halt" => {
+                    use elektrownia::plant::Circle::*;
+                    let r = app.run.as_mut().unwrap();
+                    let of = match c[1].as_str() { "woda" => Feed, "chlodzenie" => Cool, _ => Recirc };
+                    let d = r.shift.take().unwrap();
+                    r.shift = Some(d.stalled(of, 0.0, r.plant.time + 1.0));
+                }
                 "roll" => app.run.as_mut().unwrap().plant.roll(),
                 "sync" => app.run.as_mut().unwrap().plant.sync(),
                 "reset" => assert!(app.run.as_mut().unwrap().plant.reset()),

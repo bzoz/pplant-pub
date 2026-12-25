@@ -282,7 +282,7 @@ pub fn defaults(k: &Spec) -> Vec<Rule> {
             v.push(Rule::new(Primary, false, l.inject / l.pressure, Act::Inject));
             v.push(Rule::new(Containment, true, 1.25, Act::Inject));
         } else {
-            v.push(Rule::new(Fuel, true, 1200.0, Act::Scram));
+            v.push(Rule::new(Fuel, true, crate::plant::HOTTEST, Act::Scram));
         }
     } else {
         v.push(Rule::new(Pressure, true, 1.139, Act::Relief).to(1.1814, 1.089));

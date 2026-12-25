@@ -1132,6 +1132,7 @@ impl App {
         } else {
             self.loops = [0.0; LOOPS];
         }
+        self.alarm();
         self.bulletin();
         self.overhear();
         self.herald();
@@ -1783,7 +1784,7 @@ impl App {
         let resume = gone > 0 && k.button(next, tr("Wróć do lekcji"), true) && !self.menu;
         let more = gone == 0 && read && k.button(next, tr("Dalej"), true) && !self.menu;
         let help = hint.is_some() && !l.asked && k.button(next, tr("Podpowiedź"), false) && !self.menu;
-        let after = crate::lesson::order().skip_while(|&o| o != n).nth(1);
+        let after = crate::lesson::order().skip_while(|&o| o != n).skip(1).find(|&o| !COURSES[o].extra());
         let other = gone == 0 && done && after.is_some() && k.button(next, tr("Następna lekcja"), true) && !self.menu;
         (k.l, k.s) = (old, ui);
         let l = self.lesson.as_mut().unwrap();
@@ -2417,7 +2418,7 @@ impl App {
             }
             let (x, on) = (p.pumps[n], p.running(n));
             let name = pump_name(x.of, &p.spec);
-            self.tip(k, &format!("P{}  {}", x.number, tr(name)), tr(if on { "Kliknij, aby zatrzymać pompę." } else { "Kliknij, aby włączyć pompę." }), false);
+            self.tip(k, &format!("P{}  {}", x.number, tr(name)), tr(if x.dead { "Ta pompa jest zepsuta. Wyślij do niej ekipę." } else if on { "Kliknij, aby zatrzymać pompę." } else { "Kliknij, aby włączyć pompę." }), false);
             return;
         }
         // Kran i stabilizator obsluguje sie wprost na rysunku.
@@ -2778,6 +2779,9 @@ impl App {
                     new.power = self.lesson.as_ref().and_then(|l| l.step()).map_or(v, |q| q.goal.snug("Wydajność", v as f64) as f32);
                 }
                 y += 66.0 * s;
+                if self.order.is_some() {
+                    if let Some(t) = self.check.without(i.id) { y = k.p.wrap(x, y, wide, tr(t), 16.5 * s, l.sub) + 22.0 * s }
+                }
             }
             if matches!(i.kind, Kind::Condenser | Kind::Exchanger) {
                 k.text(x, y, tr("Zimna woda wchodzi"), 17.5, Medium, l.sub);
@@ -3237,6 +3241,7 @@ impl App {
         let (mut night, mut tmi, mut fuku, mut alone) = (false, false, false, false);
         let (mut dull, mut seize) = (false, false);
         let rescue = r.fuku;
+        let crisis = r.shift.as_ref().is_some_and(|d| d.raging().is_some());
         let own = if self.twin.as_ref().is_some_and(|t| t.run.is_some()) { ["Blok 1: moc zadana", "Blok 2: moc zadana"][self.block] } else { "Moc zadana" };
         let mut shift = r.shift.take();
         let duty = shift.is_some();
@@ -3262,6 +3267,7 @@ impl App {
             let part = |v: f64| format!("{}%", num(100.0 * v * x.power / all.max(0.01), 0));
             let t = match x.of {
                 _ if x.power < 0.0 => tr("tłoczy w złą stronę").into(),
+                _ if x.dead || x.of == Circle::Feed && p.backup.dead[1] => tr("zepsuta").into(),
                 _ if !on => tr("stoi").into(),
                 Circle::Cool if !p.cooling_ok => tr("rura pęknięta").into(),
                 Circle::Feed => part(p.feed / p.spec.steam.max(0.01)),
@@ -3306,7 +3312,7 @@ impl App {
         if relief && sw(k, "Zawór bezpieczeństwa", tr(if !p.relief_ok { "zablokowany" } else if p.stuck && p.relief > 0.02 && p.primary.p < 152.0 { "lampka mówi: zamknięty" } else if p.relief > 0.02 { "otwarty" } else { "zamknięty, gotowy" }).into(), p.relief_ok) {
             p.relief_ok = !p.relief_ok;
         }
-        if injection && sw(k, "Wtrysk awaryjny", tr(if !p.injection_ok { "wyłączony" } else if !p.trains().1 && (p.spec.primary.is_some() || !p.trains().0) { "brak prądu" } else if p.injection > 0.0 { "pracuje" } else { "gotowy" }).into(), p.injection_ok) {
+        if injection && sw(k, "Wtrysk awaryjny", tr(if p.backup.dead[0] { "zepsuty" } else if !p.injection_ok { "wyłączony" } else if !p.trains().1 && (p.spec.primary.is_some() || !p.trains().0) { "brak prądu" } else if p.injection > 0.0 { "pracuje" } else { "gotowy" }).into(), p.injection_ok) {
             p.injection_ok = !p.injection_ok;
         }
         if p.backup.spare && sw(k, "Drugi wtrysk", tr(if !p.backup.spare_ok { "wyłączony" } else if p.injection > 0.0 { "pracuje" } else { "gotowy" }).into(), p.backup.spare_ok) { p.backup.spare_ok = !p.backup.spare_ok }
@@ -3319,7 +3325,7 @@ impl App {
             let ready = p.backup.ready(kind);
             let state = match kind {
                 _ if !on => tr("wyłączone").to_string(),
-                Source::Diesel => tr(if !ready { "zalane" } else if p.lost && p.ac() { "pracują" } else { "gotowe" }).into(),
+                Source::Diesel => tr(if !ready { if p.backup.flooded { "zalane" } else { "zepsute" } } else if p.lost && p.ac() { "pracują" } else { "gotowe" }).into(),
                 Source::Battery => format!("{} {}", num(p.backup.hours(), 1), tr("godz.")),
                 Source::Tank => format!("{} {}%", tr("woda"), num(p.backup.left(kind) * 100.0, 0)),
                 Source::Filter => tr(if p.hatch { "pracuje" } else { "gotowy" }).into(),
@@ -3397,7 +3403,7 @@ impl App {
         if let Some(d) = shift.as_ref().filter(|_| self.small) {
             // Szuflada zaslania pasek z tymi liczbami.
             y += 56.0 * s;
-            let far = (d.given(p) - d.demand(p.time)).abs() > crate::shift::SLACK * d.full;
+            let far = !d.excused() && (d.given(p) - d.demand(p.time)).abs() > crate::shift::SLACK * d.full;
             let t = format!("{} {}, {} {} MW", tr("Miasto chce"), num(d.demand(p.time), 0), tr("dajesz"), num(d.given(p), 0));
             k.text(x, y, &t, 16.0, Medium, if far { RED } else { GREEN });
             y -= 28.0 * s;
@@ -3414,10 +3420,12 @@ impl App {
             y += 48.0 * s;
             hit
         };
-        if rescue {
-            // To samo, co mogla zrobic zaloga w Fukushimie.
-            if act(k, "Otwórz zawory", p.blow) { p.blow = !p.blow }
-            if act(k, "Wozy strażackie", p.trucks) { p.trucks = !p.trucks }
+        if rescue || crisis {
+            // To samo, co mogla zrobic zaloga w Fukushimie. W PWR ani zawory, ani wozy nie siegaja do rdzenia.
+            if p.spec.primary.is_none() {
+                if act(k, "Otwórz zawory", p.blow) { p.blow = !p.blow }
+                if act(k, "Wozy strażackie", p.trucks) { p.trucks = !p.trucks }
+            }
             if act(k, "Upust gazu z obudowy", p.hatch) { p.hatch = !p.hatch }
         }
         if !duty && !rescue && !(magic && open) && act(k, "Pęknięcie rury", self.breaking) {
@@ -3842,14 +3850,15 @@ impl App {
         let low = if wide { 16.0 * s } else { gap };
         let title = k.text(x0, down + 168.0 * s, tr(if wide { "Samouczek i dyżur" } else { "Samouczek" }), 38.0, Bold, LINE);
         let learned = self.learned();
-        let next = crate::lesson::order().find(|n| !learned.contains(n));
+        let next = crate::lesson::order().find(|&n| !learned.contains(&n) && !COURSES[n].extra());
         let open = self.chapter.unwrap_or_else(|| CHAPTERS.iter().position(|c| c.1.iter().any(|&n| next == Some(n))).unwrap_or(0));
         // Zakladki rozdzialow: na komputerze obok tytulu, na telefonie pod nim po dwie w rzedzie, a na lezacym po cztery.
         let shown: Vec<usize> = (0..CHAPTERS.len()).filter(|&c| !CHAPTERS[c].1.is_empty()).collect();
         let all = cols as f32 * (cw + gap) - gap;
         let label = |c: usize| {
             let (name, list) = CHAPTERS[c];
-            format!("{}  {}/{}", tr(name), list.iter().filter(|n| learned.contains(n)).count(), list.len())
+            let main = || list.iter().filter(|&&n| !COURSES[n].extra());
+            format!("{}  {}/{}", tr(name), main().filter(|n| learned.contains(n)).count(), main().count())
         };
         let from = title + 40.0 * s;
         let (ty, per) = if wide { (down + 134.0 * s, shown.len()) } else { (down + 190.0 * s, if self.upright { 2 } else { 4 }) };
@@ -3890,6 +3899,7 @@ impl App {
             }
             k.text(r[0] + 70.0 * s, cy + 7.0 * s, tr(c.name), 21.0, Bold, LINE);
             k.p.wrap(r[0] + 24.0 * s, r[1] + 78.0 * s, cw - 48.0 * s, tr(c.about), 16.5 * s, hex(0xC5D4F0));
+            if c.extra() { self.optional(k, r, tr("Lekcja dodatkowa")) }
             if k.hit(r) { lesson = Some(n) }
         }
         // --- dyzur ---

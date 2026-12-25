@@ -27,6 +27,13 @@ const SHELL: f64 = 300.0;
 const SHAFT: f64 = 50.0;
 /// Powyzej tej temperatury otoczki ziaren paliwa zaczynaja przepuszczac [C].
 pub const LIMIT: f64 = 1620.0;
+/// Tyle godzin pracy oglada prognoza i takim krokiem [s]: ksenon zmienia sie godzinami.
+const HOURS: usize = 12;
+const PACE: usize = 600;
+/// Automat zostawia taka czesc mocy, bo ostatnich 0,4% juz nie goni.
+const SLACK: f64 = 0.996;
+/// Przy takiej temperaturze kul [C] fabryczna regula automatu wylacza reaktor.
+pub const HOTTEST: f64 = 1200.0;
 /// Para za wytwornica jest przegrzana o tyle [kJ/kg] ponad nasycona.
 const SUPER: f64 = 828.0;
 
@@ -62,20 +69,57 @@ impl Bed {
 }
 
 impl Spec {
-    /// Obieg helu w rownowadze przy pelnej mocy, gdy dmuchawa pcha `part` przeplywu, a para ma `vt` stopni. Zwraca srednia
-    /// temperature helu (brak: automat wylaczy reaktor, bo hel ma za duze cisnienie albo kule sa za gorace) i przegrzanie pary.
-    pub(super) fn helium_at(&self, part: f64, vt: f64, feed_temp: f64, flow: f64) -> (Option<f64>, f64) {
-        let Some(l) = self.primary.filter(|_| self.gas.is_some()) else { return (None, 0.0) };
-        let part = part.max(0.01);
-        let stream = self.core_flow * CP_HE;
+    /// O ile para jest przegrzana [kJ/kg], gdy zloze pracuje pelna moca, dmuchawa pcha `part` przeplywu, a para ma `vt` stopni.
+    pub(super) fn dried(&self, part: f64, vt: f64, feed_temp: f64, flow: f64) -> f64 {
+        let Some(l) = self.primary.filter(|_| self.gas.is_some()) else { return 0.0 };
+        SUPER * ((self.legs(&l, part, vt, feed_temp, flow)[1] - vt) / (HOT - 331.0)).clamp(0.0, 1.0)
+    }
+    /// Hel za wytwornica i za rdzeniem [C], gdy wytwornica zabiera dokladnie tyle ciepla, ile robi rdzen.
+    fn legs(&self, l: &Circuit, part: f64, vt: f64, feed_temp: f64, flow: f64) -> [f64; 2] {
+        let (part, stream) = (part.max(0.01), self.core_flow * CP_HE);
         let rise = self.rated * 1000.0 / (stream * part);
         let sink = vt - (vt - feed_temp).max(0.0) * (flow / part).min(1.0);
         let hot = sink + rise / (1.0 - (-l.ua * 1000.0 / stream * part.powf(-0.4)).exp());
-        let cold = hot - rise;
-        // Kule sa goretsze od helu o tyle, ile trzeba, zeby oddac cieplo, a w najgoretszym miejscu dwa razy tyle.
-        let over = self.rated / self.fuel_ua * part.powf(-0.6);
-        let p = l.pressure * mix(0.5 * (hot + cold) + over, cold, cold - 10.0) / mix(560.0, COLD, 240.0);
-        ((p < l.high && hot + 2.0 * over < 1200.0).then_some(0.5 * (hot + cold)), SUPER * ((hot - vt) / (HOT - 331.0)).clamp(0.0, 1.0))
+        [hot - rise, hot]
+    }
+}
+
+impl Plant {
+    /// Jaka czesc pelnej mocy utrzyma zloze po wielu godzinach, gdy reszte elektrowni opisuja `k` i `fit`. Zero: automat wylaczy reaktor.
+    /// Przy slabym chlodzeniu ksenon powoli spycha moc z chlodnej gory na dol, gdzie hel jest juz goracy. Kule grzeja sie wtedy bardziej,
+    /// wiec rosnie cisnienie helu, a prety wychodza, az nie maja juz dokad. Te same wzory co w pracy, tylko duzymi krokami.
+    pub(crate) fn lasting(&self, k: &Spec, fit: Fit) -> f64 {
+        let Some(l) = k.primary.filter(|_| k.gas.is_some()) else { return 1.0 };
+        let mut p = self.clone();
+        (p.spec, p.recirc) = (*k, fit.recirc.max(0.01));
+        let (mut n, mut seen) = (1.0f64, 0.0f64);
+        for step in 0..HOURS * 3600 / PACE {
+            // Chlodzenie zalezy tylko od mocy, a ta zmienia sie tu powoli.
+            if (n - seen).abs() > 0.005 {
+                let k = Spec { rated: SLACK * n * k.rated, ..*k };
+                let b = k.balance(fit);
+                let Some(on) = b.p else { return 0.0 };
+                [p.bed.cold, p.bed.hot] = k.legs(&l, p.recirc, at_p(on).t, b.feed_temp, b.flow);
+                seen = n;
+            }
+            if step > 0 { p.poison(n, PACE as f64) }
+            for _ in 0..3 {
+                let warm = p.rest(&p.core.flux, SLACK * n * k.rated);
+                p.core.fuel.iter_mut().zip(warm).for_each(|(t, w)| *t += 0.5 * (w - *t));
+                p.align();
+                let g = p.local();
+                let mut rho = 0.0;
+                for _ in 0..8 { rho = p.core.sweep(&g) }
+                rho += p.critical + p.common();
+                // Prety trzymaja moc, a gdy sa juz calkiem wyciagniete, spada ona sama.
+                p.rods = (p.rods + 0.5 * rho / p.core.slope(p.rods, k.worth, k.banks, k.below).max(0.2 * k.worth)).clamp(0.0, 1.0);
+                n = if p.rods <= 0.0 { n + 5.0 * rho } else { n + 0.01 }.clamp(0.1, 1.0);
+            }
+            p.fuel = mean(&p.core.fuel);
+            p.bed.shell += (p.bed.cold - 10.0 - p.bed.shell) * (PACE as f64 / 1500.0).min(1.0);
+            if p.squeeze() > l.high || most(&p.core.fuel) > HOTTEST { return 0.0 }
+        }
+        n
     }
 }
 /// Srednia temperatura helu [K]: wiekszosc gazu jest w chlodnych czesciach obiegu.

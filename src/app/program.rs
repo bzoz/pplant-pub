@@ -552,7 +552,7 @@ impl App {
         let set = format!("{} = ", name(0));
         let there = (0..FIELDS.len()).filter(|&n| self.run.as_ref().is_none_or(|r| has(&r.plant, n)));
         // Na dyzurze takze miejsca, do ktorych mozna wyslac ekipe.
-        let places = self.run.as_ref().and_then(|r| r.shift.as_ref()).filter(|d| !d.quiet()).into_iter().flat_map(|d| d.list.map(|to| format!("\"{}\"", tr(to.name()))));
+        let places = self.run.as_ref().and_then(|r| r.shift.as_ref()).filter(|d| !d.quiet()).into_iter().flat_map(|d| d.places().into_iter().map(|to| format!("\"{}\"", tr(to.name()))));
         ["if |:", "else:", "print(|)", " = ", " < ", " > "].into_iter().map(String::from).chain([set]).chain(there.map(name)).chain(places).collect()
     }
 }

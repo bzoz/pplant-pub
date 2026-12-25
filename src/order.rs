@@ -21,6 +21,8 @@ pub struct Order {
     pub cases: &'static [Case],
 }
 
+/// Od takiej mocy zlecenia [MW] na dyzurze zdarzaja sie nagle awarie.
+pub const RISKY: f64 = 950.0;
 /// Taka czesc zamowionej mocy musi dac kazdy z dwoch blokow. Inaczej drugi moglby byc atrapa, ktora przy usterce wystarczy zatrzymac.
 const SHARE: f64 = 0.4;
 
@@ -28,6 +30,10 @@ impl Order {
     /// Tyle pradu ma utrzymac na odbiorze kazdy blok [MW].
     pub fn floor(&self) -> f64 {
         if self.blocks > 1 { SHARE * self.mw } else { self.mw }
+    }
+    /// Zadanie dodatkowe: stoi na koncu listy i nie jest potrzebne, zeby wykonac wszystkie zlecenia.
+    pub fn extra(&self) -> bool {
+        self.blocks > 1
     }
 }
 
@@ -123,20 +129,32 @@ pub const ORDERS: [Order; 8] = [
 pub const PASS: u32 = 60;
 /// Premia do nastepnego budzetu za kazdy punkt ponad zaliczenie [mln zl].
 const BONUS: f64 = 5.0;
+/// Taka czesc pieniedzy oszczedzonych na zaliczonym projekcie przechodzi do nastepnego budzetu.
+const SAVED: f64 = 0.3;
+/// Najwyzej tyle [mln zl], zeby oszczednosc nie byla warta wiecej niz wzorowy dyzur.
+const MOST: f64 = 150.0;
 
-/// Najlepsze wyniki dyzurow, po jednym na zlecenie i w tej samej kolejnosci; zero to jeszcze niewykonane.
+/// Najlepsze wyniki dyzurow i najnizsze ceny zaliczonych projektow [mln zl], po jednym na zlecenie i w tej samej kolejnosci;
+/// zero to jeszcze niewykonane. Wynik i cena moga pochodzic z roznych dyzurow.
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
-pub struct Book(pub [u32; ORDERS.len()]);
+pub struct Book(pub [u32; ORDERS.len()], pub [u32; ORDERS.len()]);
 
 impl Book {
     pub fn load(text: &str) -> Book {
-        let all: Vec<u32> = text.split_whitespace().map(|w| w.parse::<u32>().unwrap_or(0).min(100)).collect();
-        Book(std::array::from_fn(|n| all.get(ORDERS[n].slot).copied().unwrap_or(0)))
+        // Dawny zapis ma tylko pierwszy wiersz.
+        let row = |k: usize, most: u32| {
+            let all: Vec<u32> = text.lines().nth(k).unwrap_or("").split_whitespace().map(|w| w.parse::<u32>().unwrap_or(0).min(most)).collect();
+            std::array::from_fn(|n| all.get(ORDERS[n].slot).copied().unwrap_or(0))
+        };
+        Book(row(0, 100), row(1, 99_999))
     }
     pub fn save(&self) -> String {
-        let mut all = [0; ORDERS.len()];
-        for (o, v) in ORDERS.iter().zip(self.0) { all[o.slot] = v }
-        all.map(|v| v.to_string()).join(" ")
+        let row = |of: [u32; ORDERS.len()]| {
+            let mut all = [0; ORDERS.len()];
+            for (o, v) in ORDERS.iter().zip(of) { all[o.slot] = v }
+            all.map(|v| v.to_string()).join(" ")
+        };
+        if self.1 == [0; ORDERS.len()] { row(self.0) } else { format!("{}\n{}", row(self.0), row(self.1)) }
     }
     pub fn done(&self, n: usize) -> bool {
         self.0[n] >= PASS
@@ -148,16 +166,36 @@ impl Book {
     pub fn open(&self, n: usize) -> bool {
         self.done(n) || Book::before(n).is_none_or(|m| self.done(m))
     }
+    /// Ile zlecen jest wykonanych, bez dodatkowych.
     pub fn count(&self) -> usize {
-        (0..ORDERS.len()).filter(|&n| self.done(n)).count()
+        (0..ORDERS.len()).filter(|&n| !ORDERS[n].extra() && self.done(n)).count()
+    }
+    /// Czy wykonane sa wszystkie zlecenia, nie liczac dodatkowych.
+    pub fn over(&self) -> bool {
+        self.count() == ORDERS.iter().filter(|o| !o.extra()).count()
+    }
+    /// Zapisuje dyzur na projekcie za `price` [mln zl]. Mowi, czy cos sie poprawilo.
+    pub fn enter(&mut self, n: usize, score: u32, price: f64) -> bool {
+        let was = *self;
+        self.0[n] = self.0[n].max(score);
+        let price = price.ceil().max(1.0) as u32;
+        if score >= PASS && (self.1[n] == 0 || price < self.1[n]) { self.1[n] = price }
+        *self != was
     }
     pub fn bonus(&self, n: usize) -> f64 {
-        Book::before(n).map_or(0.0, |m| BONUS * self.0[m].saturating_sub(PASS) as f64)
+        Book::before(n).map_or(0.0, |m| BONUS * self.0[m].saturating_sub(PASS) as f64 + self.saved(m))
+    }
+    /// Ile z oszczednosci na tym zleceniu przechodzi dalej. Liczy sie wobec budzetu bez premii, zeby premia nie rosla sama z siebie.
+    pub fn saved(&self, m: usize) -> f64 {
+        if self.1[m] == 0 { 0.0 } else { (SAVED * (ORDERS[m].budget - self.1[m] as f64)).clamp(0.0, MOST).round() }
     }
     pub fn budget(&self, n: usize) -> f64 {
         ORDERS[n].budget + self.bonus(n)
     }
 }
+
+/// Stala oplata za kazda nastepna pompe w obiegu [mln zl].
+const SPARE: f64 = 15.0;
 
 /// Cena elementu [mln zl]: zabezpieczenia tak jak w probach awarii, reszta wedlug wielkosci.
 pub fn worth(plan: &Plan, i: &Item) -> f64 {
@@ -192,7 +230,14 @@ pub fn worth(plan: &Plan, i: &Item) -> f64 {
         Kind::Lid => 40.0 * w * h,
         _ => 0.0,
     };
-    own + plan.price(i)
+    // Kazda nastepna pompa w tym samym obiegu to osobny silnik, fundament i zasilanie.
+    let extra = i.kind == Kind::Pump && {
+        let all = plan.chains();
+        let role = |id: u32| all.iter().find(|c| c.gear.iter().any(|x| x.0 == id)).map(|c| c.role).filter(|r| *r != Role::None);
+        let mine = role(i.id);
+        mine.is_some() && plan.items.iter().any(|o| o.kind == Kind::Pump && o.id < i.id && role(o.id) == mine)
+    };
+    own + plan.price(i) + if extra { SPARE } else { 0.0 }
 }
 /// Cena takiego elementu, jaki daje lista: zwyklej wielkosci i nisko nad ziemia.
 pub fn fresh(k: Kind, f: Fuel) -> f64 {
@@ -488,6 +533,369 @@ pub(crate) mod tests {
         p.item_mut(id).unwrap().at[1] += 200.0;
         assert!(p.check().output().is_some_and(|o| o.mw == 0.0 && o.brake == Brake::Generator));
     }
+    /// Powieksza element, a dno (przy turbinie wal) zostaje na miejscu.
+    fn resize(p: &mut Plan, k: Kind, size: [f32; 2]) {
+        let id = p.first(k).unwrap().id;
+        let i = p.item_mut(id).unwrap();
+        let more = [size[0] - i.size[0], size[1] - i.size[1]];
+        match k {
+            Kind::Turbine => i.at = [i.at[0] - more[0], i.at[1] - more[1] / 2.0],
+            Kind::Condenser => i.at[1] -= more[1],
+            Kind::Core | Kind::Vessel | Kind::Boiler => i.at = [i.at[0] - more[0] / 2.0, i.at[1] - more[1]],
+            _ => {}
+        }
+        i.size = size;
+    }
+    fn power(p: &mut Plan, role: crate::plan::Role, more: impl Fn(f32) -> f32) {
+        let c = p.check();
+        let i = p.items.iter_mut().find(|i| i.kind == Kind::Pump && c.gear(i.id).0 == role).unwrap();
+        i.power = more(i.power);
+    }
+    /// Wysokie zloze ze slaba dmuchawa i mala wytwornica przechodzi pierwsza godzine, a potem hel ma za duze cisnienie.
+    /// Prognoza patrzy na wiele godzin, wiec nie obiecuje pradu, ktorego nie bedzie.
+    #[test]
+    fn prognoza_wysokiego_zloza_nie_obiecuje_za_duzo() {
+        use crate::plan::{Brake, Role};
+        std::thread::scope(|t| for (boiler, blower, stops) in [(130.0, 1.1, true), (140.0, 1.6, false), (150.0, 1.7, false)] { t.spawn(move || {
+            let mut p = Plan::preset(Fuel::Pebble);
+            let (v, c) = (p.first(Kind::Vessel).unwrap().size, p.first(Kind::Core).unwrap().size);
+            resize(&mut p, Kind::Vessel, [v[0], v[1] + 360.0 - c[1]]);
+            resize(&mut p, Kind::Core, [80.0, 360.0]);
+            let b = p.first(Kind::Boiler).unwrap().size;
+            resize(&mut p, Kind::Boiler, [boiler, b[1]]);
+            resize(&mut p, Kind::Turbine, [300.0, 110.0]);
+            resize(&mut p, Kind::Condenser, [240.0, 260.0]);
+            resize(&mut p, Kind::Tower, [300.0, 440.0]);
+            for (role, v) in [(Role::ColdLeg, blower), (Role::Feed, 1.5), (Role::Cold, 1.5)] { power(&mut p, role, |_| v) }
+            let c = p.check();
+            let at = std::time::Instant::now();
+            let o = c.output().unwrap();
+            let took = at.elapsed();
+            let mut m = c.plant().unwrap();
+            m.run(12.0 * 3600.0);
+            println!("{boiler} {blower}: {o:?} w {took:?}, model {:.1} {:?}", m.electric, m.scram);
+            assert_eq!(m.scram.is_some(), stops);
+            if stops { assert!(o.mw == 0.0 && matches!(o.brake, Brake::Ring | Brake::Boiler), "{o:?}") } else { assert!((o.mw - m.electric).abs() < 0.015 * o.best, "{o:?} {}", m.electric) }
+        }); });
+    }
+    /// Gracz powieksza w duzym PWR tylko to, co wskazuje panel, i dochodzi do zamowionej mocy.
+    #[test]
+    fn panel_prowadzi_do_celu() {
+        use crate::plan::{Brake, Role};
+        let mut p = Plan::preset(Fuel::Pwr);
+        resize(&mut p, Kind::Core, [90.0, 140.0]);
+        let mut seen = vec![];
+        for _ in 0..40 {
+            let o = p.check().output().unwrap();
+            if o.mw >= 1600.0 { return }
+            seen.push(o.brake);
+            let mut up = |k: Kind, d: [f32; 2]| { let s = p.first(k).unwrap().size; resize(&mut p, k, [s[0] + d[0], s[1] + d[1]]) };
+            match o.brake {
+                Brake::Turbine => up(Kind::Turbine, [20.0, 0.0]),
+                Brake::Condenser => up(Kind::Condenser, [0.0, 20.0]),
+                Brake::Tower => up(Kind::Tower, [20.0, 0.0]),
+                Brake::Boiler => up(Kind::Boiler, [10.0, 0.0]),
+                Brake::Cooling => power(&mut p, Role::Cold, |v| v + 0.1),
+                Brake::Feed => power(&mut p, Role::Feed, |v| v + 0.1),
+                Brake::Ring => power(&mut p, Role::ColdLeg, |v| v + 0.1),
+                b => panic!("{b:?} po {seen:?}"),
+            }
+        }
+        panic!("{seen:?}");
+    }
+    /// Nagla awaria: `act` to otwarte zawory i wozy po 10 minutach, a `crew` to miejsca, ktore ekipa sprawdza po kolei.
+    fn crisis(n: usize, tank: Option<bool>, kind: crate::shift::Mishap, act: bool, crew: &[crate::shift::Place]) -> crate::shift::Shift {
+        use crate::shift::{Shift, CRISIS};
+        let mut p = solved(n);
+        let old: Vec<u32> = p.items.iter().filter(|i| i.kind == Kind::Accumulator).map(|i| i.id).chain(p.items.iter().filter(|i| i.kind == Kind::Injection).skip(1).map(|i| i.id)).collect();
+        for id in old { p.remove(id) }
+        if let Some(t) = tank { p.equip(if t { Kind::Accumulator } else { Kind::Injection }, 0.0); }
+        let mut p = p.check().plant().unwrap();
+        p.run(10.0);
+        let mut s = Shift::new(7, ORDERS[n].mw).fit(&p.spec).struck(kind, 60.0);
+        let mut left = crew.iter();
+        while !s.done && s.wreck.is_none() {
+            let since = p.time - 60.0;
+            if since > 600.0 {
+                if act { (p.blow, p.trucks) = (true, true) }
+                if s.team.is_none() { if let Some(&to) = left.next() { s.send(to, p.time) } }
+            }
+            p.step();
+            s.step(&mut p, 0.01);
+        }
+        assert!(s.wreck.is_some() || p.time >= 60.0 + CRISIS);
+        println!("{n} azot {tank:?} {kind:?} zawory {act} ekipa {crew:?}: {} pkt, {:?} {:?}", s.score(), s.lines(), s.lesson());
+        s
+    }
+    /// Ta sama awaria chce innego ruchu zaleznie od projektu, a dobrze wyslana ekipa ratuje kazdy projekt po odbiorze.
+    #[test]
+    fn nagla_awaria_zalezy_od_projektu() {
+        use crate::shift::{Mishap::*, Place::{Diesel, Injection}};
+        let (pass, fail) = (PASS..=100, 0..=PASS - 1);
+        let mut all = vec![
+            // Bez pradu zawory i wozy ratuja projekt ze zbiornikiem, a topia ten z drugim wtryskiem.
+            (4, Some(true), Grid, true, &[][..], pass.clone()),
+            (4, Some(false), Grid, true, &[], fail.clone()),
+            (4, Some(false), Grid, true, &[Diesel], fail.clone()),
+            // Drugi wtrysk sam zastepuje pierwszy, a zbiornik z azotem tylko daje czas.
+            (4, Some(false), Water, false, &[], pass.clone()),
+            (4, Some(true), Water, false, &[], fail.clone()),
+            (4, Some(true), Rupture, false, &[Diesel], fail.clone()),
+            // W PWR wozy nic nie daja.
+            (3, Some(true), Grid, true, &[], fail.clone()),
+            (3, None, Rupture, false, &[Diesel, Injection], fail.clone()),
+        ];
+        for (n, tanks) in [(3, &[None, Some(true), Some(false)][..]), (4, &[Some(true), Some(false)]), (5, &[Some(true), Some(false)]), (6, &[Some(true), Some(false)])] {
+            for &tank in tanks { for &kind in crate::shift::Mishap::list(&ORDERS[n].fuel.spec()) {
+                all.push((n, tank, kind, false, if kind == Grid { &[Diesel] } else { &[Injection] }, 75..=100));
+            } }
+        }
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|t| for _ in 0..12 { t.spawn(|| while let Some((n, tank, kind, act, crew, want)) = all.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+            let s = crisis(*n, *tank, *kind, *act, crew);
+            assert!(want.contains(&s.score()), "{n} {tank:?} {kind:?} {act} {crew:?}: {} zamiast {want:?}", s.score());
+        }); });
+    }
+    /// Pompe tego obiegu zastepuje `count` pomp po `part` jej wydajnosci.
+    fn split(n: usize, role: Role, count: usize, part: f32) -> Plan {
+        let mut p = solved(n);
+        let c = p.check();
+        let id = p.items.iter().find(|i| i.kind == Kind::Pump && c.gear(i.id).0 == role).unwrap().id;
+        let all = p.item(id).unwrap().power;
+        p.item_mut(id).unwrap().power = all * part;
+        for _ in 1..count {
+            let c = p.check();
+            // Nastepna pompa staje w srodku najdluzszego prostego odcinka.
+            let (_, at, pipe, seg) = p.pipes.iter().filter(|q| c.role(q.id).0 == role)
+                .flat_map(|q| p.path(q).windows(2).enumerate().map(|(n, g)| (crate::plan::dist(g[0], g[1], g[1]), [(g[0][0] + g[1][0]) / 2.0, (g[0][1] + g[1][1]) / 2.0], q.id, n)).collect::<Vec<_>>())
+                .max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+            let new = p.insert(Kind::Pump, at, pipe, seg);
+            p.item_mut(new).unwrap().power = all * part;
+            if p.check().pumps.iter().find(|x| x.id == new).unwrap().power < 0.0 { p.item_mut(new).unwrap().flip ^= true }
+        }
+        p
+    }
+    /// W godzine po starcie staje jedna pompa. Gracz zmniejsza moc po `cut` sekundach albo wcale, a ekipe wysyla po minucie albo wcale.
+    fn stall(n: usize, role: Role, count: usize, part: f32, cut: Option<f64>, crew: bool) -> crate::shift::Shift {
+        use crate::{plant::Circle, shift::{Place, Shift}};
+        let of = match role { Role::Feed => Circle::Feed, Role::Cold => Circle::Cool, _ => Circle::Recirc };
+        let mut p = split(n, role, count, part).check().plant().unwrap();
+        let mut d = Shift::new(7, ORDERS[n].mw).fit(&p.spec).stalled(of, 0.0, 600.0);
+        p.run(1.0);
+        p.target = (d.full / p.electric).min(1.0);
+        p.time = 0.0;
+        while !d.done && d.wreck.is_none() && p.time < 3.0 * 3600.0 {
+            if (p.time * 100.0).round() as u64 % 100 == 0 && p.scram.is_none() {
+                let since = p.time - 600.0;
+                if crew && since > 60.0 && d.broken().is_some() { d.send(Place::Pump, p.time) }
+                if d.stall.as_ref().unwrap().fixed.is_some() { for j in 0..p.pumps.len() { if !p.running(j) { p.press(j) } } }
+                if d.broken().is_some() && cut.is_some_and(|c| since > c) { p.target = 0.45 }
+                else if (p.time * 100.0).round() as u64 % 6000 == 0 { p.target = (p.target + (0.5 * (d.demand(p.time) - p.electric) / d.full).min(0.05)).clamp(0.05, 1.0) }
+            } else if crew && p.scram.is_some() && d.broken().is_some() && p.time > 660.0 { d.send(Place::Pump, p.time) }
+            p.step();
+            d.step(&mut p, 0.01);
+        }
+        // Reszta doby jest juz zwykla, o ile blok pracuje.
+        if d.stall.as_ref().unwrap().stopped.is_none() { for h in 3..24 { d.need += d.demand((h as f64 + 0.5) * 3600.0) } }
+        println!("{n} {role:?} {count}x{part} ruch {cut:?} ekipa {crew}: {} pkt {:?} {:?} {:?}", d.score(), d.lines(), d.stall, d.wreck);
+        d
+    }
+    /// Ta sama awaria pompy: jedna duza zatrzymuje blok, trzy po polowie daja spokoj, a dwie po polowie zaleza od obiegu i refleksu.
+    /// W chlodzeniu trzecia pompa nic juz nie daje, wiec najdrozszy uklad nie zawsze sie oplaca. Nikt nie oblewa dyzuru przez sam pech.
+    #[test]
+    fn zapasowe_pompy_robia_roznice() {
+        use Role::{Cold, ColdLeg, Feed};
+        let (calm, halted, late) = (95..=100, PASS..=75, 0..=PASS - 1);
+        let mut all = vec![
+            (4, Feed, 2, 0.5, None, true, halted.clone()),
+            (4, Feed, 2, 0.5, Some(20.0), true, calm.clone()),
+            (4, Cold, 2, 0.5, None, true, calm.clone()),
+            (3, Cold, 2, 0.5, None, true, calm.clone()),
+            (3, ColdLeg, 2, 0.5, None, true, halted.clone()),
+            (2, ColdLeg, 2, 0.5, None, true, calm.clone()),
+            (4, Feed, 1, 1.0, None, false, late),
+        ];
+        for n in [2, 3, 4] { for role in [Feed, Cold, ColdLeg] { if n != 4 || role != ColdLeg { all.push((n, role, 3, 0.5, None, true, calm.clone())) } } }
+        for n in (0..METRO).filter(|&n| n != TOWN) { for role in [Feed, Cold, ColdLeg] {
+            if role != ColdLeg || ORDERS[n].fuel.spec().primary.is_some() { all.push((n, role, 1, 1.0, None, true, PASS..=90)) }
+        } }
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let bad = std::sync::Mutex::new(vec![]);
+        std::thread::scope(|t| for _ in 0..12 { t.spawn(|| while let Some((n, role, count, part, cut, crew, want)) = all.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+            let d = stall(*n, *role, *count, *part, *cut, *crew);
+            if !want.contains(&d.score()) || d.wreck.is_some() { bad.lock().unwrap().push(format!("{n} {role:?} {count}x{part} {cut:?} {crew}: {} zamiast {want:?}", d.score())) }
+        }); });
+        let bad = bad.into_inner().unwrap();
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+    /// Druga i trzecia pompa kosztuja po stalej oplacie, a panel mowi, co zostanie bez jednej.
+    #[test]
+    fn zapasowa_pompa_ma_swoja_cene() {
+        let one = split(4, Role::Feed, 1, 1.0);
+        let [two, three] = [2, 3].map(|c| split(4, Role::Feed, c, 0.5));
+        assert!((cost(&two) - cost(&one) - SPARE).abs() < 0.01, "{} {}", cost(&two), cost(&one));
+        assert!(cost(&three) > cost(&two) + SPARE);
+        let says = |p: &Plan| { let c = p.check(); let id = c.pumps.iter().find(|x| x.of == crate::plant::Circle::Feed).unwrap().id; c.without(id).unwrap() };
+        assert!(says(&one).contains("jedyna") && says(&two).contains("mogą nie wystarczyć") && says(&three).contains("wystarczą"));
+    }
+    /// Zepsuta pompa nie rusza ani z reki, ani z automatu, a po naprawie tak. Obieg nie zalezy od liczby pomp.
+    #[test]
+    fn zepsuta_pompa_czeka_na_ekipe() {
+        use crate::{plant::Circle, shift::Shift};
+        let mut p = split(4, Role::Feed, 2, 0.5).check().plant().unwrap();
+        let n = p.pumps.iter().position(|x| x.of == Circle::Feed).unwrap();
+        p.wreck_pump(n);
+        p.press(n);
+        assert!(!p.running(n) && p.spins(Circle::Feed) == Some(true));
+        let m = p.pumps.iter().rposition(|x| x.of == Circle::Feed).unwrap();
+        p.wreck_pump(m);
+        p.order(Circle::Feed, true);
+        assert!(!p.feed_on && !p.running(m));
+        p.pumps[n].dead = false;
+        p.press(n);
+        assert!(p.running(n) && !p.running(m));
+        let [a, b] = [1, 3].map(|c| split(4, Role::Feed, c, 0.5).check().plant().unwrap());
+        let kinds = |p: &crate::plant::Plant| (0..400).map(|s| Shift::new(s, 1350.0).flaky(s, p).stall.map(|q| (q.of as u8, q.at as u64))).collect::<Vec<_>>();
+        assert_eq!(kinds(&a), kinds(&b));
+        assert!((150..250).contains(&kinds(&a).iter().flatten().count()));
+    }
+    /// Doba w zleceniu `n`: suwak idzie co minute za miastem albo raz na trzy godziny za prognoza, a obie usterki sa znalezione po godzinie.
+    fn day(n: usize, seed: u64, awake: bool, moody: bool, two: Option<(crate::shift::Place, crate::shift::Place)>) -> crate::shift::Shift {
+        use crate::shift::Shift;
+        let mut p = solved(n).check().plant().unwrap();
+        let mut d = Shift::new(seed, ORDERS[n].mw).fit(&p.spec);
+        if moody { d = d.moody(seed) }
+        d.from = 2.0 * crate::shift::DAY;
+        if let Some((a, b)) = two { (d.fault, d.from, d.also) = (a, 2.0 * 3600.0, Some((b, 5.0 * 3600.0, None))) } else { d.fixed = Some(0.0) }
+        p.run(1.0);
+        let top = p.electric;
+        p.target = (d.full / top).min(1.0);
+        p.time = 0.0;
+        let mut k = 0u64;
+        while p.time < if two.is_some() { 12.0 } else { 24.0 } * 3600.0 && !d.done && d.wreck.is_none() {
+            if p.scram.is_none() {
+                if awake && k % 6000 == 0 { p.target = (p.target + 0.5 * (d.demand(p.time) - p.electric) / d.full).clamp(0.05, 1.0) }
+                // Srodek nastepnych trzech godzin z wykresu.
+                if !awake && k % 1_080_000 == 0 { p.target = (d.forecast(p.time + 5400.0) / top).clamp(0.05, 1.0) }
+            }
+            if d.fixed.is_none() && p.time > d.from + 3600.0 { d.send(d.fault, p.time) }
+            if let Some((to, at, None)) = d.also { if p.time > at + 3600.0 { d.send(to, p.time) } }
+            p.step();
+            d.step(&mut p, 0.01);
+            k += 1;
+        }
+        println!("{n} los {seed} pilnuje {awake} kaprysne {moody} {two:?}: {} pkt {:?}", d.score(), d.lines().iter().filter(|l| l.2 > 0.5).collect::<Vec<_>>());
+        d
+    }
+    /// Kto przepisuje wykres raz na trzy godziny, traci w kaprysnym miescie wyraznie wiecej niz dotad, a kto pilnuje liczb, prawie nic.
+    #[test]
+    fn prognoza_nie_wystarcza() {
+        let all: Vec<_> = std::thread::scope(|t| (1..=4).map(|s| t.spawn(move || std::thread::scope(|t| {
+            let a = t.spawn(move || day(CITY, s, true, true, None).score());
+            let b = t.spawn(move || day(CITY, s, false, false, None).score());
+            let c = day(CITY, s, false, true, None).score();
+            [a.join().unwrap(), b.join().unwrap(), c]
+        }))).collect::<Vec<_>>().into_iter().map(|t| t.join().unwrap()).collect());
+        println!("{all:?}");
+        for [awake, before, after] in &all { assert!(*awake >= 95 && *after + 4 <= *before, "{all:?}") }
+    }
+    /// Dwie usterki naraz, w kazdej parze i kolejnosci: kto znajdzie obie w godzine, dostaje duzo, a za jedna nieznaleziona nie zalicza.
+    #[test]
+    fn dwie_usterki_da_sie_przezyc() {
+        use crate::shift::{Place, Shift};
+        let mut all = vec![];
+        for n in [3, CITY] { let f = Place::faults(&ORDERS[n].fuel.spec()); for &a in &f { for &b in &f { if a != b { all.push((n, a, b)) } } } }
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|t| for _ in 0..12 { t.spawn(|| while let Some(&(n, a, b)) = all.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+            let mut d = day(n, 7, true, true, Some((a, b)));
+            assert!(d.score() >= 75 && d.left() == 0 && d.wreck.is_none(), "{n} {a:?} {b:?}: {}", d.score());
+            d.also.as_mut().unwrap().2 = None;
+            assert!(d.score() < PASS);
+        }); });
+        // Druga usterka jest zawsze inna niz pierwsza, a bez obejscia nie ma w nim przecieku.
+        let k = Fuel::Bwr.spec();
+        let many = (0..200).filter_map(|s| { let d = Shift::new(s, 1.0).fit(&k); let d = if d.fault == Place::Bypass { return None } else { d.doubled(s, false, false, &k) }; Some((d.fault, d.also)) }).collect::<Vec<_>>();
+        let two = many.iter().filter_map(|m| m.1.map(|o| (m.0, o.0))).collect::<Vec<_>>();
+        assert!(two.iter().all(|(a, b)| a != b && *b != Place::Bypass) && (many.len() / 3..many.len() * 2 / 3).contains(&two.len()));
+    }
+    /// Gotowy program z jedna dopisana linia: ile dob w duzym zleceniu zalicza, gdy usterki sa dwie.
+    #[test]
+    fn jedna_linia_to_za_malo() {
+        use crate::{pilot::{board, measure, Program}, shift::Shift};
+        let all: Vec<(usize, u64)> = [3, CITY].into_iter().flat_map(|n| (1..=6).map(move |s| (n, s))).collect();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let out = std::sync::Mutex::new(vec![]);
+        std::thread::scope(|t| for _ in 0..12 { t.spawn(|| while let Some(&(n, seed)) = all.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+            let c = solved(n).check();
+            let mut p = c.plant().unwrap();
+            p.run(20.0);
+            measure(&mut p);
+            let text = crate::contest::lined(&p.spec);
+            board(&mut p, Some(&Program { on: true, text, own: None }));
+            let mut d = Shift::new(seed, ORDERS[n].mw).fit(&p.spec).moody(seed).doubled(seed, true, c.bypass, &p.spec);
+            p.time = 0.0;
+            p.target = (d.full / p.electric).min(1.0);
+            while !d.done && d.wreck.is_none() { p.step(); d.step(&mut p, 0.01) }
+            println!("{n} los {seed} {:?} {:?}: {} pkt {:?}", d.fault, d.also, d.score(), d.lines().iter().filter(|l| l.2 > 0.5).collect::<Vec<_>>());
+            out.lock().unwrap().push((n, seed, d.score()));
+        }); });
+        let out = out.into_inner().unwrap();
+        for n in [3, CITY] { assert!(out.iter().filter(|o| o.0 == n && o.2 >= PASS).count() <= 1, "{out:?}") }
+    }
+    /// Kaprysne miasto zmienia sie w rozsadnych granicach, a pierwsze dwie godziny ma jak w prognozie.
+    #[test]
+    fn kaprysy_miasta_maja_granice() {
+        use crate::shift::Shift;
+        for s in 0..300 {
+            let d = Shift::new(s, 1000.0).moody(s);
+            for m in 0..=288 { let t = m as f64 * 300.0; assert!((495.0..=1000.1).contains(&d.demand(t)) && (d.demand(t) - d.forecast(t)).abs() < 161.0, "{s} {m}: {}", d.demand(t)) }
+            assert!(d.demand(3600.0) == d.forecast(3600.0) && d.swerve.iter().filter(|v| v.abs() > 0.05).count() >= 8, "{s} {:?}", d.swerve);
+        }
+    }
+    /// Tani projekt i bezpieczny projekt daja rozne nagrody, a najwiecej ma ten, kto zrobi oba. Stary zapis sie wczytuje.
+    #[test]
+    fn oszczednosc_tez_jest_nagroda() {
+        let entered = |all: &[(u32, f64)]| { let mut b = Book::default(); for &(s, p) in all { b.enter(CITY, s, p); } b };
+        let full = ORDERS[CITY].budget;
+        let (cheap, safe) = (entered(&[(70, 0.85 * full)]), entered(&[(100, full)]));
+        let next = (0..ORDERS.len()).find(|&m| Book::before(m) == Some(CITY)).unwrap();
+        assert!(cheap.saved(CITY) > 0.0 && safe.saved(CITY) == 0.0 && cheap.0[CITY] < safe.0[CITY]);
+        let both = entered(&[(70, 0.85 * full), (100, full)]);
+        assert!(both.bonus(next) > cheap.bonus(next).max(safe.bonus(next)));
+        assert_eq!((both.0[CITY], both.1[CITY]), (100, (0.85 * full).ceil() as u32));
+        // Niezaliczony dyzur nie daje ceny, a drozszy projekt jej nie psuje.
+        assert_eq!(entered(&[(PASS - 1, 0.5 * full)]).bonus(next), 0.0);
+        assert!(!both.clone().enter(CITY, 80, full));
+        assert_eq!(Book::load(&both.save()), both);
+        let old = Book::load("90 80 0 70 0 0 0 0");
+        assert!(old.1 == [0; ORDERS.len()] && old.save() == "90 80 0 70 0 0 0 0");
+    }
+    /// Awaria bywa tylko czasem, zawsze miedzy pierwsza a szosta godzina, i tylko w BWR i PWR.
+    #[test]
+    fn nagla_awaria_przychodzi_czasem() {
+        use crate::shift::Shift;
+        for f in [Fuel::Bwr, Fuel::Pwr, Fuel::Heavy, Fuel::Pebble] {
+            let k = f.spec();
+            let all: Vec<_> = (0..400).filter_map(|n| Shift::new(n, 1000.0).fit(&k).risky(n, &k).crisis).collect();
+            if matches!(f, Fuel::Bwr | Fuel::Pwr) {
+                assert!((160..240).contains(&all.len()) && all.iter().all(|c| (3600.0..=6.0 * 3600.0).contains(&c.at)), "{f:?} {}", all.len());
+                assert!(crate::shift::Mishap::list(&k).iter().all(|m| all.iter().filter(|c| c.kind == *m).count() > 40));
+            } else { assert!(all.is_empty()) }
+        }
+    }
+    /// Dwa bloki sa dla chetnych: nie sa potrzebne, zeby skonczyc, i same nie koncza.
+    #[test]
+    fn dwa_bloki_sa_dodatkowe() {
+        assert!((0..ORDERS.len()).all(|n| ORDERS[n].extra() == (n == METRO)));
+        let mut b = Book(std::array::from_fn(|n| if n == METRO { 0 } else { 100 }), Default::default());
+        assert!(b.over() && b.count() == METRO && b.open(METRO));
+        b.0[METRO] = 100;
+        assert!(b.over() && b.count() == METRO);
+        b.0[TOWN] = 0;
+        assert!(!b.over());
+        let extra = crate::lesson::COURSES.iter().filter(|c| c.extra()).count();
+        assert_eq!(extra, 1);
+    }
     /// Sam gotowiec nie wykonuje zadnego zlecenia: za drogi, za slaby albo oblewa proby.
     #[test]
     fn gotowiec_nie_wystarcza() {
@@ -583,7 +991,7 @@ pub(crate) mod tests {
         assert!(b.open(5) && !b.open(6) && !b.open(METRO) && b.bonus(5) == 50.0);
         assert_eq!(b.save(), "90 0 0 70 0 100 100 0");
         assert_eq!(Book::load(&b.save()), b);
-        assert_eq!(Book::load("smieci 500"), Book([0, 0, 0, 0, 100, 0, 0, 0]));
+        assert_eq!(Book::load("smieci 500"), Book([0, 0, 0, 0, 100, 0, 0, 0], Default::default()));
     }
     /// Zapisy z czasow, gdy zlecenia byly trzy (450, 1350 i 2000 MW) albo piec, z PWR na koncu.
     #[test]

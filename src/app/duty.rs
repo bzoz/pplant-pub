@@ -1,7 +1,7 @@
 //! Dyzur na ekranie: pasek zapotrzebowania, wysylanie ekipy i ocena na koncu.
 
 use super::*;
-use crate::shift::{Shift, CHECK, DAY};
+use crate::shift::{News, Shift, CHECK, DAY};
 
 const WANT: Col = ACCENT;
 /// Tyle sekund gra czeka na potwierdzenie.
@@ -82,7 +82,7 @@ impl App {
             k.point = point;
             return k.p.wrap(r[0], y + 42.0 * s, r[2], tr(t), 17.0 * s, if q.calm { k.l.text } else { ACCENT }) + 4.0 * s;
         }
-        for to in shift.list {
+        for to in shift.places() {
             let busy = shift.team.filter(|t| t.0 == to && !away);
             let left = busy.map(|t| (100.0 * (1.0 - (t.1 - now) / CHECK)).clamp(0.0, 100.0));
             let r = [14.0 * s, y, 272.0 * s, 42.0 * s];
@@ -170,14 +170,18 @@ impl App {
         let want = d.demand(p.time);
         let given = d.given(p);
         let gap = (given - want) / d.full;
-        let far = gap.abs() > crate::shift::SLACK;
+        // Po naglej awarii miasto ma prad skads indziej, a tu liczy sie czas do pomocy.
+        let help = d.raging().map(|c| (c.at + crate::shift::CRISIS - p.time).max(0.0) / 60.0);
+        let far = !d.excused() && gap.abs() > crate::shift::SLACK;
         for (n, (name, v, c)) in [("Miasto chce", want, WANT), (if d.pair.is_some() { "Oba bloki" } else { "Dajesz" }, given, if far { RED } else { LINE })].into_iter().enumerate() {
             let y = y0 + (first + gap_y * n as f32) * s;
             k.text(x, y, tr(name), 17.0, Medium, WORK.sub);
             k.p.right(x + side - 14.0 * s, y, &format!("{} MW", num(v, 0)), 18.0 * s, Bold, c);
         }
         let state = if !far { "W sam raz" } else if gap < 0.0 { "Za mało prądu" } else { "Za dużo prądu" };
-        k.text(x, y0 + (first + 2.0 * gap_y + if flat { 4.0 } else { 0.0 }) * s, tr(state), 17.0, Bold, if far { RED } else { GREEN });
+        let (state, c) = help.map_or((tr(state).to_string(), if far { RED } else { GREEN }), |m| (format!("{} {} min", tr("Pomoc za"), num(m, 0)), ACCENT));
+        let (state, c) = if help.is_none() && d.excused() { (tr("Blok wyłączony").to_string(), ACCENT) } else { (state, c) };
+        k.text(x, y0 + (first + 2.0 * gap_y + if flat { 4.0 } else { 0.0 }) * s, &state, 17.0, Bold, c);
         // --- wykres calej doby ---
         let (gx, gw, top, low) = (x + side + 8.0 * s, x1 - 18.0 * s - x - side - 8.0 * s, y0 + if flat { 10.0 } else { 16.0 } * s, y0 + if flat { 62.0 } else { 108.0 } * s);
         let foot = if d.quiet() { 0.0 } else { 0.4 };
@@ -192,7 +196,17 @@ impl App {
         }
         for n in 0..24 {
             let (a, b) = (3600.0 * n as f64, 3600.0 * (n + 1) as f64);
-            k.p.line(at(a, d.demand(a) / d.full), at(b, d.demand(b) / d.full), 3.0 * s, WANT);
+            let c = if d.swerve.is_empty() { WANT } else { alpha(WANT, 0.4) };
+            k.p.line(at(a, d.forecast(a) / d.full), at(b, d.forecast(b) / d.full), 3.0 * s, c);
+        }
+        // Czego miasto chcialo naprawde, widac dopiero po fakcie.
+        if !d.swerve.is_empty() {
+            let mut a = 0.0;
+            while a < p.time.min(DAY) {
+                let b = (a + 900.0).min(p.time);
+                k.p.line(at(a, d.demand(a) / d.full), at(b, d.demand(b) / d.full), 3.0 * s, WANT);
+                a += 900.0;
+            }
         }
         let step = 300.0;
         for (n, v) in d.trace.windows(2).enumerate() {
@@ -237,7 +251,22 @@ impl App {
         }
         y += 16.0 * s;
         let end = self.run.as_ref().map_or(0.0, |r| r.plant.time);
-        if end > d.from {
+        if let Some(c) = d.raging() {
+            let when = match c.fixed {
+                Some(t) => format!("{} {}, {} {}", tr("Nagła awaria o"), Shift::clock(c.at), tr("naprawiona o"), Shift::clock(t)),
+                None => format!("{} {}", tr("Nagła awaria o"), Shift::clock(c.at)),
+            };
+            k.text(x, y, &when, 19.0, Bold, ACCENT);
+            y = k.p.wrap(x, y + 30.0 * s, inner, tr(c.kind.truth()), 18.0 * s, hex(0xC9D5EA));
+            if let Some(t) = d.lesson() { y = k.p.wrap(x, y + 4.0 * s, inner, tr(t), 18.0 * s, LINE) }
+        } else if let Some((q, n)) = d.stall.as_ref().and_then(|q| Some((q, q.number?))) {
+            let when = match q.fixed {
+                Some(t) => format!("{} P{n} {} {}, {} {}", tr("Pompa"), tr("zepsuła się o"), Shift::clock(q.at), tr("naprawiona o"), Shift::clock(t)),
+                None => format!("{} P{n} {} {}", tr("Pompa"), tr("zepsuła się o"), Shift::clock(q.at)),
+            };
+            k.text(x, y, &when, 19.0, Bold, ACCENT);
+            if let Some(t) = d.spare() { y = k.p.wrap(x, y + 30.0 * s, inner, tr(t), 18.0 * s, LINE) }
+        } else if end > d.from {
             let since = d.pair.as_ref().map_or("Usterka od", |q| ["Usterka w bloku 1 od", "Usterka w bloku 2 od"][q.sick]);
             let when = match d.fixed {
                 Some(t) => format!("{} {}, {} {}", tr(since), Shift::clock(d.from), tr("naprawiona o"), Shift::clock(t)),
@@ -245,6 +274,14 @@ impl App {
             };
             k.text(x, y, &when, 19.0, Bold, ACCENT);
             y = k.p.wrap(x, y + 30.0 * s, inner, tr(d.fault.truth()), 18.0 * s, hex(0xC9D5EA));
+            if let Some((to, from, fixed)) = d.also.filter(|o| end > o.1) {
+                let when = match fixed {
+                    Some(t) => format!("{} {}, {} {}", tr("Druga usterka od"), Shift::clock(from), tr("naprawiona o"), Shift::clock(t)),
+                    None => format!("{} {}, {}", tr("Druga usterka od"), Shift::clock(from), tr("nikt jej nie znalazł")),
+                };
+                k.text(x, y + 8.0 * s, &when, 19.0, Bold, ACCENT);
+                y = k.p.wrap(x, y + 38.0 * s, inner, tr(to.truth()), 18.0 * s, hex(0xC9D5EA));
+            }
         }
         if d.piloted {
             y = k.p.wrap(x, y + 8.0 * s, inner, &self.credit(), 19.0 * s, ACCENT) + 6.0 * s;
@@ -280,6 +317,25 @@ impl App {
         let best = match self.deal() { Some(n) => self.feats().0[n], None => self.best(true).unwrap_or(0) };
         let t = tr(if self.deal().is_some() { "Sterował program, więc to jego wynik. Zlecenia nie zalicza i nie daje premii: do tego poprowadź dyżur bez niego." } else { "Sterował program, więc to jego wynik, a nie twój." });
         format!("{t} {} {best}.", tr("Najlepszy wynik programu:"))
+    }
+
+    /// Nagla awaria zwalnia czas: przy 60x minuta na decyzje trwalaby sekunde.
+    pub(super) fn alarm(&mut self) {
+        let Some(r) = &mut self.run else { return };
+        if let Some((news, n, of)) = r.shift.as_mut().and_then(|d| d.stall.as_mut()).and_then(|q| Some((q.news.take()?, q.number?, q.of))) {
+            if news == News::Broke { r.speed = 1.0 }
+            let t = match news {
+                News::Broke => "Zepsuła się. Czas zwolnił do 1×. Sprawdź, czy pozostałe pompy wystarczą. Jeśli nie, szybko zmniejsz moc. Potem wyślij ekipę do zepsutej pompy.",
+                News::Stopped => "Bez niej reaktor się wyłączył. Miasto kupuje teraz prąd gdzie indziej, a dyżur skończy się za godzinę. Wyślij ekipę do pompy.",
+                News::Mended => "Naprawiona. Możesz ją znowu włączyć w panelu Sterowanie.",
+            };
+            self.message = Some((format!("P{n}, {}. {}", tr(pump_name(of, &r.plant.spec)).to_lowercase(), tr(t)), 20.0));
+            return;
+        }
+        let Some(c) = r.shift.as_mut().and_then(|d| d.crisis.as_mut()).filter(|c| c.alarm) else { return };
+        c.alarm = false;
+        r.speed = 1.0;
+        self.message = Some((tr("Nagła awaria! Czas zwolnił do 1×. Prąd dla miasta już się nie liczy, teraz ratuj rdzeń. Sprawdź, co nie działa i co masz w zapasie.").into(), 20.0));
     }
 
     /// Zapisuje wynik, gdy dyzur wlasnie sie skonczyl i jest najlepszy.

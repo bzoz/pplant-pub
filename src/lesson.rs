@@ -215,6 +215,10 @@ impl Course {
     pub fn twins(&self) -> bool {
         matches!(self.given, Given::Twins)
     }
+    /// Lekcja dodatkowa, tak jak zlecenie, do ktorego przygotowuje: nie liczy sie do rozdzialu, a gra sama do niej nie prowadzi.
+    pub fn extra(&self) -> bool {
+        self.twins()
+    }
     /// Lekcja programowania: tylko w niej jest strona programu.
     pub fn codes(&self) -> bool {
         self.steps.iter().any(|s| s.goal.codes())

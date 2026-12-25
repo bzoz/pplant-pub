@@ -42,6 +42,8 @@ pub struct Backup {
     /// Drugi, niezalezny wtrysk: czy jest i czy jest wlaczony.
     pub spare: bool,
     pub spare_ok: bool,
+    /// Zepsute pompy, ktorych nie da sie wlaczyc: glowny wtrysk i zasilajace.
+    pub dead: [bool; 2],
     /// Fala juz przeszla.
     pub flooded: bool,
     /// Ile sekund nie ma sieci.
@@ -56,7 +58,7 @@ pub struct Backup {
 impl Default for Backup {
     /// Jeden generator w piwnicy, jak w gotowym projekcie.
     fn default() -> Self {
-        Backup { units: vec![Unit::new(0, Source::Diesel, 1.0, false)], on: [true; 4], spare: false, spare_ok: true, flooded: false, cut: 0.0, gush: 0.0, aux: 0.0, drop: false }
+        Backup { units: vec![Unit::new(0, Source::Diesel, 1.0, false)], on: [true; 4], spare: false, spare_ok: true, dead: [false; 2], flooded: false, cut: 0.0, gush: 0.0, aux: 0.0, drop: false }
     }
 }
 
@@ -155,7 +157,7 @@ impl Plant {
 
     /// Ktory wtrysk dziala: pompa napedzana para i pompy na prad.
     pub fn trains(&self) -> (bool, bool) {
-        let any = self.injection_ok || self.backup.spare && self.backup.spare_ok;
+        let any = self.injection_ok && !self.backup.dead[0] || self.backup.spare && self.backup.spare_ok;
         (any && self.dc(), any && self.ac())
     }
 

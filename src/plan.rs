@@ -537,7 +537,7 @@ impl Check {
     }
     pub fn plant(&self) -> Option<Plant> {
         let mut p = Plant::fitted(self.spec.filter(|_| self.ready())?, self.fit());
-        p.cooling = self.cooling;
+        p.cooling = self.fit().cooling;
         // Pompa stojaca nad woda tez sie kreci, tyle ze w powietrzu.
         p.cooling_set = if self.pumps.iter().any(|p| p.of == Circle::Cool && p.need > 1.0) { 1.0 } else { self.cooling };
         p.feed_on = self.feed;
@@ -572,9 +572,23 @@ impl Check {
     pub fn output(&self) -> Option<Output> {
         *self.output.get_or_init(|| self.foresee())
     }
+    /// Prad, ktory elektrownia utrzyma przez wiele godzin. Zero: automat ja wylaczy.
+    fn steady(k: Spec, fit: Fit, bed: Option<&Plant>) -> f64 {
+        let b = k.balance(fit);
+        if b.p.is_none() || !b.fed || b.cold.is_none() || bed.is_none() && k.primary.is_some() && b.water.is_none() { return 0.0 }
+        match bed.map_or(1.0, |p| p.lasting(&k, fit)) {
+            0.0 => 0.0,
+            1.0 => b.mw,
+            n => Spec { rated: n * k.rated, ..k }.balance(fit).mw,
+        }
+    }
     fn foresee(&self) -> Option<Output> {
         let k = self.spec.filter(|k| self.ready() && k.turbine && !k.magic && !k.ship)?;
         let fit = self.fit();
+        // Zloze kul uklada sie tak samo dla kazdej reszty elektrowni, wiec wystarczy raz.
+        let bed = k.gas.map(|_| Plant::new(k));
+        // Element, ktorego nie brakuje, niczego nie zmienia, a zloze liczy sie dlugo: te same dane licza sie raz.
+        let known = std::cell::RefCell::new(Vec::<([f64; 8], f64)>::new());
         // Moc z tym, co jest na rysunku; elementy spoza `poor` dorastaja do rdzenia.
         let go = |poor: &dyn Fn(Brake) -> bool| {
             let (mut k, mut fit) = (k, fit);
@@ -583,21 +597,34 @@ impl Check {
             k.film /= lack(Brake::Condenser, fit.room[1]);
             let pump = lack(Brake::Cooling, fit.room[2]);
             k.coolant /= pump;
+            k.swift /= pump;
             // Chlodnia dorasta razem z pompa.
             k.draft = 1.0 - (1.0 - k.draft).powf(pump / lack(Brake::Tower, fit.room[3]));
             if !poor(Brake::Cooling) { fit.cooling = 1.0 }
             if !poor(Brake::Feed) { fit.feed = 1.0 }
             if !poor(Brake::Ring) { fit.recirc = 1.0 }
             if let Some((l, r)) = k.primary.as_mut().zip(self.ring) { l.ua /= lack(Brake::Boiler, r[1]) }
-            let b = k.balance(fit);
-            if b.p.is_some() && b.fed && b.cold.is_some() && (k.primary.is_none() || b.water.is_some()) { b.mw } else { 0.0 }
+            let key = [k.steam, k.film, k.coolant, k.draft, k.primary.map_or(0.0, |l| l.ua), fit.cooling, fit.feed, fit.recirc];
+            if let Some(x) = known.borrow().iter().find(|x| x.0 == key) { return x.1 }
+            let mw = Check::steady(k, fit, bed.as_ref());
+            known.borrow_mut().push((key, mw));
+            mw
         };
         let (mw, best) = (go(&|_| true), go(&|_| false));
         if !self.generator { return Some(Output { mw: 0.0, best, brake: Brake::Generator }) }
         if k.reserve() <= 0.0 { return Some(Output { mw, best, brake: Brake::Fuel }) }
-        let worst = [Brake::Turbine, Brake::Condenser, Brake::Cooling, Brake::Tower, Brake::Feed, Brake::Ring, Brake::Boiler].map(|b| (b, go(&|x| x == b)));
-        let worst = worst.into_iter().min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
-        Some(Output { mw, best, brake: if mw < 0.995 * best { worst.0 } else { Brake::Core } })
+        if mw >= 0.995 * best { return Some(Output { mw, best, brake: Brake::Core }) }
+        let all = [Brake::Turbine, Brake::Condenser, Brake::Cooling, Brake::Tower, Brake::Feed, Brake::Ring, Brake::Boiler];
+        // Winny jest ten, po ktorego powiekszeniu przybedzie najwiecej pradu.
+        let (gain, one) = all.map(|b| (go(&|x| x != b) - mw, b)).into_iter().reduce(|a, b| if b.0 > a.0 { b } else { a }).unwrap();
+        if gain > 0.005 * best { return Some(Output { mw, best, brake: one }) }
+        // Zaden nie pomoze sam. Dokladamy wiec braki po kolei: pierwszy, z ktorym robi sie zle, trzeba usunac i tak.
+        let mut kept = vec![];
+        for b in all {
+            kept.push(b);
+            if go(&|x| kept.contains(&x)) < 0.995 * best { return Some(Output { mw, best, brake: b }) }
+        }
+        Some(Output { mw, best, brake: Brake::Core })
     }
     /// Jak rdzen ma sie do turbiny, chlodzenia i pomp.
     pub fn fit(&self) -> Fit {
@@ -605,7 +632,28 @@ impl Check {
             let mut all = self.pumps.iter().filter(|p| p.of == of).map(|p| if p.need > 1.0 { 0.0 } else { p.power }).peekable();
             if all.peek().is_some() { all.sum::<f64>().clamp(0.0, 1.0) } else { 1.0 }
         };
-        Fit { room: self.room, recirc: share(Circle::Recirc), feed: if self.feed { share(Circle::Feed) } else { 0.0 }, cooling: self.cooling, bypass: self.bypass }
+        // Przeplyw chlodzenia przy wszystkich pompach jest juz w danych elektrowni.
+        let all: f64 = self.pumps.iter().filter(|p| p.of == Circle::Cool).map(|p| p.power).sum();
+        let cooling = if all > 0.0 { self.cooling * (self.pumps.iter().filter(|p| p.of == Circle::Cool && p.need <= 1.0).map(|p| p.power).sum::<f64>() / all).clamp(0.0, 1.0) } else { self.cooling };
+        Fit { room: self.room, recirc: share(Circle::Recirc), feed: if self.feed { share(Circle::Feed) } else { 0.0 }, cooling, bypass: self.bypass }
+    }
+    /// Co zostanie, gdy zepsuje sie ta pompa.
+    pub fn without(&self, id: u32) -> Option<&'static str> {
+        self.spec?;
+        let x = self.pumps.iter().find(|p| p.id == id && p.of != Circle::Basin)?;
+        let rest: f64 = self.pumps.iter().filter(|p| p.of == x.of && p.id != id && p.need <= 1.0).map(|p| p.power).sum();
+        // W chlodzeniu liczy sie to, ile wody trzeba skraplaczowi.
+        let all: f64 = self.pumps.iter().filter(|p| p.of == x.of).map(|p| p.power).sum();
+        let part = if x.of == Circle::Cool { rest / all.min(1.0).max(0.01) } else { rest };
+        Some(if part <= 0.05 {
+            "Jest w tym obiegu jedyna. Gdy się zepsuje, reaktor się wyłączy."
+        } else if part >= 0.98 {
+            "Gdy się zepsuje, pozostałe wystarczą do pełnej mocy."
+        } else if x.of == Circle::Cool {
+            "Gdy się zepsuje, reaktor popracuje dalej, ale prądu może być trochę mniej."
+        } else {
+            "Gdy się zepsuje przy dużej mocy, pozostałe mogą nie wystarczyć i reaktor się wyłączy. Czasem ratuje go szybkie zmniejszenie mocy."
+        })
     }
     pub fn role(&self, pipe: u32) -> (Role, bool) {
         self.chains.iter().find_map(|c| c.pipes.iter().find(|p| p.0 == pipe).map(|p| (c.role, p.1))).unwrap_or((Role::None, true))
@@ -1089,6 +1137,7 @@ impl Plan {
         let ring = cold && hot && (self.first(Tower).is_some() || k.sea);
         if ring && push != 0.0 {
             k.coolant *= push.abs();
+            k.swift = push.abs() / rc;
             // Duza chlodnia ma wiecej miejsca na krople i mocniejszy ciag, a wiecej wody trudniej ochlodzic.
             if let Some(t) = self.first(Tower) { k.draft = 1.0 - (1.0 - DRAFT).powf(ratio(t, 0).powi(2) * ratio(t, 1).sqrt() / push.abs()) }
             c.top = self.enters_top();
@@ -1292,14 +1341,14 @@ impl Plan {
             } else if of == Circle::Feed && need > LOW {
                 notes.push((Warn, "Pompa zasilająca stoi tuż pod lustrem wody w skraplaczu. Przy małej mocy woda opada i pompa zassie powietrze. Przesuń ją niżej"));
             }
-            c.pumps.push(Motor { id: i.id, number: self.number(i.id), of, power, on: true, inside: false, need });
+            c.pumps.push(Motor { id: i.id, number: self.number(i.id), of, power, on: true, inside: false, need, dead: false });
         }
         if c.pumps.iter().any(|p| p.of == Circle::Cool) && c.pumps.iter().filter(|p| p.of == Circle::Cool).all(|p| p.need > 1.0) { c.cooling = 0.0 }
         // Obieg jest zamkniety, ale nic w nim nie poplynie.
         notes.retain(|(l, s)| *l != Good || !(dry.contains(&Circle::Cool) && *s == "Obieg chłodzenia jest zamknięty" || dry.contains(&Circle::Feed) && *s == "Obieg pary i wody jest zamknięty"));
         if k.natural < 0.9 && k.primary.is_none() {
             let number = self.items.iter().filter(|i| i.kind == Pump).count() + 1;
-            c.pumps.push(Motor { id: home.id, number, of: Circle::Recirc, power: 1.0, on: true, inside: true, need: 0.0 });
+            c.pumps.push(Motor { id: home.id, number, of: Circle::Recirc, power: 1.0, on: true, inside: true, need: 0.0, dead: false });
         }
         c.pumps.sort_by_key(|p| p.number);
         if !open && !magic && k.gas.is_none() && !c.notes.iter().any(|n| n.0 == Bad) && !notes.iter().any(|n| n.0 == Bad) { notes.extend(c.limits(&k)) }
@@ -1322,7 +1371,7 @@ impl Plan {
             let (role, fwd) = c.gear(i.id);
             if !matches!(role, Role::HotLeg | Role::ColdLeg) { continue }
             let power = if fwd != i.flip { i.power } else { -i.power } as f64;
-            c.pumps.push(Motor { id: i.id, number: self.number(i.id), of: Circle::Recirc, power, on: true, inside: false, need: 0.0 });
+            c.pumps.push(Motor { id: i.id, number: self.number(i.id), of: Circle::Recirc, power, on: true, inside: false, need: 0.0, dead: false });
         }
         let push: f64 = c.pumps.iter().map(|p| p.power).sum();
         let (l, s) = if self.first(Boiler).is_none() { (Level::Bad, "Brak wytwornicy pary") }
@@ -1837,20 +1886,51 @@ mod tests {
             }
         }
         // Dwie pompy w jednej rurze: po wylaczeniu jednej druga dalej tloczy polowe.
-        let mut p = Plan::preset(Fuel::Bwr);
-        let c = p.check();
-        let id = p.items.iter().find(|i| i.kind == Pump && c.gear(i.id).0 == Role::Cold).unwrap().id;
-        // Druga staje w polowie najdluzszego odcinka zimnej rury.
-        let (at, pipe, seg) = p.pipes.iter().filter(|q| c.role(q.id).0 == Role::Cold).flat_map(|q| p.path(q).windows(2).enumerate().map(|(n, g)| (dist(g[0], g[1], g[1]), [(g[0][0] + g[1][0]) / 2.0, (g[0][1] + g[1][1]) / 2.0], q.id, n)).collect::<Vec<_>>()).max_by(|a, b| a.0.total_cmp(&b.0)).map(|x| (x.1, x.2, x.3)).unwrap();
-        let new = p.insert(Pump, at, pipe, seg);
-        if p.check().cooling == 0.0 { p.item_mut(new).unwrap().flip = true }
-        let turned = p.check().pumps.iter().find(|x| x.id == new).unwrap().power < 0.0;
-        if turned { p.item_mut(new).unwrap().flip ^= true }
+        let (p, [id, _]) = doubled(Fuel::Bwr, Role::Cold, [1.0; 2]);
         let mut m = p.check().plant().unwrap();
         let n = m.pumps.iter().position(|x| x.id == id).unwrap();
         m.press(n);
         m.run(30.0);
         assert!((m.cooling - 0.5).abs() < 0.01, "{} {:?}", m.cooling, m.pumps);
+    }
+
+    /// Gotowiec, w ktorym na rurze o tej roli stoja dwie pompy o podanej wydajnosci: dawna i nowa.
+    fn doubled(f: Fuel, role: Role, power: [f32; 2]) -> (Plan, [u32; 2]) {
+        let mut p = Plan::preset(f);
+        let c = p.check();
+        let id = p.items.iter().find(|i| i.kind == Pump && c.gear(i.id).0 == role).unwrap().id;
+        // Druga staje w polowie najdluzszego odcinka rury.
+        let (at, pipe, seg) = p.pipes.iter().filter(|q| c.role(q.id).0 == role).flat_map(|q| p.path(q).windows(2).enumerate().map(|(n, g)| (dist(g[0], g[1], g[1]), [(g[0][0] + g[1][0]) / 2.0, (g[0][1] + g[1][1]) / 2.0], q.id, n)).collect::<Vec<_>>()).max_by(|a, b| a.0.total_cmp(&b.0)).map(|x| (x.1, x.2, x.3)).unwrap();
+        let new = p.insert(Pump, at, pipe, seg);
+        if p.check().pumps.iter().find(|x| x.id == new).unwrap().power < 0.0 { p.item_mut(new).unwrap().flip ^= true }
+        for (id, v) in [id, new].into_iter().zip(power) { p.item_mut(id).unwrap().power = v }
+        (p, [id, new])
+    }
+    /// Liczy sie to, ile wody tlocza wlaczone pompy, a nie ile ich stoi: zapasowa po wylaczeniu drugiej daje tyle pradu, co jedna sama.
+    #[test]
+    fn zapasowa_pompa_nie_szkodzi() {
+        let go = |p: &Plan, off: Option<u32>| {
+            let mut m = p.check().plant().unwrap();
+            m.run(60.0);
+            if let Some(id) = off { let n = m.pumps.iter().position(|x| x.id == id).unwrap(); m.press(n) }
+            m.run(3600.0);
+            assert!(m.events.is_empty(), "{:?}", m.events);
+            // Automat BWR trzyma prety przy granicy i moc rdzenia bywa o 2% mniejsza, a tu chodzi o chlodzenie: prad z tego samego ciepla.
+            m.electric * m.spec.rated / m.power()
+        };
+        let roles = |f: Fuel| if f == Fuel::Bwr { vec![Role::Cold, Role::Feed] } else { vec![Role::Cold, Role::Feed, Role::ColdLeg] };
+        let mut all = vec![];
+        for f in [Fuel::Bwr, Fuel::Pwr, Fuel::Heavy, Fuel::Pebble] { for r in roles(f) { all.push((f, r, [1.0, 1.0])) } }
+        // Slabsza z dwoch roznych tez daje tyle, co postawiona samotnie.
+        for f in [Fuel::Bwr, Fuel::Pwr] { all.push((f, Role::Cold, [0.6, 0.5])) }
+        std::thread::scope(|t| for (f, role, power) in all { t.spawn(move || {
+            let (p, [old, new]) = doubled(f, role, power);
+            let mut alone = Plan::preset(f);
+            alone.item_mut(old).unwrap().power = power[0];
+            let (one, two, spare) = (go(&alone, None), go(&p, None), go(&p, Some(new)));
+            println!("{f:?} {role:?} {power:?}: jedna {one:.1}, dwie {two:.1}, z dwoch jedna {spare:.1} MW");
+            assert!((spare / one - 1.0).abs() < 0.005 && two > 0.995 * one, "{f:?} {role:?}: {one} {two} {spare}");
+        }); });
     }
 
     /// Pompa nad lustrem wody zasysa powietrze: uwaga w projekcie, a w pracy zero przeplywu.

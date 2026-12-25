@@ -1,7 +1,7 @@
 //! Zlecenia na ekranie: karty w menu, odbior w projekcie i dyzur na wlasnej elektrowni.
 
 use super::*;
-use crate::order::{Book, PASS};
+use crate::order::{Book, PASS, RISKY};
 use crate::plan::Brake;
 use crate::shift::{Place, Shift};
 use crate::trial::{Case, Trial};
@@ -212,11 +212,25 @@ impl App {
         // Nie moze przeciekac zawor, ktorego nie ma.
         if d.fault == Place::Bypass && !bypass { d.fault = Place::Gauge }
         r.plant.target = (d.full / r.plant.electric.max(1.0)).clamp(0.05, 1.0);
-        r.shift = Some(d);
+        // Program nie ma jak ratowac rdzenia, a w lekcji o budowaniu ma byc zwykla doba.
+        let risky = self.lesson.is_none() && ORDERS[n].mw >= RISKY && r.plant.pilot.is_none();
+        // Zepsuta pompa przychodzi takze w mniejszych zleceniach, ale nie w pierwszym.
+        let flaky = self.lesson.is_none() && n != crate::order::TOWN && r.plant.pilot.is_none();
+        let d = if risky { d.risky(seed, &r.plant.spec) } else { d };
+        let d = if flaky { d.flaky(seed, &r.plant) } else { d };
+        // W pierwszym zleceniu i w lekcji miasto trzyma sie prognozy, a usterka jest jedna.
+        let hard = self.lesson.is_none() && n != crate::order::TOWN;
+        let d = if hard { d.moody(seed) } else { d };
+        // Program nie dostaje naglych awarii, wiec w duzych zleceniach zawsze ma dwie usterki.
+        let two = hard && ORDERS[n].mw >= RISKY;
+        r.shift = Some(if two { d.doubled(seed, r.plant.pilot.is_some(), bypass, &r.plant.spec) } else { d });
         r.speed = 60.0;
         // W lekcji to samo mowi karta.
         if self.lesson.is_some() { return }
         self.message = Some((tr("Elektrownia przyjęta. Jest 18:00: prowadź prąd za żółtą linią na dole. W ciągu doby coś się zepsuje, a wskaźniki mogą kłamać.").into(), 14.0));
+        if let Some(m) = self.message.as_mut().filter(|_| risky) { m.0 += &format!(" {}", tr("Może też przyjść nagła awaria.")) }
+        if let Some(m) = self.message.as_mut().filter(|_| hard) { m.0 += &format!(" {}", tr("Linia to tylko prognoza: prawdziwe miasto czasem chce więcej albo mniej.")); m.1 = 20.0 }
+        if let Some(m) = self.message.as_mut().filter(|_| two) { m.0 += &format!(" {}", tr("Usterki mogą być dwie.")) }
         self.forewarn();
     }
     /// Gdy na dyzur w zleceniu wchodzi program, gra mowi od razu, co to znaczy.
@@ -246,8 +260,7 @@ impl App {
     pub(super) fn settle(&mut self, n: usize, score: u32, program: bool) {
         let mut b = if program { self.feats() } else { self.deals() };
         if self.deal().is_none() { return }
-        if score <= b.0[n] { return }
-        b.0[n] = score;
+        if !b.enter(n, score, self.bill().0) { return }
         if let Err(e) = store::write(&self.ledger(program), &b.save()) { self.say(format!("{} {e}", tr("Nie udało się zapisać:"))) }
     }
     /// Co ten dyzur znaczy dla zlecenia.
@@ -255,10 +268,12 @@ impl App {
         let n = self.deal()?;
         Some(if score < PASS {
             format!("{} {PASS}.", tr("Zlecenie czeka: potrzeba co najmniej tylu punktów:"))
-        } else if let Some(next) = (0..ORDERS.len()).find(|&m| Book::before(m) == Some(n)) {
-            format!("{} {} {}.", tr("Zlecenie wykonane! Premia do następnego budżetu:"), num(self.deals().bonus(next), 0), tr("mln zł"))
+        } else if ORDERS[n].extra() {
+            tr("Zadanie dodatkowe wykonane!").into()
+        } else if let Some(next) = (0..ORDERS.len()).find(|&m| Book::before(m) == Some(n) && !ORDERS[m].extra()) {
+            format!("{} {} {}.", tr("Zlecenie wykonane! Premia do następnego budżetu:"), num(self.deals().bonus(next), 0), tr("mln zł")) + &Some(self.deals().saved(n)).filter(|v| *v > 0.0).map_or(String::new(), |v| format!(" {} {} {}.", tr("W tym z oszczędności:"), num(v, 0), tr("mln zł")))
         } else {
-            tr(if self.deals().count() == ORDERS.len() { "Zlecenie wykonane! To było ostatnie." } else { "Zlecenie wykonane! Na liście czekają jeszcze inne." }).into()
+            tr(if self.deals().over() { "Zlecenie wykonane! To było ostatnie." } else { "Zlecenie wykonane! Na liście czekają jeszcze inne." }).into()
         })
     }
 
@@ -283,6 +298,13 @@ impl App {
         if book.0[n] > 0 { k.p.right(r[0] + r[2] - pad, base, &book.0[n].to_string(), 17.0 * s, Bold, if done { GREEN } else { ACCENT }) }
         k.p.wrap(r[0] + pad, r[1] + low, r[2] - 2.0 * pad, &about, 16.5 * s, dim(hex(0xC5D4F0)));
         if feats.0[n] > 0 { self.plate(k, r, feats.0[n]) }
+        if o.extra() { self.optional(k, r, tr("Zadanie dodatkowe")) }
+        // Najtanszy zaliczony projekt to osobny rekord, na dolnej krawedzi.
+        else if book.1[n] > 0 {
+            let t = format!("{} {} {}", tr("najtaniej"), num(book.1[n] as f64, 0), tr("mln zł"));
+            let wide = k.p.width(&t, 15.0 * s, Medium) + 18.0 * s;
+            self.tag(k, [r[0] + r[2] - 16.0 * s - wide, r[1] + r[3] - 11.0 * s, wide, 22.0 * s], &t);
+        }
         k.hit(r) && open
     }
     /// Najlepszy wynik programu: tabliczka na gornej krawedzi karty, bo w srodku nie ma na nia miejsca.
@@ -290,9 +312,18 @@ impl App {
         let s = self.scale;
         let t = format!("{}{score}", tr("program: "));
         let wide = k.p.width(&t, 15.0 * s, Medium) + 18.0 * s;
-        let q = [r[0] + r[2] - 16.0 * s - wide, r[1] - 11.0 * s, wide, 22.0 * s];
+        self.tag(k, [r[0] + r[2] - 16.0 * s - wide, r[1] - 11.0 * s, wide, 22.0 * s], &t);
+    }
+    /// Napis na dolnej krawedzi karty, ze to zadanie albo lekcja dla chetnych.
+    pub(super) fn optional(&self, k: &mut Ink, r: R, t: &str) {
+        let s = self.scale;
+        let wide = k.p.width(t, 15.0 * s, Medium) + 18.0 * s;
+        self.tag(k, [r[0] + 16.0 * s, r[1] + r[3] - 11.0 * s, wide, 22.0 * s], t);
+    }
+    fn tag(&self, k: &mut Ink, q: R, t: &str) {
+        let s = self.scale;
         k.p.rect(q[0], q[1], q[2], q[3], 11.0 * s, hex(0x0E2C66));
         k.p.frame(q[0], q[1], q[2], q[3], 11.0 * s, 1.5 * s, hex(0x4A78C8));
-        k.p.center(q[0] + wide / 2.0, r[1] + 5.0 * s, &t, 15.0 * s, Medium, hex(0xC5D4F0));
+        k.p.center(q[0] + q[2] / 2.0, q[1] + 16.0 * s, t, 15.0 * s, Medium, hex(0xC5D4F0));
     }
 }

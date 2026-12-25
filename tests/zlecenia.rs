@@ -73,7 +73,7 @@ fn zlecenie_od_karty_do_premii() {
     let score = a.run.as_ref().unwrap().shift.as_ref().unwrap().score();
     assert!(score >= 60, "{score}");
     let b = a.deals();
-    assert!(b == Book::load(&score.to_string()) && (0..=CITY).all(|n| b.open(n)) && !b.open(5) && !b.open(6) && b.budget(0) > ORDERS[0].budget);
+    assert!(b.0 == Book::load(&score.to_string()).0 && b.1[TOWN] == cost(&a.plan).ceil() as u32 && (0..=CITY).all(|n| b.open(n)) && !b.open(5) && !b.open(6) && b.budget(0) > ORDERS[0].budget);
     assert!(!a.folder.join("dyzur.txt").exists(), "wynik zlecenia nie jest rekordem zwyklego dyzuru");
 
     // Gorszy wynik nie psuje lepszego.
@@ -247,4 +247,78 @@ fn karty_zlecen_mieszcza_tekst() {
             assert!(p.wrap(0.0, 0.0, inner, &t, px, hex(0xFFFFFF)) <= 4.0 * (px * 1.4).round(), "{t}");
         }
     }
+}
+
+/// Nagla awaria zwalnia czas, pokazuje przyciski ratunku, a ekipa naprawia to, co wskaze gracz.
+#[test]
+fn nagla_awaria_na_ekranie() {
+    use elektrownia::shift::{Mishap, Place, CHECK, CRISIS};
+    // Miejsca dla ekipy sa w lewym panelu, a w BWR pod nimi sa jeszcze zawory i wozy.
+    for (n, kind, cure, at, more) in [(CITY, Mishap::Grid, Place::Diesel, [94.0, 591.0], Some([94.0, 651.0])), (3, Mishap::Rupture, Place::Injection, [94.0, 696.0], None)] {
+        let mut a = App::new();
+        a.folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("elektrownia-awaria-{n}"));
+        let _ = std::fs::remove_dir_all(&a.folder);
+        idle(&mut a, 1);
+        a.take(n);
+        a.order_duty(5);
+        let r = a.run.as_mut().unwrap();
+        let d = r.shift.take().unwrap();
+        r.shift = Some(d.struck(kind, 3.0));
+        idle(&mut a, 10);
+        let r = a.run.as_ref().unwrap();
+        assert!(r.speed == 1.0 && r.shift.as_ref().unwrap().raging().is_some() && a.message.is_some(), "{}", r.speed);
+        let press = |a: &mut App, at: [f32; 2]| for i in [Input { pressed: true, left: true, ..Default::default() }, Input { released: true, ..Default::default() }] {
+            a.frame(&Input { mouse: at, ..i }, 1600.0, 900.0, 1.0 / 60.0);
+        };
+        if let Some(v) = more {
+            for want in [true, false] { press(&mut a, v); assert_eq!(a.run.as_ref().unwrap().plant.blow, want, "zawory") }
+        }
+        press(&mut a, at);
+        let r = a.run.as_mut().unwrap();
+        assert_eq!(r.shift.as_ref().unwrap().team.expect("ekipa jedzie").0, cure);
+        let mut d = r.shift.take().unwrap();
+        let end = r.plant.time + CHECK + 60.0;
+        while r.plant.time < end { r.plant.step(); d.step(&mut r.plant, 0.01) }
+        assert!(d.raging().unwrap().fixed.is_some() && r.plant.melted() == 0.0, "{:?}", r.plant.events);
+        r.shift = Some(d);
+        r.plant.time = 3.0 + CRISIS;
+        idle(&mut a, 3);
+        let d = a.run.as_ref().unwrap().shift.as_ref().unwrap();
+        assert!(d.done && d.lesson().is_some() && a.deals().done(n), "{} {:?}", d.score(), d.lines());
+        std::fs::remove_dir_all(&a.folder).unwrap();
+    }
+}
+
+/// Staje jedna pompa: gra zwalnia i mowi ktora, ekipa jedzie z pierwszego przycisku, a dyzur po postoju konczy sie sam i jest zaliczony.
+#[test]
+fn zepsuta_pompa_na_ekranie() {
+    use elektrownia::{plant::Circle, shift::{Place, AFTER, CHECK}};
+    let mut a = App::new();
+    a.folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("elektrownia-pompa");
+    let _ = std::fs::remove_dir_all(&a.folder);
+    idle(&mut a, 1);
+    a.take(CITY);
+    a.order_duty(5);
+    let r = a.run.as_mut().unwrap();
+    let mut d = r.shift.take().unwrap();
+    d.crisis = None;
+    r.shift = Some(d.stalled(Circle::Feed, 0.0, 3.0));
+    idle(&mut a, 10);
+    let number = a.run.as_ref().unwrap().shift.as_ref().unwrap().broken().expect("pompa stoi").number.unwrap();
+    assert!(a.run.as_ref().unwrap().speed == 1.0 && a.message.as_ref().unwrap().0.starts_with(&format!("P{number}, pompa zasilająca")), "{:?}", a.message);
+    let r = a.run.as_mut().unwrap();
+    let mut d = r.shift.take().unwrap();
+    assert_eq!(d.places()[0], Place::Pump);
+    d.send(Place::Pump, r.plant.time);
+    let end = r.plant.time + CHECK + 60.0;
+    while r.plant.time < end { r.plant.step(); d.step(&mut r.plant, 0.01) }
+    let q = d.stall.clone().unwrap();
+    assert!(q.fixed.is_some() && q.stopped.is_some() && d.broken().is_none() && d.scrams == 0 && d.excused());
+    assert!(!d.places().contains(&Place::Pump));
+    r.shift = Some(d);
+    r.plant.time = q.stopped.unwrap() + AFTER;
+    idle(&mut a, 3);
+    let d = a.run.as_ref().unwrap().shift.as_ref().unwrap();
+    assert!(d.done && d.spare().is_some() && a.deals().done(CITY), "{} {:?}", d.score(), d.lines());
+    std::fs::remove_dir_all(&a.folder).unwrap();
 }

@@ -14,7 +14,7 @@ mod pebble;
 mod heavy;
 #[path = "bench.rs"]
 pub mod bench;
-pub use pebble::{Bed, Gas, LIMIT as TRISO};
+pub use pebble::{Bed, Gas, HOTTEST, LIMIT as TRISO};
 pub use backup::{bulk, Backup, Source, Unit, HOURS};
 
 use crate::clad::Clad;
@@ -124,6 +124,8 @@ pub struct Spec {
     pub sweeps: usize,
     /// Jaka czesc ciepla ponad temperature powietrza zabiera wodzie chlodnia.
     pub draft: f64,
+    /// Ile wody tlocza razem wszystkie pompy chlodzace wzgledem tego, czego potrzebuje rdzen. Z zapasowa pompa wiecej niz 1.
+    pub swift: f64,
 }
 
 /// Chlodnia gotowego projektu przy jego pompie.
@@ -163,7 +165,7 @@ pub struct Balance {
     pub fed: bool,
     /// Skraplacz: cisnienie [bar], temperatura wody w rurkach i w basenie chlodni. Brak: zniknie proznia i automat odetnie turbine.
     pub cold: Option<[f64; 3]>,
-    /// Temperatura wody w obiegu pierwotnym. Brak: zanim wytwornica odbierze cale cieplo, woda zawrze.
+    /// Temperatura wody w obiegu pierwotnym. Brak: zanim wytwornica odbierze cale cieplo, woda zawrze. Hel liczy `Plant::lasting`.
     pub water: Option<f64>,
     /// Prad [MW], gdy wszystko sie juz nagrzeje.
     pub mw: f64,
@@ -259,6 +261,7 @@ pub const BWR: Spec = Spec {
     pond: 1.0,
     sweeps: 1,
     draft: DRAFT,
+    swift: 1.0,
 };
 
 /// Reaktor basenowy do nauki: 1 MW, rdzen 5 m pod woda, paliwo samo hamuje reakcje (jak TRIGA).
@@ -316,6 +319,7 @@ pub const POOL: Spec = Spec {
     pond: 1.0,
     sweeps: 1,
     draft: DRAFT,
+    swift: 1.0,
 };
 
 /// Maly reaktor pod pokrywa, wzorowany na SL-1 (1961): jeden pret o ogromnej wadze,
@@ -374,6 +378,7 @@ pub const LIDDED: Spec = Spec {
     pond: 1.0,
     sweeps: 1,
     draft: DRAFT,
+    swift: 1.0,
 };
 
 /// RBMK-1000: grafit zamiast wody jako moderator, dlatego para dodaje mocy.
@@ -432,6 +437,7 @@ pub const RBMK: Spec = Spec {
     pond: 1.0,
     sweeps: 1,
     draft: DRAFT,
+    swift: 1.0,
 };
 
 /// PWR wzorowany na TMI-2: woda pod cisnieniem 150 bar nie wrze, a pare robi wytwornica.
@@ -490,6 +496,7 @@ pub const PWR: Spec = Spec {
     pond: 1.0,
     sweeps: 1,
     draft: DRAFT,
+    swift: 1.0,
 };
 
 /// Ile razy reaktor okretowy jest mniejszy od wielkiego PWR.
@@ -1036,6 +1043,8 @@ pub struct Pump {
     /// Ile wody musi byc w naczyniu, z ktorego ciagnie, zeby lustro siegalo pompy: w basenie metry, a w skraplaczu
     /// czesc zwyklego zapasu. Nieskonczonosc: pompa zawsze stoi nad woda.
     pub need: f64,
+    /// Zepsuta: nie ruszy, dopoki ekipa jej nie naprawi.
+    pub dead: bool,
 }
 
 /// Zalane rozpalone koszulki utleniaja sie wolniej niz suche, bo jednoczesnie stygna.
@@ -1072,6 +1081,14 @@ impl Primary {
 impl Spec {
     fn after(&self) -> &'static [[f64; 2]; 5] {
         if self.gas.is_some() { &LONG } else { &DECAY }
+    }
+    /// Rurki skraplacza [MW/K] i chlodnia, gdy plynie `part` tego, co tlocza razem wszystkie pompy, a wlaczone daja z tego `on`.
+    /// Jedna pompa z dwoch daje tyle, ile taka sama postawiona samotnie. Kazda, ktora sie zuzywa, tloczy mniej i chlodzi gorzej.
+    fn washed(&self, part: f64, on: f64) -> [f64; 2] {
+        let on = if on > 0.0 { on } else { 1.0 };
+        // Rurki sa dobrane do wody, ktora plynie zwykle, a wiecej, niz potrzeba, nie omywa ich lepiej.
+        let film = self.film * (0.35 + 0.65 * (part * self.swift / (on * self.swift).min(1.0)).clamp(0.0, 1.0).powf(0.6));
+        [film, if on == 1.0 { self.draft } else { 1.0 - (1.0 - self.draft).powf(1.0 / on) }]
     }
     /// Zawory turbiny trzymaja cisnienie: pelny skok na 2 bary.
     fn throttle(&self, p: f64) -> f64 {
@@ -1120,20 +1137,20 @@ impl Spec {
             // Turbina, ktora dostaje malo pary, slabiej podgrzewa wode zasilajaca.
             let feed_temp = (cool.t + 166.6 * turbine.sqrt() / flow.max(1.0)).min(225.0);
             let warm = at_t(feed_temp).hf;
-            let (helium, extra) = self.helium_at(fit.recirc, at_p(on).t, feed_temp, flow);
+            let extra = self.dried(fit.recirc, at_p(on).t, feed_temp, flow);
             flow = self.rated * 1000.0 / stream / (at_p(on).hg + extra - warm);
             let duty = flow * stream * (warm - cool.hf).max(0.0) / 1000.0;
-            (flow, feed_temp, enough.then_some(on), self.rated - self.work(turbine * stream, duty.min(turbine * stream * 1.1), on, back, extra), helium)
+            (flow, feed_temp, enough.then_some(on), self.rated - self.work(turbine * stream, duty.min(turbine * stream * 1.1), on, back, extra))
         };
         let round = self.coolant * fit.cooling.max(0.01) * CP / 1000.0;
-        let film = self.film * (0.35 + 0.65 * fit.cooling.powf(0.6));
+        let [film, draft] = self.washed(fit.cooling, fit.cooling);
         let (mut back, mut water) = (0.1175, [0.0; 2]);
-        let mut s = (1.0, 215.6, None, 0.0, None);
+        let mut s = (1.0, 215.6, None, 0.0);
         for _ in 0..60 {
             s = at(s.0, back);
             // Woda za skraplaczem jest tak ciepla, zeby chlodnia oddala cale cieplo; w rurkach jest srednio o polowe chlodniejsza.
             // Cieplejsza od pary nie bedzie, chocby plynela wolno.
-            let out = if self.sea { SEA + s.3 / round } else { 18.0 + s.3 / (round * self.draft) };
+            let out = if self.sea { SEA + s.3 / round } else { 18.0 + s.3 / (round * draft) };
             let hot = (out - 0.5 * s.3 / round + s.3 / film).max(out).min(99.0);
             water = [hot - s.3 / film, out - s.3 / round];
             back += 0.5 * (at_t(hot).p - back);
@@ -1141,13 +1158,13 @@ impl Spec {
         let holds = back < VACUUM;
         // Bez rownowagi w skraplaczu liczy sie jego stan na poczatku.
         if !holds { for _ in 0..20 { s = at(s.0, 0.1175) } }
-        let (flow, feed_temp, p, waste, helium) = s;
+        let (flow, feed_temp, p, waste) = s;
         let cold = holds.then_some([back, water[0], water[1]]);
         let water = self.primary.zip(p).map(|(l, p)| {
             let drive = fit.recirc + (1.0 - fit.recirc) * self.natural;
             at_p(p).t + self.rated / (l.ua * drive.powf(0.8))
         });
-        let water = if self.gas.is_some() { helium } else { water.filter(|t| self.primary.is_some_and(|l| *t < at_p(l.pressure).t - BRINK)) };
+        let water = water.filter(|t| self.gas.is_none() && self.primary.is_some_and(|l| *t < at_p(l.pressure).t - BRINK));
         Balance { flow, feed_temp, p, fed: flow < 1.3 * fit.feed.min(1.0), cold, water, mw: self.rated - waste }
     }
     /// Po jakim czasie pecherze ida za moca [s]: w malym rdzeniu od razu.
@@ -1908,11 +1925,12 @@ impl Plant {
         p.need <= match p.of { Circle::Feed => self.hotwell(), Circle::Basin => self.level(), _ => 0.0 }
     }
     pub fn running(&self, n: usize) -> bool {
-        self.pumps[n].on && self.live(self.pumps[n].of)
+        self.pumps[n].on && !self.pumps[n].dead && self.live(self.pumps[n].of)
     }
     /// Wlacza albo wylacza jedna pompe. Pozostale zostaja, jak byly.
     pub fn press(&mut self, n: usize) {
         let c = self.pumps[n].of;
+        if self.pumps[n].dead { return }
         if self.running(n) {
             self.pumps[n].on = false;
         } else {
@@ -1926,6 +1944,11 @@ impl Plant {
             Circle::Basin => self.basin_on = on,
             Circle::Recirc => self.recirc_on = on,
         }
+    }
+    /// Psuje sie jedna pompa. Gdy byla ostatnia, staje caly obieg.
+    pub fn wreck_pump(&mut self, n: usize) {
+        if self.running(n) { self.press(n) }
+        (self.pumps[n].on, self.pumps[n].dead) = (false, true);
     }
     /// Automat wlacza albo zatrzymuje caly obieg.
     fn throw(&mut self, c: Circle, on: bool) {
@@ -1941,14 +1964,14 @@ impl Plant {
         self.pumps.iter().any(|p| p.of == c).then(|| (0..self.pumps.len()).any(|n| self.pumps[n].of == c && self.running(n)))
     }
     fn turn(&mut self, c: Circle, on: bool) -> bool {
-        if on && self.lost || self.spins(c) != Some(!on) { return false }
+        if on && (self.lost || self.pumps.iter().all(|p| p.of != c || p.dead)) || self.spins(c) != Some(!on) { return false }
         match c {
             Circle::Feed => self.feed_on = on,
             Circle::Cool => self.cooling_set = on as u8 as f64,
             Circle::Basin => self.basin_on = on,
             Circle::Recirc => self.recirc_on = on,
         }
-        if on && !self.pumps.iter().any(|p| p.of == c && p.on) { self.pumps.iter_mut().filter(|p| p.of == c).for_each(|p| p.on = true) }
+        if on && !self.pumps.iter().any(|p| p.of == c && p.on) { self.pumps.iter_mut().filter(|p| p.of == c && !p.dead).for_each(|p| p.on = true) }
         true
     }
     /// Jaka czesc potrzebnego przeplywu daja wlaczone pompy obiegu.
@@ -2755,7 +2778,8 @@ impl Plant {
         let flow = k.coolant * self.cooling.max(0.01);
         // Bez pompy w obiegu basenu goraca woda nie dochodzi do wymiennika.
         let near = if k.open { 0.01 + 0.99 * self.circling.powf(0.6) } else { 1.0 };
-        let film = k.film * (0.35 + 0.65 * self.cooling.powf(0.6)) * near;
+        let [film, draft] = k.washed(self.cooling, self.share(Circle::Cool));
+        let film = film * near;
         let hot = if k.turbine { c.t } else { v.t };
         let q = film * (hot - self.coil);
         if k.turbine { self.condenser.u -= q * 1000.0 * dt } else { self.vessel.u -= q * 1000.0 * dt }
@@ -2763,7 +2787,7 @@ impl Plant {
         let outlet = self.outlet();
         let carried = flow * CP * (outlet - inlet) / 1000.0;
         self.coil += (q - carried) * 1000.0 / (10.1 * k.coolant * CP) * dt;
-        self.rejected = flow * CP * k.draft * (outlet - 18.0).max(0.0) / 1000.0;
+        self.rejected = flow * CP * draft * (outlet - 18.0).max(0.0) / 1000.0;
         self.basin += (carried - self.rejected) * 1000.0 / (k.basin * CP) * dt;
         // Morze jest tak wielkie, ze sie nie nagrzeje.
         if k.sea { (self.rejected, self.basin) = (carried, SEA) }
@@ -3417,7 +3441,7 @@ mod tests {
         assert!(p.bypass == 0.0 && p.scram.is_some() && p.relief > 0.0, "{:?}", p.events);
 
         let mut p = Plant::new(POOL);
-        p.pumps = vec![Pump { id: 1, number: 1, of: Circle::Cool, power: 1.0, on: true, inside: false, need: 0.0 }];
+        p.pumps = vec![Pump { id: 1, number: 1, of: Circle::Cool, power: 1.0, on: true, inside: false, need: 0.0, dead: false }];
         p.cooling_set = 0.0;
         p.rules.push(Rule::new(Sensor::Water, true, 45.0, Act::Start(Circle::Cool)));
         p.run(60.0);

@@ -1,6 +1,6 @@
 //! Dyzur: doba zmiennego zapotrzebowania, jedna ukryta usterka i ocena na koncu.
 
-use crate::plant::{Plant, Spec};
+use crate::plant::{Break, Circle, Plant, Source, Spec};
 
 pub const DAY: f64 = 24.0 * 3600.0;
 /// Dyzur zaczyna sie o 18:00, na wieczornym szczycie.
@@ -38,6 +38,11 @@ pub enum Place {
     /// HTR.
     Helium,
     Blower,
+    /// Tylko po naglej awarii.
+    Diesel,
+    Injection,
+    /// Tylko wtedy, gdy stanela jedna pompa.
+    Pump,
 }
 
 impl Place {
@@ -69,6 +74,9 @@ impl Place {
             Place::Bath => "Zbiornik moderatora",
             Place::Helium => "Rury z helem",
             Place::Blower => "Dmuchawa helu",
+            Place::Diesel => "Generator diesla",
+            Place::Injection => "Pompy wtrysku",
+            Place::Pump => "Zepsuta pompa",
         }
     }
     /// Co sie stalo i po czym dalo sie to poznac.
@@ -86,6 +94,113 @@ impl Place {
             _ => "",
         }
     }
+}
+
+/// Nagla awaria: od niej miasto dostaje prad skads indziej, a liczy sie tylko rdzen.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mishap {
+    /// Znika siec, a diesel nie rusza.
+    Grid,
+    /// Peka rura, a glowny wtrysk nie rusza.
+    Rupture,
+    /// BWR: staja pompy zasilajace i glowny wtrysk.
+    Water,
+}
+
+/// Tyle trwa nagla awaria [s]. Potem jest siec i pomoc z zewnatrz.
+pub const CRISIS: f64 = 4.0 * 3600.0;
+/// Tyle minut rdzen moze byc odsloniety bez straty punktow: po pekniecu rury inaczej sie nie da.
+const DRY: f64 = 10.0;
+/// Taka czesc lotnych produktow rozpadu poza elektrownia to juz skazenie.
+const FOUL: f64 = 1.0e-4;
+
+impl Mishap {
+    /// Co moze sie stac w tym reaktorze. W HTR i CANDU nic, bo tam awarie wygladaja calkiem inaczej.
+    pub fn list(k: &Spec) -> &'static [Mishap] {
+        if k.gas.is_some() || k.heavy || k.ship { &[] } else if k.primary.is_some() { &[Mishap::Grid, Mishap::Rupture] } else { &[Mishap::Grid, Mishap::Rupture, Mishap::Water] }
+    }
+    /// Co ekipa moze naprawic.
+    pub fn cure(self) -> Place {
+        if self == Mishap::Grid { Place::Diesel } else { Place::Injection }
+    }
+    fn strike(self, p: &mut Plant) {
+        match self {
+            Mishap::Grid => {
+                for u in p.backup.units.iter_mut().filter(|u| u.kind == Source::Diesel) { u.left = 0.0 }
+                p.blackout();
+            }
+            Mishap::Rupture => {
+                p.hole = Some(if p.spec.primary.is_some() { Break::Loop(0.01) } else { Break::Water(0.05 * p.spec.rated / 3926.0) });
+                p.backup.dead[0] = true;
+                p.events.push((p.time, "Pęka rura, a wtrysk nie rusza"));
+            }
+            Mishap::Water => {
+                p.backup.dead = [true; 2];
+                p.events.push((p.time, "Stają pompy zasilające, a wtrysk nie rusza"));
+            }
+        }
+    }
+    fn mend(self, p: &mut Plant) {
+        match self {
+            Mishap::Grid => for u in p.backup.units.iter_mut().filter(|u| u.kind == Source::Diesel) { u.left = 1.0 },
+            _ => (p.backup.dead[0], p.injection_ok) = (false, true),
+        }
+        p.events.push((p.time, if self == Mishap::Grid { "Ekipa uruchomiła diesla" } else { "Ekipa naprawiła wtrysk" }));
+    }
+    pub fn truth(self) -> &'static str {
+        match self {
+            Mishap::Grid => "Zniknęła sieć, a generator diesla nie ruszył. Bez prądu nie działała żadna duża pompa.",
+            Mishap::Rupture => "Pękła rura i woda uciekała do obudowy, a pompy głównego wtrysku nie ruszyły.",
+            Mishap::Water => "Stanęły pompy zasilające, a pompy głównego wtrysku nie ruszyły. Woda w reaktorze wrzała, a nowej nie było.",
+        }
+    }
+}
+
+/// Przebieg naglej awarii.
+#[derive(Clone, Debug)]
+pub struct Crisis {
+    pub kind: Mishap,
+    pub at: f64,
+    /// Awaria juz trwa.
+    pub on: bool,
+    /// Gra jeszcze o niej nie powiedziala.
+    pub alarm: bool,
+    pub fixed: Option<f64>,
+    /// Ile sekund rdzen wystawal z wody.
+    pub bare: f64,
+    /// Skazenie poza elektrownia.
+    out: f64,
+    /// Kto dolewal wode: wozy, zbiornik z azotem, drugi wtrysk. I czy gracz otworzyl zawory.
+    helped: [bool; 3],
+    blown: bool,
+}
+
+/// Co gra ma powiedziec o zepsutej pompie.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum News {
+    Broke,
+    Stopped,
+    Mended,
+}
+/// Tyle punktow kosztuje blok, ktory stanal przez jedna pompe. Tyle sekund potem konczy sie dyzur: rozruch jest dlugi,
+/// a miasto i tak kupilo juz prad gdzie indziej.
+const HALTED: f64 = 30.0;
+pub const AFTER: f64 = 3600.0;
+
+/// Staje jedna pompa. Miasto dalej chce pradu, wiec liczy sie to, na ile starczaja pozostale.
+#[derive(Clone, Debug)]
+pub struct Stall {
+    pub of: Circle,
+    /// Los: ktora pompa tego obiegu.
+    which: f64,
+    pub at: f64,
+    /// Numer zepsutej pompy, gdy juz stanela.
+    pub number: Option<usize>,
+    /// Czego gra jeszcze nie powiedziala.
+    pub news: Option<News>,
+    pub fixed: Option<f64>,
+    /// Kiedy reaktor wylaczyl sie, bo tej pompy brakowalo.
+    pub stopped: Option<f64>,
 }
 
 /// Za co odjeto punkty: opis, wartosc i ile.
@@ -112,9 +227,15 @@ pub struct Shift {
     pub pair: Option<Pair>,
     /// Jakiej czesci pradu chce miasto o kazdej godzinie.
     pub load: Vec<f64>,
+    /// O ile prawdziwe miasto rozni sie od tej prognozy o kazdej godzinie. Puste: wcale.
+    pub swerve: Vec<f64>,
     /// Prad przy pelnej mocy [MW].
     pub full: f64,
     pub fault: Place,
+    /// Nagla awaria zamiast ukrytej usterki.
+    pub crisis: Option<Crisis>,
+    /// Awaria jednej pompy zamiast ukrytej usterki.
+    pub stall: Option<Stall>,
     /// Dokad mozna wyslac ekipe.
     pub list: [Place; 5],
     luck: f64,
@@ -168,7 +289,7 @@ impl Shift {
         let luck = roll(s);
         let from = 3600.0 * (3.0 + 11.0 * roll(s));
         Shift {
-            pair: None, load, full, fault: Place::Gauge, list: Place::list(&crate::plant::BWR), luck, from, drill: false, then: None, also: None,
+            pair: None, crisis: None, stall: None, load, swerve: vec![], full, fault: Place::Gauge, list: Place::list(&crate::plant::BWR), luck, from, drill: false, then: None, also: None,
             fixed: None, team: None, wrong: 0,
             need: 0.0, short: 0.0, over: 0.0,
             scrams: 0, down: [false; 2], bare: [false; 2],
@@ -181,6 +302,110 @@ impl Shift {
         self.list = Place::list(k);
         self.fault = all[(self.luck * all.len() as f64) as usize];
         self
+    }
+    /// W co drugim dyzurze zamiast powolnej usterki przychodzi nagla awaria, miedzy pierwsza a szosta godzina.
+    pub fn risky(self, seed: u64, k: &Spec) -> Self {
+        let s = &mut seed.rotate_left(17);
+        let (some, which, when) = (roll(s) < 0.5, roll(s), roll(s));
+        let all = Mishap::list(k);
+        if !some || all.is_empty() { return self }
+        self.struck(all[(which * all.len() as f64) as usize], 3600.0 * (1.0 + 5.0 * when))
+    }
+    pub fn struck(mut self, kind: Mishap, at: f64) -> Self {
+        // Usterki nie bedzie: ekipa wyslana przed awaria niczego nie znajdzie.
+        self.from = 2.0 * DAY;
+        self.crisis = Some(Crisis { kind, at, on: false, alarm: false, fixed: None, bare: 0.0, out: 0.0, helped: [false; 3], blown: false });
+        self
+    }
+    /// W co drugim dyzurze bez naglej awarii staje jedna pompa. Obieg nie zalezy od tego, ile ma pomp.
+    pub fn flaky(self, seed: u64, p: &Plant) -> Self {
+        let s = &mut seed.rotate_left(41);
+        let (some, of, which, when) = (roll(s) < 0.5, roll(s), roll(s), roll(s));
+        let all: Vec<Circle> = [Circle::Feed, Circle::Cool, Circle::Recirc].into_iter().filter(|c| p.pumps.iter().any(|x| x.of == *c && !x.inside)).collect();
+        if !some || self.crisis.is_some() || all.is_empty() { return self }
+        self.stalled(all[(of * all.len() as f64) as usize], which, 3600.0 * (1.0 + 11.0 * when))
+    }
+    pub fn stalled(mut self, of: Circle, which: f64, at: f64) -> Self {
+        self.from = 2.0 * DAY;
+        self.stall = Some(Stall { of, which, at, number: None, news: None, fixed: None, stopped: None });
+        self
+    }
+    /// Miasto ma juz prad skads indziej, wiec braki sie nie licza.
+    pub fn excused(&self) -> bool {
+        self.raging().is_some() || self.stall.as_ref().is_some_and(|s| s.stopped.is_some())
+    }
+    /// Pompa, ktora stoi zepsuta.
+    pub fn broken(&self) -> Option<&Stall> {
+        self.stall.as_ref().filter(|s| s.number.is_some() && s.fixed.is_none())
+    }
+    fn halt(&mut self, p: &mut Plant) {
+        let Some(s) = self.stall.as_mut().filter(|s| s.number.is_none() && p.time >= s.at) else { return };
+        let all: Vec<usize> = (0..p.pumps.len()).filter(|&n| p.pumps[n].of == s.of && !p.pumps[n].inside).collect();
+        // Psuje sie ta, ktora pracuje. Gdy stoja wszystkie, awaria czeka.
+        let busy: Vec<usize> = all.into_iter().filter(|&n| p.running(n)).collect();
+        if busy.is_empty() { return }
+        let n = busy[(s.which * busy.len() as f64) as usize];
+        p.wreck_pump(n);
+        (s.number, s.news) = (Some(p.pumps[n].number), Some(News::Broke));
+        p.events.push((p.time, "Psuje się pompa"));
+    }
+    /// Co pokazala awaria pompy.
+    pub fn spare(&self) -> Option<&'static str> {
+        let s = self.stall.as_ref().filter(|s| s.number.is_some())?;
+        Some(if s.stopped.is_some() {
+            "Bez tej pompy reaktor się wyłączył. Gdy obok stoi zapasowa, blok pracuje dalej. Czasem wystarcza też szybkie zmniejszenie mocy."
+        } else {
+            "Reaktor pracował dalej, bo wody nie zabrakło. Pompę dało się naprawić bez wyłączania bloku."
+        })
+    }
+    /// Nagla awaria, ktora juz trwa.
+    pub fn raging(&self) -> Option<&Crisis> {
+        self.crisis.as_ref().filter(|c| c.on)
+    }
+    /// Dokad mozna teraz wyslac ekipe.
+    pub fn places(&self) -> Vec<Place> {
+        if self.raging().is_some() { return vec![Place::Diesel, Place::Injection] }
+        self.broken().map(|_| Place::Pump).into_iter().chain(self.list).collect()
+    }
+    /// Krok naglej awarii.
+    fn rage(&mut self, p: &mut Plant, dt: f64) {
+        let Some(c) = &mut self.crisis else { return };
+        if !c.on {
+            if p.time < c.at || self.wreck.is_some() { return }
+            (c.on, c.alarm) = (true, true);
+            // Kto byl w drodze do zwyklej usterki, wraca.
+            self.team = None;
+            c.kind.strike(p);
+        }
+        if p.backup.dead[1] { p.feed_on = false }
+        if p.bare() > 0.02 { c.bare += dt }
+        c.out = p.dose.out;
+        c.blown |= p.blow;
+        let spare = p.backup.spare && p.backup.spare_ok && p.injection > 0.0 && c.fixed.is_none();
+        for (h, now) in c.helped.iter_mut().zip([p.hosed > 0.0, p.backup.gush > 0.0, spare]) { *h |= now }
+        if p.time >= c.at + CRISIS { self.done = true }
+    }
+    /// Co uratowalo rdzen albo co by pomoglo.
+    pub fn lesson(&self) -> Option<&'static str> {
+        let c = self.raging()?;
+        let grid = c.kind == Mishap::Grid;
+        Some(if self.wreck.is_some() {
+            match c.kind {
+                Mishap::Grid if c.blown && !c.helped[1] => "Otwarte zawory wypuściły wodę, a nie było czym jej szybko zastąpić. Taki ruch pomaga tylko wtedy, gdy masz zbiornik z azotem. Tu trzeba było wysłać ekipę do diesla.",
+                Mishap::Grid => "Trzeba było szybko wysłać ekipę do diesla. Przy budowie więcej czasu dają akumulatory albo zbiornik z azotem.",
+                _ => "Trzeba było szybko wysłać ekipę do pomp wtrysku. Przy budowie pomaga drugi, niezależny wtrysk.",
+            }
+        } else if c.helped[2] && !grid {
+            "Rdzeń uratował drugi wtrysk, za który zapłacono przy budowie."
+        } else if c.helped[0] {
+            "Rdzeń uratowała woda z wozów strażackich. Popłynęła, bo w reaktorze było już niskie ciśnienie."
+        } else if c.fixed.is_some() && c.helped[1] {
+            "Zbiornik z azotem dał czas, a ekipa zdążyła z naprawą."
+        } else if c.fixed.is_some() {
+            "Rdzeń uratowała szybka naprawa."
+        } else {
+            "Rdzeń przetrwał, ale zapas już się kończył. Następnym razem wyślij ekipę."
+        })
     }
     /// Dyzur w dwoch blokach. Usterka przychodzi wieczorem, zeby bylo co wybierac: miasto chce wtedy duzo, a w nocy malo.
     pub fn twins(seed: u64, full: f64, k: [&Spec; 2]) -> Self {
@@ -215,11 +440,46 @@ impl Shift {
         self.from.is_infinite()
     }
 
-    /// Ile pradu chce miasto po `t` sekundach dyzuru [MW].
-    pub fn demand(&self, t: f64) -> f64 {
+    /// Prawdziwe miasto: trzy razy na dobe przez kilka godzin chce wyraznie wiecej albo mniej, niz mowi prognoza.
+    pub fn moody(mut self, seed: u64) -> Self {
+        let s = &mut seed.rotate_left(29);
+        self.swerve = vec![0.0; 25];
+        for part in 0..3 {
+            // Kazda zmiana ma swoja czesc doby, wiec sie nie znosza. Pierwsze dwie godziny sa zgodne z prognoza.
+            let from = 2 + 7 * part + (3.0 * roll(s)) as usize;
+            let long = 3 + (2.0 * roll(s)) as usize;
+            let size = 0.10 + 0.06 * roll(s);
+            let up = roll(s) < 0.5;
+            // Wieczorem i po poludniu miasto chce prawie wszystkiego, wiec w gore nie ma juz miejsca.
+            let room = (from..from + long).map(|h| 0.98 - self.load[h]).fold(1.0, f64::min);
+            let v = if up && room > 0.08 { size.min(room) } else { -size };
+            for h in from..from + long { self.swerve[h] = v.max(0.5 - self.load[h]) }
+        }
+        self
+    }
+    /// W duzym zleceniu bywaja dwie usterki. Druga przychodzi kilka godzin po pierwszej.
+    pub fn doubled(mut self, seed: u64, always: bool, bypass: bool, k: &Spec) -> Self {
+        let s = &mut seed.rotate_left(53);
+        let (some, which, when) = (roll(s) < 0.5, roll(s), roll(s));
+        if self.crisis.is_some() || self.stall.is_some() || !(some || always) { return self }
+        let all: Vec<Place> = Place::faults(k).into_iter().filter(|p| *p != self.fault && (bypass || *p != Place::Bypass)).collect();
+        if all.is_empty() { return self }
+        self.also = Some((all[(which * all.len() as f64) as usize], self.from + 3600.0 * (2.0 + 3.0 * when), None));
+        self
+    }
+
+    fn along(&self, v: &[f64], t: f64) -> f64 {
         let h = (t / 3600.0).clamp(0.0, 24.0);
         let n = (h as usize).min(23);
-        self.full * (self.load[n] + (self.load[n + 1] - self.load[n]) * (h - n as f64))
+        v[n] + (v[n + 1] - v[n]) * (h - n as f64)
+    }
+    /// Ile pradu miasto mialo chciec po `t` sekundach dyzuru [MW].
+    pub fn forecast(&self, t: f64) -> f64 {
+        self.full * self.along(&self.load, t)
+    }
+    /// Ile pradu chce naprawde.
+    pub fn demand(&self, t: f64) -> f64 {
+        self.forecast(t) + if self.swerve.is_empty() { 0.0 } else { self.full * self.along(&self.swerve, t) }
     }
     /// Godzina na zegarze.
     pub fn clock(t: f64) -> String {
@@ -232,6 +492,7 @@ impl Shift {
     }
     /// Jakiej czesci pradu teraz brakuje miastu, ponad to, co wyrowna siec.
     pub fn lack(&self, p: &Plant) -> f64 {
+        if self.excused() { return 0.0 }
         let d = self.demand(p.time);
         ((d - self.given(p) - SLACK * self.full) / d).clamp(0.0, 1.0)
     }
@@ -252,12 +513,23 @@ impl Shift {
         if self.done { return }
         p.wanted = Some(self.demand(p.time));
         self.asked(p, 0);
+        self.rage(p, dt);
+        self.halt(p);
         Self::ail(self.fault, p, p.time - self.from, self.fixed.is_some(), dt);
         if let Some((to, from, fixed)) = self.also { Self::ail(to, p, p.time - from, fixed.is_some(), dt) }
         if let Some((to, end)) = self.team {
             if p.time >= end {
                 self.team = None;
-                if to == self.fault && end - CHECK >= self.from && self.fixed.is_none() {
+                if let Some(c) = self.crisis.as_mut().filter(|c| c.on) {
+                    if to == c.kind.cure() && c.fixed.is_none() {
+                        c.fixed = Some(p.time);
+                        c.kind.mend(p);
+                    } else { self.miss(p) }
+                } else if let Some(s) = self.stall.as_mut().filter(|_| to == Place::Pump) {
+                    (s.fixed, s.news) = (Some(p.time), Some(News::Mended));
+                    for x in p.pumps.iter_mut().filter(|x| x.dead) { x.dead = false }
+                    p.events.push((p.time, "Ekipa naprawiła pompę"));
+                } else if to == self.fault && end - CHECK >= self.from && self.fixed.is_none() {
                     self.fixed = Some(p.time);
                     p.events.push((p.time, "Ekipa znalazła usterkę i ją naprawiła"));
                     if let Some((next, wait)) = self.then.take() {
@@ -324,10 +596,11 @@ impl Shift {
             Some(q) if self.mending().is_some() => Some(self.fault).filter(|_| here(q.sick)),
             q => self.team.map(|t| t.0).filter(|_| here(q.as_ref().map_or(n, |q| q.sent))),
         };
-        p.crew = (!self.quiet()).then(|| crate::pilot::Crew { at, fixed: self.left() == 0, ask: None });
+        p.crew = (!self.quiet()).then(|| crate::pilot::Crew { at, fixed: self.crisis.is_none() && self.stall.is_none() && self.left() == 0, ask: None });
     }
     /// Ile usterek czeka jeszcze na naprawe.
     pub fn left(&self) -> usize {
+        if self.crisis.is_some() || self.stall.is_some() { return 0 }
         self.fixed.is_none() as usize + self.also.is_some_and(|o| o.2.is_none()) as usize
     }
     fn miss(&mut self, p: &mut Plant) {
@@ -361,7 +634,18 @@ impl Shift {
     /// Co sie stalo w bloku o tym numerze.
     fn look(&mut self, p: &mut Plant, n: usize) {
         self.piloted |= p.pilot.as_ref().is_some_and(|q| q.moved());
-        if p.scram.is_some() && !self.down[n] { self.scrams += 1 }
+        // Po naglej awarii reaktor ma sie wylaczyc.
+        if p.scram.is_some() && !self.down[n] && !self.excused() {
+            // Braki sprzed postoju licza sie wobec calej doby, a nie tylko tego, co minelo.
+            let rest: f64 = (0..288).map(|k| (k as f64 + 0.5) * EVERY).filter(|t| *t > p.time).map(|t| self.demand(t) * EVERY / 3600.0).sum();
+            match self.stall.as_mut().filter(|s| s.number.is_some() && s.fixed.is_none()) {
+                Some(s) => {
+                    (s.stopped, s.news) = (Some(p.time), Some(News::Stopped));
+                    self.need += rest;
+                }
+                None => self.scrams += 1,
+            }
+        }
         self.down[n] = p.scram.is_some();
         if p.bare() > 0.02 && !self.bare[n] {
             self.bare[n] = true;
@@ -372,11 +656,14 @@ impl Shift {
     /// Rachunek dla miasta: `mw` to prad, ktory teraz dostaje.
     fn count(&mut self, mw: f64, now: f64, dt: f64) {
         let (d, slack, hours) = (self.demand(now), SLACK * self.full, dt / 3600.0);
-        self.need += d * hours;
-        self.short += (d - mw - slack).max(0.0) * hours;
-        self.over += (mw - d - slack).max(0.0) * hours;
+        if !self.excused() {
+            self.need += d * hours;
+            self.short += (d - mw - slack).max(0.0) * hours;
+            self.over += (mw - d - slack).max(0.0) * hours;
+        }
         if now >= self.trace.len() as f64 * EVERY { self.trace.push((mw / self.full) as f32) }
-        if now >= DAY && !self.drill { self.done = true }
+        let end = self.stall.as_ref().and_then(|s| s.stopped).map_or(DAY, |t| t + AFTER);
+        if now >= end && !self.drill { self.done = true }
     }
     /// Po zniszczeniu reaktora jest chwila, zeby zobaczyc, co sie stalo.
     pub fn watch(&mut self, dt: f32) {
@@ -400,6 +687,14 @@ impl Shift {
             ("Wyłączenia reaktora (SCRAM)", self.scrams.to_string(), 10.0 * self.scrams as f64),
             ("Ekipa wysłana na próżno", self.wrong.to_string(), waste(self.wrong)),
         ];
+        if let Some(c) = self.raging() {
+            let min = c.bare / 60.0;
+            v.push(("Rdzeń odsłonięty, bez wody", format!("{} min", crate::app::num(min, 0)), (min - DRY).clamp(0.0, 50.0)));
+            v.push(("Skażenie poza elektrownią", crate::tr::tr(if c.out > FOUL { "jest" } else { "brak" }).into(), if c.out > FOUL { 30.0 } else { 0.0 }));
+            if c.fixed.is_none() { v.push(("Zepsute urządzenie nienaprawione", String::new(), 15.0)) }
+        }
+        if self.stall.as_ref().is_some_and(|s| s.stopped.is_some()) { v.push(("Blok stanął przez jedną pompę", String::new(), HALTED)) }
+        if self.broken().is_some() { v.push(("Zepsute urządzenie nienaprawione", String::new(), 15.0)) }
         if self.left() > 0 { v.push((if self.mending().is_some() { "Usterka nienaprawiona" } else { "Usterka nieznaleziona" }, String::new(), MISSED * self.left() as f64)) }
         v
     }

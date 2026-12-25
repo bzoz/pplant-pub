@@ -106,7 +106,9 @@ impl App {
                     } else if t.plant.spec.gas.is_some() {
                         format!("{} {} °C.", tr("Najgorętsza kula miała"), num(t.plant.bed.top, 0))
                     } else {
-                        tr("Rdzeń jest cały.").into()
+                        // Zapas: dwa projekty, ktore zdaly, moga byc od siebie bardzo rozne.
+                        let water = if t.dry < 1.0 { tr("Rdzeń cały czas był pod wodą.").to_string() } else { format!("{} {} min.", tr("Rdzeń jest cały, choć wystawał z wody:"), num((t.dry / 60.0).max(1.0), 0)) };
+                        if t.tight > 0.0 { format!("{water} {} {}%.", tr("Ciśnienie w obudowie względem granicy:"), num(100.0 * t.tight, 0)) } else { water }
                     };
                     // Gotowa regule widac dopiero po drugiej porazce, a przy pelnej mocy mowi sie, co nie nadazylo.
                     let help = match t.case {
