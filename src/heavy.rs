@@ -153,6 +153,17 @@ mod tests {
         assert!(p.rods == rods && p.neutrons < 0.03 && p.bath.level == 0.0);
     }
 
+    /// Ponizej 90% moderatora automat gasi reaktor i mowi, dlaczego; powyzej milczy.
+    #[test]
+    fn automat_mowi_o_braku_moderatora() {
+        for (left, said) in [(0.93, 0), (0.85, 1)] {
+            let mut p = ready();
+            (p.bath.mass, p.bath.level) = (left, left);
+            p.run(120.0);
+            assert_eq!(p.events.iter().filter(|e| e.1.starts_with("Mało moderatora")).count(), said, "{left}: {:?}", p.events);
+        }
+    }
+
     #[test]
     fn para_dodaje_mocy() {
         assert!(HEAVY.void_coef > 0.0);

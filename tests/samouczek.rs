@@ -4356,3 +4356,257 @@ fn dwa_bloki_mowia_prawde() {
         }
     });
 }
+
+/// Dyzur w CANDU i wyrwany pret w BWR.
+const FOAM_AND_WATERS: [&str; 2] = ["Dyżur w CANDU", "Wyrwany pręt w BWR"];
+
+#[test]
+fn w_dyzurze_candu_i_przy_precie_bwr_nie_czeka_sie_dlugo() {
+    std::thread::scope(|t| for name in FOAM_AND_WATERS { t.spawn(move || clocked(name)); });
+}
+
+/// Liczby z tych dwoch lekcji zgadzaja sie z modelem w chwili, gdy gracz je czyta.
+#[test]
+fn dyzur_candu_i_pret_bwr_mowia_prawde() {
+    use elektrownia::plant::{Plant, Trip, BWR, PWR};
+    use elektrownia::shift::{Place as Spot, Shift, CHECK};
+    type P = Plant;
+    type D = Shift;
+    // Co byloby dalej, gdyby nikt nie wyslal ekipy.
+    fn alone(p: &P, d: &D, secs: f64, stop: impl Fn(&P) -> bool) -> P {
+        let (mut p, mut q) = (p.clone(), Shift::drill(d.full, Spot::Cooling));
+        (q.fault, q.from) = (d.fault, d.from);
+        let end = p.time + secs;
+        while p.time < end && !stop(&p) { p.step(); q.step(&mut p, 0.01) }
+        p
+    }
+    fn part(p: &P) -> f64 { p.power() / p.spec.rated }
+    fn after(p: &P, secs: f64) -> P { let mut q = p.clone(); q.run(secs); q }
+    fn torn(k: elektrownia::plant::Spec, x: f64) -> P {
+        let mut p = P::new(k);
+        p.run(1.0);
+        p.auto = false;
+        p.eject(x);
+        p
+    }
+    let facts: Vec<(usize, &str, usize, &str, fn(&P, &D) -> bool)> = vec![
+        (0, "Znajdź usterkę", 0, "jedna liczba powoli", |p, d| {
+            let q = alone(p, d, 3600.0, |_| false);
+            println!("zbiornik: moderator {:.3} -> {:.3}, prad {:.1} -> {:.1}, stabilizator {:.3} -> {:.3}, bar {:.2} -> {:.2}", p.bath.level, q.bath.level, p.electric, q.electric, p.primary.level, q.primary.level, p.primary.p, q.primary.p);
+            p.bath.level < 0.97 && p.bath.level - q.bath.level > 0.03 && (p.electric - q.electric).abs() < 2.0 && (0.59..0.61).contains(&q.primary.level) && (p.primary.p - q.primary.p).abs() < 0.5
+        }),
+        (0, "Poczekaj na ekipę", 0, "ubędzie ok. 1%", |p, d| {
+            let (q, low) = (alone(p, d, CHECK, |_| false), alone(p, d, 20_000.0, |p| p.drained()));
+            println!("w 20 minut {:.4}, granica po {:.0} min", p.bath.level - q.bath.level, (low.time - p.time) / 60.0);
+            CHECK == 1200.0 && (0.008..0.0149).contains(&(p.bath.level - q.bath.level)) && low.bath.level > 0.89 && low.time - p.time > 4.0 * CHECK
+        }),
+        (0, "Zobacz, co się nie zmieniło", 0, "w kilka minut miasto straciłoby cały prąd", |p, _| {
+            let mut q = p.clone();
+            (q.bath.mass, q.bath.level) = (0.895, 0.895);
+            let q = after(&q, 600.0);
+            println!("ponizej 90%: prety {:.2}, prad {:.0} MW", q.rods, q.electric);
+            p.bath.level > 0.995 && (530.0..560.0).contains(&p.electric) && q.rods > 0.95 && q.electric < 0.05 * p.electric && q.scram.is_none()
+        }),
+        (0, "Porównuj cztery liczby", 0, "w kwadrans dolewa ją do 60%", |p, d| {
+            // Bez usterki ta sama zmiana mocy: najpierw ubywa, a po kwadransie znow jest prawie 60%.
+            let mut h = P::new(p.spec);
+            h.target = 0.8;
+            h.run(250.0);
+            let low = h.primary.level;
+            h.run(650.0);
+            let q = alone(p, d, 900.0 - p.time, |_| false);
+            println!("po kwadransie: zdrowy {low:.3} -> {:.3}, chory {:.3}", h.primary.level, q.primary.level);
+            low < 0.55 && h.primary.level > 0.585 && q.primary.level < 0.5 && p.target == 0.8 && p.bath.level > 0.99
+        }),
+        (0, "Znajdź drugą usterkę", 0, "już tyle, ile umie", |p, d| {
+            let q = alone(p, d, 1800.0, |_| false);
+            println!("rurki: doplyw {:.3} -> {:.3}, stabilizator {:.3} -> {:.3}, na zewnatrz {:.3}, w obudowie {:.1}, basen {:.0}", p.keeper.flow, q.keeper.flow, p.primary.level, q.primary.level, p.dose.outside, p.dose.inside, p.pool_mass - p.spec.sump);
+            p.keeper.flow > 0.4 && q.keeper.flow - p.keeper.flow < 0.02 && q.primary.level < p.primary.level - 0.02 && p.pool_mass - p.spec.sump < 100.0 && p.dose.outside > 0.13 && p.events.iter().any(|e| e.1 == "Alarm: promieniotwórcza para w wytwornicy")
+        }),
+        (0, "Poczekaj na ekipę", 1, "Gdyby stabilizator się opróżnił", |p, d| {
+            let q = alone(p, d, 20_000.0, |p| p.scram.is_some());
+            println!("rurki: SCRAM po {:.0} min przy {:.3}", (q.time - p.time) / 60.0, q.primary.level);
+            q.scram.unwrap().0 == Trip::PressureLow && q.primary.level < 0.1 && q.time - p.time > 4.0 * CHECK
+        }),
+        (0, "Patrz, jak wraca woda", 0, "automat nadrabia", |p, d| d.fixed.is_some() && p.keeper.flow > 0.1),
+        (0, "Znajdź trzecią usterkę", 0, "Znasz już ślady", |p, d| {
+            // Podpowiedz pojawia sie ponizej 98 barow.
+            let q = alone(p, d, 20_000.0, |p| p.time > 900.0 && p.primary.p < 98.0);
+            println!("prysznic: po {:.0} min {:.1} bar, grzalki {:.2}, stabilizator {:.3}, prad {:.0}", (q.time - p.time) / 60.0, q.primary.p, q.keeper.heating, q.primary.level, q.electric);
+            q.keeper.heating > 0.99 && (0.59..0.61).contains(&q.primary.level) && q.bath.level > 0.99 && (530.0..560.0).contains(&q.electric) && alone(&q, d, 20_000.0, |p| p.scram.is_some()).time - q.time > 3.0 * CHECK
+        }),
+        (0, "Poczekaj na ekipę", 2, "Poniżej 86 barów", |p, d| { let q = alone(p, d, 20_000.0, |p| p.scram.is_some()); println!("prysznic: SCRAM przy {:.2}", q.primary.p); q.scram.unwrap().0 == Trip::PressureLow && (85.5..86.5).contains(&q.primary.p) }),
+        (0, "Zapamiętaj trzy ślady", 0, "Prąd za każdym razem był dobry", |p, _| (530.0..560.0).contains(&p.electric) && p.scram.is_none()),
+        (1, "Wyłącz automat", 0, "ułamku sekundy", |p, _| { let mut q = p.clone(); q.eject(0.0085); while q.scram.is_none() { q.step() } println!("w rdzeniu {:.3} pary, SCRAM po {:.3} s", p.void, q.time - p.time); q.time - p.time < 0.1 && (0.38..0.43).contains(&p.void) }),
+        (1, "Wyrwij pręt", 0, "opadła do ok. 120%", |_, _| {
+            // To samo w PWR: skok ponad piec razy, a potem ani razu ponizej pelnej mocy.
+            let (mut q, mut low) = (torn(PWR, 0.007), 9.0f64);
+            q.run(1.0);
+            for _ in 0..600 { q.run(0.1); low = low.min(part(&q)) }
+            println!("PWR: szczyt {:.2}, najmniej {low:.3}, po minucie {:.3}", q.peak / q.spec.rated, part(&q));
+            q.peak > 5.0 * q.spec.rated && low > 1.15 && (1.17..1.25).contains(&part(&q))
+        }),
+        (1, "Znajdź drugi hamulec", 0, "niższa niż przed awarią", |p, _| {
+            let was = P::new(BWR);
+            println!("BWR: szczyt {:.2}, teraz {:.3}, para {:.3} -> {:.3}", p.peak / p.spec.rated, part(p), was.void, p.void);
+            p.peak > 5.0 * p.spec.rated && part(p) < 0.92 && p.void > was.void + 0.02 && p.rods < 0.35
+        }),
+        (1, "Zmniejsz moc", 0, "ponad 20% za wysoko", |p, _| { println!("BWR: moc {:.3}", part(p)); (1.2..1.27).contains(&part(p)) && (1.2..1.36).contains(&part(&after(p, 1200.0))) }),
+        // Zle odpowiedzi: ile czasu jest na ich cofniecie i czy naprawde szkodza tak, jak mowi rada.
+        (1, "Zmniejsz moc", 0, "Nie używaj SCRAM", |p, _| {
+            let with = |f: fn(&mut P), secs: f64| { let mut q = p.clone(); f(&mut q); q.run(secs); q };
+            let mut dry = with(|p| p.feed_on = false, 0.0);
+            while dry.bare() == 0.0 { dry.run(1.0) }
+            let mut warm = with(|p| p.cooling_set = 0.0, 0.0);
+            while warm.turbine_on { warm.run(1.0) }
+            let (shut, stop, past) = (with(|p| p.isolate = true, 60.0), with(|p| p.stop_turbine("Turbina odcięta ręcznie"), 60.0), with(|p| (p.bypass_auto, p.bypass_set) = (false, 1.0), 120.0));
+            println!("bez zasilajacej odsloniety po {:.0} s; bez chlodzacej turbina staje po {:.0} s; zawor: {:.0} bar, moc {:.2}; turbina: {:.0} bar, {:.2}; obejscie: woda {:.0} -> {:.0} st., {:.2}, przedtem {:.0} bar i {:.2}", dry.time - p.time, warm.time - p.time, shut.pressure(), part(&shut), stop.pressure(), part(&stop), p.feed_temp, past.feed_temp, part(&past), p.pressure(), part(p));
+            (60.0..90.0).contains(&(dry.time - p.time)) && warm.time - p.time < 60.0 && [&shut, &stop].iter().all(|q| q.pressure() > p.pressure() + 5.0 && part(q) > part(p) + 0.1) && past.feed_temp < p.feed_temp - 20.0 && part(&past) > part(p)
+        }),
+        (1, "Porównaj z PWR", 0, "do ok. 65%", |p, _| {
+            let q = after(p, 1200.0);
+            let mut w = torn(PWR, 0.007);
+            w.run(60.0);
+            w.recirc_on = false;
+            let from = w.time;
+            while !w.ruptured && w.time < from + 1800.0 { w.run(1.0) }
+            println!("BWR: {:.3}, po 20 min {:.3}, stopione {:.3}; PWR peka po {:.0} s, scram {:?}", part(p), part(&q), q.melted(), w.time - from, w.scram);
+            (0.60..0.70).contains(&part(p)) && (0.62..0.68).contains(&part(&q)) && q.bare() == 0.0 && q.melted() == 0.0 && p.scram.is_none() && w.ruptured && w.scram.is_none()
+        }),
+        (1, "Zatrzymaj turbinę", 0, "moc jest bezpieczna", |p, _| { let q = after(p, 1200.0); q.melted() == 0.0 && q.bare() == 0.0 && q.pressure() < 75.0 }),
+        (1, "Zrozum, dlaczego wzrosła", 0, "ok. 65 °C", |p, _| {
+            let q = after(p, 1200.0);
+            println!("woda {:.0} st., para {:.3}, moc {:.3}, potem {:.0} st. i {:.3}", p.feed_temp, p.void, part(p), q.feed_temp, part(&q));
+            part(p) > 1.0 && !p.recirc_on && [p, &q].iter().all(|p| (60.0..70.0).contains(&p.feed_temp)) && part(&q) > 1.0 && q.melted() == 0.0 && q.bare() == 0.0
+        }),
+        (1, "Poczekaj na pręty", 0, "pozostałe i tak wystarczą", |p, _| { let q = after(p, 1200.0); q.neutrons < 1.0e-3 && q.melted() == 0.0 }),
+    ];
+    std::thread::scope(|t| {
+        for (n, (k, step, skip, words, ok)) in facts.into_iter().enumerate() {
+            t.spawn(move || {
+                let mut b = app(called(FOAM_AND_WATERS[k]), &format!("woda-{n}"), SCREENS[0]);
+                // Kroki z tym samym tytulem: ktory z kolei.
+                for part in &["Znajdź drugą usterkę", "Znajdź trzecią usterkę"][..skip] { until(&mut b, part) }
+                until(&mut b, step);
+                assert!(b.lesson.as_ref().unwrap().step().unwrap().text.contains(words), "{step}: nie ma {words}");
+                let r = b.run.as_ref().unwrap();
+                let none = Shift::new(0, 1.0);
+                assert!(ok(&r.plant, r.shift.as_ref().unwrap_or(&none)), "{}: {step}: {words}", FOAM_AND_WATERS[k]);
+            });
+        }
+        // Kto dlugo czeka z turbina, widzi to samo: chlodniejsza woda, mniej pary, wieksza moc.
+        for wait in [0.0, 1200.0] { t.spawn(move || {
+            let mut b = app(called(FOAM_AND_WATERS[1]), &format!("woda-ciepla-{wait}"), SCREENS[0]);
+            until(&mut b, "Zatrzymaj turbinę");
+            plant(&mut b).run(wait);
+            let (hot, foam) = (plant(&mut b).feed_temp, plant(&mut b).void);
+            until(&mut b, "Zrozum, dlaczego wzrosła");
+            let p = plant(&mut b);
+            println!("woda {hot:.0} -> {:.0}, para {foam:.3} -> {:.3}", p.feed_temp, p.void);
+            assert!(hot > 150.0 && p.feed_temp < 70.0 && p.void < foam);
+        }); }
+    });
+    // Cztery usterki, o ktorych mowi koniec lekcji: te trzy i pompa chlodzaca.
+    let all = Spot::faults(&elektrownia::plan::Fuel::Heavy.spec());
+    assert!(all.len() == 4 && [Spot::Cooling, Spot::Tube, Spot::Spray, Spot::Bath].iter().all(|f| all.contains(f)), "{all:?}");
+    assert!(elektrownia::order::ORDERS.iter().any(|o| o.name == "Kopalnia uranu: 650 MW"));
+}
+
+/// Zadna zla odpowiedz nie konczy kroku: kazda dostaje wyjasnienie, a potem lekcje da sie dokonczyc.
+#[test]
+fn zly_wybor_w_candu_i_przy_precie_bwr_nie_wystarcza() {
+    use elektrownia::plant::Trip;
+    use elektrownia::shift::Place as Spot;
+    type Prank = fn(&mut Bot);
+    fn send(b: &mut Bot, to: Spot) { let now = plant(b).time; post(b).send(to, now) }
+    fn late(b: &mut Bot, h: f64) { let h = plant(b).time / 3600.0 + h; later(b, h) }
+    let stop: Prank = |b| plant(b).trip(Trip::Manual);
+    let auto: Prank = |b| plant(b).auto ^= true;
+    let turbine: Prank = |b| plant(b).stop_turbine("Turbina odcięta ręcznie");
+    let [gauge, cooling, tube, spray, bath]: [Prank; 5] = [|b| send(b, Spot::Gauge), |b| send(b, Spot::Cooling), |b| send(b, Spot::Tube), |b| send(b, Spot::Spray), |b| send(b, Spot::Bath)];
+    let (one, two, three) = ("Znajdź usterkę", "Znajdź drugą usterkę", "Znajdź trzecią usterkę");
+    let list: Vec<(usize, &str, Prank, &str)> = vec![
+        (0, "Patrz, co się zmienia", auto, "Mocy pilnuje automat"),
+        (0, one, gauge, "Ten czujnik mierzy"),
+        (0, one, cooling, "Gdy słabnie ta pompa"),
+        (0, one, tube, "A tam stoi na 60%"),
+        (0, one, spray, "a ono stoi w miejscu"),
+        (0, one, stop, "Reaktor się wyłączył"),
+        (0, one, turbine, "Turbina stoi"),
+        // Kto nie robi nic, traci moderator i dowiaduje sie dlaczego.
+        (0, one, |b| late(b, 2.4), "Moderatora jest mniej niż 90%"),
+        (0, "Poczekaj na ekipę", auto, "Mocy pilnuje automat"),
+        (0, two, gauge, "Ten czujnik mierzy"),
+        (0, two, cooling, "Gdy słabnie ta pompa"),
+        (0, two, spray, "Tu jest odwrotnie"),
+        (0, two, bath, "Zbiornik moderatora jest pełny"),
+        (0, two, |b| late(b, 1.8), "Reaktor się wyłączył"),
+        (0, three, gauge, "Ten czujnik mierzy"),
+        (0, three, cooling, "Gdy słabnie ta pompa"),
+        (0, three, tube, "Spada tylko ciśnienie"),
+        (0, three, bath, "Zbiornik moderatora jest pełny"),
+        (0, three, |b| { late(b, 0.6); send(b, Spot::Tube) }, "Spada tylko ciśnienie"),
+        (0, three, |b| late(b, 1.8), "Reaktor się wyłączył"),
+        (0, three, |b| b.start(), ""),
+        (1, "Wyłącz automat", stop, "Zacznij od nowa"),
+        // Dlugie czekanie z automatem nie rusza pretow tak daleko, zeby lekcja kazala zaczac od nowa.
+        (1, "Wyłącz automat", |b| { late(b, 2.0); plant(b).auto = false; frames(b, 60); assert_eq!((title(b), said(b)), ("Wyrwij pręt", "")) }, ""),
+        (1, "Wyrwij pręt", auto, ">Wyłącz automat"),
+        // Znak > to powrot do wczesniejszego kroku.
+        (1, "Wyrwij pręt", stop, "SCRAM wsunął pręty"),
+        (1, "Poczekaj, aż moc się ustali", |b| plant(b).eject(0.0085), "Brakuje już dwóch prętów"),
+        (1, "Poczekaj, aż moc się ustali", |b| b.start(), ">Wyłącz automat"),
+        (1, "Zmniejsz moc", stop, "SCRAM wsunął pręty"),
+        // Automat widzi za duza moc i od razu robi SCRAM.
+        (1, "Zmniejsz moc", auto, "SCRAM wsunął pręty"),
+        (1, "Zmniejsz moc", |b| { b.a.run.as_mut().unwrap().rods_goal = 0.35; frames(b, 30) }, "Pozostałe pręty"),
+        (1, "Zmniejsz moc", turbine, "Turbina stoi"),
+        (1, "Zmniejsz moc", |b| plant(b).isolate = true, "Otwórz ten zawór"),
+        (1, "Zmniejsz moc", |b| plant(b).feed_on = false, "Bez pompy zasilającej"),
+        (1, "Zmniejsz moc", |b| plant(b).cooling_set = 0.0, "Bez pompy chłodzącej"),
+        (1, "Zmniejsz moc", |b| (plant(b).bypass_auto, plant(b).bypass_set) = (false, 1.0), "Turbina dostaje mniej pary"),
+        (1, "Zmniejsz moc", |b| (plant(b).bypass_auto, plant(b).bypass_set) = (false, 0.0), "Oddaj je automatowi"),
+        (1, "Patrz na pęcherze", |b| plant(b).turbine_on = false, "Turbinę zatrzymasz za chwilę"),
+        (1, "Zatrzymaj turbinę", |b| plant(b).recirc_on = true, "znów pracuje i wypłukuje"),
+        (1, "Zatrzymaj turbinę", stop, "SCRAM wsunął pręty"),
+        (1, "Patrz na trzy liczby", |b| plant(b).recirc_on = true, "znów pracuje i wypłukuje"),
+        (1, "Patrz na trzy liczby", |b| plant(b).roll(), ">Zatrzymaj turbinę"),
+    ];
+    std::thread::scope(|t| {
+        for (n, (k, step, prank, words)) in list.into_iter().enumerate() {
+            t.spawn(move || {
+                let s = SCREENS[n % 2];
+                let mut b = app(called(FOAM_AND_WATERS[k]), &format!("woda-psota-{n}"), s);
+                until(&mut b, step);
+                prank(&mut b);
+                frames(&mut b, 30);
+                let what = format!("{} {}, {step}, psota {n}", s.0, FOAM_AND_WATERS[k]);
+                assert!(words.is_empty() || words.strip_prefix('>').map_or(title(&b) == step && said(&b).contains(words), |w| title(&b) == w), "{what}: {} mowi {:?}", title(&b), said(&b));
+                clear(&b, &what);
+                finish(&mut b, &what);
+                assert!(plant(&mut b).melted() < 0.01, "{what}");
+            });
+        }
+        // Cztery pomylki z rzedu i dopiero wtedy dobre miejsce: miasto dalej ma prad.
+        for (step, wrong) in [(one, [Spot::Gauge, Spot::Cooling, Spot::Tube, Spot::Spray]), (two, [Spot::Gauge, Spot::Cooling, Spot::Spray, Spot::Bath])] {
+            t.spawn(move || {
+                let mut b = app(called(FOAM_AND_WATERS[0]), &format!("woda-cztery-{step}"), SCREENS[0]);
+                until(&mut b, step);
+                for to in wrong {
+                    send(&mut b, to);
+                    while post(&mut b).team.is_some() { frames(&mut b, 1); b.a.run.as_mut().unwrap().speed = 60.0 }
+                    assert_eq!(title(&b), step);
+                }
+                assert!(plant(&mut b).scram.is_none() && !plant(&mut b).drained());
+                finish(&mut b, step);
+            });
+        }
+        // Czekanie bez pompy obiegowej nic nie da: moc sama nie spadnie.
+        t.spawn(|| {
+            let mut b = app(called(FOAM_AND_WATERS[1]), "woda-biernie", SCREENS[0]);
+            until(&mut b, "Zmniejsz moc");
+            later(&mut b, 0.5);
+            assert_eq!(title(&b), "Zmniejsz moc");
+        });
+    });
+}

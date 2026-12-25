@@ -1,20 +1,20 @@
-//! Lekcje o usterkach, ktore zdarzaja sie tylko na dyzurze w HTR i w PWR: po dwie podobne w kazdej, do odroznienia z miernikow.
+//! Lekcje o usterkach, ktore zdarzaja sie tylko na dyzurze: po dwie podobne w HTR i w PWR i trzy w CANDU, do odroznienia z miernikow.
 
 use super::*;
 use crate::shift::{Place as Spot, Shift};
 
 /// Ile usterka trwa juz przed dyzurem [s]: slady widac po pol godzinie, a do SCRAM jest jeszcze ponad poltorej.
-fn age(fault: Spot) -> f64 {
-    match fault { Spot::Blower => 3600.0, Spot::Helium => 5100.0, Spot::Acid => 8100.0, _ => 9600.0 }
+fn age(fault: Spot, heavy: bool) -> f64 {
+    match fault { Spot::Blower => 3600.0, Spot::Helium => 5100.0, Spot::Acid => 8100.0, Spot::Bath => 1500.0, Spot::Tube => 7800.0, _ if heavy => 8400.0, _ => 9600.0 }
 }
 /// Czy cwiczebny dyzur z ta usterka jest z tych lekcji.
 pub fn ours(fault: Spot) -> bool {
-    matches!(fault, Spot::Blower | Spot::Helium | Spot::Acid | Spot::Spray)
+    matches!(fault, Spot::Blower | Spot::Helium | Spot::Acid | Spot::Spray | Spot::Bath | Spot::Tube)
 }
 /// Dyzur z jedna usterka; druga wlacza krok lekcji.
 pub fn post(p: &Plant, fault: Spot) -> Shift {
     let mut d = Shift::drill(p.electric, Spot::Cooling);
-    (d.fault, d.from, d.list) = (fault, p.time - age(fault), Spot::list(&p.spec));
+    (d.fault, d.from, d.list) = (fault, p.time - age(fault, p.spec.heavy), Spot::list(&p.spec));
     d
 }
 /// Nastepna zmiana: ta sama elektrownia, inna usterka.
@@ -115,4 +115,84 @@ pub const TWO_VALVES: Course = Course {
         s("Zapamiętaj ślady", "Automat ukrywa usterkę tym, co ma pod ręką: prętami albo grzałkami. Patrz więc nie tylko na wynik, ale też na to, ile go kosztuje.", Read).show(keeper),
     ],
     end: "Trzecia podobna usterka to pęknięta rurka wytwornicy. Wtedy ubywa wody w stabilizatorze, a dawka na zewnątrz rośnie. W CANDU szukaj tych samych śladów, tylko zamiast boru pilnuj poziomu moderatora.",
+};
+
+/// Nastepna zmiana w CANDU: zbiornik moderatora znow jest pelny, a moc od razu nastawiona na 80%.
+fn next(r: &mut Run, fault: Spot) {
+    if r.shift.as_ref().is_some_and(|d| d.fault == fault) { return }
+    swap(r, fault);
+    let p = &mut r.plant;
+    (p.bath.mass, p.bath.level, p.target) = (1.0, 1.0, 0.8);
+}
+fn tank(r: &Run) -> Vec<(&'static str, String)> {
+    let p = &r.plant;
+    vec![("Prąd do sieci", mw(p.electric)), ("Woda w stabilizatorze", percent(p.primary.level)), ("Moderator w zbiorniku", percent(p.bath.level))]
+}
+fn pipes(r: &Run) -> Vec<(&'static str, String)> {
+    let p = &r.plant;
+    let added = 12.0 * p.spec.primary.map_or(0.0, |l| l.scale) * p.keeper.flow.max(0.0);
+    vec![("Moderator w zbiorniku", percent(p.bath.level)), ("Woda w stabilizatorze", percent(p.primary.level)), ("Dolewana woda", format!("{} kg/s", num(added, 1))), ("Dawka na zewnątrz", sievert(p.dose.outside))]
+}
+fn whole(r: &Run) -> Vec<(&'static str, String)> {
+    let p = &r.plant;
+    vec![("Moderator w zbiorniku", percent(p.bath.level)), ("Woda w stabilizatorze", percent(p.primary.level)), ("Ciśnienie w reaktorze", format!("{} bar", num(p.primary.p, 0))), ("Grzałki", percent(p.keeper.heating))]
+}
+const POST: &[Need] = &[
+    (|p| p.scram.is_some(), "Reaktor się wyłączył i miasto nie ma prądu. Zacznij ten dyżur od nowa.", "Od nowa"),
+    (|p| p.drained(), "Moderatora jest mniej niż 90%, więc automat wsunął pręty. Zacznij ten dyżur od nowa i wyślij ekipę wcześniej.", "Od nowa"),
+    (|p| !p.grid, "Turbina stoi i miasto nie ma prądu. Zacznij ten dyżur od nowa.", "Od nowa"),
+    AUTO,
+];
+/// Ekipa pojechala nie tam: dlaczego to nie moze byc to miejsce.
+fn astray(a: &App) -> Option<(&'static str, &'static str)> {
+    let r = a.run.as_ref()?;
+    let d = r.shift.as_ref()?;
+    let to = d.team?.0;
+    let why = match (to, d.fault) {
+        _ if to == d.fault => return None,
+        (Spot::Gauge, _) => "Ten czujnik mierzy wodę w wytwornicy, a tam nic się nie zmienia. Poczekaj na ekipę i wybierz inne miejsce.",
+        (Spot::Cooling, _) => "Gdy słabnie ta pompa, w skraplaczu rośnie ciśnienie i ubywa prądu. A prąd stoi w miejscu. Poczekaj na ekipę i wybierz inne miejsce.",
+        (Spot::Tube, Spot::Bath) => "Przez pękniętą rurkę ucieka gorąca woda, więc ubywałoby jej w stabilizatorze. A tam stoi na 60%. Poczekaj na ekipę i wybierz inne miejsce.",
+        (Spot::Tube, _) => "Przez pękniętą rurkę ucieka woda, a tu automat bez trudu trzyma w stabilizatorze 60%. Spada tylko ciśnienie. Poczekaj na ekipę i wybierz inne miejsce.",
+        (Spot::Spray, Spot::Bath) => "Zepsuty prysznic obniża ciśnienie w reaktorze, a ono stoi w miejscu. Poczekaj na ekipę i wybierz inne miejsce.",
+        (Spot::Spray, _) => "Zepsuty prysznic obniża ciśnienie, ale wody nie zabiera. Tu jest odwrotnie: ciśnienie stoi, a wody ubywa. Poczekaj na ekipę i wybierz inne miejsce.",
+        _ => "Zbiornik moderatora jest pełny, więc stamtąd nic nie ucieka. Poczekaj na ekipę i wybierz inne miejsce.",
+    };
+    Some((why, if r.speed < 60.0 || r.paused { "60×" } else { "" }))
+}
+/// W trzecim dyzurze gracz sam decyduje, kiedy widac juz dosc.
+fn alone(r: &Run) -> (&'static str, &'static str) {
+    if !steady(&r.plant) || r.plant.primary.p > 98.0 { return (if r.speed < 60.0 || r.paused { "60×" } else { "" }, "Jeszcze za wcześnie. Przyspiesz czas i poczekaj, aż moc zejdzie do 80%, a automat dopełni stabilizator.") }
+    ("Prysznic stabilizatora", "Moderatora i wody w stabilizatorze jest tyle co zawsze, więc nic nie ucieka. Spada ciśnienie, choć grzałki grzeją z całej siły. Coś skrapla parę.")
+}
+
+pub const TWO_WATERS: Course = Course {
+    name: "Dyżur w CANDU",
+    about: "W tym reaktorze są dwie osobne wody i każda może uciec. Prąd tego nie pokaże, więc szukaj śladów.",
+    fuel: Fuel::Heavy,
+    given: Given::Shift(Spot::Bath),
+    calm: false,
+    rough: false,
+    steps: &[
+        s("Uruchom elektrownię", "Zaczynasz dyżur w CANDU. Gorąca woda płynie w rurach z paliwem, a chłodna stoi w zbiorniku wokół nich. Coś już się psuje, ale żadna lampka się nie świeci.", Start),
+        s("Znajdź moderator", "To ta chłodna woda ze zbiornika. Spowalnia neutrony i bez niej reakcja gaśnie.", Do("Moderator", |a| a.topic == 17)).needs(POST),
+        s("Ustaw moc dla miasta", "Miasto chce 80% prądu. Ustaw mniej więcej tyle.", Set("Moc zadana", |r| r.plant.target, [0.77, 0.80, 0.83])).needs(POST).show(tank),
+        s("Patrz, co się zmienia", "Reaktor zejdzie do 80%. Potem wszystko powinno stać w miejscu. Sprawdź, czy naprawdę stoi.", Do("60×", |a| duty(a, |d, p| steady(p) && p.bath.level < 0.97 || d.fixed.is_some()))).hold(1).needs(POST).show(tank),
+        s("Znajdź usterkę", "Prądu jest w sam raz, a jednak jedna liczba powoli się zmienia. Wyślij ekipę we właściwe miejsce, zanim miasto cokolwiek zauważy.", Try(|a| sent(a, Spot::Bath))).needs(POST).advice(astray)
+            .hint("Zbiornik moderatora", "Moderatora było 100%, a jest już mniej niż 97%. Ucieka ze zbiornika.").show(tank),
+        s("Poczekaj na ekipę", "Sprawdzenie trwa 20 minut, a przez ten czas ubędzie ok. 1% moderatora. Granica to 90%, więc zdążysz.", Do("60×", mended)).hold(1).needs(POST).show(tank),
+        s("Patrz, jak przybywa wody", "Ekipa zatkała dziurę i dolewa to, co uciekło.", Do("60×", |a| plant(a, |p| p.bath.level > 0.995))).needs(POST).show(tank),
+        s("Zobacz, co się nie zmieniło", "Prąd był cały czas taki sam. Zmieniłby się dopiero przy 90% moderatora. Niżej zaczyna się rdzeń, więc automat wsunąłby pręty i w kilka minut miasto straciłoby cały prąd.", Read).show(tank),
+        s("Zacznij następny dyżur", "Ta sama elektrownia, inna usterka.", Do("Od nowa", |a| anew(a, Spot::Bath))).fresh(),
+        Step { crew: Some(|r| next(r, Spot::Tube)), ..s("Porównuj cztery liczby", "Moc właśnie schodzi do 80%. Woda stygnie, więc się kurczy i w stabilizatorze jej ubywa. Zdrowy automat w kwadrans dolewa ją do 60%. Sprawdź, czy teraz mu się uda.", Do("60×", |a| duty(a, |d, p| d.fault == Spot::Tube && steady(p) && p.primary.level < 0.46 || d.fixed.is_some()))).needs(POST).show(pipes) },
+        s("Znajdź drugą usterkę", "Automat dolewa już tyle, ile umie, a wody i tak ubywa. W obudowie jest sucho. Którędy ta woda ucieka?", Try(|a| sent(a, Spot::Tube))).needs(POST).advice(astray)
+            .hint("Rurki wytwornicy pary", "Na rysunku jest napis „skażona para”, a dawka na zewnątrz wzrosła. Woda z reaktora trafia więc do pary, a stykają się tylko w rurkach wytwornicy.").show(pipes),
+        s("Poczekaj na ekipę", "Gdyby stabilizator się opróżnił, ciśnienie by spadło i automat wyłączyłby reaktor.", Do("60×", mended)).hold(1).needs(POST).show(pipes),
+        s("Patrz, jak wraca woda", "Nic już nie ucieka, więc automat nadrabia straty.", Do("60×", |a| plant(a, |p| p.primary.level > 0.58))).needs(POST).show(pipes),
+        s("Zacznij trzeci dyżur", "Teraz bez pomocy.", Do("Od nowa", |a| anew(a, Spot::Bath))).fresh(),
+        Step { crew: Some(|r| next(r, Spot::Spray)), ..s("Znajdź trzecią usterkę", "Przyspiesz czas i porównuj cztery liczby. Gdy będziesz wiedzieć, co się dzieje, wyślij ekipę. Znasz już ślady obu wycieków.", Try(|a| sent(a, Spot::Spray))).guide(alone).needs(POST).advice(astray).show(whole) },
+        s("Poczekaj na ekipę", "Poniżej 86 barów automat wyłączyłby reaktor.", Do("60×", mended)).hold(1).needs(POST).show(whole),
+        s("Zapamiętaj trzy ślady", "Ubywa moderatora: cieknie zbiornik. Ubywa wody w stabilizatorze: pękła rurka. Wody nie ubywa, a spada ciśnienie: nie domyka się prysznic. Prąd za każdym razem był dobry.", Read).show(whole),
+    ],
+    end: "Taką dobę dostaniesz w zleceniu Kopalnia uranu na 650 MW. Przyjdzie jedna z tych trzech usterek albo zużyje się pompa chłodząca. Tylko ona od razu zabiera prąd. Zapamiętaj zdrowe liczby i często je porównuj.",
 };

@@ -1,4 +1,4 @@
-//! Lekcje o wyrwanym precie w dwoch reaktorach, w ktorych konczy sie to inaczej niz w PWR: CANDU i HTR.
+//! Lekcje o wyrwanym precie w reaktorach, w ktorych konczy sie to inaczej niz w PWR: CANDU, HTR i BWR.
 
 use super::*;
 
@@ -72,4 +72,55 @@ pub const BALL_ROD: Course = Course {
         s("Poczekaj na pręty", "Tym razem żadne chłodzenie nie obudzi reakcji.", Do("10×", |a| plant(a, |p| p.scram.is_some() && p.power() < 0.1 * p.spec.rated))).hold(1).show(balls),
     ],
     end: "W HTR dmuchawa działa jak pedał gazu: mniej helu to gorętsze kule i mniejsza moc. W 1970 roku w niemieckim reaktorze AVR zatrzymano dmuchawy i celowo nie wsunięto prętów. Reakcja zgasła sama, a wróciła dopiero po niecałej dobie.",
+};
+
+/// W BWR moc hamuje para w rdzeniu, wiec obok mocy stoi jej udzial.
+fn foam(r: &Run) -> Vec<(&'static str, String)> {
+    let p = &r.plant;
+    vec![("Najwyższa moc", percent(p.peak / p.spec.rated)), ("Moc reaktora", percent(p.power() / p.spec.rated)), ("Para w rdzeniu", percent(p.void))]
+}
+fn chill(r: &Run) -> Vec<(&'static str, String)> {
+    let p = &r.plant;
+    vec![("Moc reaktora", percent(p.power() / p.spec.rated)), ("Para w rdzeniu", percent(p.void)), ("Woda do reaktora", deg(p.feed_temp))]
+}
+/// Co psuje te probe albo jest zla odpowiedzia: dlaczego nie dziala i jak to cofnac.
+const FIRST: Need = (|p| p.scram.is_some(), "SCRAM wsunął pręty, a dziś mają stać w miejscu. Zacznij od nowa i znajdź inny sposób.", "Od nowa");
+const AUTO: Need = (|p| p.auto, "Automat ruszyłby prętami, a dziś ma nie pomagać. Wyłącz go.", "Automat");
+const RODS: Need = (|p| !(0.22..0.28).contains(&p.rods), "Pozostałe pręty mają dziś stać w miejscu. Zacznij od nowa i ich nie ruszaj.", "Od nowa");
+const ONCE: Need = (|p| p.core.local.iter().filter(|v| **v > 0.0).count() > 1, "Brakuje już dwóch prętów, a to inna awaria. Zacznij od nowa.", "Od nowa");
+const FEED: Need = (|p| !p.feed_on, "Bez pompy zasilającej wody ubywa i już po minucie odsłoni się rdzeń. Włącz ją z powrotem.", "Pompa zasilająca");
+const COOL: Need = (|p| p.cooling_set == 0.0, "Bez pompy chłodzącej para nie ma się gdzie skroplić i zaraz stanie turbina. Włącz ją z powrotem.", "Pompa chłodząca");
+const SHUT: Need = (|p| p.isolate, "Para nie ma dokąd płynąć, więc rośnie ciśnienie. Ściska ono pęcherze i moc rośnie. Otwórz ten zawór.", "Zawór na rurze parowej");
+const PAST: Need = (|p| !p.bypass_auto && p.bypass_set > 0.1, "Turbina dostaje mniej pary i słabiej podgrzewa wodę dla reaktora. Chłodniejsza woda to mniej pęcherzy i większa moc. Oddaj obejście automatowi.", "Obejście turbiny");
+const HAND: Need = (|p| !p.bypass_auto, "Teraz obejście samo nie wypuści nadmiaru pary. Oddaj je automatowi.", "Obejście turbiny");
+const SPIN: Need = (|p| !p.turbine_on && p.recirc_on, "Turbina stoi, a obejście nie zmieści całej pary. Rośnie ciśnienie, ściska pęcherze i moc rośnie. Zacznij od nowa.", "Od nowa");
+const HASTE: Need = (|p| !p.turbine_on, "Turbinę zatrzymasz za chwilę. Najpierw zobacz, co zrobiła sama pompa. Zacznij od nowa.", "Od nowa");
+const FLOW: Need = (|p| p.recirc_on, "Pompa obiegowa znów pracuje i wypłukuje pęcherze. Zatrzymaj ją.", "Pompa obiegowa");
+const STILL: &[Need] = &[FIRST, AUTO, RODS, ONCE, FEED, COOL, SHUT, PAST, HAND, SPIN, HASTE];
+
+pub const FOAM_ROD: Course = Course {
+    name: "Wyrwany pręt w BWR",
+    about: "Automat jest wyłączony, a prętów nie wolno ruszyć. Zmniejsz moc samymi pęcherzami pary.",
+    fuel: Fuel::Bwr,
+    given: Given::All,
+    calm: false,
+    rough: false,
+    steps: &[
+        s("Uruchom elektrownię", "To BWR. Woda wrze tu w samym rdzeniu i para zajmuje w nim ok. 40% miejsca. Zapamiętaj te pęcherze, bo dziś zastąpią pręty.", Start),
+        s("Wyłącz automat", "Zrobiłby SCRAM w ułamku sekundy. Dziś zobaczymy, co potrafi sama para.", Do("Automat", |a| plant(a, |p| !p.auto))).needs(&[FIRST]),
+        s("Wyrwij pręt", "W PWR bez automatu moc skoczyła ponad pięć razy, a potem opadła do ok. 120%. Zgadnij, co będzie tutaj.", Do("Wyrwany pręt", |a| plant(a, pulled))).hold(1).needs(STILL),
+        s("Patrz przez dwie sekundy", "Potem czas sam się zatrzyma.", Do("1×", |a| plant(a, |p| pulled(p) && since(p) > 1.6))).hold(2).needs(STILL).show(foam),
+        s("Znajdź drugi hamulec", "Skok był tak samo wysoki, ale teraz moc jest niższa niż przed awarią. W PWR hamowało tylko gorące paliwo. Tutaj błysk zagotował też więcej wody, a para prawie nie spowalnia neutronów.", Read).halt().show(foam),
+        s("Poczekaj, aż moc się ustali", "Nadmiar pary odpływa do góry i ten hamulec słabnie.", Do("10×", |a| plant(a, |p| pulled(p) && since(p) > 40.0))).needs(STILL).show(foam),
+        s("Zmniejsz moc", "Moc stoi ponad 20% za wysoko. Nie używaj SCRAM ani automatu. Zrób tak, żeby w rdzeniu zostawało więcej pary.", Try(|a| plant(a, |p| pulled(p) && !p.recirc_on))).needs(STILL)
+            .hint("Pompa obiegowa", "Ta pompa pędzi wodę przez rdzeń i wypłukuje z niego pęcherze. Zatrzymaj ją, a pary przybędzie.").show(foam),
+        s("Patrz na pęcherze", "Woda płynie coraz wolniej. Porównuj parę i moc.", Do("10×", |a| plant(a, |p| p.recirc < 0.01 && (0.62..0.75).contains(&(p.power() / p.spec.rated))))).hold(1).needs(STILL).show(foam),
+        s("Porównaj z PWR", "Moc spadła ze 120% do ok. 65%, a żaden pręt się nie ruszył. W PWR tak nie wolno: tam woda bez pompy za słabo zabiera ciepło i bez SCRAM ciśnienie rozerwałoby reaktor.", Read).show(foam),
+        s("Zatrzymaj turbinę", "Pompa obiegowa stoi, a moc jest bezpieczna. Zatrzymaj jeszcze turbinę i zgadnij: moc spadnie czy wzrośnie?", Do("Turbina", |a| plant(a, |p| !p.turbine_on))).needs(&[FIRST, AUTO, RODS, ONCE, FEED, COOL, SHUT, PAST, HAND, FLOW]).show(chill),
+        s("Patrz na trzy liczby", "Para płynie teraz obejściem prosto do skraplacza.", Do("10×", |a| plant(a, |p| !p.turbine_on && !p.recirc_on && p.feed_temp < 70.0 && p.power() > p.spec.rated))).hold(1).needs(&[FIRST, AUTO, RODS, ONCE, FEED, COOL, SHUT, HAND, FLOW]).show(chill),
+        s("Zrozum, dlaczego wzrosła", "Para z turbiny podgrzewała wodę dla reaktora. Teraz ta woda ma tylko ok. 65 °C i później zaczyna wrzeć. Pęcherzy jest mniej, więc hamulec puścił.", Read).show(chill),
+        s("Wyłącz reaktor", "Pęcherzami zmienisz moc, ale reakcji nimi nie zgasisz. Od tego są pręty.", Do("SCRAM", |a| plant(a, |p| p.scram.is_some()))).show(foam),
+        s("Poczekaj na pręty", "Jednego brakuje, a pozostałe i tak wystarczą.", Do("10×", |a| plant(a, |p| p.scram.is_some() && p.power() < 0.1 * p.spec.rated))).hold(1).show(foam),
+    ],
+    end: "W BWR moc rośnie, gdy ubywa pęcherzy: od szybszej pompy, chłodniejszej wody albo większego ciśnienia. Dlatego w prawdziwym BWR, gdyby pręty nie wpadły, automat sam zatrzyma pompy obiegowe.",
 };

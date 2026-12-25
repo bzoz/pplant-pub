@@ -365,8 +365,8 @@ pub const CHAPTERS: [(&str, &[usize]); 10] = [
     ("Budowa reaktorów", &[37, 38, 57, 43, 41, 42, 44]),
     ("Paliwo", &[11, 12, 30, 31, 32, 33]),
     ("Wycieki", &[49, 18, 45, 50, 19, 34, 35, 36, 53]),
-    ("Awarie", &[4, 47, 48, 54, 61, 62, 51, 23, 46]),
-    ("Praca dla miasta", &[55, 58, 56, 63, 64, 67]),
+    ("Awarie", &[4, 47, 48, 69, 61, 62, 54, 51, 46]),
+    ("Praca dla miasta", &[55, 58, 56, 23, 63, 64, 68, 67]),
     ("Programowanie", &[59, 60, 65, 66]),
     ("Wielkie wypadki", &[20, 21, 29, 22]),
 ];
@@ -375,7 +375,7 @@ pub fn order() -> impl Iterator<Item = usize> {
     CHAPTERS.iter().flat_map(|c| c.1.iter().copied())
 }
 
-pub static COURSES: [Course; 68] = [
+pub static COURSES: [Course; 70] = [
     Course {
         name: "Zbuduj pierwszy reaktor",
         about: "Od pustej kartki do działającego reaktora w basenie.",
@@ -768,6 +768,8 @@ pub static COURSES: [Course; 68] = [
     code::WATCH,
     code::CREW,
     blocks::TWO,
+    shifts::TWO_WATERS,
+    rods::FOAM_ROD,
 ];
 
 pub struct Lesson {
@@ -1090,6 +1092,8 @@ impl Goal {
             Do(..) | Try(_) if a.twin.is_some() && advice(a).is_some() => return advice(a),
             Do(..) | Set(..) | Try(_) | Write(..) | Fly(..) if spoiled(a) => ("Coś się zepsuło i tak tej lekcji nie skończysz. Spróbuj jeszcze raz.", again),
             _ if need(a).is_some() => return need(a),
+            // Dyzur: ekipa pojechala nie tam, a lekcja umie powiedziec, dlaczego to nie to miejsce.
+            Try(_) if a.run.as_ref().is_some_and(|r| r.shift.is_some()) && advice(a).is_some() => return advice(a),
             Set("Moc zadana", ..) | Do("1×" | "10×" | "60×" | "600×", _) if !bench(a, |_, _| true) && a.lesson.as_ref().is_some_and(|l| !l.course().uses("Automat")) && plant(a, |p| !p.auto && !p.spec.magic && p.spec.gas.is_none()) => ("Mocy pilnuje automat, a teraz jest wyłączony.", "Automat"),
             Do(..) | Set(..) if off && plant(a, |p| p.spec.magic && p.spec.open) => ("Źródło jest wyłączone.", "Włącz źródło"),
             Set("Pręty wsunięte", ..) | Do("1×" | "Wyrwany pręt", _) if off && a.lesson.as_ref().is_some_and(|l| l.course().steps.iter().any(|s| matches!(s.goal, Set("Pręty wsunięte", ..)))) => ("Reaktor jest wyłączony, więc pręty się nie ruszą.", "Skasuj SCRAM"),

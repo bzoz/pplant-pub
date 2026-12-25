@@ -2175,6 +2175,7 @@ impl Plant {
         }
         // Bez helu albo bez moderatora nie ma co podnosic mocy.
         if k.gas.is_some() && (!self.recirc_on || self.bed.fill < 0.5) || self.drained() {
+            if self.drained() && self.rods < 1.0 && self.scram.is_none() { self.murmur("Mało moderatora: automat wsuwa pręty") }
             self.demand = 0.0;
             toward(&mut self.rods, 1.0, 1.0 / 200.0);
             return;
