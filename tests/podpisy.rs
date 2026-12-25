@@ -13,7 +13,7 @@ fn podpisy_nie_nachodza_na_siebie() {
     for english in [false, true] {
         elektrownia::tr::set_english(english);
         for f in Fuel::ALL {
-            for (w, h, dpi) in [(1080.0, 2340.0, 3.0), (2340.0, 1080.0, 3.0), (1290.0, 2796.0, 3.0), (720.0, 1600.0, 2.0), (2560.0, 1440.0, 1.0)] {
+            for (w, h, dpi) in [(1080.0, 2340.0, 3.0), (2340.0, 1080.0, 3.0), (1290.0, 2796.0, 3.0), (720.0, 1600.0, 2.0), (1600.0, 720.0, 2.0), (1334.0, 750.0, 2.0), (750.0, 1334.0, 2.0), (2560.0, 1440.0, 1.0)] {
                 for (run, real, whole) in [(false, false, false), (true, false, false), (true, true, false), (true, false, true)] {
                     let mut a = App::new();
                     a.dpi = dpi;

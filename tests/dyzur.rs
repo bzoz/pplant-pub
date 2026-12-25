@@ -42,3 +42,25 @@ fn dyzur_od_karty_do_oceny() {
     assert!(!r.shift.as_ref().unwrap().done && r.plant.time < 60.0);
     std::fs::remove_dir_all(&a.folder).unwrap();
 }
+
+/// Na telefonie ocena bywa dluzsza niz ekran, ale jej przyciski widac zawsze.
+#[test]
+fn ocena_na_telefonie_ma_przyciski() {
+    for (w, h, dpi) in [(2532.0, 1170.0, 3.0), (1600.0, 720.0, 2.0), (1334.0, 750.0, 2.0), (750.0, 1334.0, 2.0)] {
+        let mut a = App::new();
+        a.dpi = dpi;
+        a.folder = std::env::temp_dir().join(format!("elektrownia-ocena-{w}"));
+        let frame = |a: &mut App, i: Input| { a.frame(&Input { touch: true, ..i }, w, h, 1.0 / 60.0); };
+        a.duty(3);
+        frame(&mut a, Input { mouse: [-1.0e6; 2], ..Default::default() });
+        a.run.as_mut().unwrap().plant.time = DAY - 0.05;
+        for _ in 0..3 { frame(&mut a, Input { mouse: [-1.0e6; 2], ..Default::default() }) }
+        assert!(a.run.as_ref().unwrap().shift.as_ref().unwrap().done);
+        // Przycisk po prawej, nad dolnym paskiem.
+        let at = [w / 2.0 + 100.0 * a.scale, h - (72.0 + 33.0) * a.scale];
+        frame(&mut a, Input { mouse: at, pressed: true, left: true, ..Default::default() });
+        frame(&mut a, Input { mouse: at, released: true, tap: true, ..Default::default() });
+        assert!(!a.run.as_ref().unwrap().shift.as_ref().unwrap().done, "{w}x{h}: nowy dyzur sie nie zaczal");
+        let _ = std::fs::remove_dir_all(&a.folder);
+    }
+}

@@ -43,7 +43,7 @@ impl App {
         // Na telefonie wyniki sa dluzsze niz ekran, wiec przewijaja sie nad przyciskiem.
         let foot = if self.small { 66.0 * s } else { 0.0 };
         let list = [f[0], f[1], f[2], f[3] - foot];
-        if self.small && !self.menu { self.pull(k, 3, list) }
+        if self.small && !self.menu { self.pull(k, 3, list, list[3]) }
         let Some(all) = &self.trials else { return };
         let whole = self.field(w, h);
         k.p.rect(whole[0], whole[1], whole[2], whole[3], 0.0, alpha(INK, 0.72));

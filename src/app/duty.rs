@@ -53,7 +53,9 @@ impl App {
         let Some(r) = &self.run else { return };
         let Some(d) = &r.shift else { return };
         let p = &r.plant;
-        let (x0, x1, y0, tall) = if self.small { (10.0 * s, w - 10.0 * s, h - 224.0 * s, 142.0 * s) } else { (324.0 * s, w - 394.0 * s, h - 270.0 * s, 142.0 * s) };
+        // Na lezacym telefonie wykres konczy sie przed karta lekcji; zaraz po obroceniu karta ma jeszcze stare miejsce.
+        let edge = self.lesson.as_ref().filter(|l| !self.upright && l.card[2] > 0.0).map_or(w, |l| l.card[0].max(w * 0.5));
+        let (x0, x1, y0, tall) = if self.small { (10.0 * s, edge - 10.0 * s, h - 224.0 * s, 142.0 * s) } else { (324.0 * s, w - 394.0 * s, h - 270.0 * s, 142.0 * s) };
         k.p.rect(x0, y0, x1 - x0, tall, 10.0 * s, WORK.panel);
         let (x, side) = (x0 + 18.0 * s, if self.small { 178.0 } else { 250.0 } * s);
         k.text(x, y0 + 36.0 * s, &Shift::clock(p.time), 26.0, Bold, LINE);
@@ -97,9 +99,14 @@ impl App {
         let Some(d) = self.run.as_ref().and_then(|r| r.shift.as_ref()).filter(|d| d.done) else { return };
         let score = d.score();
         let f = self.field(w, h);
+        // Na lezacym telefonie ocena jest dluzsza niz ekran, wiec przewija sie nad przyciskami.
+        let foot = if self.small { 66.0 * s } else { 0.0 };
+        let list = [f[0], f[1], f[2], f[3] - foot];
+        if self.small && !self.menu { self.pull(k, 3, list, list[3]) }
+        let Some(d) = self.run.as_ref().and_then(|r| r.shift.as_ref()) else { return };
         k.p.rect(f[0], f[1], f[2], f[3], 0.0, alpha(INK, 0.72));
         let wide = (720.0 * s).min(f[2] - 20.0 * s);
-        let (x0, y0) = (f[0] + (f[2] - wide) / 2.0, f[1] + if self.small { 10.0 } else { 150.0 } * s);
+        let (x0, y0) = (f[0] + (f[2] - wide) / 2.0, f[1] + if self.small { 10.0 * s - self.scroll[3] } else { 150.0 * s });
         let (x, inner) = (x0 + 28.0 * s, wide - 56.0 * s);
         let back = k.p.shapes.len();
         k.p.rect(x0, y0, wide, 100.0, 12.0 * s, WORK.panel);
@@ -135,12 +142,17 @@ impl App {
         y += 4.0 * s;
         let old = k.l;
         k.l = &WORK;
+        let tall = y + if self.small { 0.0 } else { 70.0 * s } - y0;
+        if self.small {
+            k.p.rect(f[0], list[1] + list[3], f[2], foot, 0.0, WORK.panel);
+            y = list[1] + list[3] + 10.0 * s;
+        }
         let half = (inner - 14.0 * s) / 2.0;
         let live = !self.menu;
         let leave = k.button([x, y, half, 46.0 * s], tr("Zakończ"), false) && live;
         let again = k.button([x + half + 14.0 * s, y, half, 46.0 * s], tr("Nowy dyżur"), true) && live;
         k.l = old;
-        let tall = y + 70.0 * s - y0;
+        if self.small { self.tall[3] = tall + 20.0 * s }
         for q in &mut k.p.shapes[back..back + 2] { q.ab[3] = y0 + tall }
         if leave {
             self.run = None;
@@ -155,6 +167,7 @@ impl App {
     pub(super) fn record(&mut self, was: bool) {
         if was || !self.judged() { return }
         self.message = None;
+        self.scroll[3] = 0.0;
         self.drawer = None;
         self.rules = false;
         self.breaking = false;

@@ -125,6 +125,42 @@ pub const DRAFT: f64 = 0.636;
 /// Moc cieplna wieksza niz w kazdym prawdziwym reaktorze [MW]; RBMK-1500 mial 4800. Wieksze tez dzialaja, model sprawdzony do ok. 13 000.
 pub const LARGEST: f64 = 5000.0;
 
+/// Jak rdzen ma sie do reszty elektrowni; w gotowcu wszystko do siebie pasuje.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Fit {
+    /// Turbina, skraplacz, pompa chlodzaca i chlodnia wzgledem rdzenia, tak jak w `Check::room`.
+    pub room: [f64; 4],
+    /// Jaka czesc potrzebnej wody tlocza pompy obiegowe, zasilajace i chlodzace.
+    pub recirc: f64,
+    pub feed: f64,
+    pub cooling: f64,
+    /// Czy dziala obejscie turbiny.
+    pub bypass: bool,
+}
+impl Fit {
+    pub const EVEN: Self = Self { room: [1.0; 4], recirc: 1.0, feed: 1.0, cooling: 1.0, bypass: true };
+    /// Turbina i chlodzenie takie jak w gotowcu.
+    fn even(&self) -> bool {
+        self.room.iter().chain([&self.cooling]).all(|v| (v - 1.0).abs() < 1.0e-6)
+    }
+}
+
+/// Stan, w ktorym rdzen na pelnej mocy oddaje tyle ciepla, ile robi.
+#[derive(Clone, Copy, Debug)]
+pub struct Balance {
+    /// Para i woda zasilajaca, jako czesc przepustowosci turbiny.
+    pub flow: f64,
+    pub feed_temp: f64,
+    /// Cisnienie pary na turbine. Brak: pary jest wiecej, niz ma dokad pojsc.
+    pub p: Option<f64>,
+    /// Czy pompa zasilajaca nadazy dolewac.
+    pub fed: bool,
+    /// Skraplacz: cisnienie [bar], temperatura wody w rurkach i w basenie chlodni. Brak: zniknie proznia i automat odetnie turbine.
+    pub cold: Option<[f64; 3]>,
+    /// Temperatura wody w obiegu pierwotnym. Brak: zanim wytwornica odbierze cale cieplo, woda zawrze.
+    pub water: Option<f64>,
+}
+
 /// Obieg pierwotny: woda, ktora chlodzi rdzen i nie wrze.
 #[derive(Clone, Copy, Debug)]
 pub struct Circuit {
@@ -957,6 +993,11 @@ const QUENCH: f64 = 0.12;
 /// Wozy strazackie: ile tlocza bez oporu [kg/s] i przy jakim cisnieniu [bar] juz nic nie wtlocza.
 pub const HOSE: [f64; 2] = [70.0, 9.0];
 
+/// Zmierzone: o tyle stopni woda w obiegu pierwotnym musi byc chlodniejsza od wrzacej, zeby reaktor mogl tak pracowac.
+const BRINK: f64 = 0.5;
+/// Przy takim cisnieniu w skraplaczu [bar] automat odcina turbine.
+pub const VACUUM: f64 = 0.339;
+
 /// Zawory bezpieczenstwa wytwornicy: otwarte stopniowo powyzej 114% cisnienia pracy.
 fn r_free(p: f64, normal: f64) -> f64 {
     ((p - 1.139 * normal) / (0.0424 * normal)).clamp(0.0, 1.0)
@@ -980,6 +1021,82 @@ impl Primary {
 impl Spec {
     fn after(&self) -> &'static [[f64; 2]; 5] {
         if self.gas.is_some() { &LONG } else { &DECAY }
+    }
+    /// Zawory turbiny trzymaja cisnienie: pelny skok na 2 bary.
+    fn throttle(&self, p: f64) -> f64 {
+        1.0 + (p - self.pressure) / (0.0283 * self.pressure)
+    }
+    /// Na ile automat otwiera obejscie, gdy turbina pracuje.
+    fn aside(&self, p: f64, works: bool) -> f64 {
+        if works { ((p / self.pressure - 1.0325) / 0.0212).clamp(0.0, 1.0) } else { 0.0 }
+    }
+    /// Temperatura wody w gotowym projekcie.
+    pub fn usual(&self) -> f64 {
+        if self.heavy { 288.0 } else { 305.0 }
+    }
+    /// Praca turbiny [MW]: `duty` to cieplo oddane wodzie zasilajacej, `extra` przegrzanie pary.
+    fn work(&self, turbine: f64, duty: f64, p: f64, back: f64, extra: f64) -> f64 {
+        let drop = at_p(p).hg - expand(p * 0.96, back) + 0.55 * extra;
+        let bled = duty / (turbine * 1.9).max(1e-3);
+        // Mala turbina okretowa oddaje mniej: ma sie zmiescic i szybko zmieniac moc, a czesc pary idzie na potrzeby okretu.
+        turbine * drop / 1000.0 * if self.ship { 0.531 } else { 0.862 } * (1.0 - 0.45 * bled.min(1.0))
+    }
+    /// Cisnienie, przy ktorym turbina, obejscie i zawory wytwornicy wypuszczaja `flow` pary, i czy w ogole tyle wypuszcza.
+    fn steady(&self, flow: f64, back: f64, bypass: bool) -> (f64, bool) {
+        let normal = self.pressure;
+        let takes = |p: f64| {
+            let vent = if self.primary.is_some() { 1.1 * r_free(p, normal) * p / (1.146 * normal) } else { 0.0 };
+            (self.throttle(p).clamp(0.0, 1.05) + 0.75 * self.aside(p, bypass)) * (p - back) / (normal - 0.117) + vent
+        };
+        // Reaktor, w ktorym wrze woda, staje przy cisnieniu o 11% za duzym.
+        let (mut a, mut b) = (0.95 * normal, if self.primary.is_some() { 1.2 } else { 1.11 } * normal);
+        let enough = takes(b) > flow;
+        for _ in 0..30 {
+            let m = 0.5 * (a + b);
+            if takes(m) < flow { a = m } else { b = m }
+        }
+        (b, enough)
+    }
+    /// Rownowaga przy pelnej mocy. Te same wzory co w `control`, `flows` i `circuit`, tylko rozwiazane od razu.
+    pub fn balance(&self, fit: Fit) -> Balance {
+        let normal = self.pressure;
+        let stream = self.steam.max(1.0e-6);
+        // Skraplacz o cisnieniu `back`: para, woda zasilajaca, cisnienie na turbine i cieplo dla chlodni.
+        let at = |mut flow: f64, back: f64| {
+            let (on, enough) = self.steady(flow, back, fit.bypass);
+            let turbine = self.throttle(on).clamp(0.0, 1.05) * (on - back) / (normal - 0.117);
+            let cool = at_p(back);
+            // Turbina, ktora dostaje malo pary, slabiej podgrzewa wode zasilajaca.
+            let feed_temp = (cool.t + 166.6 * turbine.sqrt() / flow.max(1.0)).min(225.0);
+            let warm = at_t(feed_temp).hf;
+            flow = self.rated * 1000.0 / stream / (at_p(on).hg - warm);
+            let duty = flow * stream * (warm - cool.hf).max(0.0) / 1000.0;
+            (flow, feed_temp, enough.then_some(on), self.rated - self.work(turbine * stream, duty.min(turbine * stream * 1.1), on, back, 0.0))
+        };
+        let round = self.coolant * fit.cooling.max(0.01) * CP / 1000.0;
+        let film = self.film * (0.35 + 0.65 * fit.cooling.powf(0.6));
+        let (mut back, mut water) = (0.1175, [0.0; 2]);
+        let mut s = (1.0, 215.6, None, 0.0);
+        for _ in 0..60 {
+            s = at(s.0, back);
+            // Woda za skraplaczem jest tak ciepla, zeby chlodnia oddala cale cieplo; w rurkach jest srednio o polowe chlodniejsza.
+            // Cieplejsza od pary nie bedzie, chocby plynela wolno.
+            let out = if self.sea { SEA + s.3 / round } else { 18.0 + s.3 / (round * self.draft) };
+            let hot = (out - 0.5 * s.3 / round + s.3 / film).max(out).min(99.0);
+            water = [hot - s.3 / film, out - s.3 / round];
+            back += 0.5 * (at_t(hot).p - back);
+        }
+        let holds = back < VACUUM;
+        // Bez rownowagi w skraplaczu liczy sie jego stan na poczatku.
+        if !holds { for _ in 0..20 { s = at(s.0, 0.1175) } }
+        let (flow, feed_temp, p, _) = s;
+        let cold = holds.then_some([back, water[0], water[1]]);
+        let water = self.primary.zip(p).map(|(l, p)| {
+            let drive = fit.recirc + (1.0 - fit.recirc) * self.natural;
+            at_p(p).t + self.rated / (l.ua * drive.powf(0.8))
+        });
+        let water = water.filter(|t| self.primary.is_some_and(|l| *t < at_p(l.pressure).t - BRINK));
+        Balance { flow, feed_temp, p, fed: flow < 1.3 * fit.feed.min(1.0), cold, water }
     }
     /// Po jakim czasie pecherze ida za moca [s]: w malym rdzeniu od razu.
     fn lag(&self) -> f64 {
@@ -1241,11 +1358,27 @@ impl Plant {
         Self::new(BWR)
     }
 
+    /// Gotowy projekt: wszystkie czesci pasuja do siebie.
     pub fn new(k: Spec) -> Self {
+        Self::fitted(k, Fit::EVEN)
+    }
+
+    /// Elektrownia w rownowadze przy pelnej mocy. Gdy rownowagi nie ma, zaczyna od stanu z gotowego projektu i widac, co zawodzi.
+    pub fn fitted(k: Spec, fit: Fit) -> Self {
+        // Dane gotowcow sa zaokraglone: ich stan nastrojono osobno i tak ma zostac.
+        let own = Balance { flow: 1.0, feed_temp: 215.6, p: Some(k.pressure), fed: true, cold: None, water: Some(k.usual()) };
+        let odd = k.turbine && !k.magic && k.gas.is_none();
+        let b = Some(k).filter(|_| odd).map_or(own, |k| k.balance(fit));
+        let whole = b.fed && !fit.even();
+        let (load, feed_temp, steam) = b.p.filter(|_| whole).map_or((1.0, 215.6, k.pressure), |p| (b.flow, b.feed_temp, p));
+        // Co ma byc cieplejsze niz w gotowcu, nagrzewa sie dopiero w czasie pracy: widac, jak slabnie proznia.
+        let usual = if k.sea { [0.1175, 20.0, SEA] } else { [0.1175, 36.75, 28.0] };
+        let [back, coil, basin] = b.cold.filter(|_| whole).map_or(usual, |c| std::array::from_fn(|i| c[i].min(usual[i])));
+        let water = b.water.filter(|t| (t - k.usual()).abs() > 0.5).unwrap_or(k.usual());
         let mut p = Plant {
             time: 0.0,
-            vessel: if k.open { Node::pool(if k.magic { 20.0 } else { 32.0 }, k.level * k.area) } else { Node::wet(k.pressure, k.level * k.area - k.void0 * k.riser, k.volume) },
-            condenser: Node::wet(0.1175, 0.19 * k.steam.max(1.0), 4.24 * k.steam.max(1.0)),
+            vessel: if k.open { Node::pool(if k.magic { 20.0 } else { 32.0 }, k.level * k.area) } else { Node::wet(steam, k.level * k.area - k.void0 * k.riser, k.volume) },
+            condenser: Node::wet(back, 0.19 * k.steam.max(1.0), 4.24 * k.steam.max(1.0)),
             neutrons: 1.0,
             groups: std::array::from_fn(|i| BETA[i] / (LAMBDA[i] * k.life)),
             decay: k.after().map(|d| d[0]),
@@ -1258,7 +1391,7 @@ impl Plant {
             dry: 0.0,
             oxidized: 0.0,
             hydrogen: 0.0,
-            recirc: 1.0,
+            recirc: if k.gas.is_some() { 1.0 } else { fit.recirc },
             backup: Backup::default(),
             bed: Bed::default(),
             dark: false,
@@ -1273,13 +1406,13 @@ impl Plant {
             target: 1.0,
             recirc_on: true,
             feed_on: true,
-            feed: k.steam,
-            feed_temp: 215.6,
+            feed: load * k.steam,
+            feed_temp,
             cooling: 1.0,
             cooling_set: 1.0,
             circling: 1.0,
-            valve: 1.0,
-            bypass: 0.0,
+            valve: if load == 1.0 { 1.0 } else { k.throttle(steam).clamp(0.0, 1.05) },
+            bypass: if load == 1.0 { 0.0 } else { k.aside(steam, fit.bypass) },
             bypass_stuck: false,
             bypass_auto: true,
             bypass_set: 0.0,
@@ -1306,15 +1439,15 @@ impl Plant {
             guards: false,
             loose: 0.0,
             exploded: false,
-            coil: if k.sea { 20.0 } else { 36.75 },
-            basin: if k.sea { SEA } else { 28.0 },
+            coil,
+            basin,
             pool: 32.0,
             pool_mass: k.sump(),
             knots: if k.ship { KNOTS } else { 0.0 },
             thrust: 0.0,
             containment: 1.013,
             hole: None,
-            steam: k.steam,
+            steam: load * k.steam,
             leak: 0.0,
             injection: 0.0,
             electric: 0.0,
@@ -1379,7 +1512,7 @@ impl Plant {
         if k.gas.is_some() {
             p.lay();
         } else if let Some(l) = k.primary {
-            p.primary = Primary::ready(&l, l.pressure, if k.heavy { 288.0 } else { 305.0 }, 0.6);
+            p.primary = Primary::ready(&l, l.pressure, water, 0.6);
             p.dissolve(l.boron);
         }
         p.fuel = p.water_t() + k.rated / k.fuel_ua;
@@ -1393,6 +1526,11 @@ impl Plant {
             if k.open { (p.fuel, p.neutrons) = (20.0, 0.0) }
         } else {
             p.assemble();
+            if k.primary.is_none() && !k.open && !fit.even() {
+                // Przy innej wodzie zasilajacej pary w rdzeniu jest inaczej, a poziom ma byc zwykly.
+                p.void = mean(&p.core.void);
+                p.vessel = Node::wet(steam, k.level * k.area - p.void * k.riser, k.volume);
+            }
             p.load();
         }
         if !k.turbine {
@@ -1827,9 +1965,8 @@ impl Plant {
         // Dmuchawa helu zwalnia razem z moca, zeby hel za rdzeniem byl zawsze tak samo goracy.
         let pace = if k.gas.is_none() || !self.auto { 1.0 } else if self.scram.is_some() { 0.3 } else { self.demand.clamp(0.3, 1.0) };
         toward(&mut self.recirc, if self.recirc_on { recirc * pace } else { 0.0 }, 0.12);
-        // Zawory turbiny trzymaja cisnienie: pelny skok na 2 bary.
         let want = if self.grid {
-            1.0 + (p - k.pressure) / (0.0283 * k.pressure)
+            k.throttle(p)
         } else if self.turbine_on {
             // Bez obciazenia wystarczy tyle pary, ile zjada tarcie.
             0.02 * k.pressure / p.max(0.1 * k.pressure)
@@ -1878,9 +2015,11 @@ impl Plant {
         // Zasilanie w wode z trzech wielkosci: para, woda, poziom.
         let level = self.gauge();
         let e = (k.level - level) * 13.5 / k.level;
-        self.fbias = (self.fbias + e * 0.0028 * k.steam * dt).clamp(-0.19 * k.steam, 0.19 * k.steam);
+        // Regulator poziomu nastraja sie do reaktora: przy o wiele za duzej turbinie nie moze lac wody wiele razy za ostro.
+        let gain = k.steam.min(0.8 * k.rated);
+        self.fbias = (self.fbias + e * 0.0028 * gain * dt).clamp(-0.19 * gain, 0.19 * gain);
         let has = k.turbine && self.condenser.water() > 0.019 * k.steam;
-        let goal = if self.feed_on && has { (self.steam + 0.424 * k.steam * e + self.fbias).clamp(0.0, 1.3 * k.steam * feed) } else { 0.0 };
+        let goal = if self.feed_on && has { (self.steam + 0.424 * gain * e + self.fbias).clamp(0.0, 1.3 * k.steam * feed) } else { 0.0 };
         let goal = if level > 1.067 * k.level { 0.0 } else { goal };
         self.feed += (goal - self.feed) * dt / if self.feed_on { 2.5 } else { 18.0 };
         if self.scram.is_some() && !self.bath.jammed {
@@ -2063,6 +2202,8 @@ impl Plant {
         let k = self.spec;
         let burn = k.xenon[1];
         let tw = self.water_t();
+        // Woda zasilajaca z gotowca: na niej nastrojono, jak szybko para ucieka wodzie.
+        let usual = if self.feed == k.steam { k.steam } else { k.rated * 1000.0 / (self.vessel.s.sat.hg - at_t(215.6).hf) };
         // Para i ksenon odpychaja moc, wiec do rownowagi idzie sie malymi krokami, inaczej ksztalt skacze tam i z powrotem.
         for n in 0..600 {
             let f = self.core.flux.clone();
@@ -2076,9 +2217,10 @@ impl Plant {
             near(&mut self.core.fuel, warm);
             near(&mut self.core.given, each(&|f| f * k.rated / f64::from(k.grid[0] as u32 * k.grid[1] as u32)));
             if k.primary.is_none() {
-                let v = self.bubbles(0.0);
+                let mut v = self.bubbles(0.0, usual, 215.6);
                 let m = mean(&v);
                 self.bias = if m > 1.0e-4 && k.void0 > 0.0 { k.void0 / m } else { 1.0 };
+                if self.feed != usual { v = self.bubbles(0.0, self.feed, self.feed_temp) }
                 near(&mut self.core.void, v.iter().map(|v| (v * self.bias).min(0.95)).collect());
             }
             if n == 0 {
@@ -2098,11 +2240,11 @@ impl Plant {
     }
 
     /// Udzial pary na kazdym pietrze. Woda plynie z dolu i po drodze zbiera cieplo.
-    fn bubbles(&self, squeeze: f64) -> Grid {
+    fn bubbles(&self, squeeze: f64, feed: f64, feed_temp: f64) -> Grid {
         let k = self.spec;
         let v = self.vessel.s;
         let core = self.flow();
-        let hin = ((core - self.feed).max(0.0) * v.sat.hf + self.feed * at_t(self.feed_temp).hf) / core.max(self.feed);
+        let hin = ((core - feed).max(0.0) * v.sat.hf + feed * at_t(feed_temp).hf) / core.max(feed);
         let hin = if k.open { at_t(v.t).hf } else { hin };
         // Slup wody nad rdzeniem podnosi temperature wrzenia; liczy sie to tylko przy niskim cisnieniu.
         let deep = at_p(v.p + 0.098 * (k.level - 0.5 * (k.core[0] + k.core[1]))).hf - v.sat.hf;
@@ -2434,7 +2576,7 @@ impl Plant {
             // --- udzial pecherzy w rdzeniu ---
             let squeeze = (v.sat.hf - self.hf) / dt;
             self.hf = v.sat.hf;
-            let a = self.bubbles(squeeze);
+            let a = self.bubbles(squeeze, self.feed, self.feed_temp);
             let (bias, part) = (self.bias, dt / k.lag());
             for (v, a) in self.core.void.iter_mut().zip(&a) { *v += ((a * bias).min(0.95) - *v) * part }
             self.void = mean(&self.core.void);
@@ -2482,10 +2624,7 @@ impl Plant {
         self.feed_temp += ((c.t + rise).min(225.0) - self.feed_temp) * dt / 25.0;
         let duty = self.feed * (at_t(self.feed_temp).hf - hc).max(0.0) / 1000.0;
         let duty = duty.min(turbine * 1.1);
-        let drop = v.sat.hg - expand(v.p * 0.96, self.back()) + 0.55 * (hs - v.sat.hg);
-        let bled = duty / (turbine * 1.9).max(1e-3);
-        // Mala turbina okretowa oddaje mniej: ma sie zmiescic i szybko zmieniac moc, a czesc pary idzie na potrzeby okretu.
-        let work = turbine * drop / 1000.0 * if k.ship { 0.531 } else { 0.862 } * (1.0 - 0.45 * bled.min(1.0));
+        let work = k.work(turbine, duty, v.p, self.back(), hs - v.sat.hg);
         self.electric = if self.grid && self.generator { work } else { 0.0 };
         if k.ship {
             // Para dzieli sie miedzy dwie turbiny: mala bierze tyle, ile trzeba na prad, a reszta kreci sruba.

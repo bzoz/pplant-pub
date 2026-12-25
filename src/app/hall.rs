@@ -263,12 +263,12 @@ impl App {
         let s = self.scale;
         let f = self.field(w, h);
         if !self.small { return ([f[0], f[1], f[2], f[3]], [0.0; 4]) }
-        if self.upright(w) {
+        if self.upright {
             let low = (118.0 + 3.0 * ROW) * s;
             let top = self.lesson.as_ref().map_or(f[1], |l| (l.card[1] + l.card[3]).clamp(f[1], f[1] + f[3] * 0.6));
             return ([f[0], top, f[2], (f[1] + f[3] - low - top).max(60.0 * s)], [f[0], f[1] + f[3] - low, f[2], low]);
         }
-        let side = 330.0 * s;
+        let side = 330.0 * s * self.slim(w);
         let right = self.lesson.as_ref().map_or(w, |l| l.card[0]);
         ([side, f[1], (right - side).max(60.0 * s), f[3]], [0.0, f[1], side, f[3]])
     }
@@ -726,7 +726,8 @@ impl App {
             let mut t = format!("{} {} / {}", tr("Kasety w basenie"), q.stored(), RACKS);
             if r.plant.outage { t = format!("{t}   {} {}", tr("W rdzeniu"), num(q.heart.k, 3)) }
             if let Some(c) = q.pit.filter(|c| c.count() > 0) { t = format!("{t}   {} kW/t", num(c.heat(q.span()), 1)) }
-            k.text(x, a[1] + 72.0 * s, &t, 16.0, Medium, k.l.sub);
+            let px = (16.0 * s * (wide / k.p.width(&t, 16.0 * s, Medium)).min(1.0)).floor() / s;
+            k.text(x, a[1] + 72.0 * s, &t, px, Medium, k.l.sub);
         }
         let mut list = self.orders_of();
         for (n, t) in ["Za hakiem", "Całość", "Reaktor", "Plac"].into_iter().enumerate() { list.push((t, Do::View(n), self.bay == n)) }

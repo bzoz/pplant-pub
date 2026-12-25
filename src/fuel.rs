@@ -185,7 +185,7 @@ impl Plant {
                     for (x, t) in self.core.fuel.iter_mut().zip(t) { *x += (t - *x) * 0.08 }
                 }
                 if k.primary.is_none() {
-                    let v = self.bubbles(0.0);
+                    let v = self.bubbles(0.0, self.feed, self.feed_temp);
                     let bias = self.bias;
                     for (x, v) in self.core.void.iter_mut().zip(v) { *x += ((v * bias).min(0.95) - *x) * 0.08 }
                 }

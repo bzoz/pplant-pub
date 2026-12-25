@@ -62,7 +62,7 @@ pub const PWR: Course = Course {
             .needs(&[(|p| p.scram.is_some_and(|s| s.0 != Trip::Pressure), OTHER, "Od nowa")]),
         s("Wróć do projektu", "Wytwornica nie odebrała całego ciepła. Woda się rozgrzała i spuchła, ciśnienie skoczyło i automat zrobił SCRAM.", Do("Projekt", |a| ring(a) || a.run.is_none())).show(swell),
         s("Poszerz wytwornicę do 8 m", "W jej rurkach woda z reaktora oddaje ciepło i robi parę. Więcej rurek odbierze więcej ciepła.", Tune(Kind::Boiler, "Szerokość", [BOILER - 0.2, BOILER, BOILER + 0.2])),
-        s("Ustaw pompę obiegową na 180%", "Sama wytwornica to za mało: reaktor stanąłby kilka sekund później. Większy rdzeń potrzebuje też więcej wody, a tę pcha pompa pod wytwornicą.", Boost(Role::ColdLeg, [1.7, 1.8, 2.0])),
+        s("Ustaw pompę obiegową na 180%", "Większy rdzeń potrzebuje też więcej wody, a tę pcha pompa pod wytwornicą. Ze starą pompą woda w reaktorze miałaby 320 °C, a z mocniejszą 308 °C.", Boost(Role::ColdLeg, [1.7, 1.8, 2.0])),
         s("Uruchom jeszcze raz", "Ciepło ma już którędy wyjść z reaktora. Zgadnij, co zawiedzie teraz.", Start),
         s("Patrz na maszyny", "Reaktor pracuje. Para płynie do turbiny i skraplacza, których nikt nie powiększył.", Do("10×", |a| hall(a) || plant(a, |p| flooded(p) && p.scram.is_none() && p.power() < 0.65 * p.spec.rated))).raw().halt().show(output)
             .needs(&[(|p| p.scram.is_some() || !p.turbine_on && !flooded(p), OTHER, "Od nowa")]),

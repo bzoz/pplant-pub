@@ -285,7 +285,7 @@ pub fn defaults(k: &Spec) -> Vec<Rule> {
         v.push(Rule::new(Level, false, 0.815, Act::Inject).to(0.815, 0.963));
     }
     v.push(Rule::new(Leak, true, 0.1, Act::Isolate));
-    v.push(Rule::new(Vacuum, true, 0.339, Act::StopTurbine));
+    v.push(Rule::new(Vacuum, true, crate::plant::VACUUM, Act::StopTurbine));
     v
 }
 

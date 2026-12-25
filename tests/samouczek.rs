@@ -3,10 +3,13 @@ use elektrownia::app::{App, Input, Tool};
 use elektrownia::lesson::{find, pump, weak, Goal, CHAPTERS, COURSES};
 use elektrownia::plan::{Kind, Role};
 use elektrownia::plant::bench::{BOIL, COLD, FLOW, HOT, PRESS, PUMP, RODS, SIZE, VOID, WATER, WIDE};
-use elektrownia::tr::{english, table};
+use elektrownia::tr::{english, set_english, table};
 
 /// Ekrany, na ktorych robot gra: komputer z mysza i telefon z palcem, pionowo i poziomo.
 const SCREENS: [(&str, f32, f32, f32); 4] = [("mysz", 1600.0, 900.0, 1.0), ("pion", 1170.0, 2340.0, 3.0), ("poziom", 2532.0, 1170.0, 3.0), ("laptop", 1280.0, 720.0, 1.0)];
+
+/// Male telefony: niski, iPhone SE poziomo i pionowo.
+const SMALL: [(&str, f32, f32, f32); 3] = [("niski", 1600.0, 720.0, 2.0), ("se", 1334.0, 750.0, 2.0), ("se-pion", 750.0, 1334.0, 2.0)];
 
 struct Bot {
     a: App,
@@ -114,18 +117,24 @@ fn app(n: usize, tag: &str, (_, w, h, dpi): (&str, f32, f32, f32)) -> Bot {
     b
 }
 
+/// Karta nie wchodzi pod paski, wiec widac jej przyciski.
+fn fits(b: &Bot, what: &str) {
+    let c = b.lesson.as_ref().unwrap().card;
+    let bar = if b.small() { b.scale * 72.0 } else { 0.0 };
+    assert!(c[0] >= 0.0 && c[0] + c[2] <= b.w && c[1] >= bar && c[1] + c[3] <= b.h - bar, "{what}: karta {c:?} nie miesci sie na ekranie");
+}
 /// Karta miesci sie na ekranie, a to, co trzeba kliknac na rysunku, nie lezy pod nia.
 fn clear(b: &Bot, what: &str) {
+    fits(b, what);
     let l = b.lesson.as_ref().unwrap();
     let c = l.card;
-    let bar = if b.touch { b.dpi * 0.75 * 72.0 } else { 0.0 };
-    assert!(c[0] >= 0.0 && c[0] + c[2] <= b.w && c[1] + c[3] <= b.h - bar, "{what}: karta {c:?} nie miesci sie na ekranie");
+    let bar = if b.small() { b.scale * 72.0 } else { 0.0 };
     if let Some(d) = b.console(b.w, b.h) {
         assert!(d[1] >= c[1] + c[3] || d[0] + d[2] <= c[0], "{what}: karta {c:?} zaslania suwaki {d:?}");
         // Miedzy karta a suwakami musi byc jeszcze widac element.
         let e = b.plan.extent();
         let (p, q) = (place(b, [e[0], e[1]]), place(b, [e[2], e[3]]));
-        assert!((q[0] - p[0]).max(q[1] - p[1]) > 250.0, "{what}: rysunek {p:?} {q:?} jest za maly");
+        assert!((q[0] - p[0]).max(q[1] - p[1]) > 250.0 * b.w.min(b.h) / 1170.0, "{what}: rysunek {p:?} {q:?} jest za maly");
     }
     // Karta stabilizatora lezy obok karty lekcji i nie zaslania stabilizatora.
     if let Some(d) = b.held {
@@ -394,25 +403,72 @@ fn hall(b: &mut Bot) -> &mut elektrownia::hall::Hall {
 /// Miejsce w hali, o ktore prosi lekcja, jest cale na ekranie i nic go nie zaslania.
 fn framed(b: &Bot, what: &str) {
     let (r, c) = (b.spot.unwrap(), b.lesson.as_ref().unwrap().card);
-    let s = b.dpi * 0.75;
+    let s = b.scale;
     // Pole przekroju: miedzy panelami na komputerze, a na telefonie obok paska albo nad paskiem przyciskow.
-    let f = if !b.touch { let k = (b.w / 2560.0).max(0.5); [300.0 * k, 72.0 * k, b.w - 370.0 * k, b.h] } else if b.w < b.h { [0.0, c[1] + c[3], b.w, b.h - (72.0 + 118.0 + 138.0) * s] } else { [330.0 * s, 72.0 * s, c[0], b.h - 72.0 * s] };
+    let f = if !b.touch { let k = (b.w / 2560.0).max(0.5); [300.0 * k, 72.0 * k, b.w - 370.0 * k, b.h] } else if b.w < b.h { [0.0, c[1] + c[3], b.w, b.h - (72.0 + 118.0 + 138.0) * s] } else { [330.0 * s * (b.w / (1125.0 * s)).min(1.0), 72.0 * s, c[0], b.h - 72.0 * s] };
     assert!(r[0] >= f[0] && r[1] >= f[1] && r[0] + r[2] <= f[2] && r[1] + r[3] <= f[3], "{what}: {:?} {r:?} poza kadrem {f:?}", b.target());
     assert!(r[0] + r[2] <= c[0] || r[0] >= c[0] + c[2] || r[1] + r[3] <= c[1] || r[1] >= c[1] + c[3], "{what}: karta {c:?} zaslania {r:?}");
+}
+
+/// Oglada ten sam krok na kazdym telefonie i w obu jezykach, bez grania na nim osobno.
+fn look_around(b: &mut Bot, what: &str) {
+    let was = (b.w, b.h, b.dpi, b.map, b.fit, b.whole, b.cam, b.zoom);
+    let l = b.lesson.as_ref().unwrap();
+    let (at, asked) = (l.at, l.asked);
+    let still = |b: &mut Bot| for _ in 0..2 { b.a.frame(&Input { mouse: [-1.0e6; 2], ..Default::default() }, b.w, b.h, 0.0); };
+    for (tag, w, h, dpi) in SCREENS[1..3].iter().chain(&SMALL).copied() {
+        (b.w, b.h, b.a.dpi) = (w, h, dpi);
+        // Zmiana komputera na telefon zamyka mape rdzenia, a lekcja by sie przez to cofnela.
+        let l = b.a.lesson.take();
+        still(b);
+        (b.a.lesson, b.a.map) = (l, was.3);
+        for lang in [false, true] {
+            set_english(lang);
+            let what = format!("{what}, na ekranie {tag}, angielski {lang}");
+            // Krok, jego podpowiedz i krok przeczytany jeszcze raz.
+            for (asked, back) in [(false, 0), (true, 0), (false, 1)] {
+                let l = b.a.lesson.as_mut().unwrap();
+                (l.asked, l.back) = (asked, back.min(at));
+                b.a.fit = true;
+                still(b);
+                assert_eq!(b.lesson.as_ref().unwrap().at, at, "{what}: samo patrzenie zmienilo krok");
+                if b.lesson.as_ref().unwrap().step().is_some() && !b.in_hall() { clear(b, &what) } else { fits(b, &what) }
+            }
+        }
+    }
+    set_english(false);
+    let l = b.a.lesson.as_mut().unwrap();
+    (l.asked, l.back) = (asked, 0);
+    (b.w, b.h, b.a.dpi) = (was.0, was.1, was.2);
+    still(b);
+    (b.a.fit, b.a.whole, b.a.cam, b.a.zoom) = (was.4, was.5, was.6, was.7);
+    still(b);
 }
 
 #[test]
 fn kazda_lekcje_da_sie_przejsc() {
     // LEKCJE=14,15 sprawdza tylko te, nad ktorymi ktos pracuje.
     let only: Option<Vec<usize>> = std::env::var("LEKCJE").ok().map(|v| v.split(',').map(|n| n.trim().parse().expect("numer lekcji")).collect());
+    // Male telefony zmieniaja sie co krok w jednym przejsciu, a EKRANY=se,niski gra cala lekcje na kazdym z podanych.
+    let plays: Vec<Vec<_>> = match std::env::var("EKRANY") {
+        Ok(v) => v.split(',').map(|n| vec![*SCREENS.iter().chain(&SMALL).find(|s| s.0 == n).expect("nazwa ekranu")]).collect(),
+        Err(_) => SCREENS.iter().map(|&s| vec![s]).chain([SMALL.to_vec()]).collect(),
+    };
     std::thread::scope(|t| {
-        for (n, on) in (0..COURSES.len()).filter(|n| only.as_ref().is_none_or(|o| o.contains(n))).flat_map(|n| SCREENS.map(|s| (n, s))) {
+        for (n, play) in (0..COURSES.len()).filter(|n| only.as_ref().is_none_or(|o| o.contains(n))).flat_map(|n| plays.iter().map(move |p| (n, p))) {
             t.spawn(move || {
+                let mut on = play[n % play.len()];
                 let mut a = app(n, on.0, on);
                 for k in 0..COURSES[n].steps.len() {
+                    if play.len() > 1 {
+                        on = play[(n + k) % play.len()];
+                        (a.w, a.h, a.a.dpi) = (on.1, on.2, on.3);
+                        frames(&mut a, 3);
+                    }
                     let step = &COURSES[n].steps[k];
                     assert_eq!(a.lesson.as_ref().unwrap().at, k, "{} {}: {}", on.0, COURSES[n].name, step.title);
                     clear(&a, &format!("{} {}: {}", on.0, COURSES[n].name, step.title));
+                    if on.0 == "mysz" { look_around(&mut a, &format!("{}: {}", COURSES[n].name, step.title)) }
                     act(&mut a);
                     // Najwyzej piec minut czekania przed ekranem; przycisk bywa gotowy pozniej, a zdarzenia zwalniaja tempo.
                     for _ in 0..300 {
@@ -423,6 +479,7 @@ fn kazda_lekcje_da_sie_przejsc() {
                     let p = a.run.as_ref().map(|r| (r.plant.time, r.plant.power(), r.plant.level(), r.plant.events.clone()));
                     assert_eq!(a.lesson.as_ref().unwrap().at, k + 1, "{} {}: {} {p:?} {:?}", on.0, COURSES[n].name, step.title, a.check.notes);
                 }
+                if on.0 == "mysz" { look_around(&mut a, &format!("{}: koniec", COURSES[n].name)) }
                 if let Some(r) = a.run.as_ref().filter(|_| !COURSES[n].rough) { assert!(r.plant.melted() < 0.01 && !r.plant.ruptured, "{}", COURSES[n].name) }
                 // RBMK i reaktor testowy z zalozenia nie maja obudowy, wiec tam uwagi maja byc te same, co w gotowym projekcie.
                 let mut ready = elektrownia::plan::Plan::preset(COURSES[n].fuel);
@@ -680,6 +737,47 @@ fn karta_nie_zaslania_a_palec_przesuwa() {
             }
         }
     }
+}
+
+/// W przegladarce lezacy telefon jest tak niski, ze tekst karty sie nie miesci: przewija go palec, a rysunek stoi.
+#[test]
+fn karta_przewija_sie_a_rysunek_stoi() {
+    let low = ("pasek", 1600.0, 560.0, 2.0);
+    let card = |b: &Bot| b.lesson.as_ref().unwrap().card;
+    let mut b = app(called("Generator i sieć"), "przewijanie", low);
+    act(&mut b);
+    frames(&mut b, 5);
+    fits(&b, "praca");
+    let (c, all) = (card(&b), b.unread());
+    assert!(all > 20.0, "caly tekst sie zmiescil, nie ma czego sprawdzac");
+    let was = (place(&b, [0.0, 0.0]), b.zoom);
+    let swipe = |b: &mut Bot, from: [f32; 2], to: [f32; 2]| for (n, i) in [(0, true), (1, false), (2, false), (3, false)] {
+        let k = n as f32 / 3.0;
+        b.a.frame(&Input { mouse: [from[0] + k * (to[0] - from[0]), from[1] + k * (to[1] - from[1])], pressed: i, left: n < 3, released: n == 3, touch: true, ..Default::default() }, b.w, b.h, 1.0 / 60.0);
+    };
+    // Palec moze wyjechac poza karte.
+    let mid = [c[0] + c[2] / 2.0, c[1] + c[3] / 2.0];
+    swipe(&mut b, mid, [c[0] - 200.0, c[1] - 150.0]);
+    frames(&mut b, 2);
+    assert!(b.unread() < 1.0, "zostalo {}", b.unread());
+    swipe(&mut b, mid, [mid[0], mid[1] + 300.0]);
+    frames(&mut b, 2);
+    assert!((b.unread() - all).abs() < 1.0);
+    b.a.frame(&Input { mouse: mid, wheel: -3.0, ..Default::default() }, low.1, low.2, 1.0 / 60.0);
+    assert!(b.unread() < all, "kolko nie przewija");
+    assert_eq!((place(&b, [0.0, 0.0]), b.zoom), was, "przewijanie karty ruszylo rysunek");
+    // Przyciski leza zawsze na dole karty.
+    let k = b.scale;
+    click(&mut b, [c[0] + 60.0 * k, c[1] + c[3] - 29.0 * k]);
+    assert!(b.lesson.is_none());
+    // Rada po pomylce pojawia sie na koncu tekstu, wiec karta sama do niej zjezdza.
+    let mut b = app(0, "przewijanie", low);
+    until(&mut b, "Poprowadź rurę powrotną");
+    let id = b.plan.items.iter().find(|i| i.kind == Kind::Pump).unwrap().id;
+    b.plan.item_mut(id).unwrap().flip = true;
+    b.check = b.plan.check();
+    frames(&mut b, 3);
+    assert!(slip(&b) && b.unread() < 1.0, "zostalo {}", b.unread());
 }
 
 /// Suwak warsztatu nastawiony przez gracza, z chwila na reakcje.
@@ -3366,9 +3464,11 @@ fn lekcja_o_wiekszym_pwr_mowi_prawde() {
     for m in [&first, &all] { assert!(m.scram.unwrap().0 == Trip::Pressure && m.time < 10.0 && m.primary.level > 0.85 && m.primary.t > 311.0, "{} {}", m.time, m.primary.level) }
 
     until(&mut b, "Ustaw pompę obiegową na 180%");
-    says("Ustaw pompę obiegową na 180%", "kilka sekund później");
-    let second = go(&b.plan, 600.0);
-    assert!(second.scram.is_some() && (3.0..10.0).contains(&(second.time - first.time)), "{} {}", first.time, second.time);
+    says("Ustaw pompę obiegową na 180%", "320 °C, a z mocniejszą 308 °C");
+    let t = |p: &Plan| go(p, 0.0).primary.t;
+    let mut strong = b.plan.clone();
+    for i in strong.items.iter_mut().filter(|i| i.kind == Kind::Pump && b.check.gear(i.id).0 == Role::ColdLeg) { i.power = 1.8 }
+    assert!((319.5..320.5).contains(&t(&b.plan)) && (307.5..308.5).contains(&t(&strong)), "{} {}", t(&b.plan), t(&strong));
     // Kazda wydajnosc, ktora lekcja przyjmuje, wystarcza.
     let plan = b.plan.clone();
     for v in [1.7, 1.8, 2.0] {

@@ -1,16 +1,19 @@
 //! Tlumaczenia: kluczem jest polski tekst.
 
+use std::cell::Cell;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
-static ENGLISH: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    /// Napisy rysuje jeden watek, a testy graja naraz w obu jezykach.
+    static ENGLISH: Cell<bool> = const { Cell::new(false) };
+}
 
 pub fn english() -> bool {
-    ENGLISH.load(Ordering::Relaxed)
+    ENGLISH.get()
 }
 pub fn set_english(on: bool) {
-    ENGLISH.store(on, Ordering::Relaxed);
+    ENGLISH.set(on);
 }
 
 pub fn table() -> &'static HashMap<String, String> {

@@ -4,7 +4,7 @@
 use crate::clad::Clad;
 use crate::auto::Rule;
 use crate::plant::bench::Rig;
-use crate::plant::{Circle, Plant, Pump as Motor, Source, Spec, Unit, BWR, DRAFT, HEAVY, KETTLE, LIDDED, MAGIC, PEBBLE, POOL, PWR, RBMK, SUB};
+use crate::plant::{Circle, Fit, Plant, Pump as Motor, Source, Spec, Unit, BWR, DRAFT, HEAVY, KETTLE, LIDDED, MAGIC, PEBBLE, POOL, PWR, RBMK, SUB};
 use serde::{Deserialize, Serialize};
 
 pub type V2 = [f32; 2];
@@ -482,7 +482,7 @@ impl Check {
         self.spec.is_some() && self.notes.iter().all(|n| n.0 != Level::Bad)
     }
     pub fn plant(&self) -> Option<Plant> {
-        let mut p = Plant::new(self.spec.filter(|_| self.ready())?);
+        let mut p = Plant::fitted(self.spec.filter(|_| self.ready())?, self.fit());
         p.cooling = self.cooling;
         // Pompa stojaca nad woda tez sie kreci, tyle ze w powietrzu.
         p.cooling_set = if self.pumps.iter().any(|p| p.of == Circle::Cool && p.need > 1.0) { 1.0 } else { self.cooling };
@@ -497,6 +497,29 @@ impl Check {
         p.backup.spare = self.spare;
         if let Some(r) = &self.rules { p.rules = r.clone() }
         Some(p)
+    }
+    /// Co zatrzyma elektrownie na pelnej mocy, choc wszystko jest polaczone.
+    fn limits(&self, k: &Spec) -> Vec<(Level, &'static str)> {
+        let (fit, mut v) = (self.fit(), vec![]);
+        let b = k.balance(fit);
+        let weak = !b.fed && fit.feed > 0.0 && b.flow / fit.feed.max(1.0e-3) > 1.3 && b.flow < 1.3;
+        if weak { v.push("Pompa zasilająca jest za słaba na pełną moc") }
+        if b.p.is_none() || !b.fed && !weak && fit.feed > 0.0 { v.push("Turbina za mała dla tego rdzenia") }
+        if b.cold.is_none() && self.cooling > 0.0 { v.push("Skraplacz i chłodnia nie odbiorą tyle ciepła: próżnia będzie za słaba i turbina może stanąć") }
+        // Pompa i wytwornica dzialaja razem, wiec winna jest kazda, ktora nie dorosla do rdzenia.
+        if let Some([pump, boiler]) = self.ring.filter(|_| b.p.is_some() && b.water.is_none()) {
+            if pump < 0.99 { v.push("Pompa obiegowa za słaba dla tego rdzenia: woda w reaktorze będzie za gorąca") }
+            if boiler < 0.99 { v.push("Wytwornica pary za mała dla tego rdzenia: woda w reaktorze będzie za gorąca") }
+        }
+        v.into_iter().map(|s| (Level::Warn, s)).collect()
+    }
+    /// Jak rdzen ma sie do turbiny, chlodzenia i pomp.
+    pub fn fit(&self) -> Fit {
+        let share = |of: Circle| {
+            let mut all = self.pumps.iter().filter(|p| p.of == of).map(|p| if p.need > 1.0 { 0.0 } else { p.power }).peekable();
+            if all.peek().is_some() { all.sum::<f64>().clamp(0.0, 1.0) } else { 1.0 }
+        };
+        Fit { room: self.room, recirc: share(Circle::Recirc), feed: if self.feed { share(Circle::Feed) } else { 0.0 }, cooling: self.cooling, bypass: self.bypass }
     }
     pub fn role(&self, pipe: u32) -> (Role, bool) {
         self.chains.iter().find_map(|c| c.pipes.iter().find(|p| p.0 == pipe).map(|p| (c.role, p.1))).unwrap_or((Role::None, true))
@@ -1013,7 +1036,8 @@ impl Plan {
                 k.steam *= r;
                 let film = self.first(Condenser).map_or(1.0, |x| ratio(x, 0) * ratio(x, 1));
                 if !magic { c.room = [r, film, push.abs(), if k.sea { rc } else { self.first(Tower).map_or(rc, |t| ratio(t, 0).powi(2) * ratio(t, 1).sqrt()) }].map(|v| v / rc) }
-                if rc / r > 1.35 {
+                // W innych reaktorach mowi o tym rownowaga, liczona na koncu.
+                if k.gas.is_some() && rc / r > 1.35 {
                     notes.push((Warn, "Turbina za mała dla tego rdzenia"));
                 }
                 if !magic && c.room[3] < 0.7 { notes.push((Warn, "Chłodnia za mała dla tego rdzenia: woda wróci do skraplacza za ciepła")) }
@@ -1039,8 +1063,6 @@ impl Plan {
                     (_, f) if f < 0.0 => (Bad, "Pompa obiegowa stoi odwrotnie"),
                     _ => (Bad, "W obiegu pierwotnym brakuje pompy"),
                 });
-                if c.ring.is_some_and(|r| r[0] < 0.7) { notes.push((Warn, "Pompa obiegowa za słaba dla tego rdzenia: woda w reaktorze będzie za gorąca")) }
-                if c.ring.is_some_and(|r| r[1] < 0.7) { notes.push((Warn, "Wytwornica pary za mała dla tego rdzenia: woda w reaktorze będzie za gorąca")) }
                 if k.primary.zip(core.fuel.spec().primary).is_some_and(|(l, was)| l.cushion / was.cushion < 0.85 * l.volume / was.volume) { notes.push((Warn, "Stabilizator za mały na tyle wody w obiegu: po SCRAM może się opróżnić")) }
                 if !has(Role::Surge, &c) { notes.push((Bad, "Reaktor nie jest połączony ze stabilizatorem ciśnienia")) }
                 if self.first(Lid).is_some() { notes.push((Warn, "Pokrywa nie działa w tym reaktorze")) }
@@ -1059,7 +1081,7 @@ impl Plan {
                 let feed = dir(Role::Feed, &c);
                 c.feed = feed > 0.0;
                 notes.push(match feed {
-                    f if f > 0.0 && f < 0.8 => (Warn, "Pompa zasilająca jest za słaba na pełną moc"),
+                    f if f > 0.0 && f < 0.8 && k.gas.is_some() => (Warn, "Pompa zasilająca jest za słaba na pełną moc"),
                     f if f > 0.0 => (Good, "Obieg pary i wody jest zamknięty"),
                     f if f < 0.0 => (Warn, "Pompa zasilająca stoi odwrotnie: woda nie dojdzie do reaktora"),
                     _ => (Bad, "W rurze zasilającej brakuje pompy"),
@@ -1183,6 +1205,7 @@ impl Plan {
             c.pumps.push(Motor { id: home.id, number, of: Circle::Recirc, power: 1.0, on: true, inside: true, need: 0.0 });
         }
         c.pumps.sort_by_key(|p| p.number);
+        if !open && !magic && k.gas.is_none() && !c.notes.iter().any(|n| n.0 == Bad) && !notes.iter().any(|n| n.0 == Bad) { notes.extend(c.limits(&k)) }
         c.notes.extend(notes.into_iter().map(|(l, s)| (l, s.to_string())));
         c.spec = Some(k);
         c
@@ -1841,15 +1864,18 @@ mod tests {
         p.item_mut(id).unwrap().power = power;
         p
     }
-    /// Pompa obiegowa gotowego PWR nie wystarcza wiekszemu rdzeniowi: woda jest goretsza, puchnie i podnosi cisnienie.
+    /// Pompa obiegowa gotowego PWR to dla wiekszego rdzenia za malo: woda jest goretsza, a ze stara wytwornica reaktor staje.
     #[test]
     fn wiekszy_pwr_potrzebuje_wiekszej_pompy() {
         let (weak, good) = (wider(160.0, 1.0, 70.0), wider(160.0, 1.8, 70.0));
         assert!(weak.check().ring.unwrap()[0] < 0.6 && good.check().ring.unwrap().iter().all(|r| (0.99..1.02).contains(r)));
-        assert!(weak.check().notes.iter().any(|n| n.1.starts_with("Pompa obiegowa za słaba")));
+        let warned = |p: &Plan| ["Pompa obiegowa za słaba", "Wytwornica pary za mała"].map(|t| p.check().notes.iter().any(|n| n.1.starts_with(t)));
+        let poor = wider(120.0, 1.0, 70.0);
+        assert!(warned(&weak) == [false; 2] && warned(&good) == [false; 2] && warned(&poor) == [true; 2]);
         let go = |p: &Plan| { let mut m = p.check().plant().unwrap(); m.run(300.0); m };
-        let (a, b, c) = (go(&weak), go(&good), go(&Plan::preset(Fuel::Pwr)));
-        assert!(a.scram.is_some_and(|s| s.0 == crate::plant::Trip::Pressure) && a.recirc < 0.6, "{:?}", a.events);
+        let (a, b, c, d) = (go(&weak), go(&good), go(&Plan::preset(Fuel::Pwr)), go(&poor));
+        assert!(a.scram.is_none() && a.recirc < 0.6 && a.primary.t > c.primary.t + 11.0, "{} {:?}", a.primary.t, a.events);
+        assert!(d.scram.is_some_and(|s| s.0 == crate::plant::Trip::Pressure && s.1 < 10.0), "{:?}", d.events);
         assert!(b.scram.is_none() && b.recirc > 0.99 && (b.primary.t - c.primary.t).abs() < 1.5, "{} {:?}", b.primary.t, b.events);
     }
     /// Wieksza wytwornica to wiecej wody w obiegu, a wiec i wiecej tej, ktora po SCRAM oddaje stabilizator.

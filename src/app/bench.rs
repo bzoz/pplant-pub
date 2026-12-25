@@ -9,6 +9,7 @@ const HOT: f64 = 2800.0;
 const CALM: f64 = 12.0;
 /// Wysokosc suwaka na telefonie.
 const ROW: f32 = 52.0;
+const THIN: f32 = 34.0;
 const TAKE: Col = hex(0xF08A5D);
 const COOL: Col = hex(0x63D2E0);
 
@@ -133,29 +134,34 @@ impl App {
         self.rig() == Some(Rig::Core) && self.known("RBMK")
     }
 
+    /// Na krotkim telefonie wiersze leza gesciej.
+    fn pitch(&self) -> f32 {
+        let h = self.high / self.scale;
+        if self.upright { ((h - 640.0) / 360.0).clamp(0.85, 1.0) } else { ((h - 144.0) / 330.0).clamp(0.7, 1.0) }
+    }
     /// Gdzie na telefonie leza wyniki i suwaki.
     fn desk(&self, w: f32, h: f32) -> Option<Desk> {
         let rig = self.rig().filter(|_| self.small)?;
         let s = self.scale;
         let f = self.field(w, h);
-        let (rows, dials) = (if rig == Rig::Steam { 5 } else { 6 }, self.shown().len() + 2 * self.kinds() as usize);
-        let up = self.upright(w);
+        let (rows, dials) = (if rig == Rig::Steam { 5 } else { 6 }, self.shown().len() + self.kinds() as usize);
+        let up = self.upright;
         let pad = 12.0 * s;
         if !up && rig != Rig::Power {
             // Wysoki zbiornik miesci sie najlepiej obok, miedzy wynikami a karta.
-            let one = 232.0 * s;
+            let one = 232.0 * s * self.slim(w);
             return Some(Desk { area: [f[0], f[1], 2.0 * one + 3.0 * pad, f[3]], rows: ([pad, f[1]], one, 1), dials: ([one + 2.0 * pad, f[1]], one, 1) });
         }
         let head = 84.0;
         let grid = |n: usize, each: f32| n.div_ceil(2) as f32 * each;
         if up {
-            let tall = (head + grid(rows, 34.0) + grid(dials, ROW) + 14.0) * s;
+            let tall = (head + grid(rows, THIN * self.pitch()) + grid(dials, ROW * self.pitch()) + 14.0) * s;
             let one = (w - 3.0 * pad) / 2.0;
             let y = f[1] + f[3] - tall;
-            return Some(Desk { area: [0.0, y, w, tall], rows: ([pad, y], one, 2), dials: ([pad, y + (head + grid(rows, 34.0)) * s], one, 2) });
+            return Some(Desk { area: [0.0, y, w, tall], rows: ([pad, y], one, 2), dials: ([pad, y + (head + grid(rows, THIN * self.pitch())) * s], one, 2) });
         }
         let wide = self.lesson.as_ref().map_or(w, |l| l.card[0].max(w * 0.5)) - 10.0 * s;
-        let tall = (head + grid(rows, 34.0) + 8.0) * s;
+        let tall = (head + grid(rows, THIN * self.pitch()) + 8.0) * s;
         let one = (wide - 4.0 * pad) / 3.0;
         let y = f[1] + f[3] - tall;
         Some(Desk { area: [0.0, y, wide, tall], rows: ([pad, y], one, 2), dials: ([3.0 * pad + 2.0 * one, y], one, 1) })
@@ -169,7 +175,7 @@ impl App {
     fn dials(&mut self, k: &mut Ink, at: V2, wide: f32, cols: usize) -> f32 {
         let s = self.scale;
         let gap = if self.small { 12.0 * s } else { 0.0 };
-        let each = if self.small { ROW } else { 64.0 } * s;
+        let each = if self.small { ROW * self.pitch() } else { 64.0 } * s;
         let list = self.shown();
         let snug = self.lesson.as_ref().and_then(|l| l.step()).map(|q| &q.goal);
         let Some(r) = &mut self.run else { return at[1] };
@@ -195,7 +201,7 @@ impl App {
             let x = if cols == 1 { at[0] } else { spot(list.len())[0] };
             let half = (wide - 8.0 * s) / 2.0;
             for (n, (f, name)) in [(Fuel::Bwr, "BWR"), (Fuel::Rbmk, "RBMK")].into_iter().enumerate() {
-                if k.button([x + n as f32 * (half + 8.0 * s), y, half, 42.0 * s], name, now == Some(f)) && now != Some(f) { self.refit(f) }
+                if k.button([x + n as f32 * (half + 8.0 * s), y, half, (42.0 * s).min(each - 6.0 * s)], name, now == Some(f)) && now != Some(f) { self.refit(f) }
             }
             end = end.max(y + 52.0 * s);
         }
@@ -217,9 +223,11 @@ impl App {
             k.p.right(at[0] + full, y + 28.0 * s, t.unit, 17.0 * s, Medium, l.sub);
             k.p.right(at[0] + full - e - 6.0 * s, y + 28.0 * s, &t.value, 26.0 * s, Bold, l.text);
             // W waskiej kolumnie zdanie zajmuje dwie linie.
-            k.p.wrap(at[0], y + 50.0 * s, full, &t.says, 15.0 * s, t.tone);
+            let mut px = 15.0 * s;
+            while cols == 1 && px > 12.0 * s && k.p.width(&t.says, px, Regular) > 1.6 * full { px -= 1.0 }
+            k.p.wrap(at[0], y + 50.0 * s, full, &t.says, px, t.tone);
             y += if cols == 1 { 98.0 } else { 84.0 } * s;
-            each = 34.0 * s;
+            each = THIN * self.pitch() * s;
         } else {
             k.text(at[0], y, tr(t.name), 17.5, Medium, l.sub);
             y += 62.0 * s;
@@ -235,7 +243,8 @@ impl App {
         let (px, thick) = if self.small { (14.5, 5.0 * s) } else { (18.0, 8.0 * s) };
         for (n, q) in t.rows.iter().enumerate() {
             let (x, y) = (at[0] + (n % cols) as f32 * (wide + 12.0 * s), y + (n / cols) as f32 * each);
-            k.text(x, y, tr(q.name), px, Medium, l.text);
+            let free = wide - k.p.width(&q.value, (px + 1.0) * s, Bold) - 6.0 * s;
+            k.name(x, y, tr(q.name), px, free, l.text);
             k.p.right(x + wide, y, &q.value, (px + 1.0) * s, Bold, l.text);
             let by = y + 9.0 * s;
             // Obok paska zostaje miejsce na zmiane.
@@ -313,7 +322,7 @@ impl App {
         let s = self.scale * if self.small { 0.8 } else { 1.0 };
         let f = self.field(self.wide, 0.0);
         let mut edge = [f[0] + 6.0 * s, f[0] + f[2] - 6.0 * s];
-        if let Some(d) = self.desk(self.wide, 0.0).map(|d| d.area).filter(|_| !self.upright(self.wide) && b.rig != Rig::Power) {
+        if let Some(d) = self.desk(self.wide, 0.0).map(|d| d.area).filter(|_| !self.upright && b.rig != Rig::Power) {
             // Wyniki leza obok rysunku, a po drugiej stronie jest karta. Podpis ma sie zmiescic miedzy nimi.
             edge[0] += d[0] + d[2];
             if let Some(l) = self.lesson.as_ref().filter(|l| l.card[0] > edge[0]) { edge[1] = l.card[0] - 6.0 * s }
