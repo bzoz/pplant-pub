@@ -311,8 +311,8 @@ pub fn coolant(p: &Plant) -> (f32, f32) {
 /// Lustro wody na dnie obudowy: to, co wycieklo, zbiera sie na ok. 90 m2 podlogi.
 pub fn pond(i: &Item, plan: &Plan, p: &Plant) -> f32 {
     let b = i.bounds();
-    let floor = 90.0 * p.spec.primary.map_or(1.0, |l| l.scale.powf(2.0 / 3.0));
-    let rise = ((p.pool_mass - p.spec.sump()) / 1000.0 / floor) as f32 * plan.unit;
+    let floor = 90.0 * (p.spec.sump / 5.0e6).powf(2.0 / 3.0);
+    let rise = ((p.pool_mass - p.spec.sump) / 1000.0 / floor) as f32 * plan.unit;
     (b[3] - 0.13 * i.size[1] - rise).clamp(b[1] + 0.45 * i.size[1], b[3] - 20.0)
 }
 

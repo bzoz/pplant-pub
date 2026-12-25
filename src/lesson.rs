@@ -993,7 +993,8 @@ impl Goal {
             Try(_) | Do("Odbiór", _) if design && a.lesson.as_ref().is_some_and(|l| l.course().guards()) && a.run.is_some() => ("Próby robi się w projekcie.", "Projekt"),
             Do("Odbiór", _) | Try(_) if a.order.is_some() && a.refusal().is_some() => (
                 if !a.check.ready() { "Rysunek jest niepełny. Cofnij ostatnią zmianę albo zacznij od gotowca." }
-                else if a.check.spec.is_some_and(|s| s.contained) { "Miasto zamówiło reaktor BWR. Cofnij ostatnią zmianę albo zacznij od gotowca." }
+                else if a.check.spec.is_some_and(|s| s.cramped()) { "Obudowa jest za mała na ten rdzeń. Powiększ ją albo zacznij od gotowca." }
+                else if a.check.spec.is_some_and(|s| s.contained) { "Miasto zamówiło inny rodzaj reaktora. Cofnij ostatnią zmianę albo zacznij od gotowca." }
                 else { "Obudowa nie obejmuje całego zbiornika, a miasto tego wymaga. Cofnij ostatnią zmianę albo zacznij od gotowca." }, "Zacznij od gotowca"),
             Do("Odbiór", _) if a.order.is_some() && !stock(a) && early(a, "Odbiór") => ("Ten projekt jest już zmieniony, a miasto ma najpierw sprawdzić gotowca. Zacznij od niego.", if a.trials.is_some() { "Zamknij" } else { "Zacznij od gotowca" }),
             Try(_) if a.order.is_some() && a.bill().0 > a.bill().1 => ("Elektrownia kosztuje jeszcze za dużo.", if a.trials.is_some() { "Zamknij" } else { "" }),

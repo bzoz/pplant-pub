@@ -3078,7 +3078,7 @@ fn strict_slips(s: &(&str, f32, f32, f32)) {
     assert!(!slip(&b) && b.spot.is_none(), "{}: od razu nic nie podpowiada", s.0);
     // Gotowiec w polowie: znowu brakuje drugiego wtrysku.
     let mine = b.plan.clone();
-    b.plan = elektrownia::plan::Plan { name: mine.name.clone(), ..elektrownia::order::begin(1) };
+    b.plan = elektrownia::plan::Plan { name: mine.name.clone(), ..elektrownia::order::begin(elektrownia::order::CITY) };
     b.check = b.plan.check();
     frames(&mut b, 3);
     fails(&mut b, "Znowu zabrakło wody");
@@ -3127,7 +3127,7 @@ fn lekcja_nie_psuje_zlecen_gracza() {
     std::fs::write(b.folder.join(mine[1].0), mine[1].1).unwrap();
     // Prawdziwe zlecenie po lekcji zaczyna sie od rysunku gracza, a lekcja po zleceniu go zapisuje.
     b.learn(called(CITY[0]));
-    b.take(1);
+    b.take(elektrownia::order::CITY);
     b.plan.name = "Moje".into();
     b.learn(called(CITY[0]));
     assert!(std::fs::read_to_string(b.folder.join("zlecenie-2.txt")).unwrap().contains("Moje"));
@@ -3146,7 +3146,7 @@ fn lekcja_nie_psuje_zlecen_gracza() {
     let two = std::fs::read_to_string(b.folder.join("zlecenie-2.txt")).unwrap();
     b.learn(called(CITY[2]));
     frames(&mut b, 3);
-    assert!(b.deals().bonus(1) > 0.0 && b.bill().1 == elektrownia::order::ORDERS[1].budget);
+    assert!(b.deals().bonus(elektrownia::order::CITY) > 0.0 && b.bill().1 == elektrownia::order::ORDERS[elektrownia::order::CITY].budget);
     until(&mut b, "Usuń generator awaryjny");
     b.trials = None;
     b.order_duty(5);
@@ -3155,15 +3155,15 @@ fn lekcja_nie_psuje_zlecen_gracza() {
     b.save();
     same(&b);
     assert_eq!(std::fs::read_to_string(b.folder.join("zlecenie-2.txt")).unwrap(), two);
-    b.take(1);
-    assert!(b.plan.name == "Moje" && b.bill().1 > elektrownia::order::ORDERS[1].budget);
+    b.take(elektrownia::order::CITY);
+    assert!(b.plan.name == "Moje" && b.bill().1 > elektrownia::order::ORDERS[elektrownia::order::CITY].budget);
     std::fs::remove_dir_all(&b.folder).unwrap();
 }
 
 /// Liczby i obietnice z lekcji o pracy dla miasta.
 #[test]
 fn lekcje_o_miescie_mowia_prawde() {
-    use elektrownia::order::{cost, worth, Book, ORDERS, PASS};
+    use elektrownia::order::{cost, worth, Book, CITY as BIG, ORDERS, PASS};
     use elektrownia::plan::{Fuel, Plan};
     let says = |k: usize, step: &str, words: &str| { let c = &COURSES[called(CITY[k])]; assert!(c.steps.iter().any(|s| s.title == step && s.text.contains(words)) || step == "koniec" && c.end.contains(words), "{step}: {words}") };
     let full = |b: &Bot| b.trials.as_ref().unwrap()[0].done.unwrap().mw;
@@ -3198,8 +3198,17 @@ fn lekcje_o_miescie_mowia_prawde() {
             assert!(b.check.room[1] > 1.0 && cost(&b.plan) <= ORDERS[0].budget);
             until(&mut b, "Zobacz, co cię czeka");
             says(0, "Zobacz, co cię czeka", &format!("Od {PASS} punktów"));
-            says(0, "Zobacz, co cię czeka", &format!("{:.0} mln", Book([PASS + 1, 0, 0]).bonus(1)));
+            says(0, "Zobacz, co cię czeka", &format!("{:.0} mln", Book([PASS + 1, 0, 0, 0, 0]).bonus(1)));
             for o in &ORDERS[1..] { says(0, "koniec", &format!("{:.0} MW", o.mw)) }
+            // Po miasteczku otwieraja sie dokladnie te dwa, a gotowiec wystarcza moca tylko w nich.
+            let book = Book([PASS, 0, 0, 0, 0]);
+            for (n, o) in ORDERS.iter().enumerate().skip(1) {
+                let model = Plan::preset(o.fuel).check();
+                let mut p = model.plant().unwrap();
+                p.run(60.0);
+                assert!(book.open(n) == (p.electric >= o.mw) && book.open(n) == (n <= 2), "{}", o.name);
+                if book.open(n) { says(0, "koniec", &format!("{:.0} MW z {}", o.mw, model.spec.unwrap().name)) }
+            }
         });
         t.spawn(move || {
             let mut b = app(called(CITY[1]), "prawda-noc", SCREENS[0]);
@@ -3238,8 +3247,8 @@ fn lekcje_o_miescie_mowia_prawde() {
             use elektrownia::order::fresh;
             use elektrownia::trial::Case;
             let mut b = app(called(CITY[2]), "prawda-surowy", SCREENS[0]);
-            says(2, "Przeczytaj zamówienie", &format!("{:.0} MW i ma {:.0} mln", ORDERS[1].mw, ORDERS[1].budget));
-            assert!(ORDERS[1].cases == [Case::Full, Case::Grid, Case::Break, Case::Pumps]);
+            says(2, "Przeczytaj zamówienie", &format!("{:.0} MW i ma {:.0} mln", ORDERS[BIG].mw, ORDERS[BIG].budget));
+            assert!(ORDERS[BIG].cases == [Case::Full, Case::Grid, Case::Break, Case::Pumps]);
             until(&mut b, "Znajdź, czego zabrakło");
             let done = |b: &Bot| b.trials.as_ref().unwrap().iter().map(|t| t.done.unwrap()).collect::<Vec<_>>();
             let good = |b: &Bot| done(b).iter().map(|d| d.good).collect::<Vec<_>>();
@@ -3249,13 +3258,13 @@ fn lekcje_o_miescie_mowia_prawde() {
             assert!((245.0..265.0).contains(&left), "{left}");
             let price = |k| worth(&b.plan, b.plan.first(k).unwrap());
             assert!(price(Kind::Core) == 700.0 && price(Kind::Diesel) + price(Kind::Injection) == 150.0 && elektrownia::order::prices(&b.plan)[0].0 == Kind::Core);
-            let each = [Kind::Injection, Kind::Accumulator, Kind::Diesel, Kind::Battery, Kind::Filter].map(fresh);
+            let each = [Kind::Injection, Kind::Accumulator, Kind::Diesel, Kind::Battery, Kind::Filter].map(|k| fresh(k, Fuel::Bwr));
             assert!(each == [70.0, 90.0, 80.0, 40.0, 60.0] && each.iter().sum::<f64>() == 340.0 && left < 340.0);
             // Sama elektrownia bez diesla oblewa, a z akumulatorami tylko probe z rura, takze ze zbiornikiem pod azotem.
             until(&mut b, "Porównaj diesla z akumulatorami");
             assert_eq!(good(&b), [true, true, false, true]);
             assert_eq!(worth(&b.plan, b.plan.first(Kind::Battery).unwrap()), 40.0);
-            assert!(ORDERS[2].cases.contains(&Case::Wave) && ORDERS[2].cases.contains(&Case::Worst));
+            assert!(ORDERS[3..].iter().all(|o| o.cases.contains(&Case::Wave) && o.cases.contains(&Case::Worst)));
         });
         // Granica, o ktorej mowi podpowiedz, i cena przetrwania.
         for low in [0.59, 0.60, 0.65, 0.75] {

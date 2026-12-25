@@ -94,6 +94,10 @@ pub struct Spec {
     pub lid: Option<Lid>,
     /// Szczelna obudowa wokol reaktora.
     pub contained: bool,
+    /// Wolna przestrzen w obudowie na megawat mocy wzgledem gotowca: im mniej, tym szybciej rosnie cisnienie.
+    pub house: f64,
+    /// Woda na dnie obudowy [kg].
+    pub sump: f64,
     /// Najwyzsza dozwolona moc wzgledna przed SCRAM.
     pub flux_trip: f64,
     /// Ksenon: ile reaktywnosci zabiera przy pelnej mocy i jak szybko wypalaja go wtedy neutrony [1/s].
@@ -233,6 +237,8 @@ pub const BWR: Spec = Spec {
     basin: 1.2e7,
     lid: None,
     contained: true,
+    house: 1.0,
+    sump: 5.0e6,
     flux_trip: 1.13,
     xenon: [0.025, 7.0e-5],
     primary: None,
@@ -287,6 +293,8 @@ pub const POOL: Spec = Spec {
     basin: 4.0e4,
     lid: None,
     contained: false,
+    house: 1.0,
+    sump: 5.0e6,
     flux_trip: 1.2,
     xenon: [0.010, 2.5e-5],
     primary: None,
@@ -342,6 +350,8 @@ pub const LIDDED: Spec = Spec {
     basin: 3.0e4,
     lid: Some(Lid { mass: 12.0, area: 1.6, bolts: 24.0, space: 4.0 }),
     contained: false,
+    house: 1.0,
+    sump: 5.0e6,
     flux_trip: 1.2,
     xenon: [0.015, 3.0e-5],
     primary: None,
@@ -397,6 +407,8 @@ pub const RBMK: Spec = Spec {
     basin: 1.2e7,
     lid: Some(Lid { mass: 2000.0, area: 230.0, bolts: 0.0, space: 900.0 }),
     contained: false,
+    house: 1.0,
+    sump: 5.0e6,
     flux_trip: 1.1,
     xenon: [0.030, 9.0e-5],
     primary: None,
@@ -452,6 +464,8 @@ pub const PWR: Spec = Spec {
     basin: 8.6e6,
     lid: None,
     contained: true,
+    house: 1.0,
+    sump: 5.0e6,
     flux_trip: 1.1,
     xenon: [0.027, 8.0e-5],
     primary: Some(Circuit { pressure: 150.0, volume: 290.0, cushion: 42.0, ua: 109.0, opens: 155.5, shuts: 152.0, hole: 6.5e-4, high: 162.4, low: 131.0, inject: 110.0, bare: [145.0, 80.0], boron: 800.0, scale: 1.0 }),
@@ -493,6 +507,7 @@ pub const SUB: Spec = Spec {
     coolant: 25000.0 * S,
     film: 149.0 * S,
     basin: 8.6e6 * S,
+    sump: 5.0e6 * S,
     primary: Some(Circuit { pressure: 150.0, volume: 290.0 * S, cushion: 80.0 * S, ua: 109.0 * S, opens: 155.5, shuts: 152.0, hole: 6.5e-4 * S, high: 162.4, low: 118.0, inject: 110.0, bare: [145.0 * S, 80.0 * S], boron: 0.0, scale: S }),
     feed: Feed { normal: 93.0, tons: 1.3, span: 900.0, wear: 1.6e-4, hold: 0.08, most: 0.0 },
     enrich: 93.0,
@@ -538,6 +553,7 @@ pub const PEBBLE: Spec = Spec {
     coolant: 25000.0 * H,
     film: 149.0 * H,
     basin: 8.6e6 * H,
+    sump: 2.0e7,
     contained: false,
     flux_trip: 1.15,
     xenon: [0.030, 6.0e-5],
@@ -577,6 +593,7 @@ pub const HEAVY: Spec = Spec {
     coolant: 25000.0 * D,
     film: 149.0 * D,
     basin: 8.6e6 * D,
+    sump: 5.0e6 * D,
     flux_trip: 1.12,
     xenon: [0.028, 8.0e-5],
     primary: Some(Circuit { pressure: 100.0, volume: 290.0 * D, cushion: 42.0 * D, ua: 74.0, opens: 104.0, shuts: 101.5, hole: 6.5e-4 * D, high: 109.0, low: 86.0, inject: 75.0, bare: [145.0 * D, 80.0 * D], boron: 0.0, scale: D }),
@@ -1109,6 +1126,10 @@ impl Plant {
     pub fn water_t(&self) -> f64 {
         if self.spec.primary.is_some() { self.primary.t } else { self.vessel.s.t }
     }
+    /// O ile barow, najwyzej o jeden, cisnienie w obudowie przekracza to, na co ja zbudowano. Od tej chwili przepuszcza.
+    pub fn strain(&self) -> f64 {
+        (self.containment - self.spec.limit()).clamp(0.0, 1.0)
+    }
     pub fn pressure(&self) -> f64 {
         // Po przetopieniu dna w zbiorniku jest to samo, co w obudowie.
         if self.fallen { self.containment } else if self.spec.primary.is_some() { self.primary.p } else { self.vessel.s.p }
@@ -1293,15 +1314,15 @@ impl Plant {
             self.splash(give);
         }
         // Wodor ucieka z peknietej obudowy do budynku i tam znajduje iskre.
-        let out = if k.contained { self.hydrogen * 2.0e-3 * (self.containment - 4.1).clamp(0.0, 1.0) } else { (self.hydrogen - self.loose) * 0.02 };
+        let out = if k.contained { self.hydrogen * 2.0e-3 * self.strain() } else { (self.hydrogen - self.loose) * 0.02 };
         self.loose += out * dt;
         if k.primary.is_some() {
-            // Wielka obudowa PWR: wodor splonie w srodku, zanim zdola uciec, i sciany to wytrzymaja.
+            // Wielka obudowa PWR: wodor splonie w srodku, zanim zdola uciec, i zwykle sciany to wytrzymaja. Zapala sie przy tym samym stezeniu, wiec w ciasnej wczesniej.
             self.loose = 0.0;
-            if !self.burned && self.hydrogen > 0.012 * k.zirc {
+            if !self.burned && self.hydrogen > 0.012 * k.zirc * k.house {
                 self.burned = true;
                 self.containment += 1.9;
-                self.log("Wodór spala się w obudowie, ściany wytrzymują");
+                self.log(if self.strain() > 0.0 { "Wodór spala się w obudowie i ją rozszczelnia" } else { "Wodór spala się w obudowie, ściany wytrzymują" });
             }
         }
         if !self.exploded && self.loose > 0.0035 * k.zirc && k.zirc > 0.0 {
@@ -1442,7 +1463,7 @@ impl Plant {
             coil,
             basin,
             pool: 32.0,
-            pool_mass: k.sump(),
+            pool_mass: k.sump,
             knots: if k.ship { KNOTS } else { 0.0 },
             thrust: 0.0,
             containment: 1.013,
@@ -2533,7 +2554,7 @@ impl Plant {
                 self.slag_wet = 0.0;
                 self.log("Stopiony rdzeń przetapia dno zbiornika");
                 // Stop wpada do wody pod reaktorem: gwaltowna para.
-                if k.contained { self.containment += 1.2 * size }
+                if k.contained { self.containment += 1.2 * size / k.house }
             }
             return q;
         }
@@ -2681,7 +2702,10 @@ impl Plant {
         }
         self.pool += (into - caught * CP * self.pool) / (self.pool_mass * CP) * dt;
         self.pool_mass += caught * dt;
-        let goal = 1.013 + at_t(self.pool).p - 0.048 + if vapour > 1.0 { 0.25 + ((vapour / (1.18 * k.steam.max(1.0))).powi(2) * 0.8).min(1.5) } else { 0.0 } + self.hydrogen * 1.4e-3 * 80_000.0 / k.zirc.max(1.0) * if k.primary.is_some() { 0.05 } else { 1.0 };
+        // Ta sama para i ten sam wodor w dwa razy mniejszej obudowie podnosza cisnienie dwa razy bardziej.
+        let mist = if vapour > 1.0 { 0.25 + ((vapour / (0.64 * k.rated.max(1.0))).powi(2) * 0.8).min(1.5) } else { 0.0 };
+        let gas = self.hydrogen * 1.4e-3 * 80_000.0 / k.zirc.max(1.0) * if k.primary.is_some() { 0.05 } else { 1.0 };
+        let goal = 1.013 + at_t(self.pool).p - 0.048 + (mist + gas) / k.house;
         // Upust: gaz idzie kominem w powietrze, razem z wodorem.
         let goal = if self.hatch { goal.min(1.6) } else { goal };
         if self.hatch { self.hydrogen -= (self.hydrogen - self.loose).max(0.0) * 1.0e-3 * dt }

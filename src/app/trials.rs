@@ -77,6 +77,8 @@ impl App {
                         format!("{} {} {}", tr("Rdzeń zaczął się topić po"), num(t / 3600.0, 1), tr("godz."))
                     } else if d.burst {
                         tr("Pękł zbiornik reaktora: nic nie spuściło ciśnienia.").into()
+                    } else if d.split {
+                        tr("Ciśnienie rozszczelniło obudowę.").into()
                     } else if t.case == Case::Full {
                         if d.mw > 0.0 { format!("{} {} MW.", tr("Elektrownia utrzymała:"), num(d.mw, 0)) } else { tr("Reaktor się wyłączył.").into() }
                     } else if t.case == Case::Worst {
@@ -84,7 +86,7 @@ impl App {
                     } else {
                         tr("Rdzeń jest cały.").into()
                     };
-                    let what = if d.good { what } else { format!("{} {}", if what.ends_with('.') { what } else { what + "." }, tr(t.case.hint())) };
+                    let what = if d.good { what } else { format!("{} {}", if what.ends_with('.') { what } else { what + "." }, tr(if d.split { "Większa ma więcej miejsca na parę i więcej wody na dnie." } else { t.case.hint() })) };
                     y = k.p.wrap(x, y, inner, &what, 16.5 * s, WORK.sub) + 14.0 * s;
                 }
             }

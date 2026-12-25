@@ -52,9 +52,16 @@ impl Spec {
         if self.primary.is_none() || self.heavy { self.worth += self.spare().max(0.0) }
         self
     }
-    /// Ile wody ma zbiornik na dnie obudowy [kg].
-    pub fn sump(&self) -> f64 {
-        5.0e6 * self.primary.map_or(1.0, |l| l.scale)
+    /// Ile barow wytrzyma szczelna obudowa. BWR ma projektowo 3,1 bar ponad powietrze na zewnatrz, a Three Mile Island mial 4,5.
+    pub fn limit(&self) -> f64 {
+        if self.primary.is_some() { 4.5 } else { 4.1 }
+    }
+    /// Najmniejsza obudowa, ktora to wytrzyma, w mierze `house`. Zmierzone w modelu: w BWR decyduje para z urwanej rury, a w PWR stop wpadajacy do wody.
+    pub fn snug(&self) -> f64 {
+        if self.primary.is_some() { 0.47 } else { 0.58 }
+    }
+    pub fn cramped(&self) -> bool {
+        self.contained && self.gas.is_none() && self.house < self.snug()
     }
     /// Zapas reaktywnosci ponad paliwo wzorcowe. Reszte nadmiaru zjada wypalajacy sie pochlaniacz.
     pub fn spare(&self) -> f64 {

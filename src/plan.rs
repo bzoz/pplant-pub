@@ -221,7 +221,7 @@ impl Kind {
         match self {
             Vessel => "Stalowy zbiornik na rdzeń, wodę i parę. Im większy, tym wolniej wszystko się dzieje.",
             Pool => "Otwarty basen. Ciśnienie jest zawsze atmosferyczne, więc nie ma co wybuchnąć.",
-            Containment => "Szczelny budynek z basenem na dnie. Zatrzymuje parę z wycieku.",
+            Containment => "Szczelny budynek z basenem na dnie. Zatrzymuje parę z wycieku. W małym ciśnienie rośnie szybciej.",
             Lid => "Ciężka pokrywa na reaktorze. Trzyma ciśnienie, dopóki ciśnienie jej nie podniesie.",
             Core => "Paliwo i pręty sterujące. Pręty pochłaniają neutrony i hamują reakcję.",
             Pump => "Tłoczy wodę w stronę strzałki.",
@@ -787,7 +787,7 @@ impl Plan {
         id
     }
 
-    fn chains(&self) -> Vec<Chain> {
+    pub fn chains(&self) -> Vec<Chain> {
         let mut out = vec![];
         let mut seen: Vec<u32> = vec![];
         for p in &self.pipes {
@@ -1106,6 +1106,12 @@ impl Plan {
             }));
             if !c.generator { notes.push((Warn, "Generator nie jest na wale turbiny: nie będzie prądu")) }
             k.contained = self.first(Containment).is_some_and(|b| home.inside(b));
+            if let Some(b) = self.first(Containment).filter(|_| k.contained) {
+                let part = self.spare_room(b, b.size) / model.spare_room(model.first(Containment).unwrap_or(b), was(Containment).unwrap_or(Containment.size()));
+                k.house = (part / rc).max(0.02);
+                k.sump *= part.max(0.02);
+                if k.cramped() { notes.push((Warn, if k.primary.is_some() { "Obudowa za mała dla tego rdzenia: gdy rdzeń się stopi, ciśnienie może ją rozszczelnić" } else { "Obudowa za mała dla tego rdzenia: gdy urwie się gruba rura, ciśnienie ją rozszczelni" })) }
+            }
             if k.gas.is_some() && !k.contained { notes.push((Good, "Promieniotwórczość trzymają same kule, więc szczelna obudowa nie jest konieczna")) }
             if !k.contained && !magic && k.gas.is_none() { notes.push((Warn, if self.first(Containment).is_some() { "Obudowa nie obejmuje całego zbiornika, więc wyciek trafi na zewnątrz" } else { "Brak obudowy: wyciek trafi na zewnątrz" })) }
             match self.first(Lid) {
@@ -1259,6 +1265,11 @@ impl Plan {
     /// Numer pompy w kolejnosci stawiania, od 1.
     pub fn number(&self, id: u32) -> usize {
         self.items.iter().filter(|i| i.kind == Pump && i.id <= id).count()
+    }
+    /// Wolne miejsce w obudowie: bez tego, co w niej stoi.
+    fn spare_room(&self, b: &Item, size: [f32; 2]) -> f64 {
+        let whole = |s: [f32; 2]| (s[0] * s[0] * s[1]) as f64;
+        whole(size) - self.items.iter().filter(|i| matches!(i.kind, Vessel | Boiler | Pressurizer) && i.within(b)).map(|i| whole(i.size)).sum::<f64>()
     }
     /// Pojemnosc wzgledem wzorcowej wielkosci.
     fn bulk(&self, i: &Item) -> f64 {

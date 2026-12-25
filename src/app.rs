@@ -2481,8 +2481,8 @@ impl App {
             if n == 5 && (self.magic() || self.lesson.as_ref().is_some_and(|l| !l.course().fits())) { continue }
             if n == 4 && (self.magic() || self.lesson.as_ref().is_some_and(|l| !l.course().guards())) { continue }
             k.text(28.0 * s, y + 14.0 * s, tr(name), 17.0, Medium, k.l.sub);
-            let sold = |q: Kind| self.order.is_some() && matches!(q, Kind::Core | Kind::Injection | Kind::Diesel | Kind::Battery | Kind::Accumulator | Kind::Filter);
-            if tools.iter().any(|t| matches!(t, Tool::Place(q) if sold(*q))) { k.p.right(281.0 * s, y + 14.0 * s, tr("mln zł"), 15.5 * s, Regular, k.l.sub) }
+            let sold = |q: Kind| self.order.map(|n| ORDERS[n].fuel).filter(|_| matches!(q, Kind::Core | Kind::Injection | Kind::Diesel | Kind::Battery | Kind::Accumulator | Kind::Filter));
+            if tools.iter().any(|t| matches!(t, Tool::Place(q) if sold(*q).is_some())) { k.p.right(281.0 * s, y + 14.0 * s, tr("mln zł"), 15.5 * s, Regular, k.l.sub) }
             y += 28.0 * s;
             let mut col = 0.0;
             for &t in tools {
@@ -2497,7 +2497,7 @@ impl App {
                 icon(k.p, t, if cell { r[0] + 0.5 * r[2] } else { 44.0 * s }, y + if cell { 22.0 * s } else { 0.5 * row }, s, c);
                 let n = match t { Tool::Place(q) => self.called(q).0, Tool::Fit(f) => f.name(), _ => "Rura" };
                 if cell { k.p.center(r[0] + 0.5 * r[2], y + 53.0 * s, tr(n), 16.5 * s, Medium, c) } else { k.text(76.0 * s, y + 0.5 * row + 6.5 * s, tr(n), 19.0, Medium, c); }
-                if let Tool::Place(q) = t { if sold(q) { k.p.right(281.0 * s, y + 0.5 * row + 6.5 * s, &num(crate::order::fresh(q), 0), 17.0 * s, Medium, if on { INK } else { k.l.sub }) } }
+                if let Tool::Place(q) = t { if let Some(f) = sold(q) { k.p.right(281.0 * s, y + 0.5 * row + 6.5 * s, &num(crate::order::fresh(q, f), 0), 17.0 * s, Medium, if on { INK } else { k.l.sub }) } }
                 k.mark(r, tr(n));
                 if k.over(r) {
                     about = Some((match t { Tool::Place(q) => self.called(q).1, Tool::Fit(f) => f.about(), _ => "Łączy przyłącza elementów. Sama układa się pod kątem prostym." }, y));

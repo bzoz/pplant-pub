@@ -1,4 +1,4 @@
-//! Lekcje o pracy dla miasta: dwa pierwsze zlecenia i noc, w ktorej prawie nikt nie chce pradu.
+//! Lekcje o pracy dla miasta: dwa zlecenia na BWR i noc, w ktorej prawie nikt nie chce pradu.
 
 use super::*;
 use crate::app::Tool;
@@ -16,7 +16,7 @@ pub const ORDER: Course = Course {
     name: "Pierwsze zlecenie",
     about: "Miasteczko zamawia 450 MW i ma mało pieniędzy. Zmniejsz gotowy BWR, aż zmieści się w cenie.",
     fuel: Fuel::Bwr,
-    given: Given::Order(0),
+    given: Given::Order(crate::order::TOWN),
     calm: false,
     rough: false,
     steps: &[
@@ -33,7 +33,7 @@ pub const ORDER: Course = Course {
         s("Zacznij dyżur", "Miasto przyjęło elektrownię. Zlecenie nie jest jeszcze wykonane: teraz przez dobę trzeba ją prowadzić.", Do("Zacznij dyżur", on_duty)).hold(1),
         s("Zobacz, co cię czeka", "Żółta linia to prąd, którego chce miasto, godzina po godzinie. Prowadzisz za nią moc suwakiem, a po drodze coś się zepsuje. Od 60 punktów zlecenie jest wykonane. Każdy punkt ponad to dodaje 5 mln zł do następnego budżetu.", Read).hold(1),
     ],
-    end: "Tę dobę zagrasz naprawdę, gdy weźmiesz zlecenie. Zlecenia są ostatnią zakładką na ekranie Projekty. Po miasteczku czeka 1350 MW, a potem 2000 MW, i tam trzeba już powiększać. Zawsze tak samo: najpierw rdzeń, potem to, co odbiera ciepło, na końcu cena.",
+    end: "Tę dobę zagrasz naprawdę, gdy weźmiesz zlecenie. Zlecenia są ostatnią zakładką na ekranie Projekty. Po miasteczku otwierają się dwa: 950 MW z PWR i 1350 MW z BWR. Do ostatnich, na 1600 MW i 2000 MW, trzeba już gotowca powiększyć. Zawsze tak samo: najpierw rdzeń, potem to, co odbiera ciepło, na końcu cena.",
 };
 
 /// Czego nauczyl ostatni odbior tego samego rysunku. Wyniki z poprzednich krokow lekcja juz omowila.
@@ -77,7 +77,7 @@ pub const STRICT: Course = Course {
     name: "Surowszy odbiór",
     about: "Miasto zamawia 1350 MW. Gotowiec daje tyle prądu i mieści się w cenie, a jednak go nie przyjmą.",
     fuel: Fuel::Bwr,
-    given: Given::Order(1),
+    given: Given::Order(crate::order::CITY),
     calm: false,
     rough: false,
     steps: &[
@@ -95,7 +95,7 @@ pub const STRICT: Course = Course {
         s("Zdaj odbiór jeszcze raz", "Napraw to, co zawiodło tym razem, i dalej mieść się w cenie.", Try(accepted)).advice(missing)
             .hint("", "Postaw z powrotem generator awaryjny za 80 mln zł. Akumulatory możesz zostawić albo usunąć."),
     ],
-    end: "Po każdym odbiorze pytaj tak samo: co zawiodło, czego zabrakło i co najtaniej to daje. W prawdziwym zleceniu czeka cię potem jeszcze dyżur. Trzecie miasto sprawdzi też falę i stopiony rdzeń, więc będzie potrzebować innych zabezpieczeń.",
+    end: "Po każdym odbiorze pytaj tak samo: co zawiodło, czego zabrakło i co najtaniej to daje. W prawdziwym zleceniu czeka cię potem jeszcze dyżur. W największych zleceniach miasto sprawdza też falę i stopiony rdzeń, więc potrzeba tam innych zabezpieczeń.",
 };
 
 /// Dziesiata wieczorem: tu zaczyna sie noc.

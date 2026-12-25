@@ -24,6 +24,7 @@ Krok czasu wynosi 0,01 s.
 - **Promieniotwórczość poza paliwem**: ułamek lotnych produktów rozpadu, który wyszedł z paliwa, i jego droga: woda reaktora, obudowa, powietrze na zewnątrz. Mierniki stoją w obudowie i przy ogrodzeniu, a nie w rdzeniu.
 - **Wyciek**: przepływ zależy od pola dziury i ciśnienia. Zawór między reaktorem a dziurą go zatrzymuje.
 - **Odsłonięty rdzeń**: piętra nad wodą nagrzewają się, koszulki utleniają się w parze i powstaje wodór. Każda komórka topi się osobno. Przegrzane paliwo po zalaniu stygnie powoli, bo oddziela je warstwa pary. Gdy dość wodoru ucieknie z obudowy, wybucha.
+- **Obudowa bezpieczeństwa**: ciśnienie to powietrze, para nad wodą na dnie oraz para i wodór z awarii. Liczy się wolna przestrzeń, czyli obudowa bez zbiorników, które w niej stoją, na megawat mocy reaktora (`Spec::house`, w gotowym projekcie 1). Ta sama para i ten sam wodór w dwa razy mniejszej przestrzeni podnoszą ciśnienie dwa razy bardziej. Woda na dnie zajmuje stałą część obudowy, więc w mniejszej jest jej mniej i szybciej się grzeje. W PWR wodór zapala się przy tym samym stężeniu, czyli w ciasnej obudowie wcześniej.
 - **Pokrywa**: unosi się, gdy siła od ciśnienia pokona jej ciężar i śruby.
 
 ## Siatka rdzenia
@@ -75,6 +76,21 @@ Przyjęte dla gry: dokładna strata 600 pcm, tempo i ciepło utleniania stali, t
 
 RBMK z prętami bez grafitowych końcówek przeżywa w modelu noc z Czarnobyla, gdy SCRAM zostanie wciśnięty: moc nie przekracza 260 MW zamiast skoczyć do kilkudziesięciu tysięcy.
 
+## Jak mała może być obudowa
+
+BWR zaczyna przepuszczać przy 4,1 bar (projektowe 310 kPa ponad ciśnienie powietrza), PWR przy 4,5 bar, tyle co [obudowa Three Mile Island](elektrownia.md). Najwyższe ciśnienie w modelu:
+
+| Wolna przestrzeń na megawat | BWR, urwana gruba rura | PWR, stopiony rdzeń i nikt nie dolewa wody |
+|---|---|---|
+| 1 (gotowy projekt) | 2,8 bar | 3,0 bar |
+| ok. 0,7 | 3,5 bar | 3,1 bar |
+| ok. 0,55 | 4,3 bar | 3,8 bar |
+| ok. 0,4 | 5,6 bar | 5,0 bar |
+
+Stąd granice, od których Sprawdzenie projektu ostrzega, a miasto odmawia odbioru: 0,58 w BWR i 0,47 w PWR i CANDU (`Spec::snug`). Pilnuje ich test w `tests/siatka.rs`. W większym PWR ta sama ciasnota daje trochę niższe ciśnienie, dlatego uwaga mówi tylko, że może ją rozszczelnić. Dla CANDU granicy nie sprawdzono osobno.
+
+Urwaną rurę obiegu PWR model traktuje zbyt łagodnie: gotowa obudowa dochodzi tylko do ok. 1,5 bar, a prawdziwe projektuje się właśnie na taką awarię. Dlatego o wielkości obudowy PWR decyduje w grze dopiero stopiony rdzeń.
+
 ## Zabezpieczenia i próby awarii
 
 Kod: `src/backup.rs` (urządzenia) i `src/trial.rs` (próby).
@@ -87,7 +103,7 @@ Kod: `src/backup.rs` (urządzenia) i `src/trial.rs` (próby).
 - **Filtr upustu** otwiera się przy 3,8 bar w obudowie i przepuszcza jedną tysięczną lotnych produktów rozpadu.
 - **Fala** zalewa diesle i akumulatory stojące niżej niż 7,5 m nad ziemią.
 
-Próby liczy ten sam model co zwykłą grę: brak sieci (4 h), trzęsienie ziemi i fala (10 h), pęknięta rura bez sieci (2 h), awaria głównego wtrysku (2 h) i stopiony rdzeń, do którego nikt nie dolewa wody (4 h). W czterech pierwszych rdzeń i zbiornik muszą przetrwać. W ostatniej na zewnątrz może wyjść najwyżej 0,1% jodu. Nikt nie steruje reaktorem ręcznie, działa tylko automatyka projektu.
+Próby liczy ten sam model co zwykłą grę: brak sieci (4 h), trzęsienie ziemi i fala (10 h), pęknięta rura bez sieci (2 h), awaria głównego wtrysku (2 h) i stopiony rdzeń, do którego nikt nie dolewa wody (4 h). W czterech pierwszych rdzeń i zbiornik muszą przetrwać, a obudowa musi pozostać szczelna. W ostatniej na zewnątrz może wyjść najwyżej 0,1% jodu. Nikt nie steruje reaktorem ręcznie, działa tylko automatyka projektu.
 
 Ceny, budżet, pojemności, wydajności i skuteczność filtra są przyjęte dla gry. Diesle nie zużywają paliwa, a woda dla wytwornicy PWR się nie kończy.
 
@@ -234,7 +250,7 @@ Te ułamki, progi i przeliczenie na dawkę są przyjęte, tylko co do rzędu wie
 
 - Pompy obiegowe TMI-2 zatrzymywano parami. W scenariuszu stają wszystkie naraz po 100 minutach.
 - Póki zawór stabilizatora jest otwarty, a w obiegu jest para, wskaźnik poziomu idzie do 100%. To przyjęta reguła, a nie wynik obliczeń przepływu.
-- Wodór w obudowie PWR zapala się przy ustalonym stężeniu, a obudowa zawsze to wytrzymuje.
+- Wodór w obudowie PWR zapala się raz, przy ustalonym stężeniu, i podnosi ciśnienie zawsze o 1,9 bar. Gotowa obudowa to wytrzymuje, za ciasna zaczyna przepuszczać.
 
 - W samouczku „Warsztat: rdzeń” ucieczka neutronów z RBMK wychodzi za duża (ok. 7%, a w BWR 2,4%). Prawdziwy RBMK jest większy, więc powinno z niego uciekać mniej.
 - RBMK, reaktor szkolny i reaktor testowy mają parametry dobrane tak, żeby przebieg przypominał znane zdarzenia. Nie są sprawdzone z danymi krok po kroku.

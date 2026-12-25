@@ -1,6 +1,8 @@
 //! Siatka rozmiarow: elektrownia sama staje albo nie daje mocy dokladnie wtedy, gdy Sprawdzenie projektu o tym mowi.
 
 use elektrownia::plan::{Fuel, Kind, Level, Plan, Role};
+use elektrownia::plant::Break;
+use elektrownia::trial::{Case, Trial};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
 
@@ -116,4 +118,54 @@ fn uwagi_o_bwr_zgadzaja_sie_z_modelem() {
     }
     let [good, bad] = sweep(all);
     assert!(good > 35 && bad > 8, "{good} {bad}");
+}
+
+/// Obudowa roznej szerokosci i wysokosci. Zwraca jej wielkosc na moc, czy uwaga mowi, ze jest za mala, i najwyzsze cisnienie w awarii, przed ktora ostrzega.
+fn squeeze(fuel: Fuel, core: f32, [w, h]: [f32; 2]) -> (f64, bool, f64) {
+    let mut p = Plan::preset(fuel);
+    for i in &mut p.items {
+        let to = match i.kind { Kind::Core => [core, 1.0], Kind::Containment => [w, h], _ => continue };
+        let new = [i.size[0] * to[0], i.size[1] * to[1]];
+        i.at = [i.at[0] + (i.size[0] - new[0]) / 2.0, i.at[1] + i.size[1] - new[1]];
+        i.size = new;
+    }
+    let c = p.check();
+    let k = c.spec.unwrap();
+    let said = c.notes.iter().any(|n| n.1.starts_with("Obudowa za mała"));
+    let mut top = 0.0f64;
+    if fuel == Fuel::Bwr {
+        // Urywa sie gruba rura: szczyt przychodzi po kilkunastu sekundach.
+        let mut m = c.plant().unwrap();
+        m.run(10.0);
+        m.hole = Some(Break::Water(0.6 * k.rated / 3926.0));
+        m.blackout();
+        for _ in 0..120 { m.run(1.0); top = top.max(m.containment) }
+    } else {
+        let mut t = Trial::new(Case::Worst, &c).unwrap();
+        while t.done.is_none() { t.go(20.0); top = top.max(t.plant.containment) }
+    }
+    println!("{fuel:?} rdzen {core} obudowa {w}x{h}: {:.2}, {top:.2} bar, uwaga {said}", k.house);
+    (k.house, said, top)
+}
+
+#[test]
+fn uwaga_o_obudowie_zgadza_sie_z_modelem() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let shapes = [[1.0, 1.0], [0.86, 1.0], [0.83, 1.0], [0.76, 1.0], [1.0, 0.86], [0.7, 0.9], [0.67, 1.0], [0.6, 1.0]];
+    let all: Vec<_> = [Fuel::Bwr, Fuel::Pwr].into_iter().flat_map(|f| [1.0, 1.15].into_iter().flat_map(move |c| shapes.into_iter().map(move |s| (f, c, s)))).collect();
+    let (next, seen) = (AtomicUsize::new(0), Mutex::new(vec![]));
+    std::thread::scope(|t| for _ in 0..5 {
+        t.spawn(|| while let Some(&(f, c, s)) = all.get(next.fetch_add(1, Relaxed)) { let r = squeeze(f, c, s); seen.lock().unwrap().push((f, r)) });
+    });
+    for f in [Fuel::Bwr, Fuel::Pwr] {
+        let of: Vec<_> = seen.lock().unwrap().iter().filter(|s| s.0 == f).map(|s| s.1).collect();
+        let k = f.spec();
+        // Przy samej granicy decyduja drobiazgi, na przyklad ile wody mial zbiornik.
+        for (house, said, top) in of.iter().filter(|r| (r.0 / k.snug() - 1.0).abs() > 0.12) { assert_eq!(*said, *top > k.limit(), "{f:?} {house:.2} {top:.2}") }
+        assert!(of.iter().filter(|r| r.1).count() > 2 && of.iter().filter(|r| !r.1).count() > 2);
+        // Mniejsza obudowa znaczy wyzsze cisnienie.
+        let mut of = of;
+        of.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert!(of.first().unwrap().2 > of.last().unwrap().2 + 1.0);
+    }
 }

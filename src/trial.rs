@@ -59,11 +59,11 @@ impl Case {
 
 pub struct Trial {
     pub case: Case,
-    plant: Plant,
+    pub plant: Plant,
     /// Ile pradu zamowiono i najmniej, ile bylo w ostatnich dziesieciu minutach [MW].
     want: f64,
     least: f64,
-    /// Wynik: czy sie udalo, kiedy stopil sie rdzen, czy pekl zbiornik i jaka czesc wyszla na zewnatrz.
+    /// Wynik: czy sie udalo, kiedy stopil sie rdzen, czy pekl zbiornik albo obudowa i jaka czesc wyszla na zewnatrz.
     pub done: Option<Outcome>,
 }
 
@@ -72,6 +72,7 @@ pub struct Outcome {
     pub good: bool,
     pub melted: Option<f64>,
     pub burst: bool,
+    pub split: bool,
     pub out: f64,
     /// Prad, ktory elektrownia utrzymala [MW]; liczy sie tylko przy pracy pelna moca.
     pub mw: f64,
@@ -129,17 +130,18 @@ impl Trial {
         let over = p.time >= 3600.0 * self.case.hours();
         let worst = self.case == Case::Worst;
         let burst = p.ruptured || p.lid[0] > 0.0;
+        let split = p.spec.contained && p.strain() > 0.0;
         if self.case == Case::Full {
             if p.time > 900.0 { self.least = self.least.min(p.electric) }
             // Wylaczony reaktor juz tej proby nie zda.
             if over || p.scram.is_some() || burst || melted.is_some() {
                 let mw = if p.scram.is_some() || self.least == f64::MAX { 0.0 } else { self.least };
-                self.done = Some(Outcome { good: over && melted.is_none() && !burst && mw >= self.want, melted, burst, out: p.dose.out, mw });
+                self.done = Some(Outcome { good: over && melted.is_none() && !burst && mw >= self.want, melted, burst, split: false, out: p.dose.out, mw });
             }
             return;
         }
-        if !over && (worst || melted.is_none() && !burst) { return }
-        self.done = Some(Outcome { good: if worst { p.dose.out < LEAK } else { melted.is_none() && !burst }, melted: melted.filter(|_| !worst), burst: burst && !worst, out: p.dose.out, mw: 0.0 });
+        if !over && (worst || melted.is_none() && !burst && !split) { return }
+        self.done = Some(Outcome { good: if worst { p.dose.out < LEAK } else { melted.is_none() && !burst && !split }, melted: melted.filter(|_| !worst), burst: burst && !worst, split: split && !worst, out: p.dose.out, mw: 0.0 });
     }
 }
 

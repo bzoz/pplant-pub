@@ -14,7 +14,7 @@ impl App {
     }
     /// Projekt zlecenia ma wlasny plik, zeby nie mieszal sie z projektami gracza.
     fn sheet_of(&self, n: usize) -> std::path::PathBuf {
-        self.folder.join(format!("zlecenie-{}.txt", n + 1))
+        self.folder.join(format!("zlecenie-{}.txt", ORDERS[n].slot + 1))
     }
     /// Trwajace zlecenie. To z lekcji jest na niby, wiec niczego nie zapisuje.
     fn deal(&self) -> Option<usize> {
@@ -24,7 +24,9 @@ impl App {
     pub fn refusal(&self) -> Option<&'static str> {
         if !self.check.ready() { return Some("Projekt jest niepełny") }
         if !self.check.spec.is_some_and(|s| s.contained) { return Some("Miasto wymaga szczelnej obudowy wokół całego zbiornika.") }
-        self.plan.first(Kind::Core).is_some_and(|c| c.fuel != Fuel::Bwr).then_some("To zlecenie jest na reaktor BWR.")
+        if self.check.spec.is_some_and(|s| s.cramped()) { return Some("Obudowa jest za mała na ten rdzeń. Miasto chce takiej, której ciśnienie nie rozszczelni.") }
+        let fuel = self.order.map_or(Fuel::Bwr, |n| ORDERS[n].fuel);
+        self.plan.first(Kind::Core).is_some_and(|c| c.fuel != fuel).then_some("Miasto zamówiło inny rodzaj reaktora.")
     }
     /// Zapisuje projekt trwajacego zlecenia.
     pub(super) fn put_by(&self) {
@@ -126,10 +128,10 @@ impl App {
         let n = self.deal()?;
         Some(if score < PASS {
             format!("{} {PASS}.", tr("Zlecenie czeka: potrzeba co najmniej tylu punktów:"))
-        } else if n + 1 < ORDERS.len() {
-            format!("{} {} {}.", tr("Zlecenie wykonane! Premia do następnego budżetu:"), num(self.deals().bonus(n + 1), 0), tr("mln zł"))
+        } else if let Some(next) = (0..ORDERS.len()).find(|&m| Book::before(m) == Some(n)) {
+            format!("{} {} {}.", tr("Zlecenie wykonane! Premia do następnego budżetu:"), num(self.deals().bonus(next), 0), tr("mln zł"))
         } else {
-            tr("Zlecenie wykonane! To było ostatnie i największe.").into()
+            tr(if self.deals().count() == ORDERS.len() { "Zlecenie wykonane! To było ostatnie." } else { "Zlecenie wykonane! Na liście czekają jeszcze inne." }).into()
         })
     }
 
@@ -141,9 +143,13 @@ impl App {
         k.p.rect(r[0], r[1], r[2], r[3], 12.0 * s, if over { hex(0x2A5DB4) } else { hex(0x17408A) });
         k.p.frame(r[0], r[1], r[2], r[3], 12.0 * s, 2.0 * s, if over { ACCENT } else if open && !done { GREEN } else { hex(0x4A78C8) });
         let dim = |c: Col| if open { c } else { alpha(c, 0.45) };
+        let about = match Book::before(n).filter(|_| !open) {
+            Some(m) => format!("{} {} MW.", tr("Najpierw wykonaj zlecenie na"), num(ORDERS[m].mw, 0)),
+            None => tr(o.about).into(),
+        };
         k.text(r[0] + 24.0 * s, r[1] + 43.0 * s, tr(o.name), 21.0, Bold, dim(LINE));
         if book.0[n] > 0 { k.p.right(r[0] + r[2] - 24.0 * s, r[1] + 43.0 * s, &book.0[n].to_string(), 17.0 * s, Bold, if done { GREEN } else { ACCENT }) }
-        k.p.wrap(r[0] + 24.0 * s, r[1] + 78.0 * s, r[2] - 48.0 * s, tr(if open { o.about } else { "Najpierw wykonaj poprzednie zlecenie." }), 16.5 * s, dim(hex(0xC5D4F0)));
+        k.p.wrap(r[0] + 24.0 * s, r[1] + 78.0 * s, r[2] - 48.0 * s, &about, 16.5 * s, dim(hex(0xC5D4F0)));
         k.hit(r) && open
     }
 }

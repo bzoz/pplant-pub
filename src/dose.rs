@@ -116,7 +116,7 @@ pub fn spread(p: &mut Plant, dt: f64) {
     let vent = if caught > 0.0 { 0.001 * vent } else { vent };
     d.house -= caught;
     let seep = if !k.contained { 1.0 / 900.0 } else if p.exploded { 1.0 / 7200.0 } else {
-        1.0e-8 * over.max(0.0) + if k.primary.is_none() { 1.0e-6 * (p.containment - 4.1).clamp(0.0, 1.0) } else { 0.0 } + vent
+        1.0e-8 * over.max(0.0) + 1.0e-6 * p.strain() + vent
     };
     let part = d.house * (seep * dt).min(1.0);
     d.house -= part;
