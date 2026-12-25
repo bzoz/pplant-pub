@@ -87,7 +87,7 @@ fn power_report(b: &Bench, p: &Plant) -> Report {
         row("Ciepło wyrzucone", format!("{} {}", lost.0, lost.1), Some((1.0 - part, TAKE))),
         row("Para przed turbiną", format!("{} °C", num(p.vessel.s.t, 0)), Some((p.vessel.s.t / 330.0, hex(0xFF7A3C)))),
         row("Para w skraplaczu", format!("{} °C", num(p.condenser.s.t, 0)), Some((p.condenser.s.t / 330.0, COOL))),
-        row("Próżnia w skraplaczu", format!("{} kPa", num(p.back() * 100.0, 1)), Some((p.back(), hex(0xB79BE8)))),
+        row("Ciśnienie w skraplaczu", format!("{} kPa", num(p.back() * 100.0, 1)), Some((p.back(), hex(0xB79BE8)))),
     ];
     let (value, unit) = watts(p.electric);
     let heat = watts(p.power());

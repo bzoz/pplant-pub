@@ -92,6 +92,7 @@ impl Place {
 pub type Line = (&'static str, String, f64);
 
 /// Drugi blok tego samego miasta. Bloki maja numery 0 i 1.
+#[derive(Clone)]
 pub struct Pair {
     /// Blok na ekranie, chory blok i ten, do ktorego pojechala ekipa.
     pub here: usize,
@@ -105,6 +106,7 @@ pub struct Pair {
     pub calm: bool,
 }
 
+#[derive(Clone)]
 pub struct Shift {
     /// Brak, gdy miasto ma jeden blok.
     pub pair: Option<Pair>,
@@ -120,6 +122,8 @@ pub struct Shift {
     /// Cwiczenia z samouczka: bez oceny i bez konca. Po naprawie przychodzi druga usterka.
     drill: bool,
     then: Option<(Place, f64)>,
+    /// Druga usterka tej samej doby: gdzie, od kiedy i kiedy ja naprawiono. Tylko w Dobie na probe.
+    pub also: Option<(Place, f64, Option<f64>)>,
     pub fixed: Option<f64>,
     /// Ekipa w drodze: dokad i kiedy skonczy.
     pub team: Option<(Place, f64)>,
@@ -132,7 +136,7 @@ pub struct Shift {
     down: [bool; 2],
     bare: [bool; 2],
     pub trace: Vec<f32>,
-    /// Przez jakis czas steruje program.
+    /// Program ruszyl sterami albo wezwal ekipe, wiec to juz jego wynik.
     pub piloted: bool,
     /// Reaktor zniszczony: ile sekund przed ekranem juz na to patrzymy.
     pub wreck: Option<f32>,
@@ -164,7 +168,7 @@ impl Shift {
         let luck = roll(s);
         let from = 3600.0 * (3.0 + 11.0 * roll(s));
         Shift {
-            pair: None, load, full, fault: Place::Gauge, list: Place::list(&crate::plant::BWR), luck, from, drill: false, then: None,
+            pair: None, load, full, fault: Place::Gauge, list: Place::list(&crate::plant::BWR), luck, from, drill: false, then: None, also: None,
             fixed: None, team: None, wrong: 0,
             need: 0.0, short: 0.0, over: 0.0,
             scrams: 0, down: [false; 2], bare: [false; 2],
@@ -248,7 +252,8 @@ impl Shift {
         if self.done { return }
         p.wanted = Some(self.demand(p.time));
         self.asked(p, 0);
-        self.ail(p, p.time - self.from, false, dt);
+        Self::ail(self.fault, p, p.time - self.from, self.fixed.is_some(), dt);
+        if let Some((to, from, fixed)) = self.also { Self::ail(to, p, p.time - from, fixed.is_some(), dt) }
         if let Some((to, end)) = self.team {
             if p.time >= end {
                 self.team = None;
@@ -259,6 +264,9 @@ impl Shift {
                         (p.drift, p.seep, p.worn) = (0.0, 0.0, 0.0);
                         (self.fault, self.from, self.fixed) = (next, p.time + wait, None);
                     }
+                } else if let Some(o) = self.also.as_mut().filter(|o| to == o.0 && end - CHECK >= o.1 && o.2.is_none()) {
+                    o.2 = Some(p.time);
+                    p.events.push((p.time, "Ekipa znalazła usterkę i ją naprawiła"));
                 } else { self.miss(p) }
             }
         }
@@ -281,7 +289,7 @@ impl Shift {
         // Ekipa pilnuje znalezionej usterki, wiec rosnie ona o polowe wolniej, a w czasie naprawy urzadzenie jest odciete.
         let age = q.mend.map_or(now, |m| (now + m.0) / 2.0) - self.from;
         q.calm = q.mend.is_some() && self.fixed.is_none() && p[q.sick].power() < CALM * p[q.sick].spec.rated;
-        self.ail(p[q.sick], age, q.calm, dt);
+        Self::ail(self.fault, p[q.sick], age, q.calm || self.fixed.is_some(), dt);
         if let Some((to, end)) = self.team.filter(|t| now >= t.1) {
             self.team = None;
             if q.sent == q.sick && to == self.fault && end - CHECK >= self.from && self.fixed.is_none() {
@@ -316,18 +324,21 @@ impl Shift {
             Some(q) if self.mending().is_some() => Some(self.fault).filter(|_| here(q.sick)),
             q => self.team.map(|t| t.0).filter(|_| here(q.as_ref().map_or(n, |q| q.sent))),
         };
-        p.crew = (!self.quiet()).then(|| crate::pilot::Crew { at, fixed: self.fixed.is_some(), ask: None });
+        p.crew = (!self.quiet()).then(|| crate::pilot::Crew { at, fixed: self.left() == 0, ask: None });
+    }
+    /// Ile usterek czeka jeszcze na naprawe.
+    pub fn left(&self) -> usize {
+        self.fixed.is_none() as usize + self.also.is_some_and(|o| o.2.is_none()) as usize
     }
     fn miss(&mut self, p: &mut Plant) {
         self.wrong += 1;
         p.events.push((p.time, "Ekipa sprawdziła: tu wszystko działa"));
     }
-    /// Usterka w chorym reaktorze: ile sekund juz rosnie i czy naprawa wlasnie trwa.
-    fn ail(&mut self, p: &mut Plant, age: f64, calm: bool, dt: f64) {
+    /// Usterka w chorym reaktorze: ile sekund juz rosnie i czy jest naprawiona albo wlasnie naprawiana.
+    fn ail(fault: Place, p: &mut Plant, age: f64, well: bool, dt: f64) {
         // --- usterka narasta powoli, zeby bylo co zauwazyc ---
-        let well = calm || self.fixed.is_some();
         let age = if well { 0.0 } else { age.max(0.0) / 3600.0 };
-        match self.fault {
+        match fault {
             // Naprawiony czujnik wraca powoli: na nagly skok automat dolalby zimnej wody i zrobil SCRAM.
             Place::Gauge if well => p.drift = (p.drift - 0.43 * p.spec.level * dt / 900.0).max(0.0),
             // Po przerwanej naprawie wraca tak samo powoli.
@@ -349,7 +360,7 @@ impl Shift {
     }
     /// Co sie stalo w bloku o tym numerze.
     fn look(&mut self, p: &mut Plant, n: usize) {
-        self.piloted |= p.pilot.as_ref().is_some_and(|q| q.flies());
+        self.piloted |= p.pilot.as_ref().is_some_and(|q| q.moved());
         if p.scram.is_some() && !self.down[n] { self.scrams += 1 }
         self.down[n] = p.scram.is_some();
         if p.bare() > 0.02 && !self.bare[n] {
@@ -389,7 +400,7 @@ impl Shift {
             ("Wyłączenia reaktora (SCRAM)", self.scrams.to_string(), 10.0 * self.scrams as f64),
             ("Ekipa wysłana na próżno", self.wrong.to_string(), waste(self.wrong)),
         ];
-        if self.fixed.is_none() { v.push((if self.mending().is_some() { "Usterka nienaprawiona" } else { "Usterka nieznaleziona" }, String::new(), MISSED)) }
+        if self.left() > 0 { v.push((if self.mending().is_some() { "Usterka nienaprawiona" } else { "Usterka nieznaleziona" }, String::new(), MISSED * self.left() as f64)) }
         v
     }
     pub fn score(&self) -> u32 {

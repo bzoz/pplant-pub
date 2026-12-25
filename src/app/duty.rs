@@ -13,12 +13,13 @@ pub(super) fn seed() -> u64 {
 }
 
 impl App {
-    fn medals(&self) -> std::path::PathBuf {
-        self.folder.join("dyzur.txt")
+    /// Wyniki programow leza osobno, wiec nie mieszaja sie z wynikami gracza.
+    fn medals(&self, program: bool) -> std::path::PathBuf {
+        self.folder.join(if program { "dyzur-wynik-programu.txt" } else { "dyzur.txt" })
     }
-    /// Najlepszy dotychczasowy wynik.
-    pub(super) fn best(&self) -> Option<u32> {
-        store::read(&self.medals())?.trim().parse().ok()
+    /// Najlepszy dotychczasowy wynik gracza albo programu.
+    pub(super) fn best(&self, program: bool) -> Option<u32> {
+        store::read(&self.medals(program))?.trim().parse().ok()
     }
     /// Nowy dyzur w fabrycznym BWR. To samo ziarno daje ten sam dyzur.
     pub fn duty(&mut self, seed: u64) {
@@ -34,6 +35,7 @@ impl App {
         r.shift = Some(Shift::new(seed, r.plant.electric));
         r.speed = 60.0;
         self.message = Some((tr("Jest 18:00. Suwakiem Moc zadana prowadź prąd za żółtą linią na dole. W ciągu doby coś się zepsuje, a wskaźniki mogą kłamać.").into(), 14.0));
+        if self.steered() { self.message = Some((tr("Steruje program, więc ten dyżur da wynik jemu, a nie tobie. Chcesz własny wynik? Wyłącz go na stronie Program.").into(), 14.0)) }
         if let Some(m) = self.message.as_mut().filter(|_| waits) { m.0 += &format!(" {}", tr("Twój program jest wyłączony i czeka na stronie Program.")) }
     }
     pub(super) fn new_duty(&mut self) {
@@ -245,7 +247,7 @@ impl App {
             y = k.p.wrap(x, y + 30.0 * s, inner, tr(d.fault.truth()), 18.0 * s, hex(0xC9D5EA));
         }
         if d.piloted {
-            y = k.p.wrap(x, y + 8.0 * s, inner, tr("Sterował program, więc ten wynik się nie zapisuje."), 19.0 * s, ACCENT) + 6.0 * s;
+            y = k.p.wrap(x, y + 8.0 * s, inner, &self.credit(), 19.0 * s, ACCENT) + 6.0 * s;
         } else if let Some(t) = self.outcome(score) {
             y = k.p.wrap(x, y + 8.0 * s, inner, &t, 19.0 * s, if score >= crate::order::PASS { GREEN } else { ACCENT }) + 6.0 * s;
         }
@@ -273,6 +275,13 @@ impl App {
         }
     }
 
+    /// Co znaczy dyzur, na ktorym sterowal program.
+    fn credit(&self) -> String {
+        let best = match self.deal() { Some(n) => self.feats().0[n], None => self.best(true).unwrap_or(0) };
+        let t = tr(if self.deal().is_some() { "Sterował program, więc to jego wynik. Zlecenia nie zalicza i nie daje premii: do tego poprowadź dyżur bez niego." } else { "Sterował program, więc to jego wynik, a nie twój." });
+        format!("{t} {} {best}.", tr("Najlepszy wynik programu:"))
+    }
+
     /// Zapisuje wynik, gdy dyzur wlasnie sie skonczyl i jest najlepszy.
     pub(super) fn record(&mut self, was: bool) {
         if was || !self.judged() { return }
@@ -281,12 +290,11 @@ impl App {
         self.drawer = None;
         self.rules = false;
         self.breaking = false;
-        // Programy beda mialy wlasne wyniki, wiec na razie nie mieszaja sie z wynikami gracza.
-        let Some(d) = self.run.as_ref().and_then(|r| r.shift.as_ref()).filter(|d| !d.piloted) else { return };
-        let score = d.score();
-        if let Some(n) = self.order { return self.settle(n, score) }
-        if self.best().is_none_or(|b| score > b) {
-            if let Err(e) = store::write(&self.medals(), &score.to_string()) { self.say(format!("{} {e}", tr("Nie udało się zapisać:"))) }
+        let Some(d) = self.run.as_ref().and_then(|r| r.shift.as_ref()) else { return };
+        let (score, program) = (d.score(), d.piloted);
+        if let Some(n) = self.order { return self.settle(n, score, program) }
+        if self.best(program).is_none_or(|b| score > b) {
+            if let Err(e) = store::write(&self.medals(program), &score.to_string()) { self.say(format!("{} {e}", tr("Nie udało się zapisać:"))) }
         }
     }
 }

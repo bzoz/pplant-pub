@@ -25,7 +25,7 @@ pub(super) struct Saved {
     pub copy: bool,
 }
 
-fn sum(text: &str) -> u64 {
+pub(super) fn sum(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
 }
 fn file_of(name: &str) -> String {
@@ -49,7 +49,7 @@ impl App {
     fn duty_program(&self) -> std::path::PathBuf {
         self.folder.join("dyzur-program.txt")
     }
-    /// Program, ktory gracz napisal na dyzurze. Czeka wylaczony, bo wynik z programem sie nie liczy.
+    /// Program, ktory gracz napisal na dyzurze. Czeka wylaczony, zeby nowy dyzur byl gracza, a nie programu.
     pub(super) fn duty_code(&self) -> Option<Program> {
         let old = if self.post { self.plan.program.clone() } else { store::read(&self.duty_program()).and_then(|t| serde_json::from_str(&t).ok()) };
         old.filter(|p| p.mine().is_some()).map(|p| Program { on: false, ..p })

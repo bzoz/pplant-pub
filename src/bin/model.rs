@@ -28,6 +28,28 @@ fn show(name: &str, spec: Spec, secs: usize, every: usize, set: impl Fn(&mut Pla
     }
 }
 
+/// Doba na probe we wszystkich reaktorach: bez programu, z programem z pliku i z wzorcowym.
+/// Bez pliku probe przechodzi gotowy „Szuka usterki” z jedna dopisana linia.
+fn days(file: Option<&str>) {
+    use elektrownia::contest::{Contest, WHO};
+    use elektrownia::plan::{Fuel, Plan};
+    let own = file.map(|f| std::fs::read_to_string(f).unwrap());
+    for f in [Fuel::Bwr, Fuel::Pwr, Fuel::Heavy, Fuel::Pebble] {
+        let check = Plan::preset(f).check();
+        let text = own.clone().unwrap_or_else(|| elektrownia::contest::lined(&check.spec.unwrap()));
+        let mut c = Contest::new(&check, None, &text, None).unwrap();
+        let from = std::time::Instant::now();
+        while !c.over() { c.attempt(1000) }
+        println!("{f:?}, {:.0} s", from.elapsed().as_secs_f64());
+        for (n, bad) in c.days.iter().enumerate() {
+            println!("  {:?} {bad:?}", WHO.map(|w| c.score(w, n).unwrap()));
+            for r in WHO.map(|w| c.race(w, n).unwrap()) {
+                println!("    {:?} {:?} {:?} {:?} {:?}", r.who, r.shift.lines().iter().map(|l| l.2.round()).collect::<Vec<_>>(), r.shift.wreck, r.fault(), r.plant.events.iter().map(|e| format!("{:.1} {}", e.0 / 3600.0, e.1)).collect::<Vec<_>>());
+            }
+        }
+    }
+}
+
 /// Mapa rdzenia: moc kazdej komorki w procentach sredniej, gora na gorze.
 fn map(p: &Plant) {
     use elektrownia::lattice::most;
@@ -147,6 +169,7 @@ fn main() {
         }
         return println!("{:?}", p.events);
     }
+    if only == "doby" { return days(std::env::args().nth(2).as_deref()) }
     if only == "wielkosci" { return sizes() }
     if only == "ksztalty" { return shapes() }
     if only == "rdzen" { return cores(&std::env::args().nth(2).unwrap_or_default()) }

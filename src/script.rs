@@ -81,8 +81,8 @@ slips! {
     Recursion "Funkcja {0} bez końca woła samą siebie" "Dodaj warunek, przy którym kończy się przez return."
     Absent "Ten reaktor nie ma czego ustawić: {0}" "Zapytaj najpierw: if {0} is not None:"
     Flag "Pompa działa albo stoi: {0}" "Ustaw True albo False."
-    Place "Ekipa nie zna tego miejsca: {0}" "Wpisz nazwę z przycisku ekipy."
-    PlaceNear "Ekipa nie zna tego miejsca: {0}" "Może chodziło o: {1}?"
+    Place "Ekipa nie zna tego miejsca: {0}" "Możesz wpisać: {1}."
+    PlaceNear "Ekipa nie zna tego miejsca: {0}" "Może chodziło o: {1}? Możesz wpisać: {2}."
     ReadOnly "Tego wskaźnika nie da się ustawić: {0}" "Program może ustawić {1}."
     NoStep "Brakuje funkcji krok" "Gra woła ją co sekundę. Napisz: def krok(e):"
     OneArg "Funkcja krok ma mieć jeden parametr" "Napisz: def krok(e):"
@@ -102,7 +102,9 @@ impl Fault {
     }
     /// Co jest zle i rada, w jezyku gracza.
     pub fn text(&self) -> [String; 2] {
-        self.slip.text().map(|t| tr(t).replace("{0}", &self.words[0]).replace("{1}", &self.words[1]))
+        // Drugie slowo moze miec ciag dalszy w nowej linii.
+        let (one, two) = self.words[1].split_once('\n').unwrap_or((&self.words[1], ""));
+        self.slip.text().map(|t| tr(t).replace("{0}", &self.words[0]).replace("{1}", one).replace("{2}", two))
     }
 }
 
@@ -955,6 +957,10 @@ impl Code {
         }
         Ok(c)
     }
+    /// Czy gdziekolwiek ustawia ktorys wskaznik.
+    pub fn steers(&self) -> bool {
+        self.ops.iter().any(|o| matches!(o, Op::Put(_)))
+    }
     /// Pamiec przed pierwszym uruchomieniem: same wbudowane funkcje.
     pub fn memory(&self) -> Memory {
         Memory { vars: self.names.iter().map(|n| OWN.iter().find(|o| o.0 == n).map_or(Value::Unset, |o| Value::Own(o.1))).collect(), ..Default::default() }
@@ -1031,11 +1037,14 @@ impl Code {
                     (Some(Set::Flag), v) => return oops(Slip::Flag, format!("{name} = {}", self.show(v))),
                     // Pusty tekst znaczy: nigdzie.
                     (Some(Set::Place), Value::Text(t)) if t.is_empty() || m.places.contains(&&**t) => v.clone(),
-                    (Some(Set::Place), Value::Text(t)) => return Err(match near(t, m.places.iter().copied()) {
-                        Some(q) => Oops(Slip::PlaceNear, self.show(&v), q.into()),
-                        None => Oops(Slip::Place, self.show(&v), String::new()),
-                    }),
-                    (Some(Set::Place), v) => return oops(Slip::Place, self.show(v)),
+                    (Some(Set::Place), v) => {
+                        let all = m.places.iter().map(|q| format!("\"{q}\"")).collect::<Vec<_>>().join(", ");
+                        let close = if let Value::Text(t) = v { near(t, m.places.iter().copied()) } else { None };
+                        return Err(match close {
+                            Some(q) => Oops(Slip::PlaceNear, self.show(v), format!("{q}\n{all}")),
+                            None => Oops(Slip::Place, self.show(v), all),
+                        });
+                    }
                     (None, _) => return wrong(),
                 };
                 if let Some(s) = seen.get_mut(n) { *s = new }

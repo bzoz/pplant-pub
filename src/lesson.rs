@@ -647,7 +647,7 @@ pub static COURSES: [Course; 68] = [
             s("Zrób upalne lato", "A teraz odwrotnie: ustaw wodę z chłodni na mniej więcej 40 °C.", Set("Woda z chłodni", dial::<COLD>, [37.0, 40.0, 45.0])),
             s("Policz stratę", "Skraplacz jest cieplejszy, próżnia gorsza, a prądu mniej. Prawdziwe elektrownie też tracą w upały.", Do("10×", |a| bench(a, |b, p| b.settled(COLD) && p.condenser.s.t > 55.0))).hold(1),
             s("Przydław wodę chłodzącą", "Lato trwa, a do tego pompa pracuje słabiej. Ustaw przepływ chłodzenia na mniej więcej 50%.", Set("Przepływ chłodzenia", dial::<PUMP>, [40.0, 50.0, 60.0])).hold(2),
-            s("Patrz na próżnię", "Mniej wody zabiera ciepło, więc sama robi się gorętsza, a skraplacz razem z nią. Liczba przy próżni rośnie, czyli próżnia słabnie.", Do("10×", |a| bench(a, |b, p| b.settled(PUMP) && p.condenser.s.t > 70.0))).hold(3),
+            s("Patrz na próżnię", "Mniej wody zabiera ciepło, więc sama robi się gorętsza, a skraplacz razem z nią. Ciśnienie w skraplaczu rośnie, czyli próżnia słabnie.", Do("10×", |a| bench(a, |b, p| b.settled(PUMP) && p.condenser.s.t > 70.0))).hold(3),
             s("Obniż ciśnienie pary", "Teraz druga strona turbiny. Ustaw mniej więcej 20 barów.", Set("Ciśnienie pary", dial::<PRESS>, [15.0, 20.0, 28.0])),
             s("Zobacz słabą parę", "Para pod małym ciśnieniem jest chłodniejsza, więc turbina ma z czego zabrać mniej. Dlatego reaktory trzymają wysokie ciśnienie.", Do("10×", |a| bench(a, |b, _| b.settled(PRESS)))).hold(1),
             s("Pobij rekord", "Zadanie: osiągnij sprawność co najmniej 39%. Zimny skraplacz i gorąca para to wszystko, czego potrzebujesz.", Try(|a| bench(a, |b, p| b.share(p)[0] >= 0.39))),

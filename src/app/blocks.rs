@@ -80,6 +80,7 @@ impl App {
         }
         self.twin = Some(t);
         self.block = 1 - self.block;
+        self.contest = None;
         // Gaz i woda na rysunku sa teraz z innego bloku.
         self.launched += 1;
         if let Some(l) = &mut self.lesson { l.launched += 1 }

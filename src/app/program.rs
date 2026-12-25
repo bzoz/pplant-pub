@@ -5,7 +5,7 @@
 use super::*;
 use crate::desk::note;
 use crate::lesson::Dry;
-use crate::pilot::{board, has, known, Program, FIELDS, READY};
+use crate::pilot::{board, has, known, Pilot, Program, FIELDS, READY};
 use crate::script::{Fault, Slip};
 use serde::{Deserialize, Serialize};
 
@@ -104,7 +104,7 @@ impl App {
         if self.desk.fault().is_none() { self.set_program(Some(Program { text, own: mine, ..p })) }
     }
     /// Klada na biurko tekst z projektu, jezeli lezy tam cos innego. Gotowy program jest w jezyku gry.
-    fn unfold(&mut self) {
+    pub(super) fn unfold(&mut self) {
         let p = self.script();
         let on = known(self.desk.text());
         if on.is_none() && p.mine() != Some(self.desk.text()) {
@@ -230,9 +230,8 @@ impl App {
             if k.hit([x, y, list, end - y]) && !on { self.choose((n < READY.len()).then_some(n)) }
             y = end + 10.0 * s;
         }
-        if self.run.as_ref().is_some_and(|r| r.shift.is_some()) {
-            y = k.p.wrap(x, y + 18.0 * s, list, tr("Wynik dyżuru, na którym sterował program, nie zapisuje się."), 16.0 * s, ACCENT) - 8.0 * s;
-        }
+        if let Some(t) = self.whose() { y = k.p.wrap(x, y + 18.0 * s, list, tr(t), 16.0 * s, ACCENT) - 8.0 * s }
+        if !narrow { y = self.contest_body(k, [x, y, list]) }
 
         // --- uruchamianie ---
         let (cx, cw) = if narrow { (x, wide) } else { (x + list + 32.0 * s, wide - list - 32.0 * s) };
@@ -252,7 +251,22 @@ impl App {
         }
 
         cy = self.desk_body(k, [cx, cy, cw], high);
+        // Na telefonie kod jest wazniejszy, wiec proba stoi pod nim.
+        if narrow { cy = self.contest_body(k, [cx, cy + 12.0 * s, cw]) }
         y.max(cy + 24.0 * s)
+    }
+    /// Czyj bedzie wynik trwajacego dyzuru.
+    fn whose(&self) -> Option<&'static str> {
+        let d = self.run.as_ref()?.shift.as_ref().filter(|d| !d.quiet() && !d.done)?;
+        Some(if d.piloted { "Na tym dyżurze sterował już program, więc wynik będzie jego, a nie twój." }
+            else if self.steered() { "Gdy program ruszy sterami albo wezwie ekipę, wynik tego dyżuru będzie jego, a nie twój." }
+            else if self.script().on { "Ten program tylko patrzy, więc wynik dyżuru zostaje twój." }
+            else { "Dopóki sterujesz sam, wynik dyżuru jest twój." })
+    }
+    /// Czy na dyzur wchodzi wlaczony program, ktory umie czyms ruszyc; w zleceniu takze ten z drugiego bloku.
+    pub(super) fn steered(&self) -> bool {
+        [Some(&self.check), self.twin.as_ref().map(|t| &t.check)].into_iter().flatten()
+            .any(|c| c.program.as_ref().is_some_and(|p| p.on && Pilot::new(&p.text).steers()))
     }
     /// W lekcji zostaje to, o czym mowi karta: na telefonie jest obok niej malo miejsca, a kod ma byc widac od razu.
     fn lesson_body(&mut self, k: &mut Ink, [x, wide]: [f32; 2], high: f32) -> f32 {

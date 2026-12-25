@@ -144,6 +144,30 @@ fn stary_zapis_otwiera_te_same_zlecenia() {
     assert!(std::fs::read_to_string(a.folder.join("zlecenia.txt")).unwrap().starts_with("90 61 0 "));
     std::fs::remove_dir_all(&a.folder).unwrap();
 }
+/// Program w zleceniu ma osobny wynik: niczego nie zalicza, nie daje premii i nie rusza wynikow gracza. Gra mowi o tym na poczatku.
+#[test]
+fn program_nie_zalicza_zlecenia() {
+    use elektrownia::pilot::{Program, READY};
+    let mut a = App::new();
+    a.folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("elektrownia-zlecenia-program");
+    let _ = std::fs::remove_dir_all(&a.folder);
+    std::fs::create_dir_all(&a.folder).unwrap();
+    std::fs::write(a.folder.join("zlecenia.txt"), "61 0 0").unwrap();
+    let (was, budget) = (a.deals(), a.deals().budget(CITY));
+    a.take(TOWN);
+    a.order_duty(5);
+    assert!(!a.message.as_ref().unwrap().0.contains("program"));
+    a.set_program(Some(Program { on: true, text: READY[1].text[0].into(), own: None }));
+    a.order_duty(5);
+    assert!(a.message.as_ref().unwrap().0.contains("zlecenia nie zaliczy"), "{:?}", a.message);
+    a.run.as_mut().unwrap().plant.run(120.0);
+    finish(&mut a, true);
+    let d = a.run.as_ref().unwrap().shift.as_ref().unwrap();
+    assert!(d.piloted && d.score() > 61, "{}", d.score());
+    assert!(a.deals() == was && a.deals().budget(CITY) == budget && a.feats().0[TOWN] == d.score());
+    assert_eq!(std::fs::read_to_string(a.folder.join("zlecenia.txt")).unwrap(), "61 0 0");
+    std::fs::remove_dir_all(&a.folder).unwrap();
+}
 /// HTR: ekran mowi, ile pradu brakuje i ze winny jest rdzen, a wynik proby powtarza to samo zamiast odsylac do zielonych uwag.
 #[test]
 fn zlecenie_mowi_czego_brakuje() {

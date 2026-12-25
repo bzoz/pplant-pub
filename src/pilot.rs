@@ -190,6 +190,14 @@ impl Pilot {
     pub fn holds(&self, field: usize) -> bool {
         self.flies() && self.held[field]
     }
+    /// Czy ruszyl juz czymkolwiek albo wezwal ekipe. Program, ktory tylko patrzy, nie odbiera graczowi wyniku.
+    pub fn moved(&self) -> bool {
+        self.held.contains(&true)
+    }
+    /// Czy umie cos ruszyc, choc moze jeszcze tego nie zrobil.
+    pub fn steers(&self) -> bool {
+        self.code.as_ref().is_some_and(|c| c.steers())
+    }
     /// To samo o pompach tego obiegu.
     pub fn spins(&self, c: Circle) -> bool {
         PUMPS.iter().any(|q| q.1 == c && self.holds(q.0))
@@ -202,6 +210,9 @@ impl Pilot {
         self.memory.said
     }
 }
+
+/// Program wzorcowy do porownania w Dobie na probe: ten sam jezyk i te same wskazniki, co ma gracz.
+pub const MODEL: &str = include_str!("../assets/programy/wzor.py");
 
 /// Sadza program za sterami, gdy model jest juz rozgrzany i widac pelna moc. Magicznego zrodla nie prowadzi.
 pub fn board(p: &mut Plant, program: Option<&Program>) {

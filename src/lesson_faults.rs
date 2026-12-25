@@ -62,7 +62,7 @@ pub const PUMP: Course = Course {
     steps: &[
         s("Uruchom elektrownię", "Zaczynasz dyżur. Coś już się psuje, ale żadna lampka się nie świeci.", Start),
         s("Ustaw moc dla miasta", "Miasto chce 80% prądu. Ustaw mniej więcej tyle.", Set("Moc zadana", |r| r.plant.target, [0.77, 0.80, 0.83])).calm().show(vacuum),
-        s("Znajdź miernik próżni", "Za turbiną ma być prawie pusto, wtedy para mocno pcha łopatki. Ten miernik mówi, ile pary tam zostało: im mniej, tym lepiej.", Do("Próżnia w skraplaczu", |a| a.topic == 4)).calm(),
+        s("Znajdź miernik próżni", "Za turbiną ma być prawie pusto, wtedy para mocno pcha łopatki. Ten miernik mówi, ile pary tam zostało: im mniej, tym lepiej.", Do("Ciśnienie w skraplaczu", |a| a.topic == 4)).calm(),
         s("Pilnuj obu liczb", "Reaktor zejdzie do 80% i dalej będzie grzał tak samo. Porównuj prąd i ciśnienie w skraplaczu.", Do("60×", |a| duty(a, |d, p| p.back() > 0.2 || d.fixed.is_some()))).calm().show(vacuum),
         s("Znajdź usterkę", "Prądu ubyło, a w skraplaczu przybyło pary. Co powinno ją skraplać? Wyślij tam ekipę.", Try(|a| duty(a, |d, _| d.team.is_some_and(|t| t.0 == Spot::Cooling) || d.fixed.is_some()))).calm()
             .hint("Pompa chłodząca", "Zimna woda, którą tłoczy pompa chłodząca. Panel mówi, że pompa pracuje, ale robi to coraz słabiej.").show(|r| vacuum(r).split_off(2)),

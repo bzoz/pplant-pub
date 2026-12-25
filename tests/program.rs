@@ -73,7 +73,7 @@ fn slips() -> Vec<(Slip, u32, String)> {
         (Huge, 1, "x = 'a' * 2000"), (Step, 1, "for i in range(1, 5, 0):\n    pass"), (Endless, 1, "while True: pass"),
         (Recursion, 2, "def f():\n    return f()\nf()"), (ReadOnly, 2, "def krok(e):\n    e.poziom = 1"),
         (Absent, 2, "def krok(e):\n    e.bor_zadany = 900"), (Flag, 2, "def krok(e):\n    e.pompa_zasilajaca = 1"),
-        (Place, 2, "def krok(e):\n    e.ekipa = 'Kuchnia'"), (PlaceNear, 3, "def krok(e):\n    e.ekipa = ''\n    e.ekipa = 'pompa chlodzaca'"), (NoStep, 1, "x = 1"), (OneArg, 1, "def krok():\n    pass"),
+        (Place, 2, "def step(e):\n    e.crew = 'Kitchen'"), (PlaceNear, 3, "def krok(e):\n    e.ekipa = ''\n    e.ekipa = 'pompa chlodzaca'"), (NoStep, 1, "x = 1"), (OneArg, 1, "def krok():\n    pass"),
     ];
     all.map(|(s, n, t)| (s, n, t.to_string())).into()
 }
@@ -98,6 +98,23 @@ fn kazdy_blad_ma_linie_i_dwa_jezyki() {
     elektrownia::tr::set_english(true);
     for r in &READY { for t in [r.name, r.about] { assert!(elektrownia::tr::tr(t) != t, "{t}") } }
     elektrownia::tr::set_english(false);
+}
+
+/// Przy zlej nazwie miejsca blad wymienia te, ktore zna ekipa w tym reaktorze, w jezyku programu.
+#[test]
+fn blad_wymienia_miejsca_ekipy() {
+    let _g = tongue();
+    let tip = |f: Fuel, text: &str| {
+        let plan = Plan { program: Some(Program { on: true, text: text.into(), own: None }), ..Plan::preset(f) };
+        let mut r = Run::new(&plan.check(), &plan).unwrap();
+        r.plant.run(1.01);
+        r.plant.pilot.unwrap().fault.unwrap().text()[1].clone()
+    };
+    assert_eq!(tip(Fuel::Heavy, "def krok(e):\n    e.ekipa = 'Kuchnia'"), "Możesz wpisać: \"Czujnik poziomu wody\", \"Pompa chłodząca\", \"Rurki wytwornicy pary\", \"Prysznic stabilizatora\", \"Zbiornik moderatora\".");
+    let near = tip(Fuel::Pebble, "def krok(e):\n    e.ekipa = 'dmuchawa'");
+    assert!(near.contains("\"Dmuchawa helu\"") && !near.contains("Zbiornik"), "{near}");
+    let near = tip(Fuel::Pwr, "def step(e):\n    e.crew = 'cooling pomp'");
+    assert!(near.starts_with("Może chodziło o: Cooling pump? Możesz wpisać: \"Water level sensor\"") && near.contains("\"Boron solution valve\""), "{near}");
 }
 
 /// Program bez konca staje na liczniku krokow i nie zajmuje stosu gry: watek ma tylko 256 KB.
@@ -522,6 +539,8 @@ fn strona_miesci_sie_wszedzie() {
                 }
                 a.coding();
                 assert!(a.rules && a.program);
+                // Raz z tabela Doby na probe, a raz w trakcie liczenia.
+                if text == wide { a.contest(); if !field { hurry(&mut a) } }
                 if text == ready && !run && !field {
                     a.set_program(Some(Program { on: true, text: text.into(), own: Some("x = ".into()) }));
                     for _ in 0..2 { a.frame(&Input { mouse: AWAY, touch: true, ..Default::default() }, w, h, 1.0 / 60.0); }
@@ -621,11 +640,117 @@ fn przyciski_i_suwak() {
     assert!((0.2..0.8).contains(&t), "{t}");
 }
 
+/// Przeskakuje w Dobie na probe do ostatnich sekund kazdej doby.
+fn hurry(a: &mut App) {
+    use elektrownia::contest::FROM;
+    while let Some(c) = a.contest.as_mut().filter(|c| !c.over()) {
+        for r in &mut c.races { r.plant.time = r.plant.time.max(if r.day.is_none() { FROM } else { DAY } - 0.05) }
+        a.race();
+    }
+}
+
+/// Doba na probe: czas w elektrowni stoi, liczenie da sie przerwac, wyniki innych prowadzacych czekaja w pliku, a zmiana projektu je uniewaznia.
+#[test]
+fn doba_na_probe_na_stronie() {
+    use elektrownia::contest::{Who, WHO};
+    let _g = tongue();
+    let mut a = app("proba", 1.0);
+    let idle = |a: &mut App| { a.frame(&Input { mouse: AWAY, ..Default::default() }, 1920.0, 1080.0, 1.0 / 60.0); };
+    let time = |a: &App| a.run.as_ref().unwrap().plant.time;
+    a.duty(3);
+    a.set_program(Some(Program { on: true, text: READY[1].text[0].into(), own: None }));
+    a.coding();
+    idle(&mut a);
+    a.contest();
+    let now = time(&a);
+    for _ in 0..5 { idle(&mut a) }
+    let c = a.contest.as_ref().unwrap();
+    // W gotowej elektrowni liczy sie tylko program gracza.
+    assert!(time(&a) == now && c.races.len() == 1 && c.part() > 0.0 && c.score(Who::Model, 3) == Some(100) && c.score(Who::Mine, 3).is_none());
+    // Na innej stronie elektrownia rusza, a doby licza sie dalej.
+    a.automation(false);
+    let was = a.contest.as_ref().unwrap().part();
+    for _ in 0..3 { idle(&mut a) }
+    assert!(time(&a) > now && a.contest.as_ref().unwrap().part() > was);
+    a.message = None;
+    hurry(&mut a);
+    assert!(a.message.as_ref().is_some_and(|m| m.0.contains("policzona")) && a.contest.as_ref().unwrap().races.len() == 4);
+    assert!(!a.run.as_ref().unwrap().shift.as_ref().unwrap().done && !a.folder.join("dyzur-wynik-programu.txt").exists());
+    // Przycisk Zatrzymaj stoi na stronie.
+    a.coding();
+    idle(&mut a);
+    a.contest();
+    idle(&mut a);
+    let b = button(&mut a, 130.0, None).unwrap();
+    click(&mut a, b, [1920.0, 1080.0], false);
+    assert!(a.contest.is_none());
+
+    // We wlasnej elektrowni licza sie wszyscy, ale tylko raz.
+    a.open(Plan { program: Some(Program { on: true, text: "def krok(e):\n    pass".into(), own: None }), ..Plan::preset(Fuel::Pwr) });
+    let i = a.plan.items.iter_mut().find(|i| i.kind == elektrownia::plan::Kind::Tower).unwrap();
+    i.size[0] += 10.0;
+    a.check = a.plan.check();
+    a.coding();
+    idle(&mut a);
+    a.contest();
+    assert_eq!(a.contest.as_ref().unwrap().races.len(), 3);
+    hurry(&mut a);
+    let first = WHO.map(|w| a.contest.as_ref().unwrap().column(w).unwrap());
+    assert!(first[0].len() == 5 && a.folder.join("proba.txt").exists());
+    a.contest();
+    let c = a.contest.as_ref().unwrap();
+    assert!(c.races.len() == 1 && c.column(Who::Nobody).unwrap() == first[0] && c.column(Who::Model).unwrap() == first[2]);
+    // Nowa regula automatyki to inna elektrownia.
+    a.plan.rules = Some((Fuel::Pwr, vec![]));
+    a.contest();
+    assert_eq!(a.contest.as_ref().unwrap().races.len(), 3);
+    // Tam, gdzie nie ma dyzuru, nie ma tez proby.
+    a.open(Plan::preset(Fuel::Rbmk));
+    a.contest();
+    assert!(a.contest.is_none());
+    let _ = std::fs::remove_dir_all(&a.folder);
+}
+
+/// Program, ktory tylko patrzy i pisze, zostawia wynik graczowi. O tym, ktory steruje, gra mowi od razu.
+#[test]
+fn patrzacy_program_nie_zabiera_wyniku() {
+    let _g = tongue();
+    let finish = |a: &mut App| {
+        a.run.as_mut().unwrap().plant.run(2.0);
+        a.frame(&Input { mouse: AWAY, ..Default::default() }, 1600.0, 900.0, 1.0 / 60.0);
+        a.run.as_mut().unwrap().plant.time = DAY - 0.05;
+        for _ in 0..3 { a.frame(&Input { mouse: AWAY, ..Default::default() }, 1600.0, 900.0, 1.0 / 60.0); }
+        let d = a.run.as_ref().unwrap().shift.as_ref().unwrap();
+        assert!(d.done);
+        (d.piloted, d.score().to_string())
+    };
+    let read = |a: &App, f: &str| std::fs::read_to_string(a.folder.join(f)).ok();
+    let mut a = app("patrzy", 1.0);
+    for (text, moves) in [
+        ("def krok(e):\n    print(e.proznia)\n    x = e.moc_zadana\n    e.moc_zadana = x", false), ("def krok(e):\n    if e.moc > 0:\n        print('ok')", false),
+        ("def krok(e):\n    e.moc_zadana = 0.9", true), ("def krok(e):\n    if e.ekipa == '':\n        e.ekipa = 'Pompa zasilająca'", true),
+    ] {
+        let _ = std::fs::remove_dir_all(&a.folder);
+        a.duty(3);
+        a.set_program(Some(Program { on: true, text: text.into(), own: None }));
+        // Nastepny dyzur zaczyna sie juz z programem.
+        a.duty(3);
+        assert_eq!(a.message.as_ref().unwrap().0.starts_with("Steruje program"), text.contains("e.moc_zadana =") || moves, "{text}");
+        let (piloted, score) = finish(&mut a);
+        assert_eq!(piloted, moves, "{text}");
+        let (mine, own) = (read(&a, "dyzur.txt"), read(&a, "dyzur-wynik-programu.txt"));
+        assert_eq!(if moves { (own, mine) } else { (mine, own) }, (Some(score), None), "{text}");
+    }
+    let _ = std::fs::remove_dir_all(&a.folder);
+}
+
 /// Wynik programu nie miesza sie z wynikami gracza, a program zostaje na nastepny dyzur.
 #[test]
-fn dyzur_programu_bez_zapisu() {
+fn dyzur_programu_ma_osobny_zapis() {
     let _g = tongue();
     let mut a = app("dyzur", 1.0);
+    std::fs::create_dir_all(&a.folder).unwrap();
+    std::fs::write(a.folder.join("dyzur.txt"), "3").unwrap();
     a.duty(3);
     a.set_program(Some(Program { on: true, text: READY[0].text[0].into(), own: None }));
     a.run.as_mut().unwrap().plant.run(2.0);
@@ -633,7 +758,8 @@ fn dyzur_programu_bez_zapisu() {
     a.run.as_mut().unwrap().plant.time = DAY - 0.05;
     for _ in 0..3 { a.frame(&Input { mouse: AWAY, ..Default::default() }, 1600.0, 900.0, 1.0 / 60.0); }
     let d = a.run.as_ref().unwrap().shift.as_ref().unwrap();
-    assert!(d.done && d.piloted && !a.folder.join("dyzur.txt").exists());
+    let read = |f: &str| std::fs::read_to_string(a.folder.join(f)).unwrap();
+    assert!(d.done && d.piloted && read("dyzur.txt") == "3" && read("dyzur-wynik-programu.txt") == d.score().to_string());
     a.duty(4);
     assert!(a.run.as_ref().unwrap().plant.pilot.is_some());
     // Nowa elektrownia zaczyna bez programu.

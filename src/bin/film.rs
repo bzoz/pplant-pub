@@ -125,6 +125,8 @@ fn main() {
                     }
                     r.shift = Some(d);
                 }
+                // Sama godzina dyzuru, bez liczenia tego, co po drodze.
+                "clock" => app.run.as_mut().unwrap().plant.time = num(1) as f64 * 3600.0,
                 "block" => app.swap_block(),
                 // Ekipa jedzie prosto do usterki.
                 "crew" => {
@@ -246,6 +248,13 @@ fn main() {
                         app.set_program(Some(elektrownia::pilot::Program { on: true, text, own: None }));
                     }
                     app.coding();
+                }
+                // Zamyka strone automatyki albo programu.
+                "leave" => app.automation(false),
+                // Doba na probe; z liczba tylko do tej czesci.
+                "contest" => {
+                    app.contest();
+                    while app.contest.as_ref().unwrap().part() < c.get(1).map_or(1.0, |v| v.parse().unwrap()) { app.race() }
                 }
                 // Program z pliku.
                 "code" => { app.set_program(Some(elektrownia::pilot::Program { on: true, text: std::fs::read_to_string(&c[1]).unwrap(), own: None })); app.coding() }

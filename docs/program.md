@@ -63,9 +63,10 @@ Ekipa działa tylko na dyżurze:
 - `e.ekipa` mówi, gdzie ekipa teraz jest. Pusty tekst znaczy, że jest wolna.
 - Przy dwóch blokach program widzi ekipę tylko u siebie. Gdy jest w drugim bloku, wezwanie przepada i trzeba je powtórzyć. Nazwa zostaje w `e.ekipa` także wtedy, gdy ekipa znalazła usterkę i czeka, aż blok zejdzie z mocy.
 - Zajętej ekipy nie da się przekierować. Poza dyżurem nikt nie słucha.
-- `e.naprawione` (`e.repaired`) to prawda, gdy usterka jest już naprawiona. Poza dyżurem jest tam `None`.
+- `e.naprawione` (`e.repaired`) to prawda, gdy usterka jest już naprawiona. Poza dyżurem jest tam `None`. W trudnej dobie na próbę to prawda dopiero po naprawie obu usterek.
 - W programie z funkcją `krok` nazwy miejsc są po polsku, a w programie z funkcją `step` po angielsku, niezależnie od języka gry.
 - Próżna wyprawa kosztuje tyle samo co wysłana przyciskiem.
+- Zła nazwa miejsca zatrzymuje program, a błąd wymienia nazwy dozwolone w tym reaktorze.
 
 ```python
 def krok(e):
@@ -116,7 +117,34 @@ Gotowy program rozpoznaje się po tekście (`known`). Dlatego gdy zmieniasz taki
 
 Czas stoi, gdy gracz pisze: od pierwszej zmiany tekstu do uruchomienia zmian, cofnięcia ich albo zamknięcia strony. Świeci się wtedy „Pauza”, a strona mówi, dlaczego. Potem czas idzie w tym samym tempie co przedtem. Pauza włączona wcześniej przez gracza zostaje. Samo patrzenie na kod i na `print` niczego nie zatrzymuje.
 
-Wynik dyżuru, na którym choć przez chwilę sterował program, nie zapisuje się. Każdy z dwóch bloków ma własny program i żaden nie widzi drugiego: dostaje tylko pomniejszone zapotrzebowanie. Przy magicznym źródle i w lekcjach o czymś innym programów nie ma.
+Każdy z dwóch bloków ma własny program i żaden nie widzi drugiego: dostaje tylko pomniejszone zapotrzebowanie. Przy magicznym źródle i w lekcjach o czymś innym programów nie ma.
+
+## Czyj jest wynik
+
+- **Program, który tylko patrzy**, na przykład pisze przez `print`, nie zabiera graczowi wyniku. Tak samo wpisanie do `e` tego, co już tam jest.
+- **Program, który czymś ruszył albo wezwał ekipę**, zmienia dyżur w dyżur programu, już do końca (`Shift::piloted`, `Pilot::moved`).
+- Najlepszy wynik programu leży osobno: na dyżurze w `dyzur-wynik-programu.txt`, w zleceniach w `zlecenia-wyniki-programu.txt`, w tym samym układzie co `zlecenia.txt`. Widać go na tabliczce na krawędzi karty. Pliki z wynikami gracza są takie jak dawniej.
+- Wynik programu nie zalicza zlecenia i nie daje premii do budżetu.
+- Gdy dyżur albo odbiór zlecenia zaczyna się z włączonym programem, w którym jest choć jedno ustawienie (`Pilot::steers`), gra od razu mówi, że wynik będzie jego. W zleceniu na dwa bloki wystarczy program w jednym z nich.
+
+## Doba na próbę
+
+Przycisk na stronie Program. Program z edytora prowadzi tę samą elektrownię przez kilka dób (`src/contest.rs`, ekran w `src/app/contest.rs`): po jednej na każdą usterkę tego reaktora, a na koniec trudną, w której dwie usterki przychodzą w odstępie godziny. Obok są te same doby bez programu, czyli bez ruszania czymkolwiek, i z programem wzorcowym `assets/programy/wzor.py`. Wzorcowy ma ten sam język i te same wskaźniki co gracz, a gra go nie pokazuje.
+
+- Losów nie ma, więc ten sam program ma zawsze ten sam wynik. Miasto chce w każdej dobie tyle samo, a usterka zaczyna się zawsze o 12:00, więc po zegarze nie da się poznać, która to doba.
+- Do 12:00 wszystkie doby są takie same, więc liczą się raz (`Contest::split`). Potem każda idzie osobno. Zamiast 96–120 godzin modelu jest 42–48.
+- Wyniki bez programu i wzorcowego w gotowych elektrowniach są wpisane w grze (`factory`), a we własnej liczą się raz i zostają w `proba.txt`.
+- Liczenie zajmuje część każdej klatki, a w przeglądarce idzie doba po dobie na jednym wątku. Elektrownia gracza czeka, dopóki patrzy on na stronę Program. Gdy z niej wyjdzie, doby liczą się dalej. Zmiana projektu albo reguł kończy próbę.
+- W zleceniu miasto chce tyle, ile zamówiło. Przy dwóch blokach próba dotyczy tylko tego na ekranie: ma całe miasto na swoją miarę, a ekipa naprawia od razu.
+
+| trudna doba | usterki | bez programu | „Szuka usterki” z linią `e.ekipa = winny` | wzorcowy |
+|---|---|---|---|---|
+| BWR | Pompa chłodząca i Zawór obejścia turbiny | 0 | 48 | 100 |
+| PWR | Pompa chłodząca i Zawór z roztworem boru | 0 | 46 | 100 |
+| CANDU | Pompa chłodząca i Zbiornik moderatora | 0 | 25 | 100 |
+| HTR | Dmuchawa helu i Rury z helem | 0 | 55 | 100 |
+
+W dobach z jedną usterką ta linia wystarcza na 100 punktów. W trudnej nie, bo „Szuka usterki” po pierwszym winnym przestaje szukać. Każda nieznaleziona usterka kosztuje 45 punktów, a zalicza 60. Pilnują tego testy w `src/contest.rs`. Całą tabelę liczy `cargo run --release --bin model doby`, a z nazwą pliku liczy inny program.
 
 ## W kodzie
 

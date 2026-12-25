@@ -72,6 +72,8 @@ impl App {
         k.p.right(x + inner, y0 + 50.0 * s, &format!("{good} / {}", all.len()), 32.0 * s, Bold, c);
         let short = self.forecast().2.filter(|_| self.twin.is_none());
         let mut y = y0 + 94.0 * s;
+        // Od razu i na gorze, a nie po dobie.
+        if self.deal().is_some() && self.steered() { y = k.p.wrap(x, y - 6.0 * s, inner, tr(orders::HIRED), 17.0 * s, ACCENT) + 12.0 * s }
         for (n, t) in all.iter().enumerate() {
             if self.twin.is_some() && (n == 0 || all[n - 1].block != t.block) {
                 if n > 0 { y += 10.0 * s }

@@ -10,6 +10,7 @@ pub mod pilot;
 pub mod script;
 pub mod shift;
 pub mod clad;
+pub mod contest;
 pub mod dose;
 pub mod flow;
 pub mod fluid;

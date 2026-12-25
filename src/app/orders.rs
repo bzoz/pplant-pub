@@ -10,13 +10,19 @@ use crate::trial::{Case, Trial};
 pub const TALL: f32 = 172.0;
 /// Wysokosc wiersza na liscie prob.
 pub(super) const EXAM: f32 = 25.0;
+/// Ostrzezenie na odbiorze i na poczatku dyzuru.
+pub(super) const HIRED: &str = "Steruje program, więc to będzie wynik programu i zlecenia nie zaliczy. Żeby je zaliczyć, wyłącz go na stronie Program.";
 
 impl App {
-    fn ledger(&self) -> std::path::PathBuf {
-        self.folder.join("zlecenia.txt")
+    fn ledger(&self, program: bool) -> std::path::PathBuf {
+        self.folder.join(if program { "zlecenia-wyniki-programu.txt" } else { "zlecenia.txt" })
     }
     pub fn deals(&self) -> Book {
-        Book::load(&store::read(&self.ledger()).unwrap_or_default())
+        Book::load(&store::read(&self.ledger(false)).unwrap_or_default())
+    }
+    /// Najlepsze wyniki programow. Niczego nie zaliczaja i nie daja premii.
+    pub fn feats(&self) -> Book {
+        Book::load(&store::read(&self.ledger(true)).unwrap_or_default())
     }
     /// Projekt zlecenia ma wlasny plik, zeby nie mieszal sie z projektami gracza. Drugi blok ma osobny.
     pub(super) fn sheet_of(&self, n: usize, block: usize) -> std::path::PathBuf {
@@ -211,6 +217,11 @@ impl App {
         // W lekcji to samo mowi karta.
         if self.lesson.is_some() { return }
         self.message = Some((tr("Elektrownia przyjęta. Jest 18:00: prowadź prąd za żółtą linią na dole. W ciągu doby coś się zepsuje, a wskaźniki mogą kłamać.").into(), 14.0));
+        self.forewarn();
+    }
+    /// Gdy na dyzur w zleceniu wchodzi program, gra mowi od razu, co to znaczy.
+    fn forewarn(&mut self) {
+        if self.steered() { self.message = Some((tr(HIRED).into(), 14.0)) }
     }
     /// Dyzur w obu blokach naraz: na poczatku dziela sie praca po rowno, wedlug swojej mocy.
     fn twin_duty(&mut self, n: usize, seed: u64) {
@@ -229,14 +240,15 @@ impl App {
         r.shift = Some(d);
         r.speed = 60.0;
         self.message = Some((tr("Elektrownia przyjęta. Jest 18:00. Prowadź wspólny prąd obu bloków za żółtą linią. W jednym z nich coś się zepsuje.").into(), 14.0));
+        self.forewarn();
     }
     /// Zapisuje wynik dyzuru; liczy sie najlepszy.
-    pub(super) fn settle(&mut self, n: usize, score: u32) {
-        let mut b = self.deals();
+    pub(super) fn settle(&mut self, n: usize, score: u32, program: bool) {
+        let mut b = if program { self.feats() } else { self.deals() };
         if self.deal().is_none() { return }
         if score <= b.0[n] { return }
         b.0[n] = score;
-        if let Err(e) = store::write(&self.ledger(), &b.save()) { self.say(format!("{} {e}", tr("Nie udało się zapisać:"))) }
+        if let Err(e) = store::write(&self.ledger(program), &b.save()) { self.say(format!("{} {e}", tr("Nie udało się zapisać:"))) }
     }
     /// Co ten dyzur znaczy dla zlecenia.
     pub(super) fn outcome(&self, score: u32) -> Option<String> {
@@ -251,7 +263,7 @@ impl App {
     }
 
     /// Karta zlecenia w menu. Mowi, czy ja kliknieto.
-    pub(super) fn order_card(&self, k: &mut Ink, n: usize, book: &Book, r: R) -> bool {
+    pub(super) fn order_card(&self, k: &mut Ink, n: usize, [book, feats]: [&Book; 2], r: R) -> bool {
         let s = self.scale;
         let (o, open, done) = (&ORDERS[n], book.open(n), book.done(n));
         let over = k.over(r) && open;
@@ -270,6 +282,17 @@ impl App {
         if let Some((city, _)) = slim { k.text(r[0] + pad, base + 27.0 * s, city, 18.0, Bold, dim(LINE)); }
         if book.0[n] > 0 { k.p.right(r[0] + r[2] - pad, base, &book.0[n].to_string(), 17.0 * s, Bold, if done { GREEN } else { ACCENT }) }
         k.p.wrap(r[0] + pad, r[1] + low, r[2] - 2.0 * pad, &about, 16.5 * s, dim(hex(0xC5D4F0)));
+        if feats.0[n] > 0 { self.plate(k, r, feats.0[n]) }
         k.hit(r) && open
+    }
+    /// Najlepszy wynik programu: tabliczka na gornej krawedzi karty, bo w srodku nie ma na nia miejsca.
+    pub(super) fn plate(&self, k: &mut Ink, r: R, score: u32) {
+        let s = self.scale;
+        let t = format!("{}{score}", tr("program: "));
+        let wide = k.p.width(&t, 15.0 * s, Medium) + 18.0 * s;
+        let q = [r[0] + r[2] - 16.0 * s - wide, r[1] - 11.0 * s, wide, 22.0 * s];
+        k.p.rect(q[0], q[1], q[2], q[3], 11.0 * s, hex(0x0E2C66));
+        k.p.frame(q[0], q[1], q[2], q[3], 11.0 * s, 1.5 * s, hex(0x4A78C8));
+        k.p.center(q[0] + wide / 2.0, r[1] + 5.0 * s, &t, 15.0 * s, Medium, hex(0xC5D4F0));
     }
 }

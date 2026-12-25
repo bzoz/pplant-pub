@@ -25,6 +25,7 @@ mod keep;
 mod program;
 mod rules;
 mod trials;
+mod contest;
 mod orders;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -324,6 +325,9 @@ pub struct App {
     pub run: Option<Run>,
     /// Proby awarii projektu; brak, gdy ich nie widac.
     pub trials: Option<Vec<crate::trial::Trial>>,
+    /// Doba na probe: liczy sie albo juz policzona. Od kiedy trwa.
+    pub contest: Option<crate::contest::Contest>,
+    raced: f32,
     /// Numer zlecenia, nad ktorym gracz pracuje.
     pub order: Option<usize>,
     /// Zlecenie na dwa bloki: ten drugi i numer tego na ekranie, liczac od zera.
@@ -462,6 +466,8 @@ impl App {
             check: plan.check(),
             run: None,
             trials: None,
+            contest: None,
+            raced: 0.0,
             order: None,
             twin: None,
             block: 0,
@@ -597,7 +603,7 @@ impl App {
         let left = self.copy.is_some();
         self.order = None;
         (self.twin, self.block) = (None, 0);
-        self.trials = None;
+        (self.trials, self.contest) = (None, None);
         self.plan = p;
         self.base = self.plan.clone();
         (self.home, self.copy, self.post, self.stale) = (None, None, false, false);
@@ -633,6 +639,11 @@ impl App {
         self.order = l.course().order();
         if l.course().twins() { self.twin = Some(Box::new(Twin::new(l.sheet()))) }
         self.lesson = Some(l);
+    }
+    /// Zmienia jezyk. Komunikat jest juz zlozony w poprzednim, wiec znika.
+    fn other_tongue(&mut self) {
+        set_english(!english());
+        self.message = None;
     }
     fn diary(&self) -> std::path::PathBuf {
         self.folder.join("samouczek.txt")
@@ -692,7 +703,7 @@ impl App {
         let l = self.lesson.as_mut().unwrap();
         (l.at, l.back, l.asked, l.waited, l.flew) = (at, 0, false, 0.0, false);
         let steps = COURSES[n].steps;
-        if self.small && at > was && matches!(steps[was].goal, Goal::Do("Poziom wody" | "Bor w wodzie" | "Ksenon w paliwie" | "Najgorętsza kula" | "Ciśnienie helu" | "Ciśnienie w reaktorze" | "Woda w stabilizatorze" | "Prędkość okrętu" | "Moderator" | "Dawka na zewnątrz" | "Próżnia w skraplaczu", _)) {
+        if self.small && !self.rules && at > was && matches!(steps[was].goal, Goal::Do("Poziom wody" | "Bor w wodzie" | "Ksenon w paliwie" | "Najgorętsza kula" | "Ciśnienie helu" | "Ciśnienie w reaktorze" | "Woda w stabilizatorze" | "Prędkość okrętu" | "Moderator" | "Dawka na zewnątrz" | "Ciśnienie w skraplaczu", _)) {
             // Wzor, o ktory chodzi, jest na dole tego panelu.
             self.scroll[1] = f32::MAX;
         } else if !(at > was && steps[was].goal.asks(PRICES)) {
@@ -868,7 +879,7 @@ impl App {
             ("Rdzeń", _) => "Naciśnij u góry:",
             ("Rura za zaworem" | "Rura przed zaworem" | "Rura przed pompą" | "Rura za pompą" | "Rura z basenu" | "Rura do basenu" | "Zawór na rurze parowej", _) => if small { "Stuknij na rysunku:" } else { "Kliknij na rysunku:" },
             ("Zużycie" | "Miesiąc pracy" | "Najciemniejsza kolumna", _) => if small { "Stuknij na mapie rdzenia:" } else { "Kliknij na mapie rdzenia:" },
-            ("Poziom wody" | "Bor w wodzie" | "Ksenon w paliwie" | "Najgorętsza kula" | "Ciśnienie helu" | "Ciśnienie w reaktorze" | "Woda w stabilizatorze" | "Prędkość okrętu" | "Moderator" | "Dawka na zewnątrz" | "Próżnia w skraplaczu", _) => if small { "Otwórz Pomiary i wybierz:" } else { "Kliknij po prawej:" },
+            ("Poziom wody" | "Bor w wodzie" | "Ksenon w paliwie" | "Najgorętsza kula" | "Ciśnienie helu" | "Ciśnienie w reaktorze" | "Woda w stabilizatorze" | "Prędkość okrętu" | "Moderator" | "Dawka na zewnątrz" | "Ciśnienie w skraplaczu", _) => if small { "Otwórz Pomiary i wybierz:" } else { "Kliknij po prawej:" },
             (n, Goal::Set(b, now, [lo, ..])) if n == *b => match (self.run.as_ref().is_some_and(|r| now(r) < *lo), small) {
                 (true, true) => "Otwórz Sterowanie i przesuń w prawo suwak:",
                 (true, false) => "W panelu po lewej przesuń w prawo suwak:",
@@ -918,7 +929,7 @@ impl App {
     fn changed(&mut self) {
         self.stale = true;
         self.check = self.plan.check();
-        self.trials = None;
+        (self.trials, self.contest) = (None, None);
     }
     pub fn start(&mut self) {
         self.tidy();
@@ -1095,8 +1106,9 @@ impl App {
         self.resume();
         self.teach(dt);
         let judged = self.judged();
-        // Pod otwartym menu nie widac elektrowni, wiec czas w niej stoi. Pauza gracza zostaje.
-        let paused = self.run.as_mut().filter(|_| self.menu).map(|r| std::mem::replace(&mut r.paused, true));
+        // Pod otwartym menu nie widac elektrowni, wiec czas w niej stoi, tak jak przy Dobie na probe. Pauza gracza zostaje.
+        let waits = self.menu || self.waiting();
+        let paused = self.run.as_mut().filter(|_| waits).map(|r| std::mem::replace(&mut r.paused, true));
         self.turn(dt);
         if let Some((r, was)) = self.run.as_mut().zip(paused) { r.paused = was }
         if let Some(r) = &mut self.run {
@@ -1126,6 +1138,7 @@ impl App {
         self.reshape();
         self.record(judged);
         self.attempt();
+        self.race();
         let f = self.field(w, h);
         if self.fit {
             let mut e = self.plan.whole().filter(|_| self.whole).unwrap_or(self.plan.extent());
@@ -1378,7 +1391,7 @@ impl App {
                 Key::S => if let Some(r) = self.run.as_mut().filter(|r| r.bench.is_none()) { r.plant.trip(Trip::Manual) },
                 Key::V => self.show(!self.real),
                 Key::Tab if !self.menu => self.swap_block(),
-                Key::L => set_english(!english()),
+                Key::L => self.other_tongue(),
                 Key::H => {
                     self.hdr_on = !self.hdr_on;
                     let t = match (self.hdr_on, self.hdr) {
@@ -2617,7 +2630,7 @@ impl App {
             self.start();
         }
         if k.button([w - 78.0 * s, 17.0 * s, 54.0 * s, 38.0 * s], if english() { "PL" } else { "EN" }, false) {
-            set_english(!english());
+            self.other_tongue();
         }
         let w = if self.full.is_some() { w - 54.0 * s } else { w };
         if self.full.is_some() { self.full_button(k, [w - 78.0 * s, 17.0 * s, 46.0 * s, 38.0 * s]) }
@@ -3002,7 +3015,7 @@ impl App {
         let w0 = w;
         let side = if self.full.is_some() { 48.0 * s } else { 0.0 };
         if self.full.is_some() { self.full_button(k, [w - 104.0 * s, y, 42.0 * s, tall]) }
-        if k.button([w - 58.0 * s, y, 48.0 * s, tall], if english() { "PL" } else { "EN" }, false) { set_english(!english()) }
+        if k.button([w - 58.0 * s, y, 48.0 * s, tall], if english() { "PL" } else { "EN" }, false) { self.other_tongue() }
         if let Some(r) = &mut self.run {
             let t = if r.shift.is_some() { crate::shift::Shift::clock(r.plant.time) } else { clock(r.plant.time) };
             let end = w - 68.0 * s - side - k.p.width(&t, 19.0 * s, Bold);
@@ -3523,7 +3536,7 @@ impl App {
         }
         if !(p.spec.magic && open) { rows.push((3, if pwr { "Woda w wytwornicy" } else { "Poziom wody" }, format!("{} m", num(p.gauge(), 1)), 3, hex(0x4DA3FF), p.gauge() < 0.85 * p.spec.level)) }
         if !open {
-            rows.push((4, "Próżnia w skraplaczu", format!("{} kPa", num(p.back() * 100.0, 1)), 4, hex(0xB79BE8), p.back() > 0.25));
+            rows.push((4, "Ciśnienie w skraplaczu", format!("{} kPa", num(p.back() * 100.0, 1)), 4, hex(0xB79BE8), p.back() > 0.25));
         }
         if !pwr && !(p.spec.magic && open) { rows.push((5, "Ciepło do chłodni", { let (a, b) = watts(p.rejected); format!("{a} {b}") }, 5, hex(0xFF7A3C), false)); }
         if p.spec.ship { rows.push((14, "Prędkość okrętu", format!("{} {} ({} km/h)", num(p.knots, 0), tr("w."), num(p.knots * 1.852, 0)), 8, hex(0xF2A6C8), false)) }
@@ -3539,8 +3552,8 @@ impl App {
             k.text(x, y, tr(name), 18.5, Medium, l.text);
             k.p.right(x + wide, y, &value, 20.0 * s, Bold, if bad { RED } else { l.text });
             spark(k.p, &r.history, col, [x, y + 14.0 * s, wide, (each - 54.0) * s], c, s);
-            // Przy magicznym zrodle tak samo nazywaja sie suwaki i to je pokazuje lekcja.
-            if !matches!(name, "Moc źródła" | "Temperatura źródła") { k.mark(b, tr(name)) }
+            // Przy magicznym zrodle tak samo nazywaja sie suwaki, a na stronie regul czujnik, i to je pokazuje lekcja.
+            if !self.rules && !matches!(name, "Moc źródła" | "Temperatura źródła") { k.mark(b, tr(name)) }
             if k.hit(b) { self.topic = topic }
             y += each * s;
         }
@@ -3809,7 +3822,7 @@ impl App {
         // --- zlecenia ---
         // To glowna gra, wiec stoi na samej gorze. Na telefonie z zamknietych zlecen widac tylko najblizsze.
         let wide = cols == 5;
-        let book = self.deals();
+        let (book, feats) = (self.deals(), self.feats());
         let e = k.text(x0, 168.0 * s, tr("Zlecenia"), 38.0, Bold, LINE);
         k.text(e + 24.0 * s, 166.0 * s, tr(if wide { "Zaprojektuj elektrownię dla miasta w budżecie, przejdź odbiór i dyżur. Każda następna jest większa." } else { "Coraz większe elektrownie dla miast." }), if self.small { 15.5 } else { 19.0 }, Regular, hex(0xB9C9E8));
         let shut = (crate::order::TOWN..ORDERS.len()).find(|&n| !book.open(n));
@@ -3821,7 +3834,7 @@ impl App {
             let cw = (w - 2.0 * x0 + step) / row as f32 - step;
             let r = [x0 + (at % row) as f32 * (cw + step), 200.0 * s + (at / row) as f32 * (high + step), cw, high];
             low = r[1] + r[3];
-            if self.order_card(k, n, &book, r) { order = Some(n) }
+            if self.order_card(k, n, [&book, &feats], r) { order = Some(n) }
         }
         let down = low - 88.0 * s;
         // --- samouczek ---
@@ -3888,7 +3901,8 @@ impl App {
         k.p.rect(r[0], r[1], r[2], r[3], 12.0 * s, if over { hex(0x2A5DB4) } else { hex(0x17408A) });
         k.p.frame(r[0], r[1], r[2], r[3], 12.0 * s, 2.0 * s, if over { ACCENT } else { hex(0x4A78C8) });
         k.text(r[0] + 24.0 * s, r[1] + 43.0 * s, tr(if wide { "Dyżur: doba w BWR" } else { "Doba w BWR" }), 21.0, Bold, LINE);
-        if let Some(b) = self.best() { k.p.right(r[0] + r[2] - 24.0 * s, r[1] + 43.0 * s, &if wide { b.to_string() } else { format!("{} {b}", tr("Najlepszy wynik:")) }, 17.0 * s, Bold, GREEN) }
+        if let Some(b) = self.best(true) { self.plate(k, r, b) }
+        if let Some(b) = self.best(false) { k.p.right(r[0] + r[2] - 24.0 * s, r[1] + 43.0 * s, &if wide { b.to_string() } else { format!("{} {b}", tr("Najlepszy wynik:")) }, 17.0 * s, Bold, GREEN) }
         k.p.wrap(r[0] + 24.0 * s, r[1] + 78.0 * s, r[2] - 48.0 * s, tr(if wide { "Dawaj miastu tyle prądu, ile chce. Coś się zepsuje i nikt nie powie co." } else { "Dawaj miastu tyle prądu, ile potrzebuje. Po drodze coś się zepsuje i nikt nie powie co. Na końcu czeka ocena." }), 16.5 * s, hex(0xC5D4F0));
         let duty = k.hit(r);
         let y0 = r[1] + r[3] + 124.0 * s;
