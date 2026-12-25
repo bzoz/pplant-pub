@@ -7,6 +7,8 @@ on:
       name: { type: string, required: true }
       target: { type: string, required: true }
       flags: { type: string, required: true }
+      # Lista JSON: na ile maszyn dzielic testy.
+      czesci: { type: string, default: '["przejscie-lekcji", "samouczek", "reszta"]' }
     secrets:
       DZWIEKI_KLUCZ: { required: false }
 permissions:
@@ -20,16 +22,16 @@ defaults:
   run:
     shell: bash
 jobs:
-  # Testy ida na trzech maszynach naraz, bo na jednej nie mieszcza sie w godzinie.
+  # Testy ida na trzech maszynach naraz, bo na jednej trwaja ponad godzine. Macow GitHub ma malo, wiec tam wystarcza jedna.
   # Razem to wszystkie testy poza jednym: w_lekcjach_o_miescie_nie_czeka_sie_dlugo mierzy prawdziwy czas,
   # wiec tu zalezalby od obciazenia maszyny. Puszcza go tools/testy.sh.
   testy:
     strategy:
       fail-fast: false
       matrix:
-        czesc: [przejscie-lekcji, samouczek, reszta]
+        czesc: ${{ fromJSON(inputs.czesci) }}
     runs-on: ${{ inputs.os }}
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
@@ -46,6 +48,7 @@ jobs:
           duzy=kazda_lekcje_da_sie_przejsc; zegar=w_lekcjach_o_miescie_nie_czeka_sie_dlugo
           case "${{ matrix.czesc }}" in
             przejscie-lekcji) co=(--test samouczek -- --exact $duzy) ;;
+            wszystko) co=(--tests -- --skip $zegar) ;;
             samouczek) co=(--test samouczek -- --skip $duzy --skip $zegar) ;;
             # Nowy plik w tests/ trafia tu sam.
             reszta) co=(--lib --bins); for f in tests/*.rs; do n=$(basename "$f" .rs); [ "$n" = samouczek ] || co+=(--test "$n"); done ;;

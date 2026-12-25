@@ -18,7 +18,7 @@ jobs:
         include:
           - { os: windows-latest, name: windows, target: x86_64-pc-windows-msvc, flags: "-C target-feature=+crt-static" }
           - { os: ubuntu-22.04, name: linux, target: x86_64-unknown-linux-gnu, flags: "" }
-          - { os: macos-latest, name: macos, target: aarch64-apple-darwin, flags: "" }
+          - { os: macos-latest, name: macos, target: aarch64-apple-darwin, flags: "", czesci: '["wszystko"]' }
     # Zapis jest potrzebny tylko wydaniu.
     permissions:
       contents: write
@@ -28,5 +28,6 @@ jobs:
       name: ${{ matrix.name }}
       target: ${{ matrix.target }}
       flags: ${{ matrix.flags }}
+      czesci: ${{ matrix.czesci || '["przejscie-lekcji", "samouczek", "reszta"]' }}
     secrets:
       DZWIEKI_KLUCZ: ${{ secrets.DZWIEKI_KLUCZ }}
