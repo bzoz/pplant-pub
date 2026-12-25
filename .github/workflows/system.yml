@@ -1,0 +1,157 @@
+# Testy i program dla jednego systemu. Wola to programy.yml.
+name: system
+on:
+  workflow_call:
+    inputs:
+      os: { type: string, required: true }
+      name: { type: string, required: true }
+      target: { type: string, required: true }
+      flags: { type: string, required: true }
+    secrets:
+      DZWIEKI_KLUCZ: { required: false }
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  MACOSX_DEPLOYMENT_TARGET: "11.0"
+  RUSTFLAGS: ${{ inputs.flags }}
+  T: ${{ inputs.target }}
+defaults:
+  run:
+    shell: bash
+jobs:
+  # Testy ida na trzech maszynach naraz, bo na jednej nie mieszcza sie w godzinie.
+  # Razem to wszystkie testy poza jednym: w_lekcjach_o_miescie_nie_czeka_sie_dlugo mierzy prawdziwy czas,
+  # wiec tu zalezalby od obciazenia maszyny. Puszcza go tools/testy.sh.
+  testy:
+    strategy:
+      fail-fast: false
+      matrix:
+        czesc: [przejscie-lekcji, samouczek, reszta]
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: Biblioteki systemowe
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libasound2-dev pkg-config
+      - name: Testy
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add "$T"
+          set -o pipefail
+          duzy=kazda_lekcje_da_sie_przejsc; zegar=w_lekcjach_o_miescie_nie_czeka_sie_dlugo
+          case "${{ matrix.czesc }}" in
+            przejscie-lekcji) co=(--test samouczek -- --exact $duzy) ;;
+            samouczek) co=(--test samouczek -- --skip $duzy --skip $zegar) ;;
+            # Nowy plik w tests/ trafia tu sam.
+            reszta) co=(--lib --bins); for f in tests/*.rs; do n=$(basename "$f" .rs); [ "$n" = samouczek ] || co+=(--test "$n"); done ;;
+          esac
+          cargo test --release --locked --target "$T" "${co[@]}" 2>&1 | tee log.txt || { echo "::error::$(grep -E -A4 'panicked|^error|FAILED' log.txt | head -c 3000 | sed ':a;N;$!ba;s/\n/%0A/g')"; exit 1; }
+          grep -qE 'ok\. [1-9][0-9]* passed' log.txt || { echo "::error::Nie ruszyl zaden test"; exit 1; }
+  program:
+    needs: testy
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 30
+    # Zapis jest potrzebny tylko ostatniemu krokowi; checkout nie zostawia klucza na dysku.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: Dzwieki do wydania
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/checkout@v7
+        with:
+          repository: bzoz/pplant-dzwieki
+          ssh-key: ${{ secrets.DZWIEKI_KLUCZ }}
+          path: assets/elevenlabs
+          persist-credentials: false
+      - name: Biblioteki systemowe
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libasound2-dev pkg-config xvfb imagemagick mesa-vulkan-drivers libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
+      - name: Budowanie
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add "$T"
+          set -o pipefail
+          cargo build --release --locked --target "$T" --bin elektrownia 2>&1 | tee log.txt || { echo "::error::$(grep -A12 -m3 '^error' log.txt | head -c 3000 | sed ':a;N;$!ba;s/\n/%0A/g')"; exit 1; }
+      - name: Czy gra sie uruchamia (Linux, bez karty graficznej)
+        if: runner.os == 'Linux'
+        run: |
+          Xvfb :9 -screen 0 1600x900x24 & sleep 2
+          export DISPLAY=:9 RUST_BACKTRACE=1
+          "target/$T/release/elektrownia" > gra.txt 2>&1 & gra=$!
+          sleep 25
+          kill -0 $gra || { echo "::error::Gra padla: $(tail -c 1500 gra.txt | tr '\n' ' ')"; exit 1; }
+          import -window root ekran.png
+          kolory=$(identify -format %k ekran.png); echo "kolorow: $kolory"
+          kill $gra
+          [ "$kolory" -gt 100 ] || { echo "::error::Pusty ekran, kolorow: $kolory"; exit 1; }
+      - name: Czy gra sie uruchamia (Windows i macOS)
+        if: runner.os != 'Linux'
+        run: |
+          RUST_BACKTRACE=1 "target/$T/release/elektrownia" > gra.txt 2>&1 & gra=$!
+          sleep 20
+          kill -0 $gra || { echo "::error::Gra padla: $(tail -c 1500 gra.txt | tr '\n' ' ')"; exit 1; }
+          kill $gra
+      - name: Paczka
+        run: |
+          P="elektrownia-${{ inputs.name }}"
+          mkdir -p "paczka/$P" gotowe
+          python3 tools/licencje.py "$T" "paczka/$P/LICENCJE-BIBLIOTEK.txt" || python tools/licencje.py "$T" "paczka/$P/LICENCJE-BIBLIOTEK.txt"
+          cp README.md LICENSE "paczka/$P/"
+          cp assets/font/OFL.txt "paczka/$P/LICENCJA-CZCIONKI.txt"
+          if [ -d assets/elevenlabs ]; then cp docs/dzwieki-w-programach.md "paczka/$P/LICENCJA-DZWIEKOW.md"; fi
+          case "$RUNNER_OS" in
+            Windows)
+              cp "target/$T/release/elektrownia.exe" "paczka/$P/"
+              (cd paczka && 7z a -tzip "../gotowe/$P.zip" "$P") ;;
+            Linux)
+              cp "target/$T/release/elektrownia" "paczka/$P/"
+              tar -C paczka -czf "gotowe/$P.tar.gz" "$P" ;;
+            macOS)
+              rustup target add x86_64-apple-darwin
+              cargo build --release --locked --target x86_64-apple-darwin --bin elektrownia
+              A="paczka/$P/Elektrownia.app/Contents"
+              mkdir -p "$A/MacOS"
+              lipo -create -output "$A/MacOS/elektrownia" target/{aarch64,x86_64}-apple-darwin/release/elektrownia
+              V=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+              cat > "$A/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>CFBundleName</key><string>Elektrownia</string>
+          <key>CFBundleExecutable</key><string>elektrownia</string>
+          <key>CFBundleIdentifier</key><string>io.github.bzoz.elektrownia</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          <key>CFBundleShortVersionString</key><string>$V</string>
+          <key>CFBundleVersion</key><string>$V</string>
+          <key>LSMinimumSystemVersion</key><string>11.0</string>
+          <key>NSHighResolutionCapable</key><true/>
+          </dict></plist>
+          PLIST
+              plutil -lint "$A/Info.plist"
+              codesign --force -s - "paczka/$P/Elektrownia.app"
+              codesign --verify --strict "paczka/$P/Elektrownia.app"
+              ditto -c -k --keepParent "paczka/$P" "gotowe/$P.zip" ;;
+          esac
+          ls -la gotowe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: elektrownia-${{ inputs.name }}
+          path: gotowe/*
+          if-no-files-found: error
+      - name: Wydanie
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Elektrownia $GITHUB_REF_NAME" --generate-notes || gh release view "$GITHUB_REF_NAME" > /dev/null
+          gh release upload "$GITHUB_REF_NAME" gotowe/* --clobber
