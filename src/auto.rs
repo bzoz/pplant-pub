@@ -161,7 +161,7 @@ impl Act {
         match self {
             Act::Scram => true,
             Act::Bypass => c.bypass && !k.open,
-            Act::Relief => c.relief && !k.open,
+            Act::Relief => (c.relief || k.gas.is_some()) && !k.open,
             Act::Blow => c.relief && !k.open && k.primary.is_none(),
             Act::Isolate => c.valve && !k.open,
             Act::Inject => c.injection && !k.open,

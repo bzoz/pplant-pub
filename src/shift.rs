@@ -38,7 +38,7 @@ impl Place {
     /// Piec miejsc, do ktorych mozna wyslac ekipe w tym reaktorze.
     pub fn list(k: &Spec) -> [Place; 5] {
         use Place::*;
-        if k.gas.is_some() { return [Gauge, Relief, Cooling, Helium, Blower] }
+        if k.gas.is_some() { return [Gauge, Feed, Cooling, Helium, Blower] }
         if k.heavy { return [Gauge, Cooling, Tube, Spray, Bath] }
         if k.primary.is_some_and(|l| l.boron > 0.0) { return [Gauge, Cooling, Tube, Spray, Acid] }
         [Gauge, Bypass, Cooling, Feed, Relief]

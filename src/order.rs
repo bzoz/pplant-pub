@@ -318,6 +318,67 @@ mod tests {
             }); });
         }
     }
+    /// Przewidywany prad to ten, ktory elektrownia naprawde utrzymuje, a winny jest ten element, ktory nie dorasta do rdzenia.
+    #[test]
+    fn przewidywany_prad_zgadza_sie_z_modelem() {
+        use crate::plan::{Brake, Role};
+        // Gotowiec z jednym elementem wyzszym albo nizszym; dno zostaje na miejscu, a turbina na wale.
+        let tall = |f: Fuel, k: Kind, m: f32| {
+            let mut p = Plan::preset(f);
+            let id = p.first(k).unwrap().id;
+            let i = p.item_mut(id).unwrap();
+            i.at[1] += i.size[1] * (1.0 - m) * if k == Kind::Turbine { 0.5 } else { 1.0 };
+            i.size[1] *= m;
+            p
+        };
+        let pump = |f: Fuel, role: Role, m: f32| {
+            let mut p = Plan::preset(f);
+            let c = p.check();
+            p.items.iter_mut().find(|i| i.kind == Kind::Pump && c.gear(i.id).0 == role).unwrap().power = m;
+            p
+        };
+        let mut all: Vec<(String, Plan, Brake)> = (0..ORDERS.len()).flat_map(|n| [(format!("wzorzec {n}"), solved(n), Brake::Core), (format!("gotowiec {n}"), begin(n), Brake::Core)]).collect();
+        for f in [Fuel::Bwr, Fuel::Pwr, Fuel::Heavy, Fuel::Pebble] {
+            for (name, p, b) in [
+                ("rdzen", tall(f, Kind::Core, 0.7), Brake::Core),
+                ("turbina", tall(f, Kind::Turbine, 0.8), Brake::Turbine),
+                ("turbina wylacza reaktor", tall(f, Kind::Turbine, 0.6), Brake::Turbine),
+                ("duzy rdzen", tall(f, Kind::Core, 1.3), Brake::Turbine),
+                ("skraplacz", tall(f, Kind::Condenser, 0.5), Brake::Condenser),
+                ("pompa chlodzaca", pump(f, Role::Cold, 0.4), Brake::Cooling),
+                ("pompa zasilajaca", pump(f, Role::Feed, 0.5), Brake::Feed),
+            ] { all.push((format!("{f:?} {name}"), p, b)) }
+        }
+        let narrow = |f: Fuel| { let mut p = Plan::preset(f); let id = p.first(Kind::Tower).unwrap().id; let i = p.item_mut(id).unwrap(); i.size[0] *= 0.7; p };
+        for f in [Fuel::Bwr, Fuel::Pwr] { all.push((format!("{f:?} chlodnia"), narrow(f), Brake::Tower)) }
+        for f in [Fuel::Heavy, Fuel::Pebble] { all.push((format!("{f:?} pompa obiegowa"), pump(f, Role::ColdLeg, 0.4), Brake::Ring)) }
+        all.push(("Pwr wytwornica".into(), tall(Fuel::Pwr, Kind::Boiler, 0.4), Brake::Boiler));
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|s| for _ in 0..8 { s.spawn(|| while let Some((name, p, brake)) = all.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+            let c = p.check();
+            let o = c.output().unwrap_or_else(|| panic!("{name}: {:?}", c.notes));
+            let mut t = Trial::some(&c, &[Case::Full], 0.0).pop().unwrap();
+            while t.done.is_none() { t.go(60.0) }
+            let mw = t.done.unwrap().mw;
+            println!("{name}: przewidziane {:.1} z {:.1} przez {:?}, model {mw:.1} {:?}", o.mw, o.best, o.brake, t.plant.events);
+            // Hel nagrzewa sie dluzej, niz trwa proba.
+            let near = if p.pebbles() { 0.015 } else { 0.005 };
+            assert!((o.mw - mw).abs() < near * o.best && o.brake == *brake, "{name}: {o:?}, a model {mw}");
+        }); });
+        // Slabe paliwo: liczba mowi tylko, ile pradu na pewno nie bedzie.
+        let mut p = Plan::preset(Fuel::Bwr);
+        let id = p.first(Kind::Core).unwrap().id;
+        p.item_mut(id).unwrap().enrich = 2.0;
+        let c = p.check();
+        let mut t = Trial::some(&c, &[Case::Full], 0.0).pop().unwrap();
+        while t.done.is_none() { t.go(60.0) }
+        assert!(c.output().is_some_and(|o| o.brake == Brake::Fuel && t.done.unwrap().mw < 0.97 * o.mw), "{:?} {:?}", c.output(), t.done);
+        // Bez generatora na wale pradu nie ma wcale.
+        let mut p = Plan::preset(Fuel::Bwr);
+        let id = p.first(Kind::Generator).unwrap().id;
+        p.item_mut(id).unwrap().at[1] += 200.0;
+        assert!(p.check().output().is_some_and(|o| o.mw == 0.0 && o.brake == Brake::Generator));
+    }
     /// Sam gotowiec nie wykonuje zadnego zlecenia: za drogi, za slaby albo oblewa proby.
     #[test]
     fn gotowiec_nie_wystarcza() {

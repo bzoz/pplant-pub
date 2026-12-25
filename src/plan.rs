@@ -452,6 +452,32 @@ pub enum Level {
     Bad,
 }
 
+/// Co nie pozwala na wiecej pradu.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Brake {
+    Core,
+    Fuel,
+    Turbine,
+    Condenser,
+    Cooling,
+    Tower,
+    Feed,
+    /// Pompa obiegowa albo dmuchawa helu.
+    Ring,
+    Boiler,
+    Generator,
+}
+
+/// Przewidywana praca pelna moca, gdy wszystko sie juz nagrzeje.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Output {
+    /// Prad [MW]. Zero: reaktor sie wylaczy albo nie ma generatora. Przy za slabym paliwie bedzie go mniej.
+    pub mw: f64,
+    /// Tyle daloby sie miec z tego rdzenia, gdyby reszta za nim nadazala.
+    pub best: f64,
+    pub brake: Brake,
+}
+
 /// Wynik sprawdzenia projektu.
 #[derive(Clone, Debug)]
 pub struct Check {
@@ -480,6 +506,27 @@ pub struct Check {
     /// Automatyka ulozona przez gracza.
     pub rules: Option<Vec<Rule>>,
     pub program: Option<Program>,
+    /// Policzone raz, bo pyta o to kazda klatka.
+    output: std::sync::OnceLock<Option<Output>>,
+}
+
+impl Brake {
+    /// Dlaczego przez to brakuje pradu. O rdzeniu mowi ekran, bo zna liczby.
+    pub fn why(self, gas: bool) -> &'static str {
+        match self {
+            Brake::Core => "",
+            Brake::Fuel => "Paliwo jest za słabe, żeby utrzymać pełną moc.",
+            Brake::Turbine => "Turbina jest za mała: nie przyjmie całej pary z reaktora.",
+            Brake::Condenser => "Skraplacz jest za mały: nie nadąża studzić pary, więc słabnie próżnia za turbiną.",
+            Brake::Cooling => "Pompa chłodząca nie nadąża: woda w skraplaczu jest za ciepła i słabnie próżnia za turbiną.",
+            Brake::Tower => "Chłodnia jest za mała: do skraplacza wraca za ciepła woda i słabnie próżnia za turbiną.",
+            Brake::Feed => "Pompa zasilająca nie nadąża: wody ubywa szybciej, niż przybywa.",
+            Brake::Ring if gas => "Dmuchawa jest za słaba: hel nie zabierze całego ciepła z kul.",
+            Brake::Ring => "Pompa obiegowa jest za słaba: woda nie zabierze całego ciepła z rdzenia.",
+            Brake::Boiler => "Wytwornica pary jest za mała: nie odbierze całego ciepła z reaktora.",
+            Brake::Generator => "Generator nie stoi na wale turbiny, więc prądu nie będzie.",
+        }
+    }
 }
 
 impl Check {
@@ -492,7 +539,8 @@ impl Check {
         // Pompa stojaca nad woda tez sie kreci, tyle ze w powietrzu.
         p.cooling_set = if self.pumps.iter().any(|p| p.of == Circle::Cool && p.need > 1.0) { 1.0 } else { self.cooling };
         p.feed_on = self.feed;
-        p.relief_ok = self.relief;
+        // Zbiornik z helem ma wlasny zawor. Nie widac go na rysunku, wiec nie ma tez przelacznika.
+        p.relief_ok = self.relief || p.spec.gas.is_some();
         p.bypass_stuck = !self.bypass;
         p.injection_ok = self.injection;
         p.generator = self.generator;
@@ -517,6 +565,37 @@ impl Check {
             if boiler < 0.99 { v.push("Wytwornica pary za mała dla tego rdzenia: woda w reaktorze będzie za gorąca") }
         }
         v.into_iter().map(|s| (Level::Warn, s)).collect()
+    }
+    /// Ile pradu da ta elektrownia i co ja ogranicza. Te same wzory co w modelu, tylko rozwiazane od razu.
+    pub fn output(&self) -> Option<Output> {
+        *self.output.get_or_init(|| self.foresee())
+    }
+    fn foresee(&self) -> Option<Output> {
+        let k = self.spec.filter(|k| self.ready() && k.turbine && !k.magic && !k.ship)?;
+        let fit = self.fit();
+        // Moc z tym, co jest na rysunku; elementy spoza `poor` dorastaja do rdzenia.
+        let go = |poor: &dyn Fn(Brake) -> bool| {
+            let (mut k, mut fit) = (k, fit);
+            let lack = |b: Brake, v: f64| if poor(b) || v <= 0.0 { 1.0 } else { v.min(1.0) };
+            k.steam /= lack(Brake::Turbine, fit.room[0]);
+            k.film /= lack(Brake::Condenser, fit.room[1]);
+            let pump = lack(Brake::Cooling, fit.room[2]);
+            k.coolant /= pump;
+            // Chlodnia dorasta razem z pompa.
+            k.draft = 1.0 - (1.0 - k.draft).powf(pump / lack(Brake::Tower, fit.room[3]));
+            if !poor(Brake::Cooling) { fit.cooling = 1.0 }
+            if !poor(Brake::Feed) { fit.feed = 1.0 }
+            if !poor(Brake::Ring) { fit.recirc = 1.0 }
+            if let Some((l, r)) = k.primary.as_mut().zip(self.ring) { l.ua /= lack(Brake::Boiler, r[1]) }
+            let b = k.balance(fit);
+            if b.p.is_some() && b.fed && b.cold.is_some() && (k.primary.is_none() || b.water.is_some()) { b.mw } else { 0.0 }
+        };
+        let (mw, best) = (go(&|_| true), go(&|_| false));
+        if !self.generator { return Some(Output { mw: 0.0, best, brake: Brake::Generator }) }
+        if k.reserve() <= 0.0 { return Some(Output { mw, best, brake: Brake::Fuel }) }
+        let worst = [Brake::Turbine, Brake::Condenser, Brake::Cooling, Brake::Tower, Brake::Feed, Brake::Ring, Brake::Boiler].map(|b| (b, go(&|x| x == b)));
+        let worst = worst.into_iter().min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+        Some(Output { mw, best, brake: if mw < 0.995 * best { worst.0 } else { Brake::Core } })
     }
     /// Jak rdzen ma sie do turbiny, chlodzenia i pomp.
     pub fn fit(&self) -> Fit {
@@ -889,7 +968,7 @@ impl Plan {
     /// Sprawdza polaczenia i przelicza wymiary z rysunku na liczby dla modelu.
     pub fn check(&self) -> Check {
         let chains = self.chains();
-        let mut c = Check { chains, notes: vec![], spec: None, cooling: 0.0, top: false, feed: false, relief: false, bypass: false, injection: false, generator: false, valve: false, room: [1.0; 4], ring: None, pumps: vec![], units: vec![], spare: false, rules: None, program: self.program.clone() };
+        let mut c = Check { chains, notes: vec![], spec: None, cooling: 0.0, top: false, feed: false, relief: false, bypass: false, injection: false, generator: false, valve: false, room: [1.0; 4], ring: None, pumps: vec![], units: vec![], spare: false, rules: None, program: self.program.clone(), output: Default::default() };
         let mut say = |l: Level, s: &str| c.notes.push((l, s.to_string()));
         use Level::*;
         if self.first(Wall).is_some() { say(Warn, "Ściany nie trzymają jeszcze wody: potrzebne jest dno i dwa boki, które się stykają") }
@@ -1103,10 +1182,8 @@ impl Plan {
             c.valve = c.chains.iter().any(|x| x.role == Role::Main && x.gear.iter().any(|g| self.item(g.0).is_some_and(|i| i.kind == Valve)));
             if !c.valve && !magic { notes.push((Warn, "Brak zaworu na rurze parowej: pęknięcia nie da się odciąć")) }
             c.injection = has(Role::Injection, &c) && k.gas.is_none();
-            // Zawor na helu jest czescia zbiornika, a wody awaryjnej tu nie trzeba.
-            c.relief |= k.gas.is_some();
             // Zrodlo z samouczka da sie po prostu wylaczyc, wiec obywa sie bez zabezpieczen.
-            if !c.relief && !magic { notes.push((Warn, "Brak zaworu bezpieczeństwa")) }
+            if k.gas.is_some() { notes.push((Good, "Zbiornik ma w sobie zawór bezpieczeństwa: gdy ciśnienie helu urośnie, otworzy się sam")) } else if !c.relief && !magic { notes.push((Warn, "Brak zaworu bezpieczeństwa")) }
             if !c.bypass && !magic { notes.push((Warn, if has(Role::Bypass, &c) { "Obejście turbiny nie działa bez zaworu" } else { "Brak obejścia turbiny" })) }
             if !c.injection && !magic && k.gas.is_none() { notes.push((Warn, "Brak wtrysku awaryjnego")) }
             c.generator = self.first(Generator).is_some_and(|g| self.first(Turbine).is_some_and(|t| {
@@ -1952,6 +2029,18 @@ mod tests {
         });
     }
 
+    /// Zbiornik z helem ma zawor w sobie: dziala, ale nie udaje elementu z rysunku ani miejsca dla ekipy. W innych reaktorach zawor trzeba narysowac.
+    #[test]
+    fn zawor_na_helu_nie_ma_przelacznika() {
+        let c = Plan::preset(Fuel::Pebble).check();
+        assert!(!c.relief && c.plant().unwrap().relief_ok && c.notes.iter().all(|n| n.0 == Level::Good), "{:?}", c.notes);
+        assert!(!crate::shift::Place::list(&c.spec.unwrap()).contains(&crate::shift::Place::Relief));
+        let mut p = Plan::preset(Fuel::Pwr);
+        assert!(p.check().relief);
+        p.items.retain(|i| i.kind != Relief);
+        let c = p.check();
+        assert!(!c.relief && !c.plant().unwrap().relief_ok);
+    }
     /// Okret: szybkie zmiany mocy, cicha jazda bez pomp, ruszanie mimo ksenonu i brak pradu.
     #[test]
     fn okret_plynie() {

@@ -42,15 +42,19 @@ impl Case {
     /// Co zwykle pomaga.
     pub fn hint(self) -> &'static str {
         match self {
-            Case::Full => "Co nie nadąża za rdzeniem, mówi Sprawdzenie projektu.",
+            Case::Full => "Porównaj przewidywany prąd z zamówionym i zostaw trochę zapasu.",
             Case::Grid => "Bez sieci stoją pompy. Pomoże generator awaryjny albo duże akumulatory.",
             Case::Wave => "Fala zalewa wszystko, co stoi nisko. Postaw zasilanie wyżej albo dodaj wodę, która nie potrzebuje prądu.",
             Case::Break => "Woda ucieka szybko, więc trzeba ją szybko uzupełnić. Akumulatory nie uciągną dużych pomp.",
             Case::Pumps => "Wody ubywa, a wtrysk nie rusza. Pomoże drugi wtrysk albo zbiornik pod azotem.",
             Case::Worst => "Potrzebna jest obudowa, a na niej filtr upustu, żeby gaz jej nie rozerwał.",
-            Case::Jam => "Reakcja trwa bez chłodzenia. W Automatyce dodaj regułę: gdy po SCRAM moc z rozszczepień jest powyżej 20%, wylej moderator.",
+            Case::Jam => "Pręty utknęły, więc reakcja trwa, a wody nikt już nie pompuje. Bez czego neutrony w tym reaktorze nie rozbiją uranu? Naucz automat to zabrać: służy do tego Automatyka.",
             Case::Helium => "Ciepło musi samo dojść z kul do ściany. Pomoże węższe złoże, a mocy doda mu wysokość.",
         }
+    }
+    /// Gotowe rozwiazanie, gdy sama wskazowka nie wystarczyla.
+    pub fn answer(self) -> Option<&'static str> {
+        (self == Case::Jam).then_some("Neutrony spowalnia ciężka woda w zbiorniku moderatora. W Automatyce dodaj regułę: gdy po SCRAM moc z rozszczepień jest powyżej 20%, wylej moderator.")
     }
     fn hours(self) -> f64 {
         match self {

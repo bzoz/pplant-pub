@@ -165,6 +165,8 @@ pub struct Balance {
     pub cold: Option<[f64; 3]>,
     /// Temperatura wody w obiegu pierwotnym. Brak: zanim wytwornica odbierze cale cieplo, woda zawrze.
     pub water: Option<f64>,
+    /// Prad [MW], gdy wszystko sie juz nagrzeje.
+    pub mw: f64,
 }
 
 /// Obieg pierwotny: woda, ktora chlodzi rdzen i nie wrze.
@@ -1116,14 +1118,15 @@ impl Spec {
             // Turbina, ktora dostaje malo pary, slabiej podgrzewa wode zasilajaca.
             let feed_temp = (cool.t + 166.6 * turbine.sqrt() / flow.max(1.0)).min(225.0);
             let warm = at_t(feed_temp).hf;
-            flow = self.rated * 1000.0 / stream / (at_p(on).hg - warm);
+            let (helium, extra) = self.helium_at(fit.recirc, at_p(on).t, feed_temp, flow);
+            flow = self.rated * 1000.0 / stream / (at_p(on).hg + extra - warm);
             let duty = flow * stream * (warm - cool.hf).max(0.0) / 1000.0;
-            (flow, feed_temp, enough.then_some(on), self.rated - self.work(turbine * stream, duty.min(turbine * stream * 1.1), on, back, 0.0))
+            (flow, feed_temp, enough.then_some(on), self.rated - self.work(turbine * stream, duty.min(turbine * stream * 1.1), on, back, extra), helium)
         };
         let round = self.coolant * fit.cooling.max(0.01) * CP / 1000.0;
         let film = self.film * (0.35 + 0.65 * fit.cooling.powf(0.6));
         let (mut back, mut water) = (0.1175, [0.0; 2]);
-        let mut s = (1.0, 215.6, None, 0.0);
+        let mut s = (1.0, 215.6, None, 0.0, None);
         for _ in 0..60 {
             s = at(s.0, back);
             // Woda za skraplaczem jest tak ciepla, zeby chlodnia oddala cale cieplo; w rurkach jest srednio o polowe chlodniejsza.
@@ -1136,14 +1139,14 @@ impl Spec {
         let holds = back < VACUUM;
         // Bez rownowagi w skraplaczu liczy sie jego stan na poczatku.
         if !holds { for _ in 0..20 { s = at(s.0, 0.1175) } }
-        let (flow, feed_temp, p, _) = s;
+        let (flow, feed_temp, p, waste, helium) = s;
         let cold = holds.then_some([back, water[0], water[1]]);
         let water = self.primary.zip(p).map(|(l, p)| {
             let drive = fit.recirc + (1.0 - fit.recirc) * self.natural;
             at_p(p).t + self.rated / (l.ua * drive.powf(0.8))
         });
-        let water = water.filter(|t| self.primary.is_some_and(|l| *t < at_p(l.pressure).t - BRINK));
-        Balance { flow, feed_temp, p, fed: flow < 1.3 * fit.feed.min(1.0), cold, water }
+        let water = if self.gas.is_some() { helium } else { water.filter(|t| self.primary.is_some_and(|l| *t < at_p(l.pressure).t - BRINK)) };
+        Balance { flow, feed_temp, p, fed: flow < 1.3 * fit.feed.min(1.0), cold, water, mw: self.rated - waste }
     }
     /// Po jakim czasie pecherze ida za moca [s]: w malym rdzeniu od razu.
     fn lag(&self) -> f64 {
@@ -1426,7 +1429,7 @@ impl Plant {
     /// Elektrownia w rownowadze przy pelnej mocy. Gdy rownowagi nie ma, zaczyna od stanu z gotowego projektu i widac, co zawodzi.
     pub fn fitted(k: Spec, fit: Fit) -> Self {
         // Dane gotowcow sa zaokraglone: ich stan nastrojono osobno i tak ma zostac.
-        let own = Balance { flow: 1.0, feed_temp: 215.6, p: Some(k.pressure), fed: true, cold: None, water: Some(k.usual()) };
+        let own = Balance { flow: 1.0, feed_temp: 215.6, p: Some(k.pressure), fed: true, cold: None, water: Some(k.usual()), mw: 0.0 };
         let odd = k.turbine && !k.magic && k.gas.is_none();
         let b = Some(k).filter(|_| odd).map_or(own, |k| k.balance(fit));
         let whole = b.fed && !fit.even();

@@ -8,7 +8,7 @@ const SLICE: u128 = if cfg!(target_arch = "wasm32") { 24 } else { 10 };
 
 impl App {
     pub fn try_out(&mut self) {
-        if !self.check.ready() { return }
+        if !self.check.ready() && self.order.is_none() { return }
         if let Some(why) = self.refusal().filter(|_| self.order.is_some()) { return self.say(tr(why)) }
         self.put_by();
         self.message = None;
@@ -25,6 +25,8 @@ impl App {
     pub fn attempt(&mut self) {
         if self.run.is_some() { self.trials = None }
         let Some(all) = &mut self.trials else { return };
+        let stuck = |all: &[crate::trial::Trial]| all.iter().any(|t| t.case.answer().is_some() && t.done.is_some_and(|d| !d.good));
+        let was = stuck(all);
         let from = web_time::Instant::now();
         #[cfg(not(target_arch = "wasm32"))]
         std::thread::scope(|s| for t in all.iter_mut().filter(|t| t.done.is_none()) {
@@ -34,6 +36,7 @@ impl App {
         while all.iter().any(|t| t.done.is_none()) && from.elapsed().as_millis() < SLICE {
             all.iter_mut().filter(|t| t.done.is_none()).for_each(|t| t.go(1.0));
         }
+        if !was && stuck(all) { self.flunked += 1 }
     }
 
     pub(super) fn trial_panel(&mut self, k: &mut Ink, w: f32, h: f32) {
@@ -60,6 +63,7 @@ impl App {
         k.p.frame(x0, y0, wide, 100.0, 12.0 * s, 2.0 * s, c);
         k.text(x, y0 + 50.0 * s, tr(if self.order.is_some() { "Odbiór elektrowni" } else { "Próby awarii" }), 30.0, Bold, LINE);
         k.p.right(x + inner, y0 + 50.0 * s, &format!("{good} / {}", all.len()), 32.0 * s, Bold, c);
+        let short = self.forecast().2;
         let mut y = y0 + 94.0 * s;
         for t in all {
             k.text(x, y, tr(t.case.name()), 19.0, Bold, LINE);
@@ -90,7 +94,13 @@ impl App {
                     } else {
                         tr("Rdzeń jest cały.").into()
                     };
-                    let what = if d.good { what } else { format!("{} {}", if what.ends_with('.') { what } else { what + "." }, tr(if d.split { "Większa ma więcej miejsca na parę i więcej wody na dnie." } else { t.case.hint() })) };
+                    // Gotowa regule widac dopiero po drugiej porazce, a przy pelnej mocy mowi sie, co nie nadazylo.
+                    let help = match t.case {
+                        _ if d.split => tr("Większa ma więcej miejsca na parę i więcej wody na dnie.").into(),
+                        Case::Full if short.is_some() => short.clone().unwrap(),
+                        c => tr(c.answer().filter(|_| self.flunked > 1).unwrap_or(c.hint())).into(),
+                    };
+                    let what = if d.good { what } else { format!("{} {help}", if what.ends_with('.') { what } else { what + "." }) };
                     y = k.p.wrap(x, y, inner, &what, 16.5 * s, WORK.sub) + 14.0 * s;
                 }
             }

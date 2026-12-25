@@ -394,6 +394,8 @@ pub struct App {
     pub copied: Option<String>,
     /// Czy cennik zlecenia jest rozwiniety.
     pub prices: bool,
+    /// Ile odbiorow oblala proba, do ktorej jest gotowa odpowiedz.
+    pub flunked: u32,
     /// Ktory to juz rozruch: przy nowym gaz z poprzedniego znika.
     launched: u32,
     /// Hala paliwa: ktora czesc widac (za hakiem, cala, reaktor, plac) i gdzie teraz jest widok.
@@ -501,6 +503,7 @@ impl App {
             field: false,
             copied: None,
             prices: false,
+            flunked: 0,
             launched: 0,
             bay: 0,
             eye: None,
@@ -820,6 +823,7 @@ impl App {
             ("Projekt" | "Realistyczny" | "1×" | "10×" | "60×" | "600×", _) => "Naciśnij u góry:",
             ("Uruchom" | "SCRAM" | "Skasuj SCRAM" | "Włącz źródło", _) if small => "Naciśnij na dole:",
             ("Uruchom", _) => "Naciśnij po prawej na dole:",
+            ("Odbiór", _) if small => "Naciśnij u góry:",
             ("Próby awarii" | "Odbiór", _) => if small { "Otwórz Sprawdź i naciśnij:" } else { "Naciśnij po prawej:" },
             ("Zacznij dyżur", _) => "Naciśnij pod wynikami:",
             ("Zacznij od gotowca" | PRICES, _) => if small { "Otwórz Sprawdź i naciśnij:" } else { "Naciśnij po prawej:" },
@@ -930,7 +934,7 @@ impl App {
     /// Wysokosc paskow na malym ekranie: u gory i u dolu.
     fn bars(&self) -> (f32, f32) {
         let s = self.scale;
-        (if self.run.is_some() && self.upright { 124.0 * s } else { 72.0 * s }, 72.0 * s)
+        (if (self.run.is_some() || self.order.is_some() && !self.menu) && self.upright { 124.0 * s } else { 72.0 * s }, 72.0 * s)
     }
     /// Na krotkim lezacym telefonie karta i kolumny sa wezsze, zeby zostalo miejsce na rysunek.
     fn slim(&self, w: f32) -> f32 {
@@ -2765,11 +2769,20 @@ impl App {
             if k.button([x, y, wide, 42.0 * s], tr("Usuń"), false) { self.delete() }
             y += 78.0 * s;
         }
-        // --- zlecenie: moc i cena sa zawsze na wierzchu ---
+        // --- zlecenie: moc i cena sa zawsze na wierzchu, a lista prob stoi tuz nad Odbiorem ---
+        let exams = self.order.map_or(0.0, |n| (ORDERS[n].cases.len() as f32 * orders::EXAM + 30.0) * s);
         if let Some(n) = self.order {
             let (paid, limit) = self.bill();
             k.text(x, y, tr("Zamówiona moc"), 17.5, Medium, l.sub);
-            k.p.right(x + wide, y, &format!("{} MW", num(crate::order::ORDERS[n].mw, 0)), 18.5 * s, Bold, l.text);
+            k.p.right(x + wide, y, &format!("{} MW", num(ORDERS[n].mw, 0)), 18.5 * s, Bold, l.text);
+            y += 28.0 * s;
+            let (mw, level, why) = self.forecast();
+            k.text(x, y, tr("Przewidywany prąd"), 17.5, Medium, l.sub);
+            k.p.right(x + wide, y, &mw, 18.5 * s, Bold, if level == Level::Bad { RED } else { l.text });
+            if let Some(t) = why {
+                k.p.disc(x + 7.0 * s, y + 22.0 * s, 6.0 * s, if level == Level::Bad { RED } else { ACCENT });
+                y = k.p.wrap(x + 26.0 * s, y + 28.0 * s, wide - 26.0 * s, &t, 17.0 * s, l.text) - 22.0 * s;
+            }
             y += 28.0 * s;
             k.text(x, y, tr("Cała elektrownia"), 17.5, Medium, l.sub);
             k.p.right(x + wide, y, &trials::budget(paid, limit), 18.5 * s, Bold, if paid <= limit { l.text } else { RED });
@@ -2779,7 +2792,7 @@ impl App {
                 if k.button([x, y, wide, 38.0 * s], tr("Zacznij od gotowca"), false) && !self.menu { self.restart(n) }
                 y += 38.0 * s;
             }
-            if self.chosen.is_none() || self.point() == PRICES { y = self.price_list(k, x, y + 34.0 * s, wide) }
+            if self.chosen.is_none() || self.point() == PRICES { y = self.price_list(k, x, y + 34.0 * s, wide, h - 160.0 * s - exams) }
             y += 34.0 * s;
         }
         // --- sprawdzenie projektu ---
@@ -2803,7 +2816,10 @@ impl App {
             y += 38.0 * s;
         }
         // Gdy na monitorze brakuje miejsca nad przyciskiem, zostaja same uwagi, bez pochwal.
-        let tight = !self.small && y + (self.check.notes.len() as f32 * 46.0 + 80.0) * s > h - if self.order.is_some() { 160.0 } else { 110.0 } * s;
+        let low = h - exams - if self.order.is_some() { 160.0 } else { 110.0 } * s;
+        let tight = !self.small && y + if self.order.is_some() { self.wordy(true) + 20.0 } else { self.check.notes.len() as f32 * 46.0 + 80.0 } * s > low;
+        // W zleceniu ustepuja miejsca liscie prob takze te uwagi, ktore powtarzaja tabele powyzej.
+        let brief = tight && self.order.is_some() && y + (self.wordy(false) + 20.0) * s > low;
         // Lekcja o pompie najpierw kaze zgadywac, a uwagi pomagaja dopiero w ostatnim zadaniu.
         let quiet = self.lesson.as_ref().is_some_and(|l| l.at + 1 < l.course().steps.len() && l.course().steps.iter().any(|s| matches!(s.goal, Goal::Move(..))));
         // Tak samo stabilizator: jest pytaniem, dopoki lekcja sama nie kaze go powiekszyc.
@@ -2812,6 +2828,7 @@ impl App {
             if later && t.starts_with("Stabilizator za mały") { continue }
             if quiet && t.contains("zassie powietrze") { continue }
             if tight && matches!(lev, Level::Good) { continue }
+            if brief && ["Turbina za mała", "Chłodnia za mała", "Skraplacz i chłodnia", "Pompa obiegowa za słaba", "Dmuchawa za słaba", "Wytwornica pary za mała"].iter().any(|p| t.starts_with(p)) { continue }
             let c = match lev { Level::Good => GREEN, Level::Warn => ACCENT, Level::Bad => RED };
             k.p.disc(x + 7.0 * s, y - 6.0 * s, 6.0 * s, c);
             let t = if self.magic() && t == "Brak rdzenia" { "Brak źródła ciepła".into() } else { t };
@@ -2827,7 +2844,15 @@ impl App {
                 k.p.right(x + wide, y, &trials::budget(paid, limit), 18.5 * s, Bold, if paid <= limit { l.text } else { RED });
             }
             // Odbior stoi tuz nad Uruchom, zeby uwagi go nie zepchnely.
-            let at = if ordered && !self.small { h - 154.0 * s } else { y + 14.0 * s };
+            let mut at = if ordered && !self.small { h - 154.0 * s } else { y + 14.0 * s };
+            if let Some(n) = self.order {
+                if self.small {
+                    y = self.exam_list(k, x, y, n);
+                    at = y + 18.0 * s;
+                } else if y < at - exams {
+                    self.exam_list(k, x, at - exams + 10.0 * s, n);
+                }
+            }
             if k.button([x, at, wide, 44.0 * s], tr(if self.order.is_some() { "Odbiór" } else { "Próby awarii" }), self.trials.is_some()) && !self.menu { self.try_out() }
             y += 78.0 * s;
         }
@@ -2927,8 +2952,14 @@ impl App {
             if !r.plant.spec.magic && !bench && !hall && next(k, 76.0, tr("Rdzeń"), self.map) { self.map = !self.map }
             // Bez WebGPU nie ma czego przelaczac.
             if !self.flat && !bench && !hall && next(k, 106.0, tr("Realistyczny"), self.real) { self.show(!self.real) }
-        } else if k.button([w0 - 66.0 * s - side - 80.0 * s, y, 80.0 * s, tall], tr("Zapisz"), false) {
-            self.save();
+        } else {
+            let end = w0 - 66.0 * s - side - 80.0 * s;
+            if k.button([end, y, 80.0 * s, tall], tr("Zapisz"), false) { self.save() }
+            // Prad, cena i odbior zlecenia sa zawsze na wierzchu.
+            if let Some(n) = self.order.filter(|_| !self.menu) {
+                let r = if self.upright { [10.0 * s, y + 52.0 * s, w0 - 20.0 * s, tall] } else { [330.0 * s, y, end - 344.0 * s, tall] };
+                self.order_bar(k, r, n);
+            }
         }
         if self.menu { return }
         // --- pasek dolny ---
@@ -2955,8 +2986,8 @@ impl App {
                 self.led = "";
             }
             if let Some(q) = inner[n] {
-                // SCRAM i Usun sa i w panelu, i w pasku: wystarczy podswietlic ten w pasku.
-                let near = matches!(k.point, "SCRAM" | "Skasuj SCRAM" | "Włącz źródło" | "Usuń");
+                // SCRAM, Usun i Odbior sa i w panelu, i w pasku: wystarczy podswietlic ten w pasku.
+                let near = matches!(k.point, "SCRAM" | "Skasuj SCRAM" | "Włącz źródło" | "Usuń" | "Odbiór");
                 if open { k.spot = Some(q) } else if k.spot.is_none() && !near { k.pulse(r) }
             }
             // Strona programu zaslania szuflady.

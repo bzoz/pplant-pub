@@ -2,11 +2,14 @@
 
 use super::*;
 use crate::order::{begin, Book, PASS};
+use crate::plan::Brake;
 use crate::shift::{Place, Shift};
 use crate::trial::Trial;
 
 /// Wysokosc waskiej karty zlecenia na komputerze.
 pub const TALL: f32 = 172.0;
+/// Wysokosc wiersza na liscie prob.
+pub(super) const EXAM: f32 = 25.0;
 
 impl App {
     fn ledger(&self) -> std::path::PathBuf {
@@ -69,12 +72,20 @@ impl App {
             None => (crate::trial::cost(&self.plan), crate::trial::BUDGET),
         }
     }
+    /// Ile miejsca zajma uwagi do projektu, z pochwalami albo bez: w wierszu miesci sie ok. 34 znakow.
+    pub(super) fn wordy(&self, good: bool) -> f32 {
+        self.check.notes.iter().filter(|n| good || n.0 != Level::Good).map(|n| 24.0 * (tr(&n.1).chars().count() as f32 / 34.0).ceil() + 9.0).sum()
+    }
     /// Cennik w panelu projektu: najdrozsze elementy albo wszystkie. Klikniecie zaznacza element.
-    pub(super) fn price_list(&mut self, k: &mut Ink, x: f32, mut y: f32, wide: f32) -> f32 {
+    /// `low`: dokad moze siegac tresc nad lista prob; gdy uwag jest duzo, zostaje z cennika sam przycisk.
+    pub(super) fn price_list(&mut self, k: &mut Ink, x: f32, mut y: f32, wide: f32, low: f32) -> f32 {
         const SHORT: usize = 4;
         let (s, l) = (self.scale, k.l);
+        // Nad uwagami stoja naglowek, moc rdzenia i tabela, ile kto odbierze.
+        let table = if self.check.room.iter().any(|v| (v - 1.0).abs() > 0.05) { 180.0 } else { 0.0 };
+        let tight = !self.small && y + (SHORT as f32 * 28.0 + 130.0 + table + self.wordy(false)) * s > low;
         let all = crate::order::prices(&self.plan);
-        let shown = if self.prices { all.len() } else { SHORT.min(all.len()) };
+        let shown = if self.prices { all.len() } else if tight { 0 } else { SHORT.min(all.len()) };
         for &(kind, n, v) in &all[..shown] {
             let r = [x - 8.0 * s, y - 20.0 * s, wide + 16.0 * s, 28.0 * s];
             if k.over(r) { k.p.rect(r[0], r[1], r[2], r[3], 5.0 * s, l.edge) }
@@ -92,6 +103,56 @@ impl App {
             y += 28.0 * s;
             k.p.disc(x + 7.0 * s, y - 6.0 * s, 6.0 * s, ACCENT);
             y = k.p.wrap(x + 26.0 * s, y, wide - 26.0 * s, tr(t), 17.5 * s, l.text) - 19.0 * s;
+        }
+        y
+    }
+    /// Przewidywany prad wobec zamowionego: liczba, czy wystarczy i co go ogranicza.
+    pub fn forecast(&self) -> (String, Level, Option<String>) {
+        let (Some(o), Some(n)) = (self.check.output(), self.order) else { return ("–".into(), Level::Bad, None) };
+        let want = ORDERS[n].mw;
+        let gas = self.check.spec.is_some_and(|k| k.gas.is_some());
+        let sign = if o.brake == Brake::Fuel { "< " } else { "" };
+        let mw = format!("{sign}{} MW", num(o.mw, 0));
+        let bare = matches!(o.brake, Brake::Generator | Brake::Fuel);
+        if !bare && o.mw >= want {
+            // Tyle model potrafi roznic sie od przewidywania; hel nagrzewa sie najdluzej.
+            return if o.mw < if gas { 1.02 } else { 1.01 } * want { (mw, Level::Warn, Some(tr("Mocy jest na styk. Mały zapas się przyda.").into())) } else { (mw, Level::Good, None) };
+        }
+        let mut why = vec![];
+        if o.best < want { why.push(format!("{} {} MW.", tr("Rdzeń daje za mało ciepła. Nawet gdy reszta za nim nadąży, prądu będzie najwyżej ok."), num(o.best, 0))) }
+        // Drobna strata nie jest powodem, dopoki brakuje samego ciepla.
+        if o.brake != Brake::Core && (bare || o.best >= want || o.mw < 0.97 * o.best) { why.push(tr(o.brake.why(gas)).into()) }
+        if o.mw == 0.0 && !bare { why.push(tr("Automat wyłączy reaktor.").into()) }
+        (mw, Level::Bad, Some(why.join(" ")))
+    }
+    /// Telefon: prad i cena wobec zamowienia oraz Odbior. Liczby otwieraja szuflade, w ktorej jest reszta.
+    pub(super) fn order_bar(&mut self, k: &mut Ink, r: R, n: usize) {
+        let s = self.scale;
+        let (paid, limit) = self.bill();
+        let (mw, level, _) = self.forecast();
+        let go = [r[0] + r[2] - 118.0 * s, r[1], 118.0 * s, r[3]];
+        let half = (go[0] - r[0] - 12.0 * s) / 2.0;
+        let bill = trials::budget(paid, limit);
+        let power = format!("{} / {} MW", mw.trim_end_matches(" MW"), num(ORDERS[n].mw, 0));
+        for (n, (name, v, bad)) in [("Prąd", power, level == Level::Bad), ("Cena", bill, paid > limit)].into_iter().enumerate() {
+            // Cena jest dluzsza od mocy.
+            let x = r[0] + 4.0 * s + n as f32 * (half - 20.0 * s);
+            k.text(x, r[1] + 15.0 * s, tr(name), 15.0, Medium, k.l.sub);
+            let free = half + if n == 0 { -28.0 } else { 14.0 } * s;
+            let px = 18.0 * s * (free / k.p.width(&v, 18.0 * s, Bold)).min(1.0);
+            k.p.text(x, r[1] + 37.0 * s, &v, px, Bold, if bad { RED } else { k.l.text });
+        }
+        if k.hit([r[0], r[1], 2.0 * half, r[3]]) { self.drawer = (self.drawer != Some(Side::Right)).then_some(Side::Right) }
+        if k.button(go, tr("Odbiór"), self.check.ready()) { self.try_out() }
+    }
+    /// Proby, ktore zrobi miasto; zwraca, gdzie sie koncza.
+    pub(super) fn exam_list(&self, k: &mut Ink, x: f32, mut y: f32, n: usize) -> f32 {
+        let s = self.scale;
+        k.text(x, y, tr("Przy odbiorze miasto sprawdzi:"), 17.5, Medium, k.l.sub);
+        for c in ORDERS[n].cases {
+            y += EXAM * s;
+            k.p.disc(x + 7.0 * s, y - 5.5 * s, 3.5 * s, k.l.sub);
+            k.text(x + 26.0 * s, y, tr(c.name()), 16.5, Regular, k.l.text);
         }
         y
     }

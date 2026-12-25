@@ -61,6 +61,28 @@ impl Bed {
     }
 }
 
+impl Spec {
+    /// Obieg helu w rownowadze przy pelnej mocy, gdy dmuchawa pcha `part` przeplywu, a para ma `vt` stopni. Zwraca srednia
+    /// temperature helu (brak: automat wylaczy reaktor, bo hel ma za duze cisnienie albo kule sa za gorace) i przegrzanie pary.
+    pub(super) fn helium_at(&self, part: f64, vt: f64, feed_temp: f64, flow: f64) -> (Option<f64>, f64) {
+        let Some(l) = self.primary.filter(|_| self.gas.is_some()) else { return (None, 0.0) };
+        let part = part.max(0.01);
+        let stream = self.core_flow * CP_HE;
+        let rise = self.rated * 1000.0 / (stream * part);
+        let sink = vt - (vt - feed_temp).max(0.0) * (flow / part).min(1.0);
+        let hot = sink + rise / (1.0 - (-l.ua * 1000.0 / stream * part.powf(-0.4)).exp());
+        let cold = hot - rise;
+        // Kule sa goretsze od helu o tyle, ile trzeba, zeby oddac cieplo, a w najgoretszym miejscu dwa razy tyle.
+        let over = self.rated / self.fuel_ua * part.powf(-0.6);
+        let p = l.pressure * mix(0.5 * (hot + cold) + over, cold, cold - 10.0) / mix(560.0, COLD, 240.0);
+        ((p < l.high && hot + 2.0 * over < 1200.0).then_some(0.5 * (hot + cold)), SUPER * ((hot - vt) / (HOT - 331.0)).clamp(0.0, 1.0))
+    }
+}
+/// Srednia temperatura helu [K]: wiekszosc gazu jest w chlodnych czesciach obiegu.
+fn mix(core: f64, cold: f64, shell: f64) -> f64 {
+    273.15 + 0.15 * core + 0.5 * cold + 0.35 * shell
+}
+
 impl Plant {
     /// Przeplyw helu [kg/s]. Bez dmuchawy klapa zamyka obieg.
     fn blow_rate(&self) -> f64 {
@@ -105,10 +127,9 @@ impl Plant {
     pub(crate) fn helium(&self) -> f64 {
         HELIUM * self.spec.rated / 250.0 * self.bed.fill
     }
-    /// Cisnienie helu: wiekszosc gazu jest w chlodnych czesciach obiegu.
+    /// Cisnienie helu.
     fn squeeze(&self) -> f64 {
         let b = &self.bed;
-        let mix = |core: f64, cold: f64, shell: f64| 273.15 + 0.15 * core + 0.5 * cold + 0.35 * shell;
         let l = self.spec.primary.unwrap();
         (l.pressure * b.fill * mix(self.fuel, b.cold, b.shell) / mix(560.0, COLD, 240.0)).max(1.013)
     }

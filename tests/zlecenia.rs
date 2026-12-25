@@ -144,6 +144,66 @@ fn stary_zapis_otwiera_te_same_zlecenia() {
     assert!(std::fs::read_to_string(a.folder.join("zlecenia.txt")).unwrap().starts_with("90 61 0 "));
     std::fs::remove_dir_all(&a.folder).unwrap();
 }
+/// HTR: ekran mowi, ile pradu brakuje i ze winny jest rdzen, a wynik proby powtarza to samo zamiast odsylac do zielonych uwag.
+#[test]
+fn zlecenie_mowi_czego_brakuje() {
+    use elektrownia::plan::Level;
+    let mut a = App::new();
+    a.folder = std::env::temp_dir().join("elektrownia-zlecenia-prad");
+    let _ = std::fs::remove_dir_all(&a.folder);
+    idle(&mut a, 1);
+    a.take(0);
+    let (mw, level, why) = a.forecast();
+    assert!(mw == "96 MW" && level == Level::Bad && why.as_ref().is_some_and(|w| w.starts_with("Rdzeń daje za mało ciepła") && w.contains("96 MW")), "{mw} {why:?}");
+    // Rdzen dwa razy mocniejszy: teraz nie nadaza turbina.
+    let i = a.plan.items.iter_mut().find(|i| i.kind == Kind::Core).unwrap();
+    (i.at[1], i.size[1]) = (i.at[1] - 60.0, i.size[1] * 1.3);
+    a.check = a.plan.check();
+    let (_, level, why) = a.forecast();
+    assert!(level == Level::Bad && why.as_ref().is_some_and(|w| w.contains("Rdzeń") && w.contains("Turbina jest za mała")), "{why:?}");
+    // Niepelny projekt nie ma przewidywania, a Odbior mowi, czemu nie rusza.
+    a.plan.items.retain(|i| i.kind != Kind::Turbine);
+    a.check = a.plan.check();
+    a.message = None;
+    a.try_out();
+    assert!(a.forecast().0 == "–" && a.trials.is_none() && a.message.is_some());
+    let _ = std::fs::remove_dir_all(&a.folder);
+}
+/// CANDU z zacietymi pretami: po pierwszej porazce wskazowka, po drugiej gotowa regula.
+#[test]
+fn odpowiedz_dopiero_po_drugiej_porazce() {
+    use elektrownia::trial::Case;
+    let mut a = App::new();
+    a.folder = std::env::temp_dir().join("elektrownia-zlecenia-prety");
+    let _ = std::fs::remove_dir_all(&a.folder);
+    idle(&mut a, 1);
+    a.take(2);
+    for n in 1..=2 {
+        assert_eq!(examine(&mut a), [true, true, true, false]);
+        a.attempt();
+        assert_eq!(a.flunked, n);
+    }
+    assert!(!Case::Jam.hint().contains("moderator") && Case::Jam.answer().unwrap().contains("wylej moderator"));
+    std::fs::remove_dir_all(&a.folder).unwrap();
+}
+/// Na telefonie Odbior i cena sa na wierzchu: stukniecie zaczyna proby, a liczby otwieraja szuflade.
+#[test]
+fn telefon_ma_odbior_na_wierzchu() {
+    for (w, h) in [(1080.0, 2340.0), (2340.0, 1080.0), (720.0, 1600.0), (1334.0, 750.0)] {
+        let mut a = App::new();
+        a.folder = std::env::temp_dir().join("elektrownia-zlecenia-telefon");
+        a.dpi = if w * h > 2.0e6 { 3.0 } else { 2.0 };
+        let show = |a: &mut App| { a.frame(&Input { mouse: [-1.0e6; 2], ..Default::default() }, w, h, 1.0 / 60.0); };
+        show(&mut a);
+        a.take(2);
+        show(&mut a);
+        let s = a.scale;
+        let at = if w < h { [w - 60.0 * s, 88.0 * s] } else { [w - 220.0 * s, 36.0 * s] };
+        a.frame(&Input { mouse: at, pressed: true, ..Default::default() }, w, h, 1.0 / 60.0);
+        assert!(a.trials.is_some(), "{w}x{h}");
+    }
+    let _ = std::fs::remove_dir_all(std::env::temp_dir().join("elektrownia-zlecenia-telefon"));
+}
 /// Karta zlecenia ma miejsce na nazwe i opis; najwezsza jest na komputerze, bo tam siedem stoi w jednym rzedzie.
 #[test]
 fn karty_zlecen_mieszcza_tekst() {
