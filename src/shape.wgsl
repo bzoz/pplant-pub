@@ -37,6 +37,7 @@ fn vs(@builtin(vertex_index) i: u32, q: In) -> V {
     if (k == 1u) { lo -= q.geo.y; hi += q.geo.y; }
     if (k == 3u) { lo = min(lo, q.alt.xy); hi = max(hi, q.alt.xy); lo -= q.geo.z; hi += q.geo.z; }
     if (k == 8u) { let e = abs(q.geo.w) + q.geo.y * 0.5; lo = q.box_.xy - e; hi = q.box_.xy + e; }
+    if (k == 10u) { lo -= q.geo.y + abs(q.alt.y); hi += q.geo.y + abs(q.alt.y); }
     if (k == 5u || k == 7u) { lo = q.box_.xy - q.geo.y; hi = q.box_.xy + q.geo.y; }
     lo -= 1.5; hi += 1.5;
     let c = vec2f(f32(i & 1u), f32(i >> 1u));
@@ -110,6 +111,14 @@ fn along(i: V) -> vec2f {
     return vec2f(dot(i.p - a, u), cross2(u, i.p - a));
 }
 
+// O ile dalej lezy zaokraglona sciana: s to odleglosc od rogu wzdluz sciany dlugosci side. Minus w promieniu: ksztalt lezy
+// po drugiej stronie sciany, wiec ona go skraca.
+fn bite(s: f32, side: f32, r: f32) -> f32 {
+    let q = abs(r);
+    let h = clamp(q - min(s, side - s), 0.0, q);
+    return (q - sqrt(max(q * q - h * h, 0.0))) * sign(r);
+}
+
 // Odleglosc od krawedzi ksztaltu, ujemna w srodku. `wave` faluje lustro wody.
 fn dist_to(i: V, wave: f32) -> f32 {
     let k = u32(i.geo.x);
@@ -153,6 +162,18 @@ fn dist_to(i: V, wave: f32) -> f32 {
         let q = along(i);
         let end = abs(i.geo.w) * 1.5707963;
         d = max(abs(q.y) - r * 0.5, max(-q.x, q.x - end));
+    }
+    if (k == 10u) {
+        // Otwor rury w scianie naczynia: konczy sie rowno z jej wewnetrzna strona. geo.z to odleglosc osi od rogu, geo.w bok
+        // sciany, alt.y promien rogu, a alt.w = 2 znaczy, ze naczynie lezy na poczatku odcinka.
+        let v = b - a;
+        let len = max(length(v), 1.0e-3);
+        let u = v / len;
+        let back = i.alt.w > 1.5;
+        let x = dot(i.p - a, u);
+        let y = cross2(u, i.p - a);
+        let s = i.geo.z + select(y, -y, back);
+        d = max(abs(y) - r * 0.5, max(select(-x, x - len, back), select(x, len - x, back) - len - bite(s, i.geo.w, i.alt.y) + bite(i.geo.z, i.geo.w, i.alt.y)));
     }
     if (k == 9u) {
         // Kadlub okretu: dziob to pol elipsy dlugosci r, rufa zweza sie na dlugosci geo.w do polowy wysokosci alt.x.

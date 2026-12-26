@@ -67,7 +67,7 @@ fn fs(i: V) -> @location(0) vec4f {
     let k = u32(i.geo.x);
     let a = i.box_.xy;
     let b = i.box_.zw;
-    let stroke = i.geo.z;
+    let stroke = select(i.geo.z, 0.0, k == 10u);
     var cover = 1.0;
     var c = vec4f(lin(i.col.rgb), i.col.a);
     if (k == 2u) {

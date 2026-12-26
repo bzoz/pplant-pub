@@ -43,7 +43,7 @@ pub enum Form {
 }
 impl Form {
     /// Odleglosc od sciany, ujemna w srodku.
-    fn far(&self, p: V2) -> f32 {
+    pub fn far(&self, p: V2) -> f32 {
         let slab = |b: [f32; 4], r: f32| {
             let q: V2 = std::array::from_fn(|a| (p[a] - (b[a] + b[a + 2]) / 2.0).abs() - (b[a + 2] - b[a]) / 2.0 + r);
             q[0].max(0.0).hypot(q[1].max(0.0)) + q[0].max(q[1]).min(0.0) - r
@@ -227,6 +227,13 @@ pub struct Tank {
     pub want: Want,
     pub place: [usize; 2],
     beat: u32,
+    /// Od tylu krokow wody jest tyle, ile ma byc.
+    even: u32,
+}
+
+/// Krok w strone celu, ktory zajmuje ulamek sekundy.
+fn near(old: f32, goal: f32) -> f32 {
+    if (goal - old).abs() < 0.004 { goal } else { old + (goal - old) * 0.12 }
 }
 
 impl Tank {
@@ -238,7 +245,7 @@ impl Tank {
         let ((u, v), (gu, gv)) = (edges(), edges());
         let mut t = Tank {
             form, at: [b[0], b[1]], big, w, h, solid, what: vec![GAS; w * h], drops: vec![], puffs: vec![], bubbles: vec![], u, v, gu, gv,
-            press: vec![0.0; w * h], gpress: vec![0.0; w * h], crowd: vec![0.0; w * h], grow: vec![0.0; w * h], fine: vec![0; 4 * w * h], img: vec![[0; 4]; 4 * w * h], want, place: [0; 2], beat: dice.0 % 4,
+            press: vec![0.0; w * h], gpress: vec![0.0; w * h], crowd: vec![0.0; w * h], grow: vec![0.0; w * h], fine: vec![0; 4 * w * h], img: vec![[0; 4]; 4 * w * h], want, place: [0; 2], beat: dice.0 % 4, even: 0,
         };
         t.seed(dice);
         t.label();
@@ -259,6 +266,11 @@ impl Tank {
         (sum * REST) as usize
     }
     /// Ile czastek jest w drodze: to, co kapie nad lustrem, jeszcze do niego nie doszlo i nie moze ubywac z basenu.
+    /// Nowy stan do pokazania; mgla gestnieje i rzednie po trochu, a nie w jednej klatce.
+    pub fn aim(&mut self, want: Want) {
+        let steam = near(self.want.steam, want.steam);
+        self.want = Want { steam, ..want };
+    }
     fn rain(&self, taps: &[Tap]) -> usize {
         let y = self.line();
         let sum: f32 = taps.iter().filter(|t| t.water > 0.0).map(|t| {
@@ -305,9 +317,9 @@ impl Tank {
     }
 
     pub fn step(&mut self, dice: &mut Dice) {
-        // W stojacej wodzie malo sie dzieje, wiec liczy sie ja co czwarty raz.
+        // W stojacej wodzie malo sie dzieje, wiec liczy sie ja co czwarty raz. Gdy jej ubywa, opadalaby tak cztery razy za wolno.
         self.beat = self.beat.wrapping_add(1);
-        if self.beat % 4 != 0 && self.want.taps.is_empty() && self.want.boil < 0.005 && self.want.steam < 0.01 { return }
+        if self.beat % 4 != 0 && self.even > 60 && self.want.taps.is_empty() && self.want.boil < 0.005 && self.want.steam < 0.01 { return }
         self.water(dice);
         self.gas(dice);
         self.paint(dice);
@@ -335,9 +347,18 @@ impl Tank {
         }
         let goal = if self.want.level.is_some() { self.room() + self.rain(&taps) } else { 0 };
         let have = self.drops.len();
-        let pace = goal / 60 + 6;
+        // Gdy w naczyniu nie ma juz nic, woda znika tak samo szybko, jak przedtem opadala, a nie po kropli.
+        let pace = goal.max(have) / 60 + 6;
+        self.even = if have.abs_diff(goal) <= 3 { self.even + 1 } else { 0 };
         if have > goal {
-            for _ in 0..(have - goal).min(pace) { let n = (dice.roll() * self.drops.len() as f32) as usize; self.drops.swap_remove(n.min(self.drops.len() - 1)); }
+            // Znika to, co wystaje ponad lustro. Zabierana zewszad woda tylko by rzedla i opadala dobra chwile po modelu.
+            // We wrzacej wystaja fale, a zabierane po jednej stronie pochylalyby cale lustro.
+            let (y, calm) = (self.line(), self.want.boil < 0.005);
+            let mut high: Vec<usize> = (0..have).filter(|n| calm && (y - 8.0..y).contains(&self.drops[*n].p[1])).collect();
+            let mut gone: Vec<usize> = (0..(have - goal).min(2 * pace).min(high.len())).map(|_| high.swap_remove(((dice.roll() * high.len() as f32) as usize).min(high.len() - 1))).collect();
+            gone.sort_unstable();
+            for n in gone.iter().rev() { self.drops.swap_remove(*n); }
+            for _ in gone.len()..(have - goal).min(2 * pace) { let n = (dice.roll() * self.drops.len() as f32) as usize; self.drops.swap_remove(n.min(self.drops.len() - 1)); }
         } else if have * 3 < goal * 2 && goal > 60 && have * 4 > goal {
             self.seed(dice);
         } else {
@@ -564,9 +585,13 @@ impl Tank {
     }
     /// Jaka czesc oczek co najmniej `gap` pod lustrem jest bez wody i jaka czesc tyle samo nad nim ja ma; do testow.
     pub fn mess(&self, gap: f32) -> (f32, f32) {
+        self.mess_in(gap, f32::MIN, f32::MAX)
+    }
+    /// To samo miedzy `x0` i `x1` na rysunku.
+    pub fn mess_in(&self, gap: f32, x0: f32, x1: f32) -> (f32, f32) {
         let y = self.line();
         let part = |deep: bool, bad: u8| {
-            let all: Vec<u8> = (0..self.w * self.h).filter(|n| { let j = (n / self.w) as f32; if deep { j >= y + gap } else { j + 1.0 <= y - gap } }).map(|n| self.what[n]).filter(|k| *k != WALL).collect();
+            let all: Vec<u8> = (0..self.w * self.h).filter(|n| { let j = (n / self.w) as f32; let x = self.at[0] + ((n % self.w) as f32 + 0.5) * self.big; x > x0 && x < x1 && if deep { j >= y + gap } else { j + 1.0 <= y - gap } }).map(|n| self.what[n]).filter(|k| *k != WALL).collect();
             all.iter().filter(|k| **k == bad).count() as f32 / all.len().max(1) as f32
         };
         (part(true, GAS), part(false, WET))
@@ -589,7 +614,15 @@ pub enum Fill {
     Full,
     /// Tylko ponizej tej wysokosci na rysunku.
     Below(f32),
+    /// Lustro przy poczatku i przy koncu rury: `SHUT`, gdy ten koniec trzyma pompa albo zawor zwrotny, `DRY`, gdy nic do niego
+    /// nie siega. `held` to konce, od ktorych woda jest ciagnieta albo tloczona: gaz stoi tam tylko w poziomym odcinku przy samym naczyniu.
+    Ends { at: [f32; 2], held: [bool; 2] },
+    /// Pekla `at` od poczatku paska. Z kazdej strony dziury woda stoi do lustra naczynia na tym koncu, a gdy nic jej tam nie trzyma (`DRY`),
+    /// zostaje tylko za progami.
+    Torn { at: f32, line: [f32; 2] },
 }
+pub const SHUT: f32 = f32::MIN;
+pub const DRY: f32 = f32::MAX;
 
 /// Co ma byc w rurze. Predkosc w jednostkach rysunku na sekunde, dodatnia zgodnie z biegiem.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -603,11 +636,22 @@ pub struct Flow {
     pub fill: Fill,
 }
 
+impl Flow {
+    /// Plynie tu woda, a nie para.
+    pub fn liquid(&self) -> bool {
+        matches!(self.fill, Fill::Full | Fill::Ends { .. } | Fill::Torn { .. })
+    }
+}
+
 /// Rura rozwinieta w pasek: `n` pikseli wzdluz i `m` w poprzek.
 pub struct Strip {
     pub n: usize,
     pub m: usize,
     ys: Vec<f32>,
+    /// Najnizsze miejsce kazdej kolumny pikseli i to, skad w niej zaczyna sie woda.
+    low: Vec<f32>,
+    line: Vec<f32>,
+    lined: Fill,
     wet: Vec<bool>,
     old: Vec<bool>,
     tint: Vec<u8>,
@@ -621,27 +665,69 @@ pub struct Strip {
 impl Strip {
     /// `ys` to wysokosc kazdego piksela na rysunku.
     pub fn new(n: usize, m: usize, ys: Vec<f32>, cell: f32, want: Flow, dice: &mut Dice) -> Self {
+        let low = (0..n).map(|i| (0..m).map(|r| ys[r * n + i]).fold(f32::MIN, f32::max) + 0.5 * cell).collect();
         let mut s = Strip {
-            n, m, ys, wet: vec![false; n * m], old: vec![false; n * m], tint: (0..n * m).map(|_| (dice.roll() * 255.0) as u8).collect(),
+            n, m, ys, low, line: vec![], lined: Fill::None, wet: vec![false; n * m], old: vec![false; n * m], tint: (0..n * m).map(|_| (dice.roll() * 255.0) as u8).collect(),
             dens: vec![want.steam; n], shift: vec![0.0; m], cell, img: vec![[0; 4]; n * m], want, place: [0; 2],
         };
+        s.rule();
         for k in 0..n * m { s.wet[k] = s.goal(k) }
         s.paint();
         s
     }
+    /// Nowy stan do pokazania; piana, barwa i pred dochodza do niego po trochu, a nie w jednej klatce.
+    pub fn aim(&mut self, want: Flow) {
+        let old = self.want;
+        self.want = Flow { v: near(old.v, want.v), foam: near(old.foam, want.foam), cream: near(old.cream, want.cream), warm: [0, 1].map(|n| near(old.warm[n], want.warm[n])), ..want };
+    }
+    /// Od jakiej wysokosci w dol stoi woda w kazdej kolumnie. Z kazdego otwartego konca wchodzi gaz i wypycha wode az do lustra,
+    /// ale w syfonie za najwyzszym progiem woda zostaje.
+    fn rule(&mut self) {
+        if self.lined == self.want.fill && self.line.len() == self.n { return }
+        self.lined = self.want.fill;
+        self.line.clear();
+        self.line.resize(self.n, match self.lined { Fill::None => DRY, Fill::Below(y) => y, _ => SHUT });
+        if let Fill::Torn { line, .. } = self.lined {
+            let c = self.torn();
+            for (k, span) in [(0..c).rev().collect::<Vec<_>>(), (c..self.n).collect()].iter().enumerate() {
+                let mut edge = f32::MAX;
+                for &i in span {
+                    edge = edge.min(self.low[i]);
+                    self.line[i] = line[k].min(edge);
+                }
+            }
+        }
+        let Fill::Ends { at, held } = self.lined else { return };
+        for e in 0..2 {
+            let (mut edge, foot) = (f32::MAX, self.low[if e == 0 { 0 } else { self.n - 1 }]);
+            // Plynaca woda nie jest ciensza niz jedna trzecia rury.
+            let least = foot - 0.34 * self.m as f32 * self.cell;
+            for i in 0..self.n {
+                let i = if e == 0 { i } else { self.n - 1 - i };
+                edge = edge.min(self.low[i]);
+                if held[e] && (edge < foot - self.cell) { break }
+                self.line[i] = self.line[i].max(if held[e] { at[e].min(least) } else { at[e].min(edge) });
+            }
+        }
+    }
+    /// Kolumna, w ktorej rura pekla; w calej rurze to jej koniec.
+    fn torn(&self) -> usize {
+        if let Fill::Torn { at, .. } = self.want.fill { ((at / self.cell) as usize).min(self.n) } else { self.n }
+    }
     fn goal(&self, k: usize) -> bool {
-        match self.want.fill { Fill::None => false, Fill::Full => true, Fill::Below(y) => self.ys[k] >= y }
+        self.ys[k] >= self.line[k % self.n]
     }
     pub fn step(&mut self, dice: &mut Dice) {
-        let (n, m) = (self.n, self.m);
+        // Za dziura juz nic nie plynie.
+        let (n, m, c) = (self.n, self.m, self.torn());
         // Wzor jedzie z pradem: srodkiem szybciej, przy sciance wolniej.
         for r in 0..m {
             let y = (r as f32 + 0.5) / m as f32 * 2.0 - 1.0;
             self.shift[r] += self.want.v * (1.12 - 0.42 * y * y) * TICK / self.cell;
-            let row = &mut self.tint[r * n..(r + 1) * n];
-            let k = (self.shift[r].abs() as usize).min(n);
+            let row = &mut self.tint[r * n..r * n + c];
+            let k = (self.shift[r].abs() as usize).min(c);
             if k == 0 { continue }
-            if self.shift[r] > 0.0 { row.copy_within(0..n - k, k); for t in &mut row[..k] { *t = (dice.roll() * 255.0) as u8 } } else { row.copy_within(k.., 0); for t in &mut row[n - k..] { *t = (dice.roll() * 255.0) as u8 } }
+            if self.shift[r] > 0.0 { row.copy_within(0..c - k, k); for t in &mut row[..k] { *t = (dice.roll() * 255.0) as u8 } } else { row.copy_within(k.., 0); for t in &mut row[c - k..] { *t = (dice.roll() * 255.0) as u8 } }
             self.shift[r] = self.shift[r].fract();
         }
         for _ in 0..n * m / 24 + 1 {
@@ -649,16 +735,15 @@ impl Strip {
             let q = if dice.roll() < 0.5 { k + 1 } else { k + n };
             if q < n * m && (q != k + 1 || q % n != 0) { self.tint.swap(k, q) }
         }
-        // Woda zajmuje piksel po pikselu od tych, ktore sa juz mokre, a opuszcza go od razu.
+        self.rule();
+        // Woda zajmuje piksel po pikselu od tych, ktore sa juz mokre, a gaz od tych, ktore sa juz suche.
         for _ in 0..2 {
             self.old.copy_from_slice(&self.wet);
             for k in 0..n * m {
                 let (i, r, go) = (k % n, k / n, self.goal(k));
                 if go == self.old[k] { continue }
-                self.wet[k] = if go {
-                    let near = i == 0 || i == n - 1 || self.old[k - 1] || self.old[k + 1] || r > 0 && self.old[k - n] || r + 1 < m && self.old[k + n];
-                    near && dice.roll() < 0.75
-                } else { dice.roll() > 0.12 };
+                let near = i == 0 || i == n - 1 || self.old[k - 1] == go || self.old[k + 1] == go || r > 0 && self.old[k - n] == go || r + 1 < m && self.old[k + n] == go;
+                if near && dice.roll() < 0.75 { self.wet[k] = go }
             }
         }
         // Czolo pary: rura napelnia sie od strony, z ktorej para przychodzi.
@@ -680,6 +765,12 @@ impl Strip {
                 [255, if t < f.foam { 205 } else { 0 }, (255.0 * warm) as u8, (96.0 + 60.0 * (t * 7.0).fract()) as u8]
             } else { [0, (self.dens[i] * (105.0 + 150.0 * t)) as u8, cream, 128] };
         }
+    }
+    /// Na poczatku albo na koncu: jaka czesc przekroju zajmuje woda i jej cieplo, a w suchej rurze gestosc pary.
+    pub fn end(&self, last: bool) -> (f32, f32) {
+        let i = if last { self.n - 1 } else { 0 };
+        let wet = (0..self.m).filter(|r| self.wet[r * self.n + i]).count() as f32 / self.m as f32;
+        (wet, if wet > 0.5 { self.want.warm[last as usize] } else { self.dens[i] })
     }
     /// Udzial mokrych pikseli i gestosc pary na koncu; do testow.
     pub fn sum(&self) -> (f32, f32) {

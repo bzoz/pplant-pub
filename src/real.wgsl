@@ -51,7 +51,7 @@ fn shade(i: V) -> Out {
         return o;
     }
     let r = i.geo.y;
-    let stroke = i.geo.z;
+    let stroke = select(i.geo.z, 0.0, k == 10u);
     var d = d0;
     if (stroke > 0.0) { d = abs(d0 + stroke * 0.5) - stroke * 0.5; }
     if (d >= 0.0 || i.col.a <= 0.001) { discard; }
@@ -59,7 +59,7 @@ fn shade(i: V) -> Out {
     let dir = axis / max(length(axis), 1.0e-3);
     // Wstega (alt.w): wzor liczony wzdluz rury, od jej poczatku, takze przez kolanka. alt.x to przebyta droga, alt.y numer rury.
     let ribbon = i.alt.w > 0.5;
-    let pipe = k == 1u || k == 8u;
+    let pipe = k == 1u || k == 8u || k == 10u;
     let lane = along(i);
     let flow = select(vec2f(0.0), dir, k == 1u) * i.mat.w;
     let run = select(q - flow * 10.0, vec2f(lane.x / fr.zoom + i.alt.x - i.mat.w * 10.0, lane.y / fr.zoom + i.alt.y), ribbon);
@@ -78,7 +78,9 @@ fn shade(i: V) -> Out {
         } else {
             if (f.g < 0.004) { o.col = vec4f(0.0); return o; }
             // Rura nie jest komora dla gazu, wiec para jest w niej od razu barwa.
-            let c = mix(vec3f(0.07, 0.09, 0.11), mix(vec3f(0.62, 0.69, 0.74), vec3f(0.80, 0.77, 0.70), f.b), select(0.35, 0.85, i.alt.z > 0.5) * f.g);
+            // Barwa i ziarno sa bliskie tym, ktore daje gaz w naczyniu za przylaczem.
+            let much = select(0.35 * f.g, 0.85 * f.g / (0.35 + 0.85 * f.g), i.alt.z > 0.5);
+            let c = mix(vec3f(0.07, 0.09, 0.11), mix(vec3f(0.66, 0.73, 0.77), vec3f(0.80, 0.77, 0.70), 0.2 * f.b), much);
             o.col = vec4f(lin(c), 1.0);
             o.stuff = vec4f(0.0, 0.0, min(f.g * 1.1, 1.0), 1.0);
         }
@@ -274,7 +276,9 @@ fn shade(i: V) -> Out {
         // Pompa: kolo z szescioma lopatkami w spiralnej obudowie.
         let z = i.p - a;
         let l = length(z) / r;
-        var c = mix(vec3f(0.04, 0.12, 0.17), vec3f(0.10, 0.36, 0.50), noise(z * 0.2 + t));
+        // mat.z: ile w niej wody, mat.w: jej cieplo albo gestosc gazu.
+        var c = mix(vec3f(0.07, 0.09, 0.11), vec3f(0.60, 0.67, 0.71), i.mat.w * (0.45 + 0.4 * noise(z * 0.2 + t)));
+        if (i.mat.z > 0.5) { c = wash(i.mat.w) * (0.30 + 0.62 * noise(z * 0.2 + t)); }
         let turn = fract((atan2(z.y, z.x) / 6.2831853 - i.mat.y) * 6.0 + l * 0.55);
         if (l < 0.90 && turn < 0.34) { c = vec3f(0.56, 0.62, 0.66) * (0.75 + 0.9 * turn); }
         if (l < 0.26) { c = vec3f(0.80, 0.52, 0.20) * (1.15 - l * 1.6); }

@@ -761,6 +761,13 @@ pub fn route(a: &Socket, b: &Socket, via: &[V2]) -> Vec<V2> {
         let straight = (u[0] - v[0]).abs() < 0.5 && (v[0] - w[0]).abs() < 0.5 || (u[1] - v[1]).abs() < 0.5 && (v[1] - w[1]).abs() < 0.5;
         if straight { pts.remove(i); i = i.max(2) - 1 } else { i += 1 }
     }
+    // Zakret przy samym przylaczu albo juz za sciana elementu: kolanko odsuwa sie od niego.
+    for s in [a, b] {
+        let n = pts.len();
+        let k = if s.dir[0] != 0.0 { 0 } else { 1 };
+        if n > 3 && (pts[1][k] - s.at[k]) * s.dir[k] < stub { let q = out(s)[k]; (pts[1][k], pts[2][k]) = (q, q) }
+        pts.reverse();
+    }
     pts
 }
 
@@ -1854,7 +1861,7 @@ fn pwr() -> Plan {
     p.gear(Valve, 750.0, 200.0, by);
     let feed = p.join((c, 1), (g, 2), &[]);
     p.gear(Pump, 730.0, 460.0, feed);
-    p.inject(v, [-150.0, 320.0], 530.0, 105.0);
+    p.inject(v, [-150.0, 320.0], 530.0, 80.0);
     p.put(Diesel, 850.0, 570.0, 100.0, 70.0);
     p
 }
@@ -1958,7 +1965,7 @@ fn rbmk() -> Plan {
     p.gear(Valve, 420.0, 222.0, main);
     let feed = p.join((c, 1), (v, 2), &[]);
     p.gear(Pump, 500.0, 480.0, feed);
-    p.inject(v, [-150.0, 230.0], 440.0, 5.0);
+    p.inject(v, [-170.0, 230.0], 440.0, -15.0);
     p.put(Diesel, 640.0, 500.0, 100.0, 70.0);
     for i in &mut p.items {
         if i.kind == Core { i.fuel = Fuel::Rbmk }
@@ -1970,6 +1977,20 @@ fn rbmk() -> Plan {
 mod tests {
     use super::*;
 
+    /// Rura najpierw odchodzi kawalek od przylacza, a dopiero potem skreca, takze gdy zakret ustawiono za sciana elementu.
+    #[test]
+    fn kolanko_nie_wchodzi_w_sciane() {
+        let clear = |pts: &[V2], s: &Socket| pts.len() < 4 || (pts[1][0] - pts[0][0]) * s.dir[0] + (pts[1][1] - pts[0][1]) * s.dir[1] > 19.0;
+        for fuel in Fuel::ALL {
+            let plan = Plan::preset(fuel);
+            for q in &plan.pipes {
+                let (mut pts, a, b) = (plan.path(q), plan.item(q.from.0).unwrap().socket(q.from.1), plan.item(q.to.0).unwrap().socket(q.to.1));
+                assert!(clear(&pts, &a), "{fuel:?}: rura {} od {:?}: {pts:?}", q.id, a.at);
+                pts.reverse();
+                assert!(clear(&pts, &b), "{fuel:?}: rura {} do {:?}: {pts:?}", q.id, b.at);
+            }
+        }
+    }
     #[test]
     fn gotowce_sa_poprawne_i_przezywaja_zapis() {
         for f in Fuel::ALL {

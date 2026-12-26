@@ -1,5 +1,6 @@
 //! Nagrywa film albo zrzut bez okna.
 //! film plik.mp4|plik.png sekundy [--plan szkolny|testowy|bwr|rbmk|plik.json] [--size 2560x1440] [polecenia...]
+//! "czas:shot plik.png" zapisuje po drodze te klatke, a "czas:where" wypisuje, gdzie na obrazie leza elementy.
 //! Polecenie to "czas:nazwa argumenty", np. "3:start" "5:break feed" "8:scram" "2:real" "1:click 200 300" (punkt rysunku).
 
 use elektrownia::app::{App, Input, Key, Stroke, Tool};
@@ -81,7 +82,13 @@ fn main() {
     let (mut most, mut slow, mut n, mut wet) = (0, 0.0f32, 0, 0.0f32);
     let frames = (secs * fps as f32).max(1.0) as u32;
     let start = std::time::Instant::now();
+    let save = |data: &[u8], to: &str| {
+        let mut p = Command::new("ffmpeg").args(raw).args(["-s", &size, "-i", "-", "-frames:v", "1", to]).stdin(Stdio::piped()).spawn().unwrap();
+        p.stdin.take().unwrap().write_all(data).unwrap();
+        assert!(p.wait().unwrap().success());
+    };
     for f in 0..frames {
+        let mut shots: Vec<String> = vec![];
         let t = f as f32 / fps as f32;
         input.pressed = false;
         input.tap = false;
@@ -353,7 +360,7 @@ fn main() {
                 "drain" => app.run.as_mut().unwrap().plant.hole = Some(Break::Drain(num(1) as f64, 0.0)),
                 "crack" => {
                     let p = &mut app.run.as_mut().unwrap().plant;
-                    (p.ruptured, p.hole) = (true, Some(Break::Water(0.02 * p.spec.area)));
+                    (p.ruptured, p.hole) = (true, Some(if p.spec.primary.is_some() { Break::Loop(0.3) } else { Break::Water(0.02 * p.spec.area) }));
                 }
                 "hatch" => app.run.as_mut().unwrap().plant.hatch = true,
                 // Prety recznie do tej glebokosci; z drugim slowem takze bez zabezpieczen.
@@ -428,6 +435,19 @@ fn main() {
                     x => panic!("{x}"),
                 }),
                 "plan" => println!("{}", app.plan.save()),
+                "shot" => shots.push(c[1..].join(" ")),
+                "where" => for i in &app.plan.items {
+                    let b = i.bounds();
+                    let (p, q) = (app.screen([b[0], b[1]], w as f32, h as f32), app.screen([b[2], b[3]], w as f32, h as f32));
+                    println!("{:?} {} {:.0} {:.0} {:.0} {:.0}", i.kind, i.id, p[0], p[1], q[0], q[1]);
+                },
+                // Odwraca element w poziomie.
+                "flip" => {
+                    let i = app.plan.first(kind(&c[1])).unwrap().id;
+                    let i = app.plan.item_mut(i).unwrap();
+                    i.flip = !i.flip;
+                    app.check = app.plan.check();
+                }
                 "log" => {
                     let p = &app.run.as_ref().unwrap().plant;
                     println!("{:.0} s: {:.0} MWt {:.0} MWe {:.1} bar, poziom {:.2}, sucho {:.0} C, H2 {:.0} kg, pokrywa {:.1} m, {:?}", p.time, p.power(), p.electric, p.vessel.s.p, p.level(), p.dry, p.hydrogen, p.lid[0], p.events);
@@ -446,7 +466,7 @@ fn main() {
         }
         mix.target = app.loops;
         let last = f + 1 == frames;
-        if still && !last {
+        if still && !last && shots.is_empty() {
             // Gaz narasta z klatki na klatke, wiec trzeba go liczyc takze przed zrzutem.
             if app.paint().world.is_some() {
                 press.draw(app.paint(), &frame, &tex.create_view(&Default::default()));
@@ -474,11 +494,8 @@ fn main() {
         n += 1;
         if let Some(e) = &mut enc {
             e.stdin.as_mut().unwrap().write_all(&data).unwrap();
-        } else {
-            let mut p = Command::new("ffmpeg").args(raw).args(["-s", &size, "-i", "-", "-frames:v", "1", &out]).stdin(Stdio::piped()).spawn().unwrap();
-            p.stdin.take().unwrap().write_all(&data).unwrap();
-            assert!(p.wait().unwrap().success());
-        }
+        } else if last { save(&data, &out) }
+        for s in shots { save(&data, &s) }
     }
     println!("{n} klatek w {:.1} s, najwiecej {most} ksztaltow, najwolniejsza klatka {slow:.1} ms, woda srednio {:.1} ms", start.elapsed().as_secs_f32(), wet / frames as f32);
     if let Some(mut e) = enc {

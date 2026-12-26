@@ -180,6 +180,13 @@ fn clear(b: &Bot, what: &str) {
 }
 
 fn act(a: &mut Bot) {
+    // Po zmianie kroku karta ma inna wysokosc, a rysunek dopasowuje sie do niej dopiero w nastepnej klatce.
+    // Odbior konczy sie w dowolnej klatce, wiec przed kliknieciem w rysunek robot czeka, az sie ustali.
+    if a.lesson.as_ref().unwrap().step().unwrap().goal.draws() {
+        let at = a.lesson.as_ref().unwrap().at;
+        frames(a, 1);
+        if a.lesson.as_ref().unwrap().at != at { return }
+    }
     let l = a.lesson.as_ref().unwrap();
     let step = l.step().unwrap();
     let model = l.model.clone();

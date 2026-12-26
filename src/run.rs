@@ -440,6 +440,11 @@ impl Run {
             m.spins[n] += (p.running(n) as u8 as f32 - m.spins[n]) * (dt * 1.5).min(1.0);
             m.wheels[n] = (m.wheels[n] + m.spins[n] * 1.3 * flow).fract();
         }
+        for (o, goal) in m.open.iter_mut().zip([p.bypass, p.relief]) {
+            // Prawie zamkniety domyka sie powoli, zeby drgania zaworu nie zatrzymywaly pary.
+            let pace = if *o < 0.1 && (goal as f32) < *o { 0.6 } else { 3.0 };
+            *o += (goal as f32 - *o) * (dt * pace).min(1.0);
+        }
         let truck = p.hosed > 0.0;
         for (n, l) in p.backup.lines.iter().enumerate().take(m.lines.len()) {
             let q = &mut m.lines[n];
@@ -448,8 +453,8 @@ impl Run {
             // Zawor otwiera sie razem z pompa, a wozom strazackim takze bez niej.
             q[2] += ((l.on || truck && n == 0) as u8 as f32 - q[2]) * (dt * 2.5).min(1.0);
         }
-        m.relief += (p.relief * 18.0) as f32 * flow;
-        m.bypass += (p.bypass * 16.0) as f32 * flow;
+        m.relief += m.open[1] * 18.0 * flow;
+        m.bypass += m.open[0] * 16.0 * flow;
         m.injection += if p.injection > p.backup.gush + p.hosed || p.hosed > 0.0 { 6.0 * flow * if p.hosed > 0.0 { 1.0 } else { p.backup.pull as f32 } } else { 0.0 };
         m.reserve += if p.backup.gush > 0.0 { 6.0 * flow } else { 0.0 };
         // Polaczona z siecia turbina kreci sie zawsze tak samo szybko; po odcieciu dlugo wybiega.
@@ -496,6 +501,8 @@ impl Run {
                 Role::Hot | Role::Cold => (p.cooling as f32).max(if p.cooling_set > 0.0 { 0.25 } else { 0.0 }),
                 _ => 0.15,
             };
+            // Skraplacz sam wylewa sie przez dziure przed pompa.
+            let push = if role == Role::Feed && p.hole.is_none() && p.condenser.water() > 0.0 { push.max(0.05) } else { push };
             let hot = p.vessel.s.t > 105.0;
             // Zrodlo stoi tuz za scianka, bo w stali gaz nie poplynie.
             let off = crate::scene::pipe_width(role) / 2.0 + 9.0;
@@ -628,7 +635,8 @@ impl Run {
         let push = (leak / (3.0 * steam)).clamp(0.0, 1.0) as f32;
         if ruptured && self.hole.is_none() {
             self.fx.jet(Puff::Steam, side, 12.0, [460.0 * dir, -40.0], 120.0, 700.0 * push, dt);
-            self.fx.jet(Puff::Water, side, 12.0, [300.0 * dir, 0.0], 80.0, 300.0 * push, dt);
+            // Woda tryska, dopoki jej lustro jest nad rozdarciem.
+            if y + 10.0 > crate::scene::surface(plan, home, &self.plant) { self.fx.jet(Puff::Water, side, 12.0, [300.0 * dir, 0.0], 80.0, 300.0 * push, dt) }
         }
         if lid > 0.0 {
             self.fx.jet(Puff::Steam, top, home.size[0] * 0.35, [0.0, -260.0], 70.0, if huge { 200.0 } else { 500.0 } * push.max(if huge { 0.1 } else { 0.0 }), dt);
