@@ -794,6 +794,7 @@ impl App {
             Goal::Fly(_, good) if self.desk.fault().is_none() && good(&l.dry[0]) => self.fly_name(),
             Goal::Write(..) | Goal::Fly(..) => "Kod",
             Goal::Crane(..) => match self.next() { To::Press(b) => b, _ => self.target_name() },
+            Goal::Try(_) if l.asked && self.tool == Tool::Place(Kind::Pump) => "",
             Goal::Try(_) if l.asked => step.tip(self).map_or("", |h| h.0),
             _ => "",
         }
@@ -868,7 +869,7 @@ impl App {
             ("Szerokość" | "Wysokość" | "Wydajność" | "Wzbogacenie paliwa", _) => if small { "Otwórz Właściwości i przesuń suwak:" } else { "W panelu po prawej przesuń suwak:" },
             ("Cofnij", _) => "Naciśnij na dole:",
             ("Usuń", _) => if small { "Naciśnij na dole:" } else { "W panelu po prawej naciśnij:" },
-            ("Rura", Goal::Try(_)) | (_, Goal::Add(_)) => if small { "Otwórz Elementy i wybierz:" } else { "Wybierz z listy po lewej:" },
+            ("Rura" | "Pompa", Goal::Try(_)) | (_, Goal::Add(_)) => if small { "Otwórz Elementy i wybierz:" } else { "Wybierz z listy po lewej:" },
             (_, Goal::Pick(..)) => if small { "Otwórz Właściwości i naciśnij:" } else { "W panelu po prawej naciśnij:" },
             _ if self.rules => if small { "Stuknij:" } else { "Kliknij:" },
             ("Od nowa", _) if self.rig().is_some() => if small { "Naciśnij przycisk:" } else { "Naciśnij po lewej:" },
@@ -941,6 +942,7 @@ impl App {
     }
     fn launch(&mut self, make: fn(&Check, &Plan) -> Option<Run>) {
         self.put_by();
+        if let Some(p) = self.lesson.as_ref().and_then(|l| l.site()) { (self.check, self.plan) = (p.check(), p) }
         self.run = make(&self.check, &self.plan);
         if let Some(t) = &mut self.twin { t.run = None }
         self.launched += 1;
@@ -1693,7 +1695,8 @@ impl App {
         let hint = now.and_then(|s| s.tip(self));
         let (text, ink) = hint.filter(|_| l.asked).map_or((text, hex(0xC9D5EA)), |h| (h.1, ACCENT));
         let show = now.and_then(|s| s.show).zip(self.run.as_ref()).map(|(f, r)| f(r));
-        let bill = (self.order.is_some() && self.run.is_none() && gone == 0).then(|| self.bill());
+        let bill = (self.priced() && self.run.is_none() && gone == 0).then(|| self.bill());
+        let whole = if self.order.is_some() { "Cała elektrownia" } else { "Nowe pompy" };
         let slip = now.and_then(|s| s.goal.slip(self));
         let cue = self.cue().filter(|_| gone == 0);
         let page = (n, at, gone, l.asked, slip);
@@ -1711,7 +1714,7 @@ impl App {
             }
             if let Some((paid, limit)) = bill {
                 y += 4.0 * s;
-                k.text(x, y, tr("Cała elektrownia"), 17.0 * f, Medium, WORK.sub);
+                k.text(x, y, tr(whole), 17.0 * f, Medium, WORK.sub);
                 k.p.right(x + inner, y, &trials::budget(paid, limit), 19.0 * f * s, Bold, if paid <= limit { GREEN } else { RED });
                 y += 26.0 * f * s;
             }
@@ -2779,7 +2782,7 @@ impl App {
                     new.power = self.lesson.as_ref().and_then(|l| l.step()).map_or(v, |q| q.goal.snug("Wydajność", v as f64) as f32);
                 }
                 y += 66.0 * s;
-                if self.order.is_some() {
+                if self.priced() {
                     if let Some(t) = self.check.without(i.id) { y = k.p.wrap(x, y, wide, tr(t), 16.5 * s, l.sub) + 22.0 * s }
                 }
             }
@@ -2801,7 +2804,7 @@ impl App {
                 };
                 y = k.p.wrap(x, y + 70.0 * s, wide, tr(t), 16.5 * s, l.sub) + 22.0 * s;
             }
-            let price = if self.order.is_some() { crate::order::worth(&self.plan, &i) } else { self.plan.price(&i) };
+            let price = if self.priced() { crate::order::worth(&self.plan, &i) } else { self.plan.price(&i) };
             if price > 0.0 {
                 k.text(x, y, tr("Cena"), 17.5, Medium, l.sub);
                 k.p.right(x + wide, y, &format!("{} {}", num(price, 0), tr("mln zł")), 18.5 * s, Bold, l.text);
@@ -3234,6 +3237,7 @@ impl App {
         let asks = |name: &str| step.is_some_and(|q| q.goal.asks(name));
         // Przycisk z lekcji o Czarnobylu zostaje, odkad byl pierwszy raz potrzebny.
         let blunt = self.lesson.as_ref().is_some_and(|l| l.course().steps.iter().take(l.at + 1).any(|q| q.goal.asks("Bez grafitu")));
+        let bare = self.lesson.as_ref().is_some_and(|l| l.course().uses("Automat"));
         let Some(r) = &mut self.run else { return 0.0 };
         let open = r.plant.spec.open;
         let bypass = self.check.bypass;
@@ -3259,7 +3263,12 @@ impl App {
             hit
         };
         let magic = p.spec.magic;
-        if !magic && sw(k, "Automat", tr(if p.auto { "pilnuje mocy" } else { "wyłączony, sterujesz sam" }).into(), p.auto) { p.auto = !p.auto }
+        if !magic && sw(k, "Automat", tr(if p.auto { "pilnuje mocy" } else { "wyłączony, sterujesz sam" }).into(), p.auto) {
+            p.auto = !p.auto;
+            // Lekcja, ktora sama kaze wylaczyc automat, pokazuje, co sie dzieje bez zadnej ochrony.
+            p.guard = !p.auto && !bare;
+        }
+        if !magic && !p.auto && !bare && sw(k, "Zabezpieczenia", tr(if p.guard { "same zrobią SCRAM" } else { "nie zrobią SCRAM" }).into(), p.guard) { p.guard = !p.guard }
         // Tyle przelacznikow, ile pomp na rysunku, i te same numery.
         for n in 0..p.pumps.len() {
             let (x, on) = (p.pumps[n], p.running(n));
@@ -3301,7 +3310,8 @@ impl App {
                 p.bypass_set = p.bypass_shown();
             }
         }
-        if p.spec.primary.is_some_and(|l| l.boron > 0.0) {
+        // Bez glownego automatu bor i tak stoi: przelacznik nic by nie robil, a miejsce zajmuja zabezpieczenia.
+        if p.spec.primary.is_some_and(|l| l.boron > 0.0) && (p.auto || bare || asks("Automat boru")) {
             let e = p.boron_set - p.boron;
             let t = if !p.boron_auto || !p.auto { "wyłączony, sterujesz sam" } else if e > 3.0 { "dodaje bor" } else if e < -3.0 { "rozcieńcza bor" } else { "trzyma stężenie" };
             if sw(k, "Automat boru", tr(t).into(), p.boron_auto && p.auto) {
@@ -3312,10 +3322,12 @@ impl App {
         if relief && sw(k, "Zawór bezpieczeństwa", tr(if !p.relief_ok { "zablokowany" } else if p.stuck && p.relief > 0.02 && p.primary.p < 152.0 { "lampka mówi: zamknięty" } else if p.relief > 0.02 { "otwarty" } else { "zamknięty, gotowy" }).into(), p.relief_ok) {
             p.relief_ok = !p.relief_ok;
         }
-        if injection && sw(k, "Wtrysk awaryjny", tr(if p.backup.dead[0] { "zepsuty" } else if !p.injection_ok { "wyłączony" } else if !p.trains().1 && (p.spec.primary.is_some() || !p.trains().0) { "brak prądu" } else if p.injection > 0.0 { "pracuje" } else { "gotowy" }).into(), p.injection_ok) {
+        // Woda z wozow i spod azotu nie plynie przez pompy wtrysku.
+        let (numb, pumps) = (!p.trains().1 && (p.spec.primary.is_some() || !p.trains().0), p.injection - p.hosed - p.backup.gush > 0.0);
+        if injection && sw(k, "Wtrysk awaryjny", tr(if p.backup.dead[0] { "zepsuty" } else if !p.injection_ok { "wyłączony" } else if numb { "brak prądu" } else if pumps { "pracuje" } else { "gotowy" }).into(), p.injection_ok) {
             p.injection_ok = !p.injection_ok;
         }
-        if p.backup.spare && sw(k, "Drugi wtrysk", tr(if !p.backup.spare_ok { "wyłączony" } else if p.injection > 0.0 { "pracuje" } else { "gotowy" }).into(), p.backup.spare_ok) { p.backup.spare_ok = !p.backup.spare_ok }
+        if p.backup.spare && sw(k, "Drugi wtrysk", tr(if !p.backup.spare_ok { "wyłączony" } else if numb { "brak prądu" } else if pumps { "pracuje" } else { "gotowy" }).into(), p.backup.spare_ok) { p.backup.spare_ok = !p.backup.spare_ok }
         // Zabezpieczenia: male kafelki po dwa w rzedzie.
         let count = [Source::Diesel, Source::Battery, Source::Tank, Source::Filter].iter().filter(|&&k| !magic && p.backup.has(k)).count();
         let mut n = 0;
@@ -3373,7 +3385,7 @@ impl App {
                 p.target = snug("Moc zadana", (v as f64).max(0.05));
                 seize |= flies;
             }
-        } else if let Some(v) = k.slider(21, &mut self.drag, x, y, wide, tr("Pręty wsunięte"), &format!("{}%", num(p.rods * 100.0, 0)), r.rods_goal as f32) {
+        } else if let Some(v) = k.slider(21, &mut self.drag, x, y, wide, tr("Pręty wsunięte"), &format!("{}{}%", if r.rods_goal < p.rods && p.block().is_some() { tr("blokada, ") } else { "" }, num(p.rods * 100.0, if p.starting { 1 } else { 0 })), r.rods_goal as f32) {
             r.rods_goal = snug("Pręty wsunięte", v as f64);
         }
         if bypass && !r.plant.bypass_auto {
@@ -3716,10 +3728,13 @@ impl App {
         let list: Vec<usize> = (0..5).filter(|n| !p.spec.open && (p.generator || *n != 3) || [0, 4].contains(n)).collect();
         let now = list.iter().copied().find(|&n| !done[n]);
         let hint = match now {
+            _ if !p.auto && matches!(p.scram, Some((Trip::Period | Trip::Flux, _))) => "Moc rosła za szybko i reaktor się wyłączył. Skasuj SCRAM i wysuwaj pręty po trochu.",
+            _ if !p.auto && matches!(p.scram, Some((Trip::LevelHigh, _))) => "Za duża moc: woda spuchła od ciepła i pary, więc reaktor się wyłączył. Skasuj SCRAM i grzej wolniej.",
             _ if p.scram.is_some() => "Reaktor się wyłączył. Usuń przyczynę, skasuj SCRAM i spróbuj jeszcze raz.",
             None => "Gotowe. Ksenon będzie narastał jeszcze przez dwie doby, a automat powoli wysunie pręty.",
             Some(0) if p.auto && p.spec.primary.is_some_and(|l| l.boron > 0.0) && p.rods < 0.12 => "Automat rozcieńcza bor czystą wodą. To powolne: kilka ppm na minutę.",
             Some(0) if p.auto => "Automat wyciąga pręty. Neutronów jest miliard razy mniej niż przy pełnej mocy, więc potrwa to kilkanaście minut.",
+            Some(0) if r.rods_goal < p.rods && p.block().is_some() => "Blokada zatrzymała pręty, bo moc rośnie za szybko. Poczekaj: gdy wzrost się uspokoi, ruszą dalej.",
             Some(0) => "Wyciągaj pręty po trochu i czekaj. Reaktywność ma być dodatnia, ale poniżej 100 pcm.",
             Some(1) if p.warming > 1.5 * crate::plant::WARMING => "Za szybko! Gruba ściana zbiornika nie nadąża się nagrzewać i powstają w niej naprężenia. Wsuń trochę pręty.",
             Some(1) => "Najwyżej 55 °C na godzinę, żeby ściana zbiornika grzała się równo. Czas przyspieszysz klawiszem 4.",
@@ -4311,6 +4326,8 @@ fn story(p: &Plant) -> &'static str {
         "Moc uciekła na jedną stronę rdzenia. Tam wypala się ksenon, więc moc rośnie jeszcze bardziej, a po drugiej stronie ksenonu przybywa. Automat wyrównuje to pojedynczymi prętami."
     } else if p.power() > 1.5 * k.rated {
         "Moc rośnie szybciej, niż ktokolwiek zdąży zareagować."
+    } else if matches!(p.scram, Some((Trip::Period, t)) if p.time - t < 1800.0) {
+        "Moc rosła tak szybko, że zabezpieczenia wyłączyły reaktor, zanim zdążył się przegrzać. Ostatni kawałek drogi do reakcji trzeba przejechać prętami powoli."
     } else if after && p.xenon > 1.05 && p.time - p.scram.map_or(0.0, |s| s.1) > 1800.0 {
         "Reaktor stoi, a ksenonu przybywa. Powstaje z jodu, który został w paliwie, a nie ma neutronów, które by go wypaliły. Najwięcej będzie go po 8–10 godzinach."
     } else if after {

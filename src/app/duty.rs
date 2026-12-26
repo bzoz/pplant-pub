@@ -324,6 +324,8 @@ impl App {
         let Some(r) = &mut self.run else { return };
         if let Some((news, n, of)) = r.shift.as_mut().and_then(|d| d.stall.as_mut()).and_then(|q| Some((q.news.take()?, q.number?, q.of))) {
             if news == News::Broke { r.speed = 1.0 }
+            // W lekcji prowadzi karta.
+            if self.lesson.is_some() { return }
             let t = match news {
                 News::Broke => "Zepsuła się. Czas zwolnił do 1×. Sprawdź, czy pozostałe pompy wystarczą. Jeśli nie, szybko zmniejsz moc. Potem wyślij ekipę do zepsutej pompy.",
                 News::Stopped => "Bez niej reaktor się wyłączył. Miasto kupuje teraz prąd gdzie indziej, a dyżur skończy się za godzinę. Wyślij ekipę do pompy.",
@@ -335,6 +337,8 @@ impl App {
         let Some(c) = r.shift.as_mut().and_then(|d| d.crisis.as_mut()).filter(|c| c.alarm) else { return };
         c.alarm = false;
         r.speed = 1.0;
+        // W lekcji to samo mowi karta.
+        if self.lesson.is_some() { return }
         self.message = Some((tr("Nagła awaria! Czas zwolnił do 1×. Prąd dla miasta już się nie liczy, teraz ratuj rdzeń. Sprawdź, co nie działa i co masz w zapasie.").into(), 20.0));
     }
 

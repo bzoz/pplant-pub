@@ -92,6 +92,17 @@ Stąd granice, od których Sprawdzenie projektu ostrzega, a miasto odmawia odbio
 
 Gotowy PWR z prądem dochodzi po urwaniu głównej rury do ok. 3,6 bar po półtorej minuty, a mały wyciek do 1,5–2,2 bar. Próba z pękniętą rurą ma dziurę 30 razy mniejszą, więc o wielkości obudowy decyduje Sprawdzenie projektu, a nie ona.
 
+## Pręty w rękach gracza i zabezpieczenia reaktora
+
+Kod: `Plant::haul`, `Plant::block` i `Plant::control` w `src/plant.rs`. „Automat” reguluje moc, poziom i ciśnienie. „Zabezpieczenia” to osobny przełącznik: widać go po wyłączeniu automatu i na początku jest włączony. Dopiero gdy oba są wyłączone, SCRAM od przyrządów nie zadziała. Lekcje, które same każą wyłączyć automat, wyłączają od razu jedno i drugie, bo pokazują reaktor bez ochrony.
+
+- **Waga prętów w zimnym BWR.** Zimny reaktor jest krytyczny już przy 98% wsunięcia, a następny procent drogi dodaje ponad 1000 pcm, czyli więcej niż 650 pcm neutronów opóźnionych. Pręty wyciągane równo z prędkością 5% na sekundę dawały po sekundzie moc, która topiła paliwo.
+- **Tempo wyciągania.** Prawdziwe pręty wyciąga się po kolei, po kilka centymetrów na sekundę. Gra ma jeden suwak na wszystkie, więc przy mocy poniżej 15% ogranicza dodawaną reaktywność do 40 pcm/s (200 pcm/s w reaktorze szkolnym w basenie), a drogę zawsze do 1/60 na sekundę. Wsuwanie trwa 20 sekund, a SCRAM działa jak dawniej.
+- **Blokada wyciągania** zatrzymuje pręty, gdy moc rośnie szybciej niż e razy w 30 sekund albo przekracza 108%.
+- **SCRAM od szybkiego wzrostu mocy** działa przy wzroście szybszym niż e razy w 5 sekund, gdy prętami rusza gracz. Pozostałe progi są te same co z automatem.
+
+Oba progi czasu, tempo prętów i próg 15% są przyjęte dla gry. Bez zabezpieczeń zimny BWR z wyciągniętymi prętami topi się po ok. 4 minutach.
+
 ## Zabezpieczenia i próby awarii
 
 Kod: `src/backup.rs` (urządzenia) i `src/trial.rs` (próby).

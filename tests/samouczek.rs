@@ -272,6 +272,8 @@ fn act(a: &mut Bot) {
             }
             if a.spot.is_some() { spot(a, name) }
         }
+        // Druga duza pompa zasilajaca w rurze do reaktora.
+        Goal::Try(_) if name == "Wydaj 60 mln zł" => if a.run.is_some() { spot(a, name) } else { buy(a, [470.0, 420.0], 1.0) },
         Goal::Drop(k) => {
             let p = place(a, a.plan.first(*k).unwrap().center());
             click(a, p);
@@ -4609,4 +4611,537 @@ fn zly_wybor_w_candu_i_przy_precie_bwr_nie_wystarcza() {
             assert_eq!(title(&b), "Zmniejsz moc");
         });
     });
+}
+
+/// Lekcja o zapasowych pompach.
+const SPARE: &str = "Zapasowa pompa";
+/// Gracz wybiera pompe i wstawia ja w rure w tym miejscu, a potem ustawia jej wydajnosc.
+fn buy(b: &mut Bot, at: [f32; 2], power: f32) {
+    b.a.tool = Tool::Place(Kind::Pump);
+    frames(b, 2);
+    let p = place(b, at);
+    click(b, p);
+    let near = |i: &elektrownia::plan::Item| (i.center()[0] - at[0]).abs() + (i.center()[1] - at[1]).abs() < 25.0;
+    let id = b.plan.items.iter().find(|i| i.kind == Kind::Pump && near(i)).expect("pompa nie weszla w rure").id;
+    b.plan.item_mut(id).unwrap().power = power;
+    b.check = b.plan.check();
+    frames(b, 3);
+}
+/// Wydajnosc wszystkich pomp tego obiegu.
+fn split(b: &mut Bot, of: elektrownia::plant::Circle, power: f32) {
+    let ids: Vec<u32> = b.check.pumps.iter().filter(|p| p.of == of).map(|p| p.id).collect();
+    for id in ids { b.plan.item_mut(id).unwrap().power = power }
+    b.check = b.plan.check();
+    frames(b, 3);
+}
+
+#[test]
+fn w_lekcji_o_zapasowej_pompie_nie_czeka_sie_dlugo() {
+    clocked(SPARE);
+}
+
+/// Liczby z lekcji: ile wytrzymuje reaktor, ile kosztuje pompa i ile pradu ubywa bez polowy chlodzenia.
+#[test]
+fn lekcja_o_zapasowej_pompie_mowi_prawde() {
+    use elektrownia::order::{cost, prices, ORDERS};
+    use elektrownia::plan::Plan;
+    use elektrownia::plant::{Circle, Plant, Trip};
+    let course = &COURSES[called(SPARE)];
+    let says = |k: usize, t: &str| assert!(course.steps[k].text.contains(t), "{}: nie ma {t}", course.steps[k].title);
+    let add = |p: &Plan, at: [f32; 2], power: f32| {
+        let mut p = p.clone();
+        let (pipe, seg) = p.pipe_at(at, 26.0).unwrap();
+        let id = p.insert(Kind::Pump, at, pipe, seg);
+        p.item_mut(id).unwrap().power = power;
+        p
+    };
+    let set = |p: &Plan, of: Circle, power: f32| {
+        let mut q = p.clone();
+        for x in p.check().pumps.iter().filter(|x| x.of == of) { q.item_mut(x.id).unwrap().power = power }
+        q
+    };
+    // Po awarii jednej pompy: stan po tylu sekundach albo w chwili SCRAM; moc nastawiona po `cut` sekundach.
+    let fail = |p: &Plan, of: Circle, secs: usize, cut: Option<(usize, f64)>| -> (Plant, f64, f64) {
+        let mut m = p.check().plant().unwrap();
+        m.run(5.0);
+        let (from, was) = (m.time, m.electric);
+        let n = m.pumps.iter().position(|x| x.of == of).unwrap();
+        m.wreck_pump(n);
+        for k in 0..secs {
+            if let Some((_, v)) = cut.filter(|c| c.0 == k) { m.target = v }
+            m.run(1.0);
+            if m.scram.is_some() { break }
+        }
+        let after = m.time - from;
+        println!("{of:?}: {:?} po {after:.0} s, {was:.0} -> {:.0} MW, woda {:.2} / {:.2}", m.scram.map(|s| s.0), m.electric, m.level(), m.spec.level);
+        (m, after, was)
+    };
+    let (feed, cool) = ([470.0, 420.0], [900.0, 360.0]);
+    let plan = elektrownia::lesson::Lesson::new(called(SPARE)).sheet();
+    // Dwie po polowie chlodza tak samo jak jedna duza w gotowcu, a panel nie ma uwag.
+    assert!(plan.check().notes.iter().all(|n| n.0 == elektrownia::plan::Level::Good));
+    let (one, wait, was) = fail(&plan, Circle::Feed, 600, None);
+    assert!(one.scram.unwrap().0 == Trip::LevelLow && (45.0..55.0).contains(&wait) && (was - 1385.0).abs() < 3.0, "{wait} {was}");
+    says(2, "dwie tony wody na sekundę");
+    assert!((1900.0..2300.0).contains(&one.spec.steam), "{}", one.spec.steam);
+    for (k, t) in [(3, "ok. 50 sekund"), (3, "prawie 1400 MW"), (3, "40 mln zł"), (4, "60 mln zł"), (4, "55 mln zł"), (4, "słabsza 35"), (11, "ok. 100 MW"), (11, "prawie 1400 MW")] { says(k, t) }
+    // --- ceny ---
+    let first = prices(&Plan::preset(elektrownia::plan::Fuel::Bwr)).into_iter().find(|p| p.0 == Kind::Pump).unwrap();
+    assert!(first.1 == 2 && (first.2 - 80.0).abs() < 0.5, "{first:?}");
+    let more = |p: &Plan| cost(p) - cost(&plan);
+    for at in [feed, cool] { assert!((more(&add(&plan, at, 1.0)) - 55.0).abs() < 0.5 && (more(&add(&plan, at, 0.5)) - 35.0).abs() < 0.5) }
+    // --- zasilanie: druga duza i trzy po polowie wystarcza, dwie po polowie tylko z szybkim ruchem ---
+    let halves = set(&add(&plan, feed, 0.5), Circle::Feed, 0.5);
+    for p in [add(&plan, feed, 1.0), add(&halves, [390.0, 420.0], 0.5)] {
+        assert!(more(&p) <= 60.0);
+        let (m, _, was) = fail(&p, Circle::Feed, 900, None);
+        assert!(m.scram.is_none() && (m.electric - was).abs() < 5.0);
+    }
+    let (m, wait, _) = fail(&halves, Circle::Feed, 600, None);
+    assert!(m.scram.unwrap().0 == Trip::LevelLow && (85.0..110.0).contains(&wait), "{wait}");
+    assert!(fail(&halves, Circle::Feed, 900, Some((20, 0.45))).0.scram.is_none());
+    // Jednej pompy zmniejszenie mocy nie uratuje.
+    assert!(fail(&plan, Circle::Feed, 600, Some((10, 0.05))).0.scram.is_some());
+    // --- chlodzenie: bez zapasu dwie po polowie wystarcza, trzecia oddaje tylko ok. 100 MW, a jedyna zatrzymuje blok ---
+    for secs in [240, 1800] {
+        let (m, _, was) = fail(&plan, Circle::Cool, secs, None);
+        assert!(m.scram.is_none() && (80.0..115.0).contains(&(was - m.electric)), "{}", was - m.electric);
+        let (q, _, _) = fail(&add(&plan, cool, 0.5), Circle::Cool, secs, None);
+        assert!((80.0..115.0).contains(&(q.electric - m.electric)), "{}", q.electric - m.electric);
+    }
+    assert!(fail(&Plan::preset(elektrownia::plan::Fuel::Bwr), Circle::Cool, 600, None).0.scram.is_some());
+    // Zakonczenie: w PWR stoi blok bez pompy obiegowej, wiec i ona potrzebuje zapasu.
+    assert!(course.end.contains("pompa obiegowa") && ORDERS.iter().any(|o| o.fuel == elektrownia::plan::Fuel::Pwr));
+    assert!(fail(&Plan::preset(elektrownia::plan::Fuel::Pwr), Circle::Recirc, 600, None).0.scram.is_some());
+}
+
+/// Kazdy wybor dostaje swoja odpowiedz z modelu, a zaden nie blokuje lekcji.
+#[test]
+fn lekcja_o_zapasowej_pompie_wybacza_pomylki() {
+    use elektrownia::plant::{Circle, Trip};
+    const TRY: &str = "Wydaj 60 mln zł";
+    const GO: &str = "Uruchom i sprawdź się";
+    const CHECK: &str = "Sprawdź swój zapas";
+    const OTHER: &str = "Patrz na skraplacz";
+    const FEED: [f32; 2] = [470.0, 420.0];
+    const COOL: [f32; 2] = [900.0, 360.0];
+    fn open(tag: &str, n: usize) -> Bot { app(called(SPARE), &format!("zapas-{tag}"), SCREENS[n % 2]) }
+    // Gra tym, co kupil, az cos sie powie albo lekcja pojdzie dalej.
+    fn play(b: &mut Bot, to: &str) {
+        for _ in 0..400 {
+            if title(b) == to || !said(b).is_empty() && said(b) != "Czas stoi." { return }
+            if b.spot.is_some() { let t = title(b); spot(b, t) }
+            frames(b, 30);
+        }
+        panic!("{to}: lekcja stoi na {}", title(b));
+    }
+    // Rada prowadzi do projektu, a tam druga duza pompa zasilajaca konczy sprawe.
+    fn repair(b: &mut Bot) {
+        assert!(!said(b).is_empty(), "{}", title(b));
+        clear(b, "rada");
+        fix(b);
+        assert!(b.run.is_none() && title(b) == GO, "{}", title(b));
+        for id in b.plan.items.iter().filter(|i| i.kind == Kind::Pump).map(|i| i.id).collect::<Vec<_>>() { if !b.lesson.as_ref().unwrap().model.items.iter().any(|i| i.id == id) { b.plan.remove(id) } }
+        b.plan = b.lesson.as_ref().unwrap().model.clone();
+        b.check = b.plan.check();
+        b.fit = true;
+        frames(b, 3);
+        buy(b, FEED, 1.0);
+        finish(b, "po naprawie");
+    }
+    fn target(b: &mut Bot, v: f64) { plant(b).target = v }
+    let tests: Vec<fn()> = vec![
+        // Zapas w zlym obiegu.
+        || {
+            let mut b = open("chlodzenie", 0);
+            until(&mut b, TRY);
+            buy(&mut b, COOL, 1.0);
+            assert_eq!(title(&b), GO);
+            play(&mut b, OTHER);
+            assert!(title(&b) == CHECK && said(&b).starts_with("W zasilaniu znowu nic nie zostało"), "{} {}", title(&b), said(&b));
+            repair(&mut b);
+        },
+        // Pieniadze podzielone: dwie po polowie w zasilaniu i trzecia w chlodzeniu. Bez ruchu reaktor staje.
+        || {
+            let mut b = open("po-polowie", 1);
+            until(&mut b, TRY);
+            buy(&mut b, FEED, 0.5);
+            split(&mut b, Circle::Feed, 0.5);
+            buy(&mut b, COOL, 0.5);
+            assert!(b.bill().0 <= b.bill().1 && title(&b) == GO, "{:?}", b.bill());
+            play(&mut b, OTHER);
+            assert!(title(&b) == CHECK && said(&b).starts_with("Zostało za mało wody"), "{} {}", title(&b), said(&b));
+            repair(&mut b);
+        },
+        // To samo, ale gracz zdazyl zmniejszyc moc. Druga proba idzie juz znowu na pelnej.
+        || {
+            let mut b = open("refleks", 0);
+            until(&mut b, TRY);
+            buy(&mut b, FEED, 0.5);
+            split(&mut b, Circle::Feed, 0.5);
+            until(&mut b, CHECK);
+            frames(&mut b, 20 * 60);
+            assert_eq!(title(&b), CHECK);
+            target(&mut b, 0.45);
+            play(&mut b, "Sprawdź drugi obieg");
+            assert_eq!((title(&b), said(&b)), ("Sprawdź drugi obieg", "Czas stoi."));
+            until(&mut b, "Porównaj oba obiegi");
+            let p = plant(&mut b);
+            assert!(p.scram.is_none() && (1250.0..1320.0).contains(&p.electric), "{}", p.electric);
+            finish(&mut b, "refleks");
+        },
+        // Trzy czwarte wody: reaktor stanalby dopiero po 20 minutach, ale rada przychodzi wczesniej.
+        || {
+            let mut b = open("trzy-czwarte", 1);
+            until(&mut b, TRY);
+            buy(&mut b, FEED, 0.75);
+            split(&mut b, Circle::Feed, 0.75);
+            play(&mut b, OTHER);
+            assert!(title(&b) == CHECK && said(&b).starts_with("Wody wciąż ubywa"), "{} {}", title(&b), said(&b));
+            clear(&b, "trzy czwarte");
+            target(&mut b, 0.65);
+            finish(&mut b, "trzy czwarte");
+        },
+        // Trzy male pompy w zasilaniu tez mieszcza sie w cenie.
+        || {
+            let mut b = open("trzy", 0);
+            until(&mut b, TRY);
+            buy(&mut b, FEED, 0.5);
+            split(&mut b, Circle::Feed, 0.5);
+            buy(&mut b, [390.0, 420.0], 0.5);
+            assert!(b.bill().0 <= b.bill().1, "{:?}", b.bill());
+            finish(&mut b, "trzy");
+        },
+        // Trzecia mala pompa wpadla w sasiednia rure zaworu bezpieczenstwa.
+        || {
+            let mut b = open("obok", 0);
+            until(&mut b, TRY);
+            buy(&mut b, FEED, 0.5);
+            split(&mut b, Circle::Feed, 0.5);
+            buy(&mut b, [360.0, 420.0], 0.5);
+            play(&mut b, OTHER);
+            assert!(title(&b) == CHECK && said(&b).starts_with("Jedna z pomp stoi w złej rurze"), "{} {}", title(&b), said(&b));
+            repair(&mut b);
+        },
+        // Dwie nowe duze: za drogo, a zla rura i rozruch bez zakupu tez dostaja rade.
+        || {
+            let mut b = open("drogo", 1);
+            until(&mut b, TRY);
+            b.start();
+            frames(&mut b, 5);
+            assert!(title(&b) == TRY && said(&b).starts_with("Ten blok nie ma jeszcze zapasu"), "{} {}", title(&b), said(&b));
+            fix(&mut b);
+            assert!(b.run.is_none() && title(&b) == TRY);
+            let clean = b.plan.clone();
+            buy(&mut b, [600.0, 200.0], 1.0);
+            assert!(title(&b) == TRY && said(&b).starts_with("Ta pompa trafiła w złą rurę"), "{} {}", title(&b), said(&b));
+            b.plan = clean;
+            b.check = b.plan.check();
+            frames(&mut b, 3);
+            buy(&mut b, FEED, 2.0);
+            assert_eq!(title(&b), GO, "zakup zaliczyl sie, zanim pompa urosla");
+            b.start();
+            frames(&mut b, 5);
+            assert!(said(&b).starts_with("Pompy kosztują za dużo"), "{}", said(&b));
+            repair(&mut b);
+        },
+        // Oszczednosc na chlodzeniu: jedna duza zamiast dwoch malych zatrzymuje blok w drugiej probie.
+        || {
+            let mut b = open("jedna", 0);
+            until(&mut b, TRY);
+            buy(&mut b, FEED, 1.0);
+            let last = b.check.pumps.iter().filter(|p| p.of == Circle::Cool).map(|p| p.id).max().unwrap();
+            split(&mut b, Circle::Cool, 1.0);
+            b.plan.remove(last);
+            let ends: Vec<_> = b.lesson.as_ref().unwrap().model.pipes.iter().filter(|p| p.from.0 == last || p.to.0 == last).cloned().collect();
+            b.plan.join(ends[0].from, ends[1].to, &[]);
+            b.check = b.plan.check();
+            frames(&mut b, 3);
+            if b.check.pumps.iter().filter(|p| p.of == Circle::Cool).count() != 1 || !b.check.ready() { panic!("{:?}", b.check.notes) }
+            play(&mut b, OTHER);
+            play(&mut b, "Porównaj oba obiegi");
+            assert!(title(&b) == OTHER && said(&b).starts_with("W chłodzeniu zostało za mało"), "{} {}", title(&b), said(&b));
+            repair(&mut b);
+        },
+        // Zapas stoi wylaczony; SCRAM przed awaria; ponowny rozruch w srodku proby; wylaczony automat.
+        || {
+            let mut b = open("psoty", 1);
+            until(&mut b, "Poczekaj na awarię");
+            plant(&mut b).trip(Trip::Manual);
+            frames(&mut b, 5);
+            assert!(said(&b).starts_with("Reaktor stanął, zanim"), "{}", said(&b));
+            fix(&mut b);
+            until(&mut b, "Powtórz awarię");
+            let n = plant(&mut b).pumps.iter().rposition(|x| x.of == Circle::Feed).unwrap();
+            plant(&mut b).press(n);
+            play(&mut b, OTHER);
+            assert!(title(&b) == CHECK && said(&b).starts_with("Zapasowa pompa stała wyłączona"), "{} {}", title(&b), said(&b));
+            fix(&mut b);
+            until(&mut b, CHECK);
+            b.start();
+            frames(&mut b, 5);
+            assert_eq!(title(&b), "Powtórz awarię");
+            plant(&mut b).auto = false;
+            finish(&mut b, "psoty");
+        },
+    ];
+    std::thread::scope(|t| for f in tests { t.spawn(f); });
+}
+
+/// Lekcja o tej samej awarii w dwoch elektrowniach.
+const SAME: &str = "Ta sama awaria, dwie elektrownie";
+/// Ta sama awaria w gotowym BWR z tym jednym dodatkiem. Minuty liczone od awarii: otwarcie zaworow razem z wozami, wyslanie ekipy do diesla i koniec.
+/// Zwraca, kiedy rdzen wystaje z wody, kiedy zaczyna sie topic i ile wody na sekunde daly najwiecej zbiornik i wozy.
+fn struck(extra: Option<Kind>, valves: f64, crew: f64, end: f64) -> (Option<f64>, Option<f64>, f64, f64) {
+    use elektrownia::shift::Place as Spot;
+    let mut plan = elektrownia::plan::Plan::preset(elektrownia::plan::Fuel::Bwr);
+    if let Some(k) = extra { plan.equip(k, 0.0); }
+    let mut p = plan.check().plant().unwrap();
+    p.run(10.0);
+    let mut d = COURSES[called(SAME)].duty(&mut p).unwrap();
+    let from = p.time;
+    d.crisis.as_mut().unwrap().at = from;
+    let (mut bare, mut melt, mut tank, mut hoses) = (None, None, 0.0f64, 0.0f64);
+    while p.time < from + 60.0 * end && melt.is_none() {
+        let m = (p.time - from) / 60.0;
+        if m >= valves { (p.blow, p.trucks) = (true, true) }
+        if m >= crew && d.team.is_none() && d.crisis.as_ref().unwrap().fixed.is_none() { d.send(Spot::Diesel, p.time) }
+        p.step();
+        d.step(&mut p, 0.01);
+        (tank, hoses) = (tank.max(p.backup.gush), hoses.max(p.hosed));
+        if p.bare() > 0.02 { bare = bare.or(Some(m)) }
+        if p.melted() > 0.0 { melt = Some(m) }
+    }
+    (bare, melt, tank, hoses)
+}
+#[test]
+fn w_lekcji_o_tej_samej_awarii_nie_czeka_sie_dlugo() {
+    clocked(SAME);
+}
+
+/// Ten sam ruch o tej samej porze: ze zbiornikiem pod azotem rdzen jest caly, z drugim wtryskiem sie topi, i to szybciej niz bez zadnego ruchu.
+#[test]
+fn ten_sam_ruch_ratuje_jedna_elektrownie_a_topi_druga() {
+    let never = f64::INFINITY;
+    std::thread::scope(|t| {
+        for at in [0.5, 2.0, 5.0, 10.0, 20.0, 30.0] {
+            t.spawn(move || {
+                let (a, b) = (struck(Some(Kind::Accumulator), at, never, 240.0), struck(Some(Kind::Injection), at, never, 240.0));
+                println!("ruch po {at} min: azot {a:?}, drugi wtrysk {b:?}");
+                assert!(a.0.is_none() && a.1.is_none(), "{at}: {a:?}");
+                // Bez ruchu rdzen topi sie dopiero po ok. 82 minutach.
+                assert!(b.1.is_some_and(|m| m < 50.0), "{at}: {b:?}");
+            });
+        }
+        t.spawn(move || {
+            let b = struck(Some(Kind::Injection), never, never, 240.0);
+            println!("bez ruchu: {b:?}");
+            assert!(b.0.is_some_and(|m| (60.0..65.0).contains(&m)) && b.1.is_some_and(|m| m > 75.0), "{b:?}");
+        });
+        // Sama ekipa wyslana w ciagu pierwszych dwudziestu minut ratuje obie.
+        for k in [Kind::Accumulator, Kind::Injection] { for crew in [1.0, 20.0] { t.spawn(move || {
+            let r = struck(Some(k), never, crew, 240.0);
+            assert!(r.0.is_none() && r.1.is_none(), "{k:?} {crew}: {r:?}");
+        }); } }
+        // Same akumulatory: bez ruchu rdzen jest caly, a zawory go topia.
+        t.spawn(move || {
+            let (calm, open) = (struck(Some(Kind::Battery), never, never, 240.0), struck(Some(Kind::Battery), 1.0, never, 240.0));
+            println!("akumulatory: {calm:?}, z zaworami {open:?}");
+            assert!(calm.1.is_none() && open.1.is_some(), "{calm:?} {open:?}");
+        });
+    });
+}
+
+/// Liczby z lekcji sprawdzone na obu elektrowniach wprost z lekcji.
+#[test]
+fn ta_sama_awaria_mowi_prawde() {
+    use elektrownia::order::{cost, CITY, ORDERS, RISKY};
+    use elektrownia::plant::Source;
+    use elektrownia::shift::{CHECK, CRISIS};
+    let c = &COURSES[called(SAME)];
+    let says = |step: &str, t: &str| assert!(c.steps.iter().any(|s| s.title == step && s.text.contains(t)), "{step}: nie ma {t}");
+    let mut b = app(called(SAME), "same-prawda", SCREENS[0]);
+    until(&mut b, "Sprawdź, co tu masz");
+    let first = b.plan.clone();
+    says("Sprawdź, co tu masz", "mniej niż 45 barów, a teraz jest 70");
+    assert!((69.0..72.0).contains(&plant(&mut b).pressure()) && plant(&mut b).backup.has(Source::Tank) && !plant(&mut b).backup.spare);
+    until(&mut b, "Zobacz, co jeszcze działa");
+    frames(&mut b, 5);
+    assert!(!plant(&mut b).ac() && plant(&mut b).injection == 0.0);
+    until(&mut b, "Patrz na poziom wody");
+    says("Podłącz wozy strażackie", "poniżej 9 barów");
+    says("Zobacz, czego zabrakło", "ok. 10 razy wolniej niż zbiornik");
+    // Dalej klatka po klatce: kiedy rusza zbiornik, kiedy wozy i jak nisko opada woda.
+    let (mut tank, mut hoses, mut most, mut low) = (0.0, 0.0, 0.0f64, f64::MAX);
+    b.run.as_mut().unwrap().speed = 60.0;
+    while title(&b) == "Patrz na poziom wody" {
+        frames(&mut b, 1);
+        let p = plant(&mut b);
+        if tank == 0.0 && p.backup.gush > 0.0 { tank = p.pressure() }
+        if hoses == 0.0 && p.hosed > 0.0 { hoses = p.pressure() }
+        (most, low) = (most.max(p.backup.gush), low.min(p.level() - p.spec.core[1]));
+        assert!(p.bare() == 0.0);
+    }
+    println!("zbiornik rusza przy {tank:.1} bar i daje do {most:.0} kg/s, wozy przy {hoses:.1} bar, woda co najmniej {low:.1} m nad rdzeniem");
+    assert!((40.0..45.5).contains(&tank) && (7.0..9.1).contains(&hoses) && low > 1.0);
+    until(&mut b, "Przejdź do drugiej elektrowni");
+    says("Poczekaj na pomoc", "po czterech godzinach");
+    says("Przejdź do drugiej elektrowni", "Rdzeń cały czas był pod wodą");
+    assert!(CRISIS == 4.0 * 3600.0 && plant(&mut b).melted() == 0.0 && plant(&mut b).bare() == 0.0 && !plant(&mut b).ac());
+    until(&mut b, "Znajdź różnicę");
+    let second = b.plan.clone();
+    says("Przejdź do drugiej elektrowni", "kosztowała 20 mln zł mniej");
+    println!("ceny {:.1} i {:.1}", cost(&first), cost(&second));
+    assert!((cost(&first) - cost(&second) - 20.0).abs() < 0.5 && !plant(&mut b).backup.has(Source::Tank) && plant(&mut b).backup.spare);
+    until(&mut b, "Zobacz, czego zabrakło");
+    says("Porównaj obie elektrownie", "po ok. 20 minutach");
+    let now = plant(&mut b).time;
+    let gone = (now - post(&mut b).crisis.as_ref().unwrap().at) / 60.0;
+    println!("druga: topi sie po {gone:.1} min, wozy {:.0} kg/s", plant(&mut b).hosed);
+    assert!((18.0..25.0).contains(&gone) && plant(&mut b).melted() > 0.0 && (7.0..13.0).contains(&(most / plant(&mut b).hosed)));
+    says("Zobacz, czego zabrakło", "woda zakrywałaby rdzeń przez pierwszą godzinę");
+    says("Wróć do początku awarii", "trwa 20 minut");
+    assert_eq!(CHECK, 1200.0);
+    until(&mut b, "Porównaj obie elektrownie");
+    assert!(plant(&mut b).ac() && plant(&mut b).melted() == 0.0 && plant(&mut b).bare() == 0.0);
+    assert!(c.end.contains("od 950 MW") && RISKY == 950.0);
+    // Obie zdaly ten sam, surowszy odbior i mieszcza sie w cenie.
+    let o = &ORDERS[CITY];
+    std::thread::scope(|t| for plan in [&first, &second] { t.spawn(move || {
+        assert!(cost(plan) <= o.budget, "{}", cost(plan));
+        for mut e in elektrownia::trial::Trial::some(&plan.check(), o.cases, o.mw) {
+            while e.done.is_none() { e.go(60.0) }
+            assert!(e.done.unwrap().good, "{:?}: {:?}", e.case, e.done);
+        }
+    }); });
+}
+
+/// Pomylki w obu elektrowniach: kazda dostaje wyjasnienie, a lekcje da sie dokonczyc.
+#[test]
+fn ta_sama_awaria_wybacza_pomylki() {
+    use elektrownia::plant::{Source, Trip};
+    use elektrownia::shift::Place as Spot;
+    type Prank = fn(&mut Bot);
+    fn send(b: &mut Bot, to: Spot) { let now = plant(b).time; post(b).send(to, now) }
+    fn late(b: &mut Bot, h: f64) { let h = plant(b).time / 3600.0 + h; later(b, h) }
+    let dry: Prank = |b| plant(b).backup.on[Source::Tank as usize] = false;
+    let melt: Prank = |b| { plant(b).backup.on[Source::Tank as usize] = false; plant(b).blow = true; late(b, 0.7) };
+    let stuck: Prank = |b| plant(b).relief_ok = false;
+    let again: Prank = |b| b.start();
+    let list: Vec<(&str, Prank, &str)> = vec![
+        ("Otwórz zawory", dry, "Zbiornik pod azotem jest wyłączony"),
+        ("Otwórz zawory", stuck, "są zablokowane"),
+        ("Otwórz zawory", melt, ""),
+        ("Otwórz zawory", again, ""),
+        ("Otwórz zawory", |b| late(b, 1.5), ""),
+        ("Otwórz zawory", |b| send(b, Spot::Diesel), ""),
+        ("Podłącz wozy strażackie", melt, "zaczął się topić"),
+        ("Patrz na poziom wody", dry, "Zbiornik pod azotem jest wyłączony"),
+        ("Patrz na poziom wody", melt, "zaczął się topić"),
+        ("Patrz na poziom wody", |b| plant(b).blow = false, ""),
+        ("Patrz na poziom wody", |b| plant(b).trucks = false, ""),
+        ("Poczekaj na pomoc", |b| plant(b).trucks = false, ""),
+        ("Poczekaj na pomoc", again, ""),
+        ("Znajdź różnicę", again, ""),
+        ("Znajdź różnicę", |b| plant(b).trip(Trip::Manual), ""),
+        ("Zrób to samo", stuck, "są zablokowane"),
+        ("Zrób to samo", |b| late(b, 1.2), "Woda opadła, zanim"),
+        ("Zrób to samo", |b| late(b, 2.0), ""),
+        ("Zrób to samo", again, ""),
+        ("Zrób to samo", |b| send(b, Spot::Diesel), ""),
+        ("Podłącz te same wozy", |b| late(b, 0.6), ""),
+        ("Patrz, jak opada woda", |b| { send(b, Spot::Diesel); late(b, 0.34) }, "Ekipa naprawiła diesla"),
+        ("Patrz, jak opada woda", |b| plant(b).blow = false, ""),
+        ("Patrz, jak opada woda", again, ""),
+        ("Uratuj rdzeń", |b| plant(b).blow = true, "Zawory są otwarte i woda ucieka"),
+        ("Uratuj rdzeń", |b| plant(b).trucks = true, ""),
+        ("Uratuj rdzeń", |b| send(b, Spot::Injection), "Pompy wtrysku są całe"),
+        ("Uratuj rdzeń", |b| { plant(b).blow = true; late(b, 0.6) }, "zaczął się topić"),
+        ("Uratuj rdzeń", |b| late(b, 1.8), "zaczął się topić"),
+        ("Uratuj rdzeń", again, ""),
+        ("Poczekaj na diesla", |b| plant(b).blow = true, "Zawory są otwarte i woda ucieka"),
+        ("Poczekaj na diesla", again, ""),
+    ];
+    std::thread::scope(|t| {
+        for (n, (step, prank, words)) in list.into_iter().enumerate() {
+            t.spawn(move || {
+                let s = SCREENS[n % 2];
+                let mut b = app(called(SAME), &format!("same-psota-{n}"), s);
+                until(&mut b, step);
+                let at = b.lesson.as_ref().unwrap().at;
+                let tank = plant(&mut b).backup.has(Source::Tank);
+                prank(&mut b);
+                frames(&mut b, 30);
+                let what = format!("{}, {step}, psota {n}", s.0);
+                assert!(words.is_empty() || title(&b) == step && said(&b).contains(words), "{what}: {} mowi {:?}", title(&b), said(&b));
+                clear(&b, &what);
+                // Powtarza sie tylko ten kawalek: gracz zostaje w tej samej elektrowni.
+                let mut back = at;
+                for _ in 0..600 {
+                    let Some(_) = b.lesson.as_ref().unwrap().step() else { break };
+                    let now = b.lesson.as_ref().unwrap().at;
+                    back = back.min(now);
+                    if now <= at { assert_eq!(b.a.run.as_ref().is_some_and(|r| r.plant.backup.has(Source::Tank)), tank, "{what}: {}", title(&b)) }
+                    act(&mut b);
+                    frames(&mut b, 60);
+                }
+                println!("{what}: cofnelo o {}", at - back);
+                finish(&mut b, &what);
+                assert!(plant(&mut b).melted() < 0.01 && plant(&mut b).ac(), "{what}");
+                // Poczatki kawalkow: po rozruchu i po kazdym „Od nowa”.
+                let part = |k: usize| [1, 7, 13].iter().filter(|&&f| f <= k).count();
+                assert!(part(back) == part(at), "{what}: cofnelo do {}", COURSES[called(SAME)].steps[back].title);
+            });
+        }
+        // Powrot do projektu w drugiej elektrowni: lekcja znow stawia te, ktora pasuje do kroku, i da sie dokonczyc.
+        t.spawn(|| {
+            let mut b = app(called(SAME), "same-projekt", SCREENS[0]);
+            until(&mut b, "Zrób to samo");
+            b.a.run = None;
+            frames(&mut b, 5);
+            finish(&mut b, "powrot do projektu");
+            assert!(plant(&mut b).melted() < 0.01 && plant(&mut b).backup.spare);
+        });
+        // Samo czekanie nie ratuje rdzenia i nie konczy kroku.
+        t.spawn(|| {
+            let mut b = app(called(SAME), "same-biernie", SCREENS[0]);
+            until(&mut b, "Uratuj rdzeń");
+            later(&mut b, 3.0);
+            assert_eq!(title(&b), "Uratuj rdzeń");
+            assert!(plant(&mut b).melted() > 0.0);
+        });
+    });
+}
+
+/// Wylaczony automat nie zabiera ochrony: osobny przelacznik gasi ja dopiero swiadomie. Lekcje, ktore kaza wylaczyc automat, pokazuja reaktor bez niej.
+#[test]
+fn automat_i_zabezpieczenia_osobno() {
+    use elektrownia::plan::{Fuel, Plan};
+    let row = |b: &mut Bot, n: usize| { let s = b.scale; click(b, [150.0 * s, (156.0 + 62.0 * n as f32) * s]) };
+    let mut a = App::new();
+    a.folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("elektrownia-zabezpieczenia");
+    a.open(Plan::preset(Fuel::Bwr));
+    let mut b = Bot { a, w: 1600.0, h: 900.0, touch: false };
+    b.start_cold();
+    frames(&mut b, 3);
+    let state = |b: &Bot| { let p = &b.run.as_ref().unwrap().plant; (p.auto, p.guard) };
+    row(&mut b, 0);
+    assert_eq!(state(&b), (false, true));
+    row(&mut b, 1);
+    assert_eq!(state(&b), (false, false));
+    row(&mut b, 1);
+    assert_eq!(state(&b), (false, true));
+    row(&mut b, 0);
+    assert_eq!(state(&b), (true, false));
+
+    let mut b = app(1, "ochrona", SCREENS[0]);
+    until(&mut b, "Wyłącz automat");
+    frames(&mut b, 3);
+    let pumps = b.run.as_ref().unwrap().plant.pumps.iter().map(|p| p.on).collect::<Vec<_>>();
+    act(&mut b);
+    frames(&mut b, 3);
+    assert_eq!(state(&b), (false, false));
+    // Pod automatem sa dalej pompy, a nie nowy przelacznik.
+    row(&mut b, 1);
+    assert!(state(&b) == (false, false) && b.run.as_ref().unwrap().plant.pumps.iter().map(|p| p.on).collect::<Vec<_>>() != pumps);
 }

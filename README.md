@@ -26,10 +26,10 @@ cargo run --release
 
 ## Od czego zacząć
 
-Najlepiej od **samouczka** na ekranie startowym. Siedemdziesiąt krótkich lekcji podświetla, co kliknąć, i od razu pokazuje skutek. Są w dziesięciu rozdziałach:
+Najlepiej od **samouczka** na ekranie startowym. Siedemdziesiąt dwie krótkie lekcje podświetlają, co kliknąć, i od razu pokazują skutek. Są w dziesięciu rozdziałach:
 
 - **Od czajnika do prądu**: zaczynasz od magicznego źródła ciepła, a kończysz na całej elektrowni i rozruchu od zera.
-- **Części elektrowni**: obudowa bezpieczeństwa, generator i sieć, zawory, zasilanie awaryjne, pompy, próby awarii, własne reguły automatyki i powiększanie elektrowni.
+- **Części elektrowni**: obudowa bezpieczeństwa, generator i sieć, zawory, zasilanie awaryjne, pompy, zapasowa pompa, próby awarii, własne reguły automatyki i powiększanie elektrowni.
 - **Rodzaje reaktorów**: PWR i bor, CANDU, okręt podwodny, reaktor z kulami i reaktor testowy.
 - **Budowa reaktorów**: stabilizator ciśnienia, wytwornica i zapas wody złożone z pustych zbiorników, powiększanie PWR do 1600 MW, a potem CANDU, okręt podwodny, reaktor z kul i RBMK.
 - **Paliwo**: ksenon, zużycie paliwa, koszulki i wzbogacenie, wymiana paliwa w hali, basen i wypadek krytyczny.
@@ -37,7 +37,7 @@ Najlepiej od **samouczka** na ekranie startowym. Siedemdziesiąt krótkich lekcj
 - **Awarie**: po czym poznać awarię i co zrobić po kolei. Ratowanie rdzenia, PWR bez prądu, wyrwany pręt w PWR, BWR, CANDU i HTR, wyciek na okręcie, stopiony rdzeń i skraplacz bez próżni.
 - **Praca dla miasta**: pierwsze zlecenie z ceną i odbiorem, większe z surowszymi próbami, noc, w której miasto prawie nie chce prądu, ćwiczenia przed dyżurem, dyżury przy kulach, przy PWR i w CANDU oraz naprawa jednego z dwóch bloków w porze, gdy miasto obejdzie się bez niego.
 - **Programowanie**: pierwszy program w Pythonie, potem program, który prowadzi moc za miastem, pilnuje skraplacza, a na końcu sam rozpoznaje dwie usterki i wzywa ekipę.
-- **Wielkie wypadki**: Three Mile Island, Fukushima, wybuch wodoru i Czarnobyl.
+- **Wielkie wypadki**: Three Mile Island, Fukushima, ta sama awaria w dwóch elektrowniach, wybuch wodoru i Czarnobyl.
 
 Trzy lekcje to **warsztaty**: budujesz tylko jeden element, a resztą zajmuje się magia. W warsztacie rdzenia widać, ile neutronów dodają i zabierają pręty, para, temperatura wody, wielkość rdzenia i paliwo. W warsztacie wytwornicy sprawdzasz, ile ciepła przejdzie przez wymiennik. W warsztacie sprawności wyciskasz z tego samego ciepła jak najwięcej prądu. Liczby dają te same wzory, co w całej grze.
 

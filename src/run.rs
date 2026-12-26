@@ -166,7 +166,7 @@ impl Run {
     /// Noc 26 kwietnia 1986: mala moc, prety wyciagniete, pompy zwalniaja.
     pub fn night(&mut self) {
         let p = &mut self.plant;
-        p.auto = false;
+        (p.auto, p.guard) = (false, false);
         // Doba na polowie mocy, potem spadek prawie do zera: ksenon narasta.
         p.history(&[(0.5, 23.0), (0.01, 1.5)]);
         p.hold(0.0625, 0.0, 900.0);
@@ -192,7 +192,7 @@ impl Run {
     /// Reaktor z kulami bez niczego: ani dmuchawy, ani pomp, ani automatu, a prety zostaja tam, gdzie byly.
     pub fn leave_alone(&mut self) {
         let p = &mut self.plant;
-        p.auto = false;
+        (p.auto, p.guard) = (false, false);
         p.blackout();
         p.events.push((p.time, "Wszystko wyłączone, pręty zostają na miejscu"));
         self.rods_goal = p.rods;
@@ -355,8 +355,7 @@ impl Run {
     /// Prety ida za suwakiem, gdy automat jest wylaczony.
     fn nudge(&mut self) {
         if !self.plant.auto && self.plant.scram.is_none() {
-            let d = self.rods_goal - self.plant.rods;
-            self.plant.rods += d.clamp(-0.0005, 0.0005);
+            self.plant.haul(self.rods_goal);
         }
     }
     fn note(&mut self) {
@@ -374,6 +373,9 @@ impl Run {
     fn wrap_up(&mut self, dt: f32, sim: f64, plan: &Plan) {
         if self.plant.auto {
             self.rods_goal = self.plant.rods;
+        } else if self.plant.guard && self.plant.scram.is_some() {
+            // Po skasowaniu SCRAM prety maja zostac na dole, a nie same wracac tam, gdzie byly.
+            self.rods_goal = 1.0;
         }
         if let Some(s) = &mut self.steps {
             let p = &self.plant;
@@ -677,6 +679,47 @@ fn weak(home: &Item, plan: &Plan, seed: f64) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Reczny rozruch: prety od razu na sam koniec i czekanie. Oddaje najwieksza moc wzgledem znamionowej.
+    fn yank(fuel: crate::plan::Fuel, cold: bool, guard: bool, pumps: bool) -> (Run, f64) {
+        let plan = Plan::preset(fuel);
+        let mut r = if cold { Run::cold(&plan.check(), &plan) } else { Run::new(&plan.check(), &plan) }.unwrap();
+        (r.plant.auto, r.plant.guard, r.rods_goal) = (false, guard, 0.0);
+        if !pumps { r.plant.recirc_on = false }
+        let mut top = 0.0f64;
+        for _ in 0..9000 {
+            r.step(0.2, &plan);
+            top = top.max(r.plant.neutrons);
+            if r.plant.scram.is_some() || r.plant.shattered { break }
+        }
+        (r, top)
+    }
+    /// Zwykly gracz wylacza automat i ciagnie suwak do konca: ma zobaczyc blokade albo SCRAM, a nie stopiony rdzen.
+    #[test]
+    fn prety_wyciagniete_naraz_nie_topia_rdzenia() {
+        use crate::plan::Fuel;
+        std::thread::scope(|t| for fuel in Fuel::ALL.into_iter().filter(|f| *f != Fuel::Magic) { for cold in [true, false] { for pumps in [true, false] { t.spawn(move || {
+            let (r, top) = yank(fuel, cold, true, pumps);
+            let p = &r.plant;
+            let what = format!("{fuel:?} zimny {cold} pompy {pumps}: moc {top:.2}, paliwo {:.0} C, {:?} {:?}", p.dry.max(crate::lattice::most(&p.core.fuel)), p.scram, p.events);
+            assert!(!p.shattered && !p.core.molten.contains(&true) && top < 1.5 && p.pressure() < p.spec.burst, "{what}");
+            assert!(p.events.iter().any(|e| e.1.starts_with("Blokada")), "{what}");
+            if p.scram.is_some() {
+                // Po skasowaniu SCRAM prety nie jada same tam, gdzie byly.
+                let mut r = r;
+                r.plant.run(30.0);
+                r.step(0.02, &Plan::preset(fuel));
+                assert_eq!(r.rods_goal, 1.0, "{what}");
+            }
+        }); } } });
+    }
+    /// Bez zabezpieczen ta sama proba konczy sie zniszczeniem rdzenia, ale nie po jednym ruchu suwaka.
+    #[test]
+    fn bez_zabezpieczen_rdzen_da_sie_stopic() {
+        let (r, _) = yank(crate::plan::Fuel::Bwr, true, false, true);
+        let when = r.plant.events.iter().find(|e| e.1 == "Paliwo się topi").map(|e| e.0);
+        assert!(r.plant.core.molten.contains(&true) && r.plant.scram.is_none() && when.is_some_and(|t| t > 60.0), "{:?}", r.plant.events);
+    }
 
     #[test]
     fn zbiornik_peka_w_roznych_miejscach() {

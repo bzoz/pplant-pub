@@ -83,11 +83,16 @@ impl App {
     }
     /// Co kosztuje projekt i ile wolno wydac: w zleceniu liczy sie wszystko, poza nim same zabezpieczenia.
     pub fn bill(&self) -> (f64, f64) {
+        if let Some(v) = self.lesson.as_ref().and_then(|l| l.purse(&self.plan)) { return v }
         match self.order {
             // Premia gracza nie zmienia lekcji, ktora podaje budzet w tekscie.
             Some(n) => (crate::order::cost(&self.plan) + self.twin.as_ref().map_or(0.0, |t| crate::order::cost(&t.plan)), if self.deal().is_some() { self.deals().budget(n) } else { ORDERS[n].budget }),
             None => (crate::trial::cost(&self.plan), crate::trial::BUDGET),
         }
+    }
+    /// Czy na rysunku widac ceny: w zleceniu i w lekcji, ktora daje pieniadze na pompy.
+    pub(super) fn priced(&self) -> bool {
+        self.order.is_some() || self.lesson.as_ref().is_some_and(|l| l.purse(&self.plan).is_some())
     }
     /// Ile miejsca zajma uwagi do projektu, z pochwalami albo bez: w wierszu miesci sie ok. 34 znakow.
     pub(super) fn wordy(&self, good: bool) -> f32 {

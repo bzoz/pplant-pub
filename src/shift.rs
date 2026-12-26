@@ -383,7 +383,7 @@ impl Shift {
         c.blown |= p.blow;
         let spare = p.backup.spare && p.backup.spare_ok && p.injection > 0.0 && c.fixed.is_none();
         for (h, now) in c.helped.iter_mut().zip([p.hosed > 0.0, p.backup.gush > 0.0, spare]) { *h |= now }
-        if p.time >= c.at + CRISIS { self.done = true }
+        if p.time >= c.at + CRISIS && !self.drill { self.done = true }
     }
     /// Co uratowalo rdzen albo co by pomoglo.
     pub fn lesson(&self) -> Option<&'static str> {

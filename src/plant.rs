@@ -744,6 +744,8 @@ pub enum Trip {
     Containment,
     Isolation,
     Quake,
+    /// Moc rosnie za szybko.
+    Period,
     /// Zniknela siec.
     Grid,
     /// Regula dopisana przez gracza.
@@ -841,8 +843,12 @@ pub struct Plant {
     pub oxidized: f64,
     pub hydrogen: f64,
     pub recirc: f64,
+    /// Jak szybko rosnie moc: odwrotnosc czasu, w ktorym rosnie e razy [1/s].
+    pub racing: f64,
     // nastawy i urzadzenia
     pub auto: bool,
+    /// Bez automatu: czy zabezpieczenia dalej same wylaczaja reaktor i blokuja prety.
+    pub guard: bool,
     pub target: f64,
     pub recirc_on: bool,
     pub feed_on: bool,
@@ -1055,6 +1061,9 @@ pub const HOSE: [f64; 2] = [70.0, 9.0];
 
 /// Zmierzone: o tyle stopni woda w obiegu pierwotnym musi byc chlodniejsza od wrzacej, zeby reaktor mogl tak pracowac.
 const BRINK: f64 = 0.5;
+/// Moc rosnaca e razy szybciej niz w 30 s zatrzymuje wyciaganie pretow, a szybciej niz w 5 s wylacza reaktor.
+const HASTE: f64 = 1.0 / 30.0;
+const RACING: f64 = 1.0 / 5.0;
 /// Przy takim cisnieniu w skraplaczu [bar] automat odcina turbine.
 pub const VACUUM: f64 = 0.339;
 
@@ -1484,7 +1493,9 @@ impl Plant {
             trucks: false,
             hatch: false,
             hosed: 0.0,
+            racing: 0.0,
             auto: true,
+            guard: false,
             target: 1.0,
             recirc_on: true,
             feed_on: true,
@@ -1704,6 +1715,7 @@ impl Plant {
                 Trip::Containment => "SCRAM: wyciek do obudowy",
                 Trip::Isolation => "SCRAM: rura parowa odcięta",
                 Trip::Quake => "SCRAM: trzęsienie ziemi",
+                Trip::Period => "SCRAM: moc rośnie za szybko",
                 Trip::Grid => "SCRAM: brak prądu",
                 Trip::Rule => "SCRAM: zadziałała reguła automatu",
                 Trip::Manual => "SCRAM ręczny",
@@ -2156,7 +2168,7 @@ impl Plant {
         self.chemistry(dt);
         self.steep(dt);
         toward(&mut self.closed, if self.isolate && self.main_valve { 1.0 } else { 0.0 }, 0.25);
-        if !self.auto {
+        if !self.guarded() {
             return;
         }
         // Za duzy przeplyw pary: automat zamyka zawor na rurze parowej.
@@ -2183,7 +2195,9 @@ impl Plant {
                 _ => Trip::Rule,
             });
         }
-        if self.scram.is_some() || k.magic || self.bath.jammed {
+        // Automat sam pilnuje tempa, a operator moze je przegapic.
+        if !self.auto && self.racing > RACING && self.neutrons > 1.0e-7 { self.trip(Trip::Period) }
+        if !self.auto || self.scram.is_some() || k.magic || self.bath.jammed {
             return;
         }
         let mut goal = self.target;
@@ -2234,6 +2248,29 @@ impl Plant {
         } else if self.starved && (self.rods > least + 0.03 || part > 0.85 * goal) {
             self.starved = false;
         }
+    }
+
+    /// Czy zabezpieczenia dzialaja: razem z automatem albo same.
+    pub fn guarded(&self) -> bool {
+        self.auto || self.guard
+    }
+    /// Czemu zabezpieczenia nie pozwalaja teraz wyciagac pretow. Taka blokade maja prawdziwe BWR: dziala, zanim potrzebny bedzie SCRAM.
+    pub fn block(&self) -> Option<&'static str> {
+        if !self.guarded() || self.scram.is_some() { return None }
+        if self.racing > HASTE && self.neutrons > 1.0e-8 { return Some("Blokada zatrzymuje pręty: moc rośnie za szybko") }
+        (self.neutrons > 1.08).then_some("Blokada zatrzymuje pręty: moc jest już za duża")
+    }
+    /// Operator przesuwa prety w strone `goal`. Wyciaga sie je grupami, wiec przy malej mocy tempo zalezy od tego, ile kazdy
+    /// kawalek dodaje reaktywnosci: w zimnym BWR dwa procent drogi wystarczy, zeby reakcja ruszyla.
+    pub fn haul(&mut self, goal: f64) {
+        let k = self.spec;
+        let d = goal - self.rods;
+        if d >= 0.0 { return self.rods += d.min(0.05 * DT) }
+        if let Some(why) = self.block() { return self.murmur(why) }
+        // W malym reaktorze basenowym pretow jest kilka, wiec idzie to szybciej.
+        let most = if k.open { 0.002 } else { 0.0004 };
+        let pace = if self.neutrons < 0.15 { (most / self.core.slope(self.rods, k.worth, k.banks, k.below).max(0.05 * k.worth)).min(1.0 / 60.0) } else { 1.0 / 60.0 };
+        self.rods += d.max(-pace * DT);
     }
 
     /// Lokalne regulatory: prety sterujace pilnuja, zeby moc nie uciekla na jedna strone rdzenia.
@@ -2472,7 +2509,9 @@ impl Plant {
         let w = (self.rho - B) / k.life;
         let src: f64 = (0..6).map(|i| LAMBDA[i] * self.groups[i]).sum::<f64>() + 1.0e-6;
         let g = (w * dt).min(60.0).exp();
+        let was = self.neutrons;
         self.neutrons = (self.neutrons * g + if w.abs() > 1e-9 { src * (g - 1.0) / w } else { src * dt }).min(1.0e6);
+        self.racing += ((self.neutrons / was).ln() / dt - self.racing) * dt / 0.5;
         for i in 0..6 {
             self.groups[i] += (BETA[i] / k.life * self.neutrons - LAMBDA[i] * self.groups[i]) * dt;
         }

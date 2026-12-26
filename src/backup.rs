@@ -115,7 +115,7 @@ impl Plant {
         self.stop_turbine("Brak prądu: turbina odcięta");
         self.lost = true;
         self.log("Brak prądu: stoją wszystkie pompy");
-        if self.auto { self.trip(Trip::Grid) }
+        if self.guarded() { self.trip(Trip::Grid) }
     }
     /// Siec wraca, wiec pompy znow maja prad.
     pub fn restore(&mut self) {
@@ -147,7 +147,7 @@ impl Plant {
         if self.spec.primary.is_none() && !self.spec.open && !self.spec.magic && !self.starting {
             // Mocne pompy i zbiornik pod azotem nie przepchna wody, dopoki w reaktorze jest wysokie cisnienie.
             let level = self.level() / self.spec.level;
-            if !self.backup.drop && self.auto && self.relief_ok && level < 0.72 && (self.backup.ready(Source::Tank) || self.trains().1) {
+            if !self.backup.drop && self.guarded() && self.relief_ok && level < 0.72 && (self.backup.ready(Source::Tank) || self.trains().1) {
                 self.backup.drop = true;
                 self.log("Mało wody: zawory spuszczają ciśnienie, żeby można było jej dolać");
             }

@@ -152,7 +152,35 @@ fn project(w: usize, h: usize, u: &mut Edge, v: &mut Edge, press: &mut [f32], wh
     if spots.is_empty() { return }
     // W pelnym naczyniu tyle samo musi wplynac, co wyplynac.
     if !loose { let mean = sum / spots.len() as f32; for s in &mut spots { s.b -= mean } }
-    for _ in 0..turns {
+    // Samo poprawianie oczko po oczku nie zdaza doniesc ciezaru wody z lustra na dno i w glebokim zbiorniku stojaca woda
+    // rozbujalaby sie az pod dach. Dlatego co kilka obiegow kazde pietro dostaje wspolna poprawke, liczona od razu dla calego slupa.
+    let mut rows = vec![[0.0f32; 3]; h + 1];
+    for t in 0..turns {
+        if loose && t % 4 == 0 {
+            // Pietro: suma wspolczynnikow, polaczenia z pietrem wyzej i blad; potem ulamek z pietra nizej i wynik.
+            rows.fill([0.0; 3]);
+            for s in &spots {
+                let (n, mut near) = (s.n as usize, 0.0);
+                let r = &mut rows[n / w];
+                for &k in s.by.iter().filter(|k| **k != u32::MAX) {
+                    let k = k as usize;
+                    near += press[k];
+                    if k / w == n / w { r[0] -= 1.0 } else if k < n { r[1] += 1.0 }
+                }
+                r[0] += 1.0 / s.inv;
+                r[2] += near - s.b - press[n] / s.inv;
+            }
+            let (mut part, mut done) = (0.0, 0.0);
+            for j in 0..h {
+                let (below, [all, above, miss]) = (rows[j + 1][1], rows[j]);
+                let d = (all - above * part).max(0.01);
+                (part, done) = (below / d, (miss + above * done) / d);
+                rows[j] = [part, 0.0, done];
+            }
+            let mut add = 0.0;
+            for r in rows.iter_mut().rev() { add = r[2] + r[0] * add; r[1] = add }
+            for s in &spots { press[s.n as usize] += rows[s.n as usize / w][1] }
+        }
         for s in &spots {
             let near: f32 = s.by.iter().map(|&k| if k == u32::MAX { 0.0 } else { press[k as usize] }).sum();
             let old = press[s.n as usize];
@@ -230,6 +258,17 @@ impl Tank {
         let sum: f32 = (0..self.h).map(|j| (j as f32 + 1.0 - y).clamp(0.0, 1.0) * self.solid[j * self.w..(j + 1) * self.w].iter().filter(|s| !**s).count() as f32).sum();
         (sum * REST) as usize
     }
+    /// Ile czastek jest w drodze: to, co kapie nad lustrem, jeszcze do niego nie doszlo i nie moze ubywac z basenu.
+    fn rain(&self, taps: &[Tap]) -> usize {
+        let y = self.line();
+        let sum: f32 = taps.iter().filter(|t| t.water > 0.0).map(|t| {
+            let r = self.local(t.r);
+            let fall = y - 0.5 * (r[1] + r[3]);
+            if fall < 1.0 { return 0.0 }
+            t.water * TICK / (self.big * self.big) * REST * (2.0 * fall * self.big / PULL).sqrt() / TICK
+        }).sum();
+        sum as usize
+    }
     fn seed(&mut self, dice: &mut Dice) {
         self.drops.clear();
         self.press.fill(0.0);
@@ -294,7 +333,7 @@ impl Tank {
                 });
             }
         }
-        let goal = if self.want.level.is_some() { self.room() } else { 0 };
+        let goal = if self.want.level.is_some() { self.room() + self.rain(&taps) } else { 0 };
         let have = self.drops.len();
         let pace = goal / 60 + 6;
         if have > goal {
@@ -352,8 +391,8 @@ impl Tank {
         }
         for b in &self.bubbles {
             let n = self.cell(b.p);
-            // Slabiej niz naprawde, bo inaczej wrzaca woda wylatuje pod sam dach zbiornika.
-            let k = g * if b.big { 0.35 } else { 0.09 };
+            // Slabiej niz naprawde, bo inaczej wrzaca woda kreci sie w kolko i lustro staje na skos.
+            let k = g * if b.big { 0.18 } else { 0.045 };
             self.v.a[n] -= k * 0.5;
             self.v.a[n + w] -= k * 0.5;
         }
@@ -361,17 +400,15 @@ impl Tank {
         // --- cisnienie ---
         self.grow.fill(0.0);
         for t in taps.iter().filter(|t| t.water != 0.0) { let r = self.local(t.r); self.spread(r, t.water * much, WET); }
-        let calm = self.want.boil < 0.005 && taps.iter().all(|t| t.water == 0.0 && t.gas == 0.0);
         for n in 0..w * h {
             if self.what[n] != WET { continue }
             if self.crowd[n] > REST { self.grow[n] += (0.35 * (self.crowd[n] / REST - 1.0)).min(0.5) }
             // Rzadkie miejsce w glebi musi sie z powrotem scisnac, bo inaczej woda z czasem puchnie.
-            // We wrzacej i mieszanej wodzie to samo robiloby duze dziury.
-            else if calm && n >= w && n + w < w * h && n % w > 0 && n % w + 1 < w && [n - 1, n + 1, n - w, n + w].iter().all(|k| self.what[*k] == WET) {
+            else if n >= w && n + w < w * h && n % w > 0 && n % w + 1 < w && [n - 1, n + 1, n - w, n + w].iter().all(|k| self.what[*k] == WET) {
                 self.grow[n] -= 0.1 * (1.0 - self.crowd[n] / REST);
             }
         }
-        project(w, h, &mut self.u, &mut self.v, &mut self.press, &self.what, WET, GAS, self.want.open, &self.grow, 16);
+        project(w, h, &mut self.u, &mut self.v, &mut self.press, &self.what, WET, GAS, self.want.open, &self.grow, 12);
 
         // --- z powrotem na czastki ---
         let pull = |e: &Edge, old: &[f32], p: V2, v: f32| {
@@ -396,7 +433,7 @@ impl Tank {
         let rise = 85.0 * dt / self.big;
         let (what, cell) = (&self.what, |p: V2| (p[1].max(0.0) as usize).min(h - 1) * w + (p[0].max(0.0) as usize).min(w - 1));
         self.bubbles.retain_mut(|b| {
-            let q = [b.p[0] + u.at(b.p) + 0.12 * dice.side(), b.p[1] + 0.6 * v.at(b.p) - rise * (0.6 + 0.8 * dice.roll())];
+            let q = [b.p[0] + 0.5 * u.at(b.p) + 0.12 * dice.side(), b.p[1] + 0.6 * v.at(b.p) - rise * (0.6 + 0.8 * dice.roll())];
             let n = cell(q);
             if what[n] == WALL { b.p[1] -= rise; return what[cell(b.p)] == WET && b.p[1] > 0.1 }
             b.p = q;
@@ -523,7 +560,21 @@ impl Tank {
     }
     /// Liczba czastek i ile ich powinno byc; do testow.
     pub fn sum(&self) -> (usize, usize) {
-        (self.drops.len(), self.room())
+        (self.drops.len(), self.room() + self.rain(&self.want.taps))
+    }
+    /// Jaka czesc oczek co najmniej `gap` pod lustrem jest bez wody i jaka czesc tyle samo nad nim ja ma; do testow.
+    pub fn mess(&self, gap: f32) -> (f32, f32) {
+        let y = self.line();
+        let part = |deep: bool, bad: u8| {
+            let all: Vec<u8> = (0..self.w * self.h).filter(|n| { let j = (n / self.w) as f32; if deep { j >= y + gap } else { j + 1.0 <= y - gap } }).map(|n| self.what[n]).filter(|k| *k != WALL).collect();
+            all.iter().filter(|k| **k == bad).count() as f32 / all.len().max(1) as f32
+        };
+        (part(true, GAS), part(false, WET))
+    }
+    /// O ile oczek lewa strona lustra stoi wyzej niz prawa; do testow.
+    pub fn slope(&self) -> f32 {
+        let high = |a: usize, b: usize| (a..b).map(|i| (0..self.h).find(|j| self.what[j * self.w + i] == WET).unwrap_or(self.h) as f32).sum::<f32>() / (b - a) as f32;
+        high(self.w * 3 / 4, self.w - 1) - high(1, self.w / 4)
     }
     pub fn mist(&self) -> usize {
         self.puffs.len()

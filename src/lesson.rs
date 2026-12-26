@@ -50,7 +50,11 @@ mod rods;
 mod shifts;
 #[path = "lesson_blocks.rs"]
 mod blocks;
+#[path = "lesson_spares.rs"]
+mod spares;
 pub use blocks::settle;
+#[path = "lesson_same.rs"]
+mod same;
 
 /// Przylacze w projekcie: rodzaj elementu i numer przylacza.
 pub type Spot = (Kind, usize);
@@ -170,6 +174,8 @@ pub struct Step {
     advice: Option<fn(&App) -> Option<(&'static str, &'static str)>>,
     /// Program, od ktorego zaczyna sie krok, po polsku i po angielsku.
     pub code: Option<&'static [&'static str; 2]>,
+    /// Elektrownia, w ktorej dzieje sie lekcja od tego kroku: kazde uruchomienie stawia ja od nowa.
+    site: Option<fn() -> Plan>,
 }
 
 pub struct Course {
@@ -209,7 +215,7 @@ impl Course {
     }
     /// Niby-dyzur, jezeli to lekcja o dyzurze.
     pub fn duty(&self, p: &mut Plant) -> Option<Shift> {
-        match self.given { Given::Shift(fault) if shifts::ours(fault) => Some(shifts::post(p, fault)), Given::Shift(fault) => Some(Shift::drill(p.electric, fault)), Given::Night => Some(Shift::night(p)), Given::Evening => Some(Shift::evening(p)), Given::Twins => Some(blocks::post()), _ => None }
+        match self.given { Given::Shift(fault) if shifts::ours(fault) => Some(shifts::post(p, fault)), Given::Shift(fault) => Some(Shift::drill(p.electric, fault)), Given::Night => Some(Shift::night(p)), Given::Evening => Some(Shift::evening(p)), Given::Twins => Some(blocks::post()), Given::Purse(..) => Some(spares::post(p)), Given::Crisis(_) => Some(same::post(p)), _ => None }
     }
     /// Lekcja o dwoch blokach: obok rysunku czeka drugi taki sam.
     pub fn twins(&self) -> bool {
@@ -254,18 +260,22 @@ enum Given {
     Evening,
     /// Dwie gotowe elektrownie dla jednego miasta i wspolny dyzur.
     Twins,
+    /// Ta elektrownia i dyzur, na ktorym kroki lekcji wywoluja nagla awarie.
+    Crisis(fn() -> Plan),
     /// Gotowiec z tego zlecenia.
     Order(usize),
     /// Gotowa elektrownia bez tych elementow i ich rur, a takze bez rur, ktore gracz ma polozyc sam; wzorem jest cala.
     Less(fn() -> Plan, &'static [Kind]),
     /// Gotowa elektrownia do poprawienia; wzorem jest poprawiona.
     Fix(fn() -> Plan),
+    /// Ta elektrownia i tyle mln zl na nowe pompy.
+    Purse(fn() -> Plan, f64),
     /// Warsztat: jeden element, a reszta magiczna.
     Bench(Rig),
 }
 
 const fn s(title: &'static str, text: &'static str, goal: Goal) -> Step {
-    Step { title, text, goal, hold: 0, calm: false, show: None, halt: false, raw: false, fresh: false, hint: None, crew: None, guide: None, needs: &[], advice: None, code: None }
+    Step { title, text, goal, hold: 0, calm: false, show: None, halt: false, raw: false, fresh: false, hint: None, crew: None, guide: None, needs: &[], advice: None, code: None, site: None }
 }
 impl Step {
     const fn hold(self, hold: usize) -> Step {
@@ -300,6 +310,9 @@ impl Step {
     }
     const fn code(self, code: &'static [&'static str; 2]) -> Step {
         Step { code: Some(code), ..self }
+    }
+    const fn site(self, make: fn() -> Plan) -> Step {
+        Step { site: Some(make), ..self }
     }
     /// Czy to zadanie z podpowiedzia.
     pub fn quiz(&self) -> bool {
@@ -364,7 +377,7 @@ fn dial<const N: usize>(r: &Run) -> f64 {
 /// Numery lekcji sa zapisane u graczy, wiec nowe dochodza na koncu tablicy.
 pub const CHAPTERS: [(&str, &[usize]); 10] = [
     ("Od czajnika do prądu", &[6, 7, 9, 10, 0, 8, 1, 2, 3]),
-    ("Części elektrowni", &[39, 24, 40, 25, 52, 26, 27, 28]),
+    ("Części elektrowni", &[39, 24, 40, 25, 52, 26, 27, 28, 70]),
     ("Rodzaje reaktorów", &[14, 5, 15, 16, 13, 17]),
     ("Budowa reaktorów", &[37, 38, 57, 43, 41, 42, 44]),
     ("Paliwo", &[11, 12, 30, 31, 32, 33]),
@@ -372,14 +385,14 @@ pub const CHAPTERS: [(&str, &[usize]); 10] = [
     ("Awarie", &[4, 47, 48, 69, 61, 62, 54, 51, 46]),
     ("Praca dla miasta", &[55, 58, 56, 23, 63, 64, 68, 67]),
     ("Programowanie", &[59, 60, 65, 66]),
-    ("Wielkie wypadki", &[20, 21, 29, 22]),
+    ("Wielkie wypadki", &[20, 21, 71, 29, 22]),
 ];
 /// Wszystkie lekcje w kolejnosci z listy.
 pub fn order() -> impl Iterator<Item = usize> {
     CHAPTERS.iter().flat_map(|c| c.1.iter().copied())
 }
 
-pub static COURSES: [Course; 70] = [
+pub static COURSES: [Course; 72] = [
     Course {
         name: "Zbuduj pierwszy reaktor",
         about: "Od pustej kartki do działającego reaktora w basenie.",
@@ -774,6 +787,8 @@ pub static COURSES: [Course; 70] = [
     blocks::TWO,
     shifts::TWO_WATERS,
     rods::FOAM_ROD,
+    spares::SPARE,
+    same::SAME,
 ];
 
 pub struct Lesson {
@@ -809,7 +824,7 @@ impl Lesson {
         let model = match COURSES[n].given {
             Given::Kettle => Plan::kettle(),
             Given::Bench(rig) => Plan::workshop(rig),
-            Given::Fix(make) | Given::Less(make, _) => make(),
+            Given::Fix(make) | Given::Less(make, _) | Given::Purse(make, _) | Given::Crisis(make) => make(),
             // Inna nazwa, zeby Zapisz nie nadpisalo prawdziwego zlecenia gracza.
             Given::Order(n) => { let p = crate::order::begin(n); Plan { name: format!("{} (lekcja)", p.name), ..p } }
             _ => Plan::preset(COURSES[n].fuel),
@@ -851,6 +866,11 @@ impl Lesson {
     /// Wyniki odbioru, jezeli od tamtej pory nic sie na rysunku nie zmienilo.
     pub fn marks(&self, plan: &Plan) -> Option<(&[(Case, bool)], usize)> {
         self.graded.as_ref().filter(|g| g.0 == *plan).map(|g| (&g.1[..], g.2))
+    }
+    /// Elektrownia, ktora ma teraz stanac po uruchomieniu; nic, gdy zostaje rysunek gracza.
+    pub fn site(&self) -> Option<Plan> {
+        self.step()?;
+        self.course().steps[..=self.at].iter().rev().find_map(|s| s.site).map(|make| make())
     }
     /// Biezacy krok albo nic, gdy lekcja jest skonczona.
     pub fn step(&self) -> Option<&'static Step> {
@@ -907,7 +927,7 @@ impl Lesson {
     pub fn sheet(&self) -> Plan {
         let mut p = self.model.clone();
         match self.course().given {
-            Given::All | Given::Shift(_) | Given::Night | Given::Evening | Given::Twins | Given::Order(_) | Given::Bench(Rig::Power) => return p,
+            Given::All | Given::Shift(_) | Given::Night | Given::Evening | Given::Twins | Given::Order(_) | Given::Purse(..) | Given::Crisis(_) | Given::Bench(Rig::Power) => return p,
             Given::Fix(_) => return Plan::preset(self.course().fuel),
             Given::Bench(rig) => {
                 p.items.retain(|i| i.kind == Kind::Vessel || rig == Rig::Steam && i.kind == Kind::Core);
@@ -1094,6 +1114,8 @@ impl Goal {
             Try(_) if design && paused => ("Czas stoi.", "60×"),
             // Dwa bloki: powod moze byc w tym, ktorego nie widac.
             Do(..) | Try(_) if a.twin.is_some() && advice(a).is_some() => return advice(a),
+            // Zapasowe pompy: liczy sie to, co kupil gracz.
+            Do(..) | Try(_) if a.lesson.as_ref().is_some_and(|l| l.purse(&a.plan).is_some()) && advice(a).is_some() => return advice(a),
             Do(..) | Set(..) | Try(_) | Write(..) | Fly(..) if spoiled(a) => ("Coś się zepsuło i tak tej lekcji nie skończysz. Spróbuj jeszcze raz.", again),
             _ if need(a).is_some() => return need(a),
             // Dyzur: ekipa pojechala nie tam, a lekcja umie powiedziec, dlaczego to nie to miejsce.

@@ -308,7 +308,11 @@ fn shade(i: V) -> Out {
 fn fs(i: V) -> Out {
     var o = shade(i);
     // Rura nie jest przegroda: gaz przechodzi przed nia, a para w srodku to tylko barwa.
-    if (i.alt.z > 0.5 && (i.geo.x < 1.5 || i.geo.x > 7.5)) {
+    if (i.alt.z > 1.5 && u32(i.mat.x) == 23u) {
+        // Gaz zamkniety w wymienniku albo pusta rurka: dla pary obok to przegroda.
+        if (o.col.a < 0.5) { o.col = vec4f(lin(vec3f(0.07, 0.09, 0.11)), 1.0); }
+        if (o.stuff.z < 2.5) { o.stuff = vec4f(0.0, 0.0, 2.0, 1.0); }
+    } else if (i.alt.z > 0.5 && (i.geo.x < 1.5 || i.geo.x > 7.5)) {
         if (u32(i.mat.x) == 2u && o.col.a > 0.5) { o.col = vec4f(mix(o.col.rgb, lin(vec3f(0.66, 0.72, 0.76)), clamp(o.stuff.z, 0.0, 0.85)), 1.0); }
         o.stuff = vec4f(0.0);
     }

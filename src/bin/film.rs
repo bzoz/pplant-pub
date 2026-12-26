@@ -228,6 +228,8 @@ fn main() {
                 "step" => {
                     app.plan = app.lesson.as_ref().unwrap().model.clone();
                     app.check = app.plan.check();
+                    // Lekcja moze miec w tym kroku inna elektrownie.
+                    app.lesson.as_mut().unwrap().at = num(1) as usize;
                     app.start();
                     let l = app.lesson.as_mut().unwrap();
                     (l.at, l.launched) = (num(1) as usize, 1);
@@ -335,6 +337,11 @@ fn main() {
                     (p.ruptured, p.hole) = (true, Some(Break::Water(0.02 * p.spec.area)));
                 }
                 "hatch" => app.run.as_mut().unwrap().plant.hatch = true,
+                // Prety recznie do tej glebokosci; z drugim slowem takze bez zabezpieczen.
+                "rods" => {
+                    let r = app.run.as_mut().unwrap();
+                    (r.plant.auto, r.plant.guard, r.rods_goal) = (false, c.len() < 3, num(1) as f64);
+                }
                 "night" => app.run.as_mut().unwrap().night(),
                 "off" => {
                     let p = &mut app.run.as_mut().unwrap().plant;
@@ -389,6 +396,7 @@ fn main() {
                     let r = app.spot.expect("nic nie jest podswietlone");
                     input.mouse = [r[0] + r[2] * if c.len() > 1 { num(1) } else { 0.5 }, r[1] + r[3] / 2.0];
                     (input.pressed, input.left, input.released) = (true, c.len() > 1, c.len() == 1);
+                    input.tap = input.released;
                 }
                 "ask" => app.lesson.as_mut().unwrap().asked = true,
                 "up" => (input.left, input.released) = (false, true),

@@ -4,7 +4,7 @@ use crate::fluid::{Dice, Fill, Flow, Form, Strip, Tank, Tap, Want, CELL, TICK};
 use crate::paint::V2;
 use crate::plan::{Check, Fuel, Item, Kind, Pipe, Plan, Role};
 use crate::plant::Plant;
-use crate::scene::{bends, curve, gap, pipe_width, snake, surface, utube, warmth, Bend, Motion};
+use crate::scene::{bends, curve, ducts, gap, pipe_width, radiant, risers, snake, surface, utube, warmth, Bend, Motion};
 use std::collections::HashMap;
 use Kind::*;
 
@@ -172,6 +172,11 @@ impl Sight<'_> {
         out
     }
 
+    /// Naczynie, w ktorym woda wrze. Zasilajaca wchodzi przez dziurkowany pierscien, a nie jednym strumieniem: ten krecilby cala woda w kolko i lustro stawaloby na skos.
+    fn ring(&self, i: &Item, wall: f32, skip: &[Role]) -> Vec<Tap> {
+        self.taps(i, wall, skip).into_iter().map(|t| Tap { v: t.v.map(|v| 0.3 * v), ..t }).collect()
+    }
+
     /// Naczynie: ksztalt, prostokat, ktory sie liczy, i to, co ma w nim byc.
     fn vat(&self, i: &Item) -> Option<(Form, [f32; 4], Want)> {
         let (p, plan, b) = (self.p, self.plan, i.bounds());
@@ -187,7 +192,7 @@ impl Sight<'_> {
                     level: Some(y).filter(|_| !p.fallen),
                     warm: warmth(if p.spec.heavy { p.bath.t } else { p.water_t() }),
                     steam: if p.pressure() < 2.0 { 0.25 } else { 1.0 }, cream: 1.0, boil, zone, open: false,
-                    taps: if p.spec.heavy { vec![] } else { self.taps(i, 11.0, &[]) },
+                    taps: if p.spec.heavy { vec![] } else { self.ring(i, 11.0, &[]) },
                 };
                 (round(11.0, curve(plan, i)), inset(11.0), want)
             }
@@ -197,7 +202,7 @@ impl Sight<'_> {
                     steam: if p.vessel.s.p < 2.0 { 0.25 } else { 1.0 }, cream: 1.0,
                     boil: (p.primary.given / p.spec.rated * 0.5).clamp(0.0, 0.55) as f32,
                     zone: [b[0] + 0.25 * i.size[0], b[1] + 0.42 * i.size[1], b[2] - 0.25 * i.size[0], b[1] + 0.88 * i.size[1]], open: false,
-                    taps: self.taps(i, 9.0, &[Role::HotLeg, Role::ColdLeg]),
+                    taps: self.ring(i, 9.0, &[Role::HotLeg, Role::ColdLeg]),
                 };
                 (round(9.0, curve(plan, i)), inset(9.0), want)
             }
@@ -377,7 +382,18 @@ impl Fluid {
                     _ => { let t = Tank::new(form, b, cell, want, &mut self.dice); self.tanks.insert((i.id, 0), t); }
                 }
             } else { self.tanks.remove(&(i.id, 0)); }
-            if let Some((pts, w, want)) = s.inner(i) { self.lane((i.id, 1), &pts, w, [0.0; 2], want, i.kind == Turbine && i.flip) }
+            if let Some((pts, w, want)) = s.inner(i) {
+                self.lane((i.id, 1), &pts, w, [0.0; 2], want, i.kind == Turbine && i.flip);
+                // Ten sam wymiennik w przekroju: komory i osobne rurki.
+                for (n, d) in ducts(i).into_iter().enumerate() {
+                    let warm = d.warm.map(|u| want.warm[0] + (want.warm[1] - want.warm[0]) * u);
+                    self.lane((i.id, 3 + n as u8), &d.pts, d.w, [0.0; 2], Flow { v: want.v * d.pace, warm, ..want }, false);
+                }
+            }
+        }
+        let hot = radiant(s.p);
+        for (n, pts) in risers(s.plan).iter().enumerate() {
+            self.lane((u32::MAX, n as u8 + 1), pts, 5.0, [0.0; 2], Flow { v: 8.0 + 30.0 * hot, warm: [0.1 + 0.4 * hot, 0.15 + 0.7 * hot], fill: Fill::Full, ..Default::default() }, false);
         }
         for q in &s.plan.pipes {
             let (role, fwd) = s.check.role(q.id);
@@ -395,7 +411,8 @@ impl Fluid {
         if let Some(l) = self.lanes.get_mut(&key) { l.strip.want = want; return }
         let (way, len) = bends(pts, w);
         let cell = self.cell;
-        let n = (((necks[0] + len + necks[1]) / cell).ceil() as usize + 1).min(SHEET[0] - 2);
+        // Zawor bierze z obrazu sasiedniej rury kawalek dlugi na pol swojej szerokosci, takze gdy sama rura jest krotsza.
+        let n = (((necks[0] + len + necks[1]).max(28.0) / cell).ceil() as usize + 1).min(SHEET[0] - 2);
         let m = (w / cell).round().max(1.0) as usize;
         let ys = heights(&way, necks[0], len, [pts[0][1], pts[pts.len() - 1][1]], n, m, w, cell);
         self.lanes.insert(key, Lane { strip: Strip::new(n, m, ys, cell, want, &mut self.dice), head: necks[0], len, flip });
@@ -485,6 +502,132 @@ mod tests {
         let (a, b) = std::thread::scope(|t| { let a = t.spawn(|| bulk(2.0)); let b = t.spawn(|| bulk(40.0)); (a.join().unwrap(), b.join().unwrap()) });
         println!("{a} {b}");
         assert!((a - 1.0).abs() < 0.1 && (b - a).abs() < 0.07, "{a} {b}");
+    }
+    /// Obraz zbiornikow przez `sec` sekund: najwieksza dziura pod lustrem, woda nad nim i sredni skos lustra. Pierwsze dwie sekundy sie nie licza.
+    fn unrest(plan: &Plan, mut r: crate::run::Run, sec: usize) -> Vec<(Kind, [f32; 3])> {
+        let check = plan.check();
+        let (mut f, mut sheet) = (Fluid::default(), vec![]);
+        let mut top: HashMap<Key, [f32; 3]> = HashMap::new();
+        for n in 0..sec * 60 {
+            r.step(TICK, plan);
+            // Na zajetym komputerze piksele zrobilyby sie wieksze, a tu maja byc zawsze te same.
+            (f.cost, f.rough) = (5.0, 1.0);
+            f.run(&Sight { plan, check: &check, p: &r.plant, m: r.motion }, 1, TICK, &mut sheet);
+            if n < 120 { continue }
+            for (k, t) in &f.tanks {
+                let (m, e) = (t.mess(3.0), top.entry(*k).or_default());
+                *e = [e[0].max(m.0), e[1].max(m.1), e[2] + t.slope().abs() / (sec * 60 - 120) as f32];
+            }
+        }
+        top.into_iter().map(|(k, v)| (plan.item(k.0).unwrap().kind, v)).filter(|(k, _)| matches!(k, Vessel | Boiler | Pressurizer)).collect()
+    }
+    /// Woda w zimnym reaktorze i wytwornicy stoi: nie robia sie w niej dziury i nie skacze pod dach.
+    #[test]
+    fn zimna_woda_stoi() {
+        std::thread::scope(|t| for fuel in Fuel::ALL { t.spawn(move || {
+            let plan = Plan::preset(fuel);
+            let Some(r) = crate::run::Run::cold(&plan.check(), &plan) else { return };
+            for (kind, v) in unrest(&plan, r, 12) {
+                println!("{fuel:?} {kind:?} {v:.3?}");
+                assert!(v[0] < 0.03 && v[1] < 0.01 && v[2] < 1.0, "{fuel:?} {kind:?} {v:?}");
+            }
+        }); });
+    }
+    /// Wzrost mocy w oczach gracza: pecherzy szybko przybywa, a lustro nie staje na skos.
+    #[test]
+    fn lustro_nie_staje_na_skos() {
+        let plan = Plan::preset(Fuel::Bwr);
+        let check = plan.check();
+        let mut r = crate::run::Run::cold(&check, &plan).unwrap();
+        while r.plant.time < 17770.0 {
+            r.plant.run(1.0);
+            if r.plant.vessel.s.p > 0.985 * r.plant.spec.pressure && !r.plant.turbine_on { r.plant.roll() }
+            if r.plant.in_step() { r.plant.sync() }
+        }
+        r.speed = 60.0;
+        let (mut f, mut sheet, mut sum) = (Fluid::default(), vec![], 0.0);
+        for n in 0..24 * 60 {
+            r.step(TICK, &plan);
+            (f.cost, f.rough) = (5.0, 1.0);
+            f.run(&Sight { plan: &plan, check: &check, p: &r.plant, m: r.motion }, 1, TICK, &mut sheet);
+            let t = f.tanks.iter().find(|(k, _)| plan.item(k.0).unwrap().kind == Vessel).unwrap().1;
+            if n >= 480 { sum += t.slope() / 960.0 }
+        }
+        println!("{:.0} MW, para {:.3}, skos {sum:.1}", r.plant.power(), r.plant.void);
+        assert!(r.plant.void > 0.35 && sum.abs() < 3.0, "skos {sum:.1}");
+    }
+    /// Caly rozruch BWR: na kazdym etapie lustro jest tam, gdzie mowi model, takze gdy woda juz wrze i doplywa swieza.
+    #[test]
+    fn woda_nie_ucieka_przy_rozruchu() {
+        let plan = Plan::preset(Fuel::Bwr);
+        let check = plan.check();
+        let mut p = crate::run::Run::cold(&check, &plan).unwrap().plant;
+        std::thread::scope(|t| for at in [3400.0, 9000.0, 17200.0, 17500.0, 17740.0, 17800.0, 17900.0, 18600.0] {
+            while p.time < at {
+                p.run(1.0);
+                if p.vessel.s.p > 0.985 * p.spec.pressure && !p.turbine_on { p.roll() }
+                if p.in_step() { p.sync() }
+            }
+            let mut r = crate::run::Run::cold(&check, &plan).unwrap();
+            r.plant = p.clone();
+            let plan = &plan;
+            t.spawn(move || {
+                let (mw, void) = (r.plant.power(), r.plant.void);
+                for (kind, v) in unrest(plan, r, 20) {
+                    println!("{at} s, {mw:.0} MW, para {void:.3}: {kind:?} {v:.3?}");
+                    assert!(v[0] < 0.03 && v[1] < 0.12 && v[2] < 3.0, "{at} s, {mw:.0} MW: {v:?}");
+                }
+            });
+        });
+        assert!(p.power() > 0.95 * p.spec.rated);
+    }
+    /// W widoku realistycznym woda i hel w wymiennikach tez sa z policzonych pikseli: w rurkach, komorach i kroccach, i plyna.
+    #[test]
+    fn w_wymiennikach_plyna_czastki() {
+        use crate::scene::{Look, Scene};
+        for fuel in Fuel::ALL {
+            let plan = Plan::preset(fuel);
+            let (f, p, check) = watch(&plan, 1.0, |_| {});
+            let (later, ..) = watch(&plan, 1.1, |_| {});
+            let mut paint = crate::paint::Paint::new();
+            Scene { p: &mut paint, plan: &plan, check: &check, run: Some((&p, Motion::default())), fluid: Some(&f), look: Look::Real, org: [0.0; 2], zoom: 1.0, ui: 1.0, time: 0.0 }.draw_items();
+            let shaft = plan.shaft().map(|b| ([b, [b[0] + 25.0, b[1], b[2] - 25.0, b[3]]], 2));
+            for (name, b, skip, parts) in plan.items.iter().filter_map(|i| Some((format!("{:?}", i.kind), i.bounds(), [f32::MAX; 4], if ducts(i).is_empty() { return None } else { ducts(i).len() })))
+                .chain(shaft.map(|(b, n)| ("szyb".into(), b[0], b[1], n))) {
+                let within = |b: [f32; 4], s: &crate::paint::Shape| {
+                    let c = if s.geo[0] > 7.5 { [s.ab[0], s.ab[1]] } else { [(s.ab[0] + s.ab[2]) / 2.0, (s.ab[1] + s.ab[3]) / 2.0] };
+                    c[0] > b[0] && c[0] < b[2] && c[1] > b[1] && c[1] < b[3]
+                };
+                let count = |m: &[f32]| paint.shapes.iter().filter(|s| m.contains(&s.mat[0]) && within(b, s) && !within(skip, s)).count();
+                // 1, 2 i 8 to wzory liczone na karcie: woda, para i woda w rurze.
+                let (drawn, plain) = (count(&[23.0]), count(&[1.0, 2.0, 8.0]));
+                assert!(plain == 0 && drawn >= parts, "{fuel:?}, {name}: {drawn} z czastek, {plain} bez, kawalkow {parts}");
+            }
+            for (k, l) in f.lanes.iter().filter(|(k, _)| k.1 > 2 || k.0 == u32::MAX) {
+                assert!(l.strip.want.v != 0.0 && l.strip.img != later.lanes[k].strip.img, "{fuel:?}, {k:?}: stoi");
+            }
+        }
+    }
+    /// Odwrocony wymiennik ma te same rurki i komory w lustrzanym odbiciu.
+    #[test]
+    fn odwrocony_wymiennik_jest_lustrem() {
+        for fuel in Fuel::ALL {
+            for i in &Plan::preset(fuel).items {
+                let c = i.center()[0];
+                for (a, b) in ducts(i).iter().zip(&ducts(&Item { flip: !i.flip, ..i.clone() })) {
+                    let ends = |d: &crate::scene::Duct| { let mut e = [d.pts[0], d.pts[d.pts.len() - 1]]; if d.pace < 0.0 { e.reverse() } e };
+                    let (a, b) = ((ends(a), a.w), (ends(b).map(|q| [2.0 * c - q[0], q[1]]), b.w));
+                    assert!(a.1 == b.1 && (0..2).all(|k| (a.0[k][0] - b.0[k][0]).abs() + (a.0[k][1] - b.0[k][1]).abs() < 0.01), "{fuel:?}, {:?}: {a:?}, a w lustrze {b:?}", i.kind);
+                }
+            }
+        }
+    }
+    /// Zawor pokazuje kawalek sasiedniej rury. Gdy rura jest bardzo krotka, nie moze pokazac cudzej.
+    #[test]
+    fn krotka_rura_starcza_na_zawor() {
+        let mut f = Fluid::default();
+        f.lane((1, 2), &[[0.0, 0.0], [10.0, 0.0]], 22.0, [0.0; 2], Flow::default(), false);
+        assert!(f.lanes[&(1, 2)].strip.n as f32 * f.cell >= Valve.size()[0] / 2.0);
     }
     /// Rura przed pompa stojaca nad woda napelnia sie tylko do lustra, a dalej jest pusta.
     #[test]
