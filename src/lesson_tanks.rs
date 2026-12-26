@@ -15,8 +15,9 @@ fn pwr() -> Plan {
 /// Gotowy PWR z azotem tuz obok reaktora, w obudowie, jak w prawdziwych elektrowniach.
 fn stocked() -> Plan {
     let mut p = pwr();
-    let a = p.add(Kind::Accumulator, [70.0, 330.0]);
+    let a = p.add(Kind::Accumulator, [70.0, 250.0]);
     if let Some(v) = p.first(Kind::Vessel).map(|v| v.id) { p.join((a, 0), (v, 3), &[]); }
+    p.arm(a);
     p
 }
 
@@ -107,6 +108,7 @@ pub const TANKS: Course = Course {
         s("Postaw mniejszy zbiornik", "Wytwornica gotowa. Teraz zapas wody na wypadek, gdyby pękła rura i reaktor zaczął ją tracić.", Shell(Kind::Accumulator)),
         s("Wpuść azot", "Ściśnięty gaz naciska na wodę i sam ją wypchnie. Nie potrzebuje pompy ani prądu.", Fit(Fill::Gas, Kind::Accumulator)),
         s("Połącz go z reaktorem", "Teraz ta woda czeka. Ruszy dopiero wtedy, gdy ciśnienie w reaktorze będzie niższe niż w zbiorniku.", Join(Role::Reserve, (Kind::Accumulator, 0), (Kind::Vessel, 3), &[])),
+        s("Wstaw zawór", "Pompy tu nie trzeba, ale wodę musi się dać zatrzymać. Ten zawór jest zawsze otwarty, a zamyka go przycisk Azot.", Gear(Kind::Valve, Role::Reserve)),
         s("Uruchom elektrownię", "Najpierw wytwornica. Zobacz, czy robi parę.", Start),
         s("Sprawdź wytwornicę", "Działa: woda wokół rurek wrze, a jej para kręci turbiną. Gdyby zbiornik leżał, z tymi samymi rurkami zostałby skraplaczem.", Read).show(boiler),
         s("Wyłącz wtrysk", "To drugi zapas wody, ale z pompą. Udamy, że się zepsuła. Zostaje tylko twój zbiornik z azotem.", Do("Wtrysk awaryjny", |a| plant(a, |p| !p.injection_ok))),

@@ -5,7 +5,7 @@ use crate::clad::Clad;
 use crate::auto::Rule;
 use crate::pilot::Program;
 use crate::plant::bench::Rig;
-use crate::plant::{Circle, Fit, Plant, Pump as Motor, Source, Spec, Unit, BWR, DRAFT, HEAVY, KETTLE, LIDDED, MAGIC, PEBBLE, POOL, PWR, RBMK, ROCKET, SUB};
+use crate::plant::{Circle, Fit, Line, Plant, Pump as Motor, Source, Spec, Unit, BWR, DRAFT, HEAVY, KETTLE, LIDDED, MAGIC, PEBBLE, POOL, PWR, RBMK, ROCKET, SUB};
 use serde::{Deserialize, Serialize};
 #[path = "plan_rocket.rs"]
 mod rocket;
@@ -245,7 +245,7 @@ impl Kind {
             Pump => "Tłoczy wodę w stronę strzałki.",
             Valve => "Zamyka rurę.",
             Relief => "Otwiera się sam, gdy ciśnienie w reaktorze jest za duże.",
-            Injection => "Zapas zimnej wody i pompa. Rusza, gdy w reaktorze brakuje wody.",
+            Injection => "Zapas zimnej wody na awarię. Na rurze do reaktora musi stać pompa i zawór. Rusza sam, gdy w reaktorze brakuje wody.",
             Turbine => "Para rozpręża się na łopatkach i kręci wałem.",
             Generator => "Zamienia obroty wału na prąd. Postaw go na końcu wału turbiny.",
             Condenser => "Skrapla parę po turbinie. Zimna woda płynie w rurkach w środku.",
@@ -417,7 +417,7 @@ pub struct Pipe {
     pub via: Vec<V2>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Plan {
     pub name: String,
     pub unit: f32,
@@ -435,6 +435,16 @@ pub struct Plan {
     /// Warsztat z samouczka: tylko jeden element, reszta jest magiczna.
     #[serde(skip)]
     pub bench: Option<Rig>,
+    /// Ktora wersja gry zapisala projekt. Starsze zapisy nie maja tego pola.
+    #[serde(default)]
+    pub age: u32,
+}
+/// Od tej wersji na rurze wtrysku stoja pompa i zawor.
+const AGE: u32 = 1;
+impl Default for Plan {
+    fn default() -> Self {
+        Plan { name: String::new(), unit: 0.0, items: vec![], pipes: vec![], rules: None, program: None, hull: None, bench: None, age: AGE }
+    }
 }
 
 /// Ile okretu widac dookola silowni w zwyklym widoku: kawalek wyrzutni, morze nad kadlubem, glowna turbina i dno.
@@ -547,6 +557,10 @@ pub struct Check {
     /// Zasilanie awaryjne, zbiorniki pod azotem i filtry; czy jest drugi wtrysk.
     pub units: Vec<Unit>,
     pub spare: bool,
+    /// Zbiorniki wtrysku, z ktorych woda dojdzie do reaktora.
+    pub lines: Vec<Line>,
+    /// Azot da sie odciac: na jego rurze stoi zawor.
+    pub shut: bool,
     /// Automatyka ulozona przez gracza.
     pub rules: Option<Vec<Rule>>,
     pub program: Option<Program>,
@@ -592,6 +606,7 @@ impl Check {
         p.pumps = self.pumps.clone();
         p.backup.units = self.units.clone();
         p.backup.spare = self.spare;
+        p.backup.lines = self.lines.clone();
         if let Some(r) = &self.rules { p.rules = r.clone() }
         Some(p)
     }
@@ -749,6 +764,18 @@ pub fn route(a: &Socket, b: &Socket, via: &[V2]) -> Vec<V2> {
     pts
 }
 
+/// Czy prostokaty na siebie zachodza.
+fn touch(a: [f32; 4], b: [f32; 4]) -> bool {
+    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+}
+/// Jaka czesc zapasu musi byc w zbiorniku wtrysku, zeby siegala pompy na wysokosci `y`. Pelny ma lustro na jednej piatej wysokosci, a pusty przy wylocie.
+fn intake(t: &Item, y: f32) -> f64 {
+    ((t.at[1] + OUT * t.size[1] - y) / ((OUT - FULL) * t.size[1])).max(0.0) as f64
+}
+/// Gdzie jest lustro pelnego zbiornika wtrysku i gdzie jego wylot, liczac od gory.
+pub const FULL: f32 = 0.2;
+pub const OUT: f32 = 0.8;
+
 /// Odleglosc punktu od odcinka.
 pub fn dist(p: V2, a: V2, b: V2) -> f32 {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
@@ -802,7 +829,98 @@ impl Plan {
         let i = self.item_mut(new)?;
         (i.id, i.size, i.fuel) = (id, old.size, old.fuel);
         i.flip = match kind { Injection | Accumulator => side > 0.0, Boiler => side < 0.0, _ => false };
+        if kind == Injection { self.outfit(id) }
         Some(kind)
+    }
+    /// Pompa i zawor od razu przy wylocie nowego wtrysku. Reaktor laczy gracz.
+    fn outfit(&mut self, id: u32) {
+        let Some(s) = self.end((id, 0)) else { return };
+        // W bok od wylotu, a gdy tam cos stoi, to w dol albo w gore.
+        let ways = [[s.dir; 2], [s.dir, [0.0, 1.0]], [s.dir, [0.0, -1.0]]];
+        let spots = ways.map(|w| {
+            let on = |d: f32, k: Kind| {
+                let (a, b) = if w[0] == w[1] { (d, 0.0) } else { (30.0, d - 5.0) };
+                let c = [s.at[0] + w[0][0] * a + w[1][0] * b, s.at[1] + w[0][1] * a + w[1][1] * b];
+                let rot = DIRS.iter().position(|&x| x == w[1]).unwrap() as u8;
+                Item { id: 0, kind: k, at: [c[0] - k.size()[0] / 2.0, c[1] - k.size()[1] / 2.0], size: k.size(), rot, flip: false, power: 1.0, fuel: Fuel::default(), enrich: 0.0, clad: Clad::default(), blunt: false }
+            };
+            [on(45.0, Pump), on(105.0, Valve)]
+        });
+        let busy = |g: &[Item; 2]| g.iter().filter(|g| self.items.iter().any(|i| i.kind != Containment && i.id != id && touch(g.bounds(), i.bounds()))).count();
+        let [pump, valve] = spots.iter().min_by_key(|g| busy(g)).unwrap().clone().map(|g| {
+            let new = self.add(g.kind, g.at);
+            self.item_mut(new).unwrap().rot = g.rot;
+            new
+        });
+        self.join((id, 0), (pump, 0), &[]);
+        self.join((pump, 1), (valve, 0), &[]);
+    }
+    /// Zbiornik z woda awaryjna, od ktorego idzie ten ciag rur.
+    fn tank(&self, c: &Chain) -> Option<u32> {
+        c.pipes.iter().filter_map(|q| self.pipes.iter().find(|p| p.id == q.0)).flat_map(|p| [p.from.0, p.to.0]).find(|&e| self.item(e).is_some_and(|i| matches!(i.kind, Injection | Accumulator)))
+    }
+    /// Pompy na rurach wody awaryjnej: maja wspolny przelacznik wtrysku, wiec nie dostaja numerow.
+    pub fn standby(&self) -> Vec<u32> {
+        self.chains().iter().filter(|c| self.tank(c).is_some()).flat_map(|c| &c.gear).map(|g| g.0).filter(|&g| self.item(g).is_some_and(|i| i.kind == Pump)).collect()
+    }
+    /// Pompa albo zawor na rurze takiego zbiornika: kupuje sie je razem z nim.
+    pub fn kit(&self, id: u32) -> bool {
+        self.chains().iter().any(|c| c.gear.iter().any(|g| g.0 == id) && self.tank(c).is_some())
+    }
+    /// Dostawia na rurze zbiornika to, czego brakuje: wtryskowi pompe i zawor, a zbiornikowi pod azotem zawor.
+    pub fn arm(&mut self, tank: u32) {
+        let Some(t) = self.item(tank).cloned() else { return };
+        for k in [Pump, Valve] {
+            if k == Pump && t.kind != Injection { continue }
+            let find = |p: &Plan| p.chains().into_iter().find(|c| matches!(c.role, Role::Injection | Role::Reserve) && p.tank(c) == Some(tank));
+            let Some(c) = find(self) else { return };
+            let has = |p: &Plan, c: &Chain| c.gear.iter().any(|g| p.item(g.0).is_some_and(|i| i.kind == k));
+            if !has(self, &c) {
+                let Some((p, pipe, seg)) = self.spot(&t, &c, k) else { return };
+                self.insert(k, p, pipe, seg);
+            }
+            // Pompa ma tloczyc do reaktora, chocby rura byla narysowana od konca.
+            if k == Pump { for (g, f) in find(self).map_or(vec![], |c| c.gear) { if let Some(i) = self.item_mut(g).filter(|i| i.kind == Pump) { i.flip = !f } } }
+        }
+    }
+    /// Najlepsze miejsce na pompe albo zawor na tej rurze: wolne, a pompa nisko i blisko zbiornika.
+    fn spot(&self, t: &Item, c: &Chain, k: Kind) -> Option<(V2, u32, usize)> {
+        let half = k.size().map(|v| v / 2.0);
+        let mut best: Option<(f32, (V2, u32, usize))> = None;
+        let (mut gone, mut pumped) = (0.0, false);
+        for (n, &(id, fwd)) in c.pipes.iter().enumerate() {
+            let pts = self.path(self.pipes.iter().find(|p| p.id == id)?);
+            let last = pts.len() - 1;
+            for m in 0..last {
+                let seg = if fwd { m } else { last - 1 - m };
+                let (a, b) = if fwd { (pts[seg], pts[seg + 1]) } else { (pts[seg + 1], pts[seg]) };
+                let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+                let flat = (a[1] - b[1]).abs() < 0.5;
+                let mut d = 0.0;
+                while d <= len {
+                    let at = [a[0] + (b[0] - a[0]) * d / len.max(1.0), a[1] + (b[1] - a[1]) * d / len.max(1.0)];
+                    let h = if flat { half } else { [half[1], half[0]] };
+                    let r = [at[0] - h[0], at[1] - h[1], at[0] + h[0], at[1] + h[1]];
+                    // Zakret i koniec rury nie moga wypasc pod elementem.
+                    let mut cost = 0.05 * (gone + d) + 60.0 * (half[0] - d.min(len - d)).max(0.0);
+                    for i in &self.items {
+                        let b = i.bounds();
+                        if i.kind == Containment {
+                            let wall = |x: f32, lo: f32, hi: f32| lo < x + WALL && hi > x - WALL;
+                            if touch(r, b) && (wall(b[0], r[0], r[2]) || wall(b[2], r[0], r[2]) || wall(b[1], r[1], r[3]) || wall(b[3], r[1], r[3])) { cost += 400.0 }
+                        } else if touch(r, b) { cost += 1000.0 }
+                    }
+                    cost += 50.0 * self.pipes.iter().filter(|p| p.id != id && self.path(p).windows(2).any(|s| touch(r, [s[0][0].min(s[1][0]), s[0][1].min(s[1][1]), s[0][0].max(s[1][0]), s[0][1].max(s[1][1])]))).count() as f32;
+                    if k == Pump { cost += if intake(t, at[1]) >= 1.0 { 3000.0 } else { 200.0 * intake(t, at[1]) as f32 } }
+                    if k == Valve && t.kind == Injection && !pumped { cost += 30.0 }
+                    if best.as_ref().is_none_or(|x| cost < x.0) { best = Some((cost, (at, id, seg))) }
+                    d += SNAP;
+                }
+                gone += len;
+            }
+            pumped |= c.gear.get(n).is_some_and(|g| self.item(g.0).is_some_and(|i| i.kind == Pump));
+        }
+        best.map(|b| b.1)
     }
     pub fn fresh(&self) -> u32 {
         self.items.iter().map(|i| i.id).chain(self.pipes.iter().map(|p| p.id)).max().unwrap_or(0) + 1
@@ -873,6 +991,12 @@ impl Plan {
                 va.extend(vb);
                 self.join(enda, endb, &va);
             }
+        }
+        // Zbiornik z woda awaryjna schodzi z rysunku razem ze swoja pompa i zaworem.
+        if self.item(id).is_some_and(|i| matches!(i.kind, Injection | Accumulator)) {
+            let gone: Vec<u32> = self.chains().iter().filter(|c| self.tank(c) == Some(id)).flat_map(|c| c.gear.iter().map(|g| g.0)).collect();
+            self.items.retain(|i| !gone.contains(&i.id));
+            self.pipes.retain(|p| !gone.contains(&p.from.0) && !gone.contains(&p.to.0));
         }
         self.items.retain(|i| i.id != id);
         self.pipes.retain(|p| p.id != id && p.from.0 != id && p.to.0 != id);
@@ -1064,7 +1188,7 @@ impl Plan {
     /// Sprawdza polaczenia i przelicza wymiary z rysunku na liczby dla modelu.
     pub fn check(&self) -> Check {
         let chains = self.chains();
-        let mut c = Check { chains, notes: vec![], spec: None, cooling: 0.0, top: false, feed: false, relief: false, bypass: false, injection: false, generator: false, valve: false, room: [1.0; 4], ring: None, pumps: vec![], units: vec![], spare: false, rules: None, program: self.program.clone(), output: Default::default() };
+        let mut c = Check { chains, notes: vec![], spec: None, cooling: 0.0, top: false, feed: false, relief: false, bypass: false, injection: false, generator: false, valve: false, room: [1.0; 4], ring: None, pumps: vec![], units: vec![], spare: false, lines: vec![], shut: false, rules: None, program: self.program.clone(), output: Default::default() };
         let mut say = |l: Level, s: &str| c.notes.push((l, s.to_string()));
         use Level::*;
         if self.first(Wall).is_some() { say(Warn, "Ściany nie trzymają jeszcze wody: potrzebne jest dno i dwa boki, które się stykają") }
@@ -1212,7 +1336,8 @@ impl Plan {
                 notes.push((Warn, "Woda z basenu nie płynie przez wymiennik"));
                 c.cooling = 0.0;
             }
-            c.injection = has(Role::Injection, &c);
+            c.lines = self.lines(&c, &mut notes);
+            c.injection = !c.lines.is_empty();
         } else {
             if let Some(t) = self.first(Turbine) {
                 let r = ratio(t, 0) * ratio(t, 1);
@@ -1279,11 +1404,12 @@ impl Plan {
             c.bypass = c.chains.iter().any(|x| x.role == Role::Bypass && x.gear.iter().any(|g| self.item(g.0).is_some_and(|i| i.kind == Valve)));
             c.valve = c.chains.iter().any(|x| x.role == Role::Main && x.gear.iter().any(|g| self.item(g.0).is_some_and(|i| i.kind == Valve)));
             if !c.valve && !magic { notes.push((Warn, "Brak zaworu na rurze parowej: pęknięcia nie da się odciąć")) }
-            c.injection = has(Role::Injection, &c) && k.gas.is_none();
+            if k.gas.is_none() { c.lines = self.lines(&c, &mut notes) }
+            c.injection = !c.lines.is_empty();
             // Zrodlo z samouczka da sie po prostu wylaczyc, wiec obywa sie bez zabezpieczen.
             if k.gas.is_some() { notes.push((Good, "Zbiornik ma w sobie zawór bezpieczeństwa: gdy ciśnienie helu urośnie, otworzy się sam")) } else if !c.relief && !magic { notes.push((Warn, "Brak zaworu bezpieczeństwa")) }
             if !c.bypass && !magic { notes.push((Warn, if has(Role::Bypass, &c) { "Obejście turbiny nie działa bez zaworu" } else { "Brak obejścia turbiny" })) }
-            if !c.injection && !magic && k.gas.is_none() { notes.push((Warn, "Brak wtrysku awaryjnego")) }
+            if !has(Role::Injection, &c) && !magic && k.gas.is_none() { notes.push((Warn, "Brak wtrysku awaryjnego")) }
             c.generator = self.first(Generator).is_some_and(|g| self.first(Turbine).is_some_and(|t| {
                 let end = t.at[0] + if t.flip { 0.0 } else { t.size[0] };
                 let near = if t.flip { g.at[0] + g.size[0] } else { g.at[0] };
@@ -1310,10 +1436,11 @@ impl Plan {
             if k.primary.is_some() { k.lid = None }
         }
         if !open && !magic {
-            c.spare = c.chains.iter().filter(|x| x.role == Role::Injection).count() > 1;
+            c.spare = c.lines.len() > 1;
+            c.shut = c.chains.iter().any(|x| x.role == Role::Reserve && x.gear.iter().any(|g| self.item(g.0).is_some_and(|i| i.kind == Valve)));
             let joined = |i: &Item| c.chains.iter().any(|x| x.role == Role::Injection && x.pipes.iter().any(|q| self.pipes.iter().any(|p| p.id == q.0 && (p.from.0 == i.id || p.to.0 == i.id))));
             // Gdy zaden nie jest podlaczony, mowi o tym juz inna uwaga.
-            if c.injection && self.items.iter().any(|i| i.kind == Injection && !joined(i)) { notes.push((Warn, "Wtrysk awaryjny nie jest połączony z reaktorem")) }
+            if has(Role::Injection, &c) && self.items.iter().any(|i| i.kind == Injection && !joined(i)) { notes.push((Warn, "Wtrysk awaryjny nie jest połączony z reaktorem")) }
             for i in &self.items {
                 let source = match i.kind {
                     Diesel => Source::Diesel,
@@ -1394,7 +1521,7 @@ impl Plan {
         // Obieg jest zamkniety, ale nic w nim nie poplynie.
         notes.retain(|(l, s)| *l != Good || !(dry.contains(&Circle::Cool) && *s == "Obieg chłodzenia jest zamknięty" || dry.contains(&Circle::Feed) && *s == "Obieg pary i wody jest zamknięty"));
         if k.natural < 0.9 && k.primary.is_none() {
-            let number = self.items.iter().filter(|i| i.kind == Pump).count() + 1;
+            let number = self.number(u32::MAX) + 1;
             c.pumps.push(Motor { id: home.id, number, of: Circle::Recirc, power: 1.0, on: true, inside: true, need: 0.0, dead: false });
         }
         c.pumps.sort_by_key(|p| p.number);
@@ -1449,9 +1576,30 @@ impl Plan {
         }
     }
 
-    /// Numer pompy w kolejnosci stawiania, od 1.
+    /// Wtryski, ktore naprawde dolewaja wode. O pozostalych mowia uwagi.
+    fn lines(&self, c: &Check, notes: &mut Vec<(Level, &str)>) -> Vec<Line> {
+        let mut v = vec![];
+        for x in c.chains.iter().filter(|x| x.role == Role::Injection) {
+            let Some(t) = self.tank(x).and_then(|t| self.item(t)) else { continue };
+            let gear = |k: Kind| x.gear.iter().filter_map(move |g| self.item(g.0).filter(|i| i.kind == k).map(|i| (i, g.1 != i.flip)));
+            // Wszystkie pompy sa w jednej rurze, wiec jedna odwrocona zatrzymuje wode, a powietrze zassie pierwsza.
+            let need = gear(Pump).next().map_or(0.0, |p| intake(t, p.0.center()[1]));
+            let wrong = if gear(Pump).next().is_none() { "Na rurze wtrysku awaryjnego nie ma pompy: woda nie popłynie do reaktora" }
+                else if gear(Pump).any(|p| !p.1) { "Pompa wtrysku stoi odwrotnie: woda nie popłynie do reaktora" }
+                // W reaktorze jest o wiele wyzsze cisnienie niz w zbiorniku, wiec bez zaworu goraca woda cofalaby sie do niego caly czas.
+                else if gear(Valve).next().is_none() { "Wtrysk awaryjny nie działa bez zaworu: gorąca woda z reaktora cofałaby się rurą do zbiornika" }
+                else if need >= 1.0 { "Pompa wtrysku stoi wyżej niż woda w zbiorniku, więc zassie powietrze. Przesuń ją niżej" }
+                else { v.push(Line::new(t.id, x.gear.iter().map(|g| g.0).collect(), self.bulk(t), need)); continue };
+            notes.push((Level::Warn, wrong));
+        }
+        v.sort_by_key(|l: &Line| l.tank);
+        v
+    }
+
+    /// Numer pompy w kolejnosci stawiania, od 1. Pompy wtrysku nie maja numerow.
     pub fn number(&self, id: u32) -> usize {
-        self.items.iter().filter(|i| i.kind == Pump && i.id <= id).count()
+        let not = self.standby();
+        self.items.iter().filter(|i| i.kind == Pump && i.id <= id && !not.contains(&i.id)).count()
     }
     /// Wolne miejsce w obudowie: bez tego, co w niej stoi.
     fn spare_room(&self, b: &Item, size: [f32; 2]) -> f64 {
@@ -1483,6 +1631,7 @@ impl Plan {
         match i.kind {
             Diesel => 80.0 * size * high,
             Battery => 40.0 * size * high,
+            // Razem z pompa i zaworem na jego rurze.
             Injection => 70.0,
             Accumulator => 90.0 * size,
             Filter => 60.0,
@@ -1549,7 +1698,15 @@ impl Plan {
         if !(p.unit > 0.0) || p.items.iter().any(|i| !i.at.iter().chain(&i.size).all(|v| v.is_finite()) || i.size[0] < 10.0 || i.size[1] < 10.0) || p.hull.is_some_and(|h| !h.iter().all(|v| v.is_finite()) || h[2] - h[0] < 100.0 || h[3] - h[1] < 100.0) {
             return Err("złe wymiary".into());
         }
+        // Stary zapis dostaje to, co dawniej bylo magia. W nowych projektach nie, bo tam brak elementu to wybor gracza.
+        if p.age < 1 { p.old_injection() }
+        p.age = AGE;
         Ok(p)
+    }
+    /// Zapis, w ktorym wtrysk dzialal jeszcze bez pompy i zaworu.
+    fn old_injection(&mut self) {
+        let tanks: Vec<u32> = self.items.iter().filter(|i| matches!(i.kind, Injection | Accumulator)).map(|i| i.id).collect();
+        for t in tanks { self.arm(t) }
     }
     pub fn save(&self) -> String {
         serde_json::to_string_pretty(self).expect("json")
@@ -1608,7 +1765,17 @@ impl Plan {
         let s = k.size();
         let id = self.put(k, e[0] - s[0] - 40.0, e[3] - up - s[1], s[0], s[1]);
         if let (Accumulator | Injection, Some(v)) = (k, self.first(Vessel).map(|v| v.id)) { self.join((id, 0), (v, 3), &[]); }
+        self.arm(id);
         id
+    }
+    /// Wtrysk gotowca: zbiornik, pod nim pompa, a dalej zawor na rurze na wysokosci `low`.
+    fn inject(&mut self, vessel: u32, at: V2, low: f32, valve: f32) {
+        let i = self.put(Injection, at[0], at[1], 90.0, 110.0);
+        let (x, y) = (at[0] + 120.0, at[1] + 90.0);
+        let q = self.join((i, 0), (vessel, 3), &[[x, y], [x, low]]);
+        self.gear(Pump, x, (y + low) / 2.0, q);
+        let q = self.pipes.last().unwrap().id;
+        self.gear(Valve, valve, low, q);
     }
     fn gear(&mut self, k: Kind, x: f32, y: f32, pipe: u32) -> u32 {
         let (_, seg) = self.pipes.iter().find(|p| p.id == pipe).map(|p| {
@@ -1647,8 +1814,7 @@ fn bwr() -> Plan {
     p.gear(Valve, 540.0, 200.0, by);
     let feed = p.join((c, 1), (v, 2), &[]);
     p.gear(Pump, 540.0, 460.0, feed);
-    let i = p.put(Injection, -140.0, 420.0, 90.0, 110.0);
-    p.join((i, 0), (v, 3), &[]);
+    p.inject(v, [-150.0, 320.0], 530.0, 50.0);
     // W piwnicy hali maszyn, jak w Fukushimie.
     p.put(Diesel, 640.0, 570.0, 100.0, 70.0);
     p
@@ -1688,8 +1854,7 @@ fn pwr() -> Plan {
     p.gear(Valve, 750.0, 200.0, by);
     let feed = p.join((c, 1), (g, 2), &[]);
     p.gear(Pump, 730.0, 460.0, feed);
-    let i = p.put(Injection, -140.0, 430.0, 90.0, 110.0);
-    p.join((i, 0), (v, 3), &[]);
+    p.inject(v, [-150.0, 320.0], 530.0, 105.0);
     p.put(Diesel, 850.0, 570.0, 100.0, 70.0);
     p
 }
@@ -1793,8 +1958,7 @@ fn rbmk() -> Plan {
     p.gear(Valve, 420.0, 222.0, main);
     let feed = p.join((c, 1), (v, 2), &[]);
     p.gear(Pump, 500.0, 480.0, feed);
-    let i = p.put(Injection, -120.0, 340.0, 90.0, 110.0);
-    p.join((i, 0), (v, 3), &[]);
+    p.inject(v, [-150.0, 230.0], 440.0, 5.0);
     p.put(Diesel, 640.0, 500.0, 100.0, 70.0);
     for i in &mut p.items {
         if i.kind == Core { i.fuel = Fuel::Rbmk }
@@ -1924,7 +2088,8 @@ mod tests {
         for f in Fuel::ALL {
             let p = Plan::preset(f);
             let mut m = p.check().plant().unwrap();
-            let drawn = p.items.iter().filter(|i| i.kind == Pump).count();
+            // Pompy wtrysku maja wspolny przelacznik z zaworem.
+            let drawn = p.items.iter().filter(|i| i.kind == Pump).count() - p.standby().len();
             assert_eq!(m.pumps.iter().filter(|x| !x.inside).count(), drawn, "{f:?}");
             assert!(m.pumps.iter().enumerate().all(|(n, x)| x.number == n + 1), "{f:?} {:?}", m.pumps);
             for n in 0..m.pumps.len() {

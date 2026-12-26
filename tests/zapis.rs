@@ -495,3 +495,58 @@ fn pod_menu_czas_stoi() {
         assert!(a.run.as_ref().unwrap().paused);
     }
 }
+
+/// Zapis sprzed zmiany: rura idzie prosto ze zbiornika do reaktora, a plik nie zna wersji.
+fn before(p: &Plan, tank: Option<[f32; 2]>) -> String {
+    let mut p = p.clone();
+    let kit: Vec<u32> = p.items.iter().filter(|i| i.kind.inline() && p.kit(i.id)).map(|i| i.id).collect();
+    for id in kit { p.remove(id) }
+    // Tu stal zbiornik w dawnych gotowcach, a rura nie miala dodatkowych zakretow.
+    if let Some(at) = tank {
+        let id = p.first(Kind::Injection).unwrap().id;
+        p.item_mut(id).unwrap().at = at;
+        p.pipes.retain(|q| q.from.0 != id && q.to.0 != id);
+        let v = p.first(Kind::Vessel).unwrap().id;
+        p.join((id, 0), (v, 3), &[]);
+    }
+    let mut v: serde_json::Value = serde_json::from_str(&p.save()).unwrap();
+    v.as_object_mut().unwrap().remove("age").expect("wersja zapisu");
+    v.to_string()
+}
+
+#[test]
+fn stary_zapis_dostaje_pompe_i_zawor_wtrysku() {
+    let old = [(Fuel::Bwr, [-140.0, 420.0]), (Fuel::Pwr, [-140.0, 430.0]), (Fuel::Heavy, [-140.0, 430.0]), (Fuel::Sub, [-140.0, 430.0]), (Fuel::Rbmk, [-120.0, 340.0])];
+    for (f, tank) in old.iter().flat_map(|&(f, at)| [(f, None), (f, Some(at))]) {
+        let mut new = Plan::preset(f);
+        if f != Fuel::Sub {
+            new.equip(Kind::Injection, 0.0);
+            new.equip(Kind::Accumulator, 200.0);
+        }
+        let q = Plan::load(&before(&new, tank)).unwrap();
+        let (a, b) = (new.check(), q.check());
+        assert!(b.injection && b.spare == (f != Fuel::Sub) && b.shut == b.spare && b.lines.iter().all(|l| l.gear.len() == 2 && l.need < 0.5), "{f:?} {:?} {:?}", b.lines, b.notes);
+        assert!(a.notes == b.notes && a.pumps.len() == b.pumps.len() && q.standby().len() == b.lines.len(), "{f:?} {:?}", b.notes);
+        assert_eq!(elektrownia::order::cost(&q), elektrownia::order::cost(&new), "{f:?}");
+        // Nic na niczym nie stoi.
+        for i in q.items.iter().filter(|i| q.kit(i.id)) {
+            let (p, c) = (i.bounds(), |o: &&elektrownia::plan::Item| o.id != i.id && o.kind != Kind::Containment);
+            for o in q.items.iter().filter(c) {
+                let r = o.bounds();
+                assert!(p[0] >= r[2] || r[0] >= p[2] || p[1] >= r[3] || r[1] >= p[3], "{f:?}: {:?} {p:?} na {:?} {r:?}", i.kind, o.kind);
+            }
+        }
+        // Drugi raz nic juz nie dochodzi.
+        assert_eq!(Plan::load(&q.save()).unwrap(), q, "{f:?}");
+    }
+}
+
+/// W nowym projekcie brak pompy to wybor gracza.
+#[test]
+fn nowy_zapis_zostaje_bez_pompy() {
+    let mut p = Plan::preset(Fuel::Bwr);
+    let pump = p.standby()[0];
+    p.remove(pump);
+    let q = Plan::load(&p.save()).unwrap();
+    assert!(q == p && !q.check().injection);
+}

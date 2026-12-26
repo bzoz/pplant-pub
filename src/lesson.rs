@@ -464,8 +464,10 @@ pub static COURSES: [Course; 73] = [
             s("Wstaw zawór bezpieczeństwa", "Otworzy się sam, gdy ciśnienie będzie za duże. Bez niego mógłby pęknąć zbiornik.", Gear(Kind::Relief, Role::Relief)),
             s("Dodaj obejście turbiny", "Gdy turbina nagle stanie, para musi mieć dokąd pójść. Ta rura prowadzi ją prosto do skraplacza.", Join(Role::Bypass, (Kind::Vessel, 1), (Kind::Condenser, 4), &[[340.0, 200.0], [500.0, 200.0]])),
             s("Wstaw zawór na obejściu", "Zwykle jest zamknięty. Gdy turbina stanie, automat go otworzy i para pójdzie bokiem.", Gear(Kind::Valve, Role::Bypass)),
-            s("Postaw wtrysk awaryjny", "To zapas wody i osobna pompa na wypadek, gdy w reaktorze zacznie jej brakować.", Place(Kind::Injection)),
-            s("Podłącz wtrysk", "Zapas musi mieć własną drogę do reaktora, z lewej strony zbiornika.", Join(Role::Injection, (Kind::Injection, 0), (Kind::Vessel, 3), &[])),
+            s("Postaw zbiornik wtrysku", "To zapas zimnej wody na wypadek, gdy w reaktorze zacznie jej brakować. Stoi na zewnątrz obudowy.", Place(Kind::Injection)),
+            s("Podłącz wtrysk", "Zapas musi mieć własną drogę do reaktora, z lewej strony zbiornika.", Join(Role::Injection, (Kind::Injection, 0), (Kind::Vessel, 3), TRACK)),
+            s("Wstaw pompę wtrysku", "W reaktorze jest 70 barów, więc woda sama tam nie wejdzie. Pompa stoi nisko, żeby woda ze zbiornika spływała do niej sama. Rusza dopiero w awarii.", Gear(Kind::Pump, Role::Injection)),
+            s("Wstaw zawór wtrysku", "Na co dzień jest zamknięty i nie wpuszcza gorącej wody z reaktora do zbiornika. Otwiera się razem z pompą.", Gear(Kind::Valve, Role::Injection)),
             s("Uruchom elektrownię", "Wszystkie zabezpieczenia są na miejscu.", Start),
             // Bez WebGPU nie ma widoku realistycznego.
             s("Obejrzyj swoje dzieło", "Prąd już płynie do sieci. Zobacz, jak ta elektrownia wygląda naprawdę.", Do("Realistyczny", |a| a.real || a.flat)).show(|r| vec![("Prąd do sieci", mw(r.plant.electric))]),

@@ -38,6 +38,8 @@ pub struct Motion {
     /// Kat i predkosc wirnika kazdej pompy, w kolejnosci z `Plant::pumps`.
     pub wheels: [f32; 12],
     pub spins: [f32; 12],
+    /// To samo dla pomp wtrysku, a na koncu, na ile otwarty jest zawor.
+    pub lines: [[f32; 3]; 4],
     /// Predkosc przeplywu [jednostki rysunku na sekunde]: para, wylot, obejscie, zawor bezpieczenstwa, obieg pierwotny,
     /// zasilanie, chlodzenie, wtrysk, zbiorniki pod azotem.
     pub speed: [f32; 9],
@@ -1219,7 +1221,7 @@ impl Scene<'_> {
             let warm = |t: f64| (t / 800.0).clamp(0.0, 1.0) as f32;
             return (warm(p.bed.hot), warm(p.bed.cold), m.primary, false);
         }
-        let flow = p.spec.core_flow * (p.recirc + (1.0 - p.recirc) * p.spec.natural);
+        let flow = p.spec.core_flow * (p.ring() + (1.0 - p.ring()) * p.spec.natural);
         let half = (p.primary.given.max(0.0) * 1000.0 / (flow * 5.7) / 2.0).min(40.0);
         (warmth(p.primary.t + half), warmth(p.primary.t - half), m.primary, p.primary.void > 0.6)
     }
@@ -2162,9 +2164,29 @@ impl Scene<'_> {
     }
 
     /// Pompa z wirnikiem albo zawor z zasuwa: tak, jak wygladaja, a nie jak na schemacie.
+    /// Srodek pompy. Ta, ktora lapie pare albo powietrze, drzy.
+    fn shaken(&self, i: &Item) -> V2 {
+        let c = i.center();
+        let g = self.run.map_or(0.0, |(p, _)| p.choking(i.id)) as f32;
+        if i.kind != Pump || g < 0.05 { return c }
+        [c[0] + 1.8 * g * (self.time * 61.0).sin(), c[1] + 1.8 * g * (self.time * 47.0).sin()]
+    }
+    /// Na ile otwarty jest zawor.
+    fn open(&self, id: u32, role: Role) -> f32 {
+        let Some((p, m)) = self.run else { return 1.0 };
+        match role {
+            Role::Main => 1.0 - p.closed as f32,
+            Role::Suction => p.rocket.valve as f32,
+            Role::Bypass => p.bypass as f32,
+            Role::Relief => p.relief as f32,
+            Role::Injection => p.backup.line(id).map_or(0.0, |n| m.lines[n % 4][2]),
+            Role::Reserve => p.backup.on[Source::Tank as usize] as u8 as f32,
+            _ => 1.0,
+        }.clamp(0.0, 1.0)
+    }
     fn machine(&mut self, i: &Item) {
         let Some((p, m)) = self.run else { return };
-        let c = i.center();
+        let c = self.shaken(i);
         let u = DIRS[i.rot as usize % 4];
         // Naped zawsze stoi u gory, a przy pionowej rurze z prawej.
         let n = if u[0] != 0.0 { [0.0, -1.0] } else { [1.0, 0.0] };
@@ -2183,7 +2205,8 @@ impl Scene<'_> {
             let r = i.size[0] * 0.5 * (0.75 + 0.25 * i.power.min(1.6));
             // Kazda pompa ma wlasny wirnik i lampke.
             let own = p.pumps.iter().position(|x| x.id == i.id);
-            let (turn, live) = own.map_or((0.0, false), |n| (m.wheels[n % 12], p.running(n)));
+            let line = p.backup.line(i.id);
+            let (turn, live) = own.map(|n| (m.wheels[n % 12], p.running(n))).or(line.map(|n| (m.lines[n % 4][0], p.backup.lines[n].on))).unwrap_or((0.0, false));
             // Silnik z zebrami i sprzegielko.
             self.bar(pt(0.0, r - 2.0), pt(0.0, r + 7.0), 12.0, self.steel(), steel);
             self.bar(pt(0.0, r + 6.0), pt(0.0, r + 30.0), 28.0, hex(0x3F6E86), steel);
@@ -2196,16 +2219,11 @@ impl Scene<'_> {
             for a in [-r - 1.0, r + 1.0] {
                 self.flange(pt(a, 0.0), u, pipe_width(role));
             }
-            status(self, pt(9.0, r + 26.0), live);
+            // Pompa wtrysku, ktora czeka w gotowosci, ma zolta lampke; czerwona znaczy, ze nie ruszy.
+            if line.is_some_and(|n| !live && p.able(n)) { let at = pt(9.0, r + 26.0); self.lamp([at[0] - 2.5, at[1] - 2.5, at[0] + 2.5, at[1] + 2.5], hex(0xFFD23F), 2.4) } else { status(self, pt(9.0, r + 26.0), live) }
             return;
         }
-        let open = match role {
-            Role::Main => 1.0 - p.closed,
-            Role::Suction => p.rocket.valve,
-            Role::Bypass => p.bypass,
-            Role::Relief => p.relief,
-            _ => 1.0,
-        }.clamp(0.0, 1.0) as f32;
+        let open = self.open(i.id, role);
         let w = pipe_width(role);
         let l = i.size[0] * 0.5;
         // Korpus: krotka rura z ta sama zawartoscia, przegrodzona zasuwa.
@@ -2258,7 +2276,7 @@ impl Scene<'_> {
             self.machine(i);
             return self.aside(first);
         }
-        let c = i.center();
+        let c = self.shaken(i);
         let u = DIRS[i.rot as usize % 4];
         let u = if i.flip { [-u[0], -u[1]] } else { u };
         let n = [-u[1], u[0]];
@@ -2278,19 +2296,16 @@ impl Scene<'_> {
                 let r = i.size[0] * 0.5 * (0.75 + 0.25 * i.power.min(1.6));
                 self.p.disc(q[0], q[1], r * z, body);
                 self.p.ring(q[0], q[1], r * z, s, line);
-                let live = self.run.map_or(1.0, |(p, m)| p.pumps.iter().position(|x| x.id == i.id).map_or(0.0, |n| m.spins[n % 12]));
-                let c = ghost.unwrap_or(blend(hex(0x4A5A7A), ACCENT, live.clamp(0.0, 1.0)));
+                let line = self.run.and_then(|(p, _)| p.backup.line(i.id));
+                let live = self.run.map_or(1.0, |(p, m)| p.pumps.iter().position(|x| x.id == i.id).map(|n| m.spins[n % 12]).or(line.map(|n| m.lines[n % 4][1])).unwrap_or(0.0));
+                // Pompa wtrysku, ktora nie ruszy, jest czerwona.
+                let rest = if self.run.is_some_and(|(p, _)| line.is_some_and(|n| !p.able(n))) { hex(0xC0453F) } else { hex(0x4A5A7A) };
+                let c = ghost.unwrap_or(blend(rest, ACCENT, live.clamp(0.0, 1.0)));
                 let k = r * 0.62;
                 self.p.tri(pt(k, 0.0), pt(-k * 0.6, k * 0.85), pt(-k * 0.6, -k * 0.85), 0.0, c);
             }
             _ => {
-                let open = self.run.map_or(1.0, |(p, _)| match role {
-                    Role::Main => (1.0 - p.closed) as f32,
-                    Role::Suction => p.rocket.valve as f32,
-                    Role::Bypass => p.bypass as f32,
-                    Role::Relief => p.relief as f32,
-                    _ => 1.0,
-                }).clamp(0.0, 1.0);
+                let open = self.open(i.id, role);
                 let (l, h) = (i.size[0] * 0.44, i.size[1] * 0.55);
                 self.p.tri(pt(-l, h), pt(-l, -h), pt(0.0, 0.0), 0.0, body);
                 self.p.tri(pt(l, h), pt(l, -h), pt(0.0, 0.0), 0.0, body);
@@ -2388,9 +2403,7 @@ impl Scene<'_> {
         self.cavity(b, 14.0);
         if self.fluid(i.id, [b[0] + 7.0, b[1] + 7.0, b[2] - 7.0, b[3] - 7.0], 8.0) {
         } else if let Some((p, _)) = self.run {
-            // Pod azotem widac, ile wody zostalo; wtrysk bierze ja z basenu, wiec jest pelny.
-            let left = if i.kind == Accumulator { p.backup.units.iter().find(|u| u.id == i.id).map_or(1.0, |u| u.left as f32) } else { 1.0 };
-            let top = if i.kind == Accumulator { 0.35 + 0.6 * (1.0 - left) } else { 0.2 };
+            let top = crate::flow::shelf(i, p);
             self.block([b[0] + 7.0, b[1] + 7.0, b[2] - 7.0, b[3] - 7.0], 8.0, 0.0, b[1] + top * i.size[1], [1.0; 4], [WATER, 0.0, 0.0, 0.0], [0.0; 2]);
         } else {
             self.dashed([b[0] + 7.0, b[1] + 24.0], [b[2] - 7.0, b[1] + 24.0], LINE);

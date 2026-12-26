@@ -124,7 +124,16 @@ impl Sight<'_> {
                 let t = warmth(if role == Role::PoolOut { p.vessel.s.t } else { p.coil }) * 3.0;
                 sucked(water(s[5], t, t), level(Pool).map(|b| surface(self.plan, b, p)), true)
             }
-            Role::Injection => water(s[7], 0.0, 0.0),
+            Role::Injection => {
+                let b = &self.p.backup;
+                let n = c.gear.iter().find_map(|g| b.line(g.0));
+                let (on, dry) = n.map_or((false, false), |n| (b.lines[n].flow > 0.0, !b.lines[n].wet()));
+                let mut f = water(if on || n == Some(0) && p.hosed > 0.0 { s[7] } else { 0.0 }, 0.0, 0.0);
+                // Zbiornik jest pusty: do pompy nic juz z niego nie plynie. Wode z dna obudowy bierze ona druga rura, ktorej nie rysujemy.
+                let own = (0..c.gear.len()).find(|&g| kind(g) == Some(Pump));
+                if dry && p.hosed == 0.0 && own.is_some_and(|g| k <= g) { (f.v, f.fill) = (0.0, Fill::None) }
+                f
+            }
             Role::Reserve => water(s[8], 0.0, 0.0),
             Role::HotLeg | Role::ColdLeg | Role::Surge => self.leg(role),
             Role::Suction | Role::Propellant | Role::Drive | Role::Spent => self.propellant(role, before),
@@ -139,7 +148,7 @@ impl Sight<'_> {
     fn leg(&self, role: Role) -> Flow {
         let (p, v) = (self.p, if role == Role::Surge { 0.0 } else { self.m.speed[4] });
         if p.spec.gas.is_some() { return Flow { v, steam: 0.7, ..Default::default() } }
-        let flow = p.spec.core_flow * (p.recirc + (1.0 - p.recirc) * p.spec.natural);
+        let flow = p.spec.core_flow * (p.ring() + (1.0 - p.ring()) * p.spec.natural);
         let half = (p.primary.given.max(0.0) * 1000.0 / (flow * 5.7) / 2.0).min(40.0);
         let t = warmth(p.primary.t + if role == Role::ColdLeg { -half } else { half });
         let foam = if p.primary.boiling { (0.15 + 1.2 * p.primary.void as f32).min(0.9) } else { 0.0 };
@@ -269,8 +278,7 @@ impl Sight<'_> {
                 (Form::Round { full, r: 0.0 }, full, want)
             }
             Accumulator | Injection => {
-                let left = p.backup.units.iter().find(|u| u.id == i.id).map_or(1.0, |u| u.left as f32);
-                let top = if i.kind == Accumulator { 0.35 + 0.6 * (1.0 - left) } else { 0.2 };
+                let top = shelf(i, p);
                 (round(7.0, 15.0), inset(7.0), Want { level: Some(b[1] + top * i.size[1]), taps: self.taps(i, 7.0, &[]), ..Default::default() })
             }
             _ => return None,
@@ -313,6 +321,12 @@ impl Sight<'_> {
 pub fn coolant(p: &Plant) -> (f32, f32) {
     let k = |t: f64| ((t - 22.0) / 34.0 * 0.42).clamp(0.02, 0.42) as f32;
     (k(p.basin), k(p.outlet()))
+}
+/// Lustro w zbiorniku wtrysku albo pod azotem, liczone od gory jako czesc wysokosci. Pusty wtrysk ma je przy wylocie.
+pub fn shelf(i: &Item, p: &Plant) -> f32 {
+    if i.kind == Accumulator { return 0.35 + 0.6 * (1.0 - p.backup.units.iter().find(|u| u.id == i.id).map_or(1.0, |u| u.left as f32)) }
+    let left = p.backup.line(i.id).map_or(1.0, |n| p.backup.lines[n].left as f32);
+    crate::plan::FULL + (crate::plan::OUT - crate::plan::FULL) * (1.0 - left)
 }
 /// Lustro wody na dnie obudowy: to, co wycieklo, zbiera sie na ok. 90 m2 podlogi.
 pub fn pond(i: &Item, plan: &Plan, p: &Plant) -> f32 {

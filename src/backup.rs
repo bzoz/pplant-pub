@@ -34,9 +34,42 @@ impl Unit {
     }
 }
 
+/// Wtrysk z rysunku: zbiornik z zimna woda, a na jego rurze pompa i zawor.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Line {
+    pub tank: u32,
+    pub gear: Vec<u32>,
+    /// Wielkosc wzgledem wzorcowej i od jakiej czesci zapasu pompa nie siega juz wody, bo stoi za wysoko.
+    pub size: f64,
+    pub need: f64,
+    /// Ile zostalo w zbiorniku, 0..1, i ile wody tloczy pompa [kg/s].
+    pub left: f64,
+    pub flow: f64,
+    /// Pompa ma tloczyc: dostala prad i sygnal.
+    pub on: bool,
+}
+
+impl Line {
+    pub fn new(tank: u32, gear: Vec<u32>, size: f64, need: f64) -> Line {
+        Line { tank, gear, size, need, left: 1.0, flow: 0.0, on: false }
+    }
+    /// Czy pompa bierze ze zbiornika sama wode. Przy ostatnim procencie nad wylotem robi sie wir i lapie tez powietrze.
+    pub fn wet(&self) -> bool {
+        self.left > self.need + VORTEX
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Backup {
     pub units: Vec<Unit>,
+    /// Wtryski w kolejnosci stawiania: pierwszy jest glowny, reszta to drugi wtrysk.
+    pub lines: Vec<Line>,
+    /// Zbiorniki sa puste i pompy biora teraz wode, ktora zebrala sie na dnie obudowy.
+    pub sump: bool,
+    /// Jaka czesc wydatku daja pompy wtrysku: ponizej jednosci zasysaja powietrze.
+    pub pull: f64,
+    /// Temperatura tloczonej wody.
+    pub cold: f64,
     /// Wlaczniki, osobno dla kazdego rodzaju.
     pub on: [bool; 4],
     /// Drugi, niezalezny wtrysk: czy jest i czy jest wlaczony.
@@ -58,7 +91,7 @@ pub struct Backup {
 impl Default for Backup {
     /// Jeden generator w piwnicy, jak w gotowym projekcie.
     fn default() -> Self {
-        Backup { units: vec![Unit::new(0, Source::Diesel, 1.0, false)], on: [true; 4], spare: false, spare_ok: true, dead: [false; 2], flooded: false, cut: 0.0, gush: 0.0, aux: 0.0, drop: false }
+        Backup { units: vec![Unit::new(0, Source::Diesel, 1.0, false)], lines: vec![Line::new(0, vec![], 1.0, 0.0)], sump: false, pull: 1.0, cold: STOCK[1], on: [true; 4], spare: false, spare_ok: true, dead: [false; 2], flooded: false, cut: 0.0, gush: 0.0, aux: 0.0, drop: false }
     }
 }
 
@@ -69,6 +102,15 @@ pub const HOURS: f64 = 4.0;
 /// Zbiornik pod azotem: woda [kg] przy mocy BWR, cisnienie [bar] i udzial gazu w pelnym zbiorniku.
 const WATER: f64 = 240_000.0;
 const GAS: [f64; 2] = [45.0, 0.35];
+
+/// Zbiornik wtrysku: woda [kg] na megawat ciepla i jej temperatura. W prawdziwych blokach PWR 1300-1700 ton na 3400 MW, w BWR ok. 1900 ton.
+pub const STOCK: [f64; 2] = [450.0, 32.0];
+/// Tyle wody na dnie obudowy [kg na megawat] wystarcza, zeby pompa nie zasysala powietrza.
+const PUDDLE: f64 = 15.0;
+/// Czesc zapasu tuz nad wylotem, przy ktorej pompa zaczyna lapac powietrze.
+const VORTEX: f64 = 0.01;
+/// Tyle sekund napelnia sie z sieci pusty zbiornik wtrysku.
+const REFILL: f64 = 86_400.0;
 
 /// Ile pradu potrzebuje blok tej mocy wzgledem gotowego BWR. Mniejszym wystarcza to samo urzadzenie.
 pub fn bulk(rated: f64) -> f64 {
@@ -87,6 +129,14 @@ impl Backup {
         let of = || self.units.iter().filter(|u| u.kind == kind);
         let all: f64 = of().map(|u| u.size).sum();
         if all > 0.0 { of().filter(|u| !u.wet).map(|u| u.size * u.left).sum::<f64>() / all } else { 0.0 }
+    }
+    /// Czy ten wtrysk jest caly i wlaczony.
+    pub fn allowed(&self, n: usize, main: bool) -> bool {
+        if n == 0 { main && !self.dead[0] } else { self.spare && self.spare_ok }
+    }
+    /// Wtrysk, do ktorego nalezy ten element rysunku.
+    pub fn line(&self, id: u32) -> Option<usize> {
+        self.lines.iter().position(|l| l.tank == id || l.gear.contains(&id))
     }
     /// Na ile godzin starczy akumulatorow.
     pub fn hours(&self) -> f64 {
@@ -157,8 +207,58 @@ impl Plant {
 
     /// Ktory wtrysk dziala: pompa napedzana para i pompy na prad.
     pub fn trains(&self) -> (bool, bool) {
-        let any = self.injection_ok && !self.backup.dead[0] || self.backup.spare && self.backup.spare_ok;
+        let any = (0..self.backup.lines.len()).any(|n| self.backup.allowed(n, self.injection_ok));
         (any && self.dc(), any && self.ac())
+    }
+    /// Czy ten wtrysk moze ruszyc: jest caly, wlaczony i ma prad albo pare z reaktora.
+    pub fn able(&self, n: usize) -> bool {
+        self.backup.allowed(n, self.injection_ok) && (self.ac() || self.spec.primary.is_none() && self.dc() && self.vessel.s.p > 8.0)
+    }
+    /// Co robi wtrysk, jednym zdaniem dla gracza.
+    pub fn outlook(&self, n: usize) -> &'static str {
+        let (b, l) = (&self.backup, &self.backup.lines[n]);
+        if n == 0 && b.dead[0] { "zepsuty" }
+        else if !b.allowed(n, self.injection_ok) { "wyłączony" }
+        else if !self.able(n) { "brak prądu" }
+        else if !l.on { if l.wet() || self.bilge() > 0.0 { "gotowy" } else { "brak wody" } }
+        else if b.pull < 0.5 { "zasysa powietrze" }
+        else if b.sump { "bierze wodę z dna obudowy" }
+        else { "pracuje" }
+    }
+    /// Woda na dnie obudowy, ktorej siegaja pompy [kg]. Ostatnia jedna piata zostaje, bo wylot jest nad dnem.
+    pub fn bilge(&self) -> f64 {
+        let k = &self.spec;
+        if k.contained { (self.pool_mass - 0.2 * k.sump).max(0.0) } else { 0.0 }
+    }
+    /// Pompy wtrysku tlocza `want` [kg/s], o ile maja skad: najpierw ze zbiornikow, a potem z dna obudowy.
+    pub(super) fn draw(&mut self, want: f64, dt: f64) -> f64 {
+        let (rated, main, bilge) = (self.spec.rated, self.injection_ok, self.bilge());
+        let b = &mut self.backup;
+        let live: Vec<usize> = (0..b.lines.len()).filter(|&n| b.allowed(n, main)).collect();
+        for (n, l) in b.lines.iter_mut().enumerate() { (l.flow, l.on) = (0.0, want > 0.0 && live.contains(&n)) }
+        b.sump = false;
+        if want <= 0.0 || live.is_empty() {
+            b.pull = 1.0;
+            // W spoczynku stacja uzdatniania powoli uzupelnia zapas.
+            if self.grid { for l in &mut b.lines { l.left = (l.left + dt / REFILL).min(1.0) } }
+            return 0.0;
+        }
+        let full: Vec<usize> = live.iter().copied().filter(|&n| b.lines[n].wet()).collect();
+        let from = if full.is_empty() { live } else { full.clone() };
+        // Pompy przelaczaja sie na dno obudowy, zanim w zbiorniku zrobi sie wir.
+        let floor = if full.is_empty() { (bilge / (PUDDLE * rated)).min(1.0) } else { 0.0 };
+        let mut sum = 0.0;
+        for &n in &from {
+            let l = &mut b.lines[n];
+            l.flow = want / from.len() as f64 * if floor > 0.0 { floor } else if l.wet() { 1.0 } else if l.left > l.need { ((l.left - l.need) / VORTEX).max(0.05) } else { 0.0 };
+            if floor == 0.0 { l.left = (l.left - l.flow * dt / (STOCK[0] * rated * l.size.max(0.05))).max(0.0) }
+            sum += l.flow;
+        }
+        (b.pull, b.sump) = (sum / want, floor > 0.0);
+        b.cold = if floor > 0.0 { self.pool } else { STOCK[1] };
+        if floor > 0.0 { self.pool_mass -= sum * dt }
+        if floor > 0.5 { self.murmur("Zbiornik wtrysku jest pusty: pompa bierze wodę z dna obudowy") } else if full.is_empty() { self.murmur("Zbiornik wtrysku jest pusty i pompa zasysa powietrze") }
+        sum
     }
 
     /// Woda ze zbiornika pod azotem przy cisnieniu `p` w reaktorze [kg/s]. Nie potrzebuje pradu ani pomp.
@@ -187,5 +287,139 @@ impl Plant {
             self.backup.aux = 0.04 * self.spec.steam * ((self.spec.level - self.level()) / (0.02 * self.spec.level)).clamp(0.0, 1.0);
             self.vessel.add(self.backup.aux, CP * 40.0, dt);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plan::{Fuel, Kind, Level, Plan, Role};
+    use crate::plant::Break;
+
+    /// Pompa i zawor na rurze wtrysku.
+    fn gear(p: &Plan, k: Kind) -> u32 {
+        let c = p.check();
+        p.items.iter().find(|i| i.kind == k && c.gear(i.id).0 == Role::Injection).unwrap().id
+    }
+    /// Wtrysk pracuje, dopoki reaktor go potrzebuje: dziura w rurze wody.
+    fn broken(f: Fuel) -> Plant {
+        let mut p = Plan::preset(f).check().plant().unwrap();
+        p.hole = Some(if p.spec.primary.is_some() { Break::Loop(0.05) } else { Break::Water(0.03) });
+        p.feed_on = false;
+        p
+    }
+
+    #[test]
+    fn zbiornik_opada_a_potem_pompa_bierze_wode_z_dna() {
+        for f in [Fuel::Bwr, Fuel::Pwr] {
+            let mut p = broken(f);
+            let (full, floor) = (STOCK[0] * p.spec.rated, p.pool_mass);
+            p.backup.lines[0].left = 0.05;
+            let mut out = 0.0;
+            for _ in 0..200_000 {
+                if !p.backup.lines[0].wet() { break }
+                p.step();
+                out += (p.injection - p.backup.gush) * 0.01;
+            }
+            // Ile ubylo ze zbiornika, tyle doplynelo do reaktora.
+            let want = (0.05 - VORTEX) * full;
+            assert!((out / want - 1.0).abs() < 0.02, "{f:?} {out:.0} z {want:.0}");
+            assert!(p.pool_mass >= floor, "{f:?}: z dna nic jeszcze nie ubywa");
+            let (mut low, mut sump) = (f64::MAX, false);
+            for _ in 0..60_000 {
+                let was = p.pool_mass;
+                p.step();
+                low = low.min(p.pool_mass - was);
+                sump |= p.backup.sump;
+                if p.backup.lines[0].on { assert_eq!(p.outlook(0), "bierze wodę z dna obudowy", "{f:?}") }
+            }
+            assert!(low < -0.1 && sump && p.bare() < 0.5 && p.events.iter().any(|e| e.1.contains("pompa bierze wodę z dna obudowy")), "{f:?} {low} {:?}", p.events);
+        }
+    }
+    /// Bez obudowy nie ma skad wziac wody: pompa zasysa powietrze i nic nie tloczy.
+    #[test]
+    fn bez_obudowy_woda_sie_konczy() {
+        let mut p = broken(Fuel::Rbmk);
+        assert!(!p.spec.contained);
+        p.backup.lines[0].left = 0.01;
+        p.run(1500.0);
+        let pump = p.backup.lines[0].gear[0];
+        assert!(p.backup.lines[0].on && p.injection < 1.0 && p.outlook(0) == "zasysa powietrze" && p.choking(pump) > 0.9, "{} {} {:?}", p.injection, p.outlook(0), p.events);
+        // Wylaczona cichnie.
+        p.injection_ok = false;
+        p.run(1.0);
+        assert!(p.choking(pump) == 0.0 && p.outlook(0) == "wyłączony");
+    }
+    #[test]
+    fn stan_wtrysku_mowi_prawde() {
+        let mut p = Plan::preset(Fuel::Pwr).check().plant().unwrap();
+        assert_eq!(p.outlook(0), "gotowy");
+        p.backup.dead[0] = true;
+        assert_eq!(p.outlook(0), "zepsuty");
+        p.backup.dead[0] = false;
+        p.backup.on[Source::Diesel as usize] = false;
+        p.blackout();
+        p.run(5.0);
+        assert_eq!(p.outlook(0), "brak prądu");
+    }
+    /// Bez pompy, bez zaworu, z pompa odwrocona albo za wysoko woda nie plynie, a projekt o tym mowi.
+    #[test]
+    fn wtrysk_potrzebuje_pompy_i_zaworu() {
+        for f in [Fuel::Bwr, Fuel::Pwr, Fuel::Heavy, Fuel::Sub, Fuel::Rbmk] {
+            let p = Plan::preset(f);
+            assert!(p.check().injection && p.check().lines[0].need <= 0.0, "{f:?}");
+            let bad = |change: &dyn Fn(&mut Plan), word: &str| {
+                let mut q = p.clone();
+                change(&mut q);
+                let c = q.check();
+                assert!(!c.injection && c.ready(), "{f:?} {word}");
+                assert!(c.notes.iter().any(|n| n.0 == Level::Warn && n.1.contains(word)), "{f:?} {word}: {:?}", c.notes);
+                assert!(!c.notes.iter().any(|n| n.1 == "Brak wtrysku awaryjnego"), "{f:?} {word}");
+                let mut m = c.plant().unwrap();
+                (m.hole, m.feed_on) = (Some(if m.spec.primary.is_some() { Break::Loop(0.05) } else { Break::Water(0.03) }), false);
+                m.run(120.0);
+                assert_eq!(m.injection, 0.0, "{f:?} {word}");
+            };
+            bad(&|q| q.remove(gear(&p, Kind::Pump)), "nie ma pompy");
+            bad(&|q| q.remove(gear(&p, Kind::Valve)), "bez zaworu");
+            bad(&|q| { let i = q.item_mut(gear(&p, Kind::Pump)).unwrap(); i.flip = !i.flip }, "stoi odwrotnie");
+        }
+    }
+    /// Zbiornik, pompa i zawor kosztuja razem tyle, ile dawniej sam wtrysk, a pompa nie dostaje numeru.
+    #[test]
+    fn drugi_wtrysk_przychodzi_z_pompa() {
+        // Na okrecie nie ma miejsca na drugi zbiornik.
+        for f in [Fuel::Bwr, Fuel::Pwr, Fuel::Heavy, Fuel::Rbmk] {
+            let mut p = Plan::preset(f);
+            let (was, cost) = (p.check(), crate::order::cost(&p));
+            let id = p.equip(Kind::Injection, 0.0);
+            let c = p.check();
+            assert!(c.spare && c.lines.len() == 2 && c.pumps == was.pumps && c.notes == was.notes, "{f:?} {:?}", c.notes);
+            assert!((crate::order::cost(&p) - cost - 70.0).abs() < 1.0e-6, "{f:?}");
+            assert_eq!(p.standby().len(), 2);
+            // Schodzi z rysunku razem z tym, co do niego nalezy.
+            p.remove(id);
+            assert_eq!((p.items.len(), p.pipes.len()), (Plan::preset(f).items.len(), Plan::preset(f).pipes.len()), "{f:?}");
+        }
+    }
+    /// Pompa obiegowa w wodzie z para: do 20% pary radzi sobie, a w samej parze nie tloczy nic. Dmuchawa helu tego nie zna.
+    #[test]
+    fn pompy_nie_tlocza_pary() {
+        let mut p = Plan::preset(Fuel::Pwr).check().plant().unwrap();
+        let n = p.pumps.iter().position(|x| x.of == crate::plant::Circle::Recirc).unwrap();
+        for (void, want) in [(0.0, 1.0), (0.2, 1.0), (0.575, 0.5), (0.95, 0.0), (1.0, 0.0)] {
+            p.primary.void = void;
+            assert!((p.pull(n) - want).abs() < 1.0e-9 && (p.gasping(n) - 1.0 + want).abs() < 1.0e-9, "{void} {}", p.pull(n));
+        }
+        p.press(n);
+        assert_eq!(p.gasping(n), 0.0);
+        let mut h = Plan::preset(Fuel::Pebble).check().plant().unwrap();
+        h.primary.void = 1.0;
+        assert!((0..h.pumps.len()).all(|n| h.pull(n) == 1.0));
+        // Pusty skraplacz: pompa zasilajaca lapie pare i nie daje wody.
+        let mut b = Plan::preset(Fuel::Bwr).check().plant().unwrap();
+        b.condenser.s.x = 1.0;
+        let feed = b.pumps.iter().position(|x| x.of == crate::plant::Circle::Feed).unwrap();
+        assert!(b.pull(feed) == 0.0 && b.gasping(feed) == 1.0, "{}", b.pull(feed));
     }
 }

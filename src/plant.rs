@@ -18,7 +18,7 @@ pub mod rocket;
 pub mod bench;
 pub use pebble::{Bed, Gas, HOTTEST, LIMIT as TRISO};
 pub use rocket::{Engine, Rocket, ROCKET};
-pub use backup::{bulk, Backup, Source, Unit, HOURS};
+pub use backup::{bulk, Backup, Line, Source, Unit, HOURS, STOCK};
 
 use crate::clad::Clad;
 use crate::auto::{defaults, wants, watch, Act, Rule, Sensor};
@@ -1225,7 +1225,8 @@ impl Plant {
         let sg = self.vessel.s;
         let mut c = self.primary;
         // Bez pomp woda krazy sama, bo goraca jest lzejsza. Para w petli to przerywa.
-        let drive = self.recirc + (1.0 - self.recirc) * k.natural * if c.void > 0.25 { 0.3 } else { 1.0 };
+        let push = self.ring();
+        let drive = push + (1.0 - push) * k.natural * if c.void > 0.25 { 0.3 } else { 1.0 };
         let wet = (self.level() / (0.5 * k.level)).clamp(0.0, 1.0);
         let q = l.ua * drive.powf(0.8) * wet * (c.t - sg.t);
         c.given = q;
@@ -1261,7 +1262,7 @@ impl Plant {
         self.boric = (self.boric + (inject * INJECTED + (trim.max(0.0) - wet) * self.boron) * 1.0e-6 * dt).max(0.0);
         self.leak += hole;
         c.lost += (relief + hole + tube) * dt;
-        let cold = CP * self.pool;
+        let cold = CP * self.backup.cold;
         let feed = (inject * cold + trim.max(0.0) * 1000.0 + trim.min(0.0) * liquid - hole * hh - tube * liquid) * dt;
         let mass = (inject + trim - hole - tube) * dt;
         let net = (heat - q) * 1000.0 * dt;
@@ -1714,7 +1715,8 @@ impl Plant {
         if let Some(l) = k.primary {
             // Pracujace pompy pedza mieszanine wody i pary przez rdzen, wiec jeszcze go chlodza.
             let dry = ((l.bare[0] - self.primary.water) / (l.bare[0] - l.bare[1])).clamp(0.0, 1.0);
-            let carried = self.recirc * ((0.95 - self.primary.void) / 0.15).clamp(0.0, 1.0);
+            // Wystarcza do tego jedna piata wydatku, wiec dziala, dopoki pary nie zrobi sie cztery piate.
+            let carried = self.recirc * (5.0 * self.suction()).min(1.0);
             return dry * (1.0 - carried);
         }
         ((k.core[1] - self.level()) / (k.core[1] - k.core[0])).clamp(0.0, 1.0)
@@ -1966,6 +1968,35 @@ impl Plant {
         let p = &self.pumps[n];
         p.need <= match p.of { Circle::Feed => self.hotwell(), Circle::Basin => self.level(), _ => 0.0 }
     }
+    /// Jaka czesc wydatku zostaje pompom obiegowym, gdy woda wrze. Do 20% pary radza sobie, a przy 95% wirnik miele sama pare.
+    pub fn suction(&self) -> f64 {
+        if self.spec.primary.is_none() || self.spec.gas.is_some() { return 1.0 }
+        ((0.95 - self.primary.void) / 0.75).clamp(0.0, 1.0)
+    }
+    /// Przeplyw, ktory pompy obiegowe naprawde daja.
+    pub fn ring(&self) -> f64 {
+        self.recirc * self.suction()
+    }
+    /// Jaka czesc wydatku zostaje tej pompie; reszta to para albo powietrze na ssaniu.
+    pub fn pull(&self, n: usize) -> f64 {
+        let p = &self.pumps[n];
+        match p.of {
+            Circle::Recirc => self.suction(),
+            // Skraplacz pusty: przy lustrze pompa wciaga razem z woda pare, ktora nad nia stoi.
+            Circle::Feed if self.spec.turbine => ((self.hotwell() - p.need.max(0.1)) / 0.02).clamp(0.0, 1.0),
+            _ => self.primed(n) as u8 as f64,
+        }
+    }
+    /// Pompa pracuje, ale zamiast samej wody lapie gaz: halasuje, drzy i tloczy mniej. Zwraca, jak bardzo, 0..1.
+    pub fn gasping(&self, n: usize) -> f64 {
+        if self.running(n) { 1.0 - self.pull(n) } else { 0.0 }
+    }
+    /// To samo dla pompy z rysunku, takze dla pompy wtrysku.
+    pub fn choking(&self, id: u32) -> f64 {
+        if let Some(n) = self.pumps.iter().position(|x| x.id == id) { return self.gasping(n) }
+        let b = &self.backup;
+        b.line(id).filter(|&n| b.lines[n].on).map_or(0.0, |_| 1.0 - b.pull)
+    }
     pub fn running(&self, n: usize) -> bool {
         self.pumps[n].on && !self.pumps[n].dead && self.live(self.pumps[n].of)
     }
@@ -2020,7 +2051,7 @@ impl Plant {
     fn share(&self, c: Circle) -> f64 {
         let of = || self.pumps.iter().filter(|p| p.of == c);
         if of().next().is_none() { return 1.0 }
-        let on: f64 = self.pumps.iter().enumerate().filter(|(n, p)| p.of == c && p.on && self.primed(*n)).map(|(_, p)| p.power).sum();
+        let on: f64 = self.pumps.iter().enumerate().filter(|(_, p)| p.of == c && p.on).map(|(n, p)| p.power * if c == Circle::Recirc { 1.0 } else { self.pull(n) }).sum();
         // Przeplyw chlodzenia przy wszystkich pompach jest juz w danych elektrowni.
         let all = if c == Circle::Cool { of().map(|p| p.power).sum() } else { 1.0 };
         if all > 0.0 { (on / all).clamp(0.0, 1.0) } else { 0.0 }
@@ -2122,8 +2153,11 @@ impl Plant {
                 _ => {}
             }
         }
-        let gasps = (0..self.pumps.len()).any(|n| self.running(n) && !self.primed(n));
-        if gasps { self.murmur("Pompa stoi nad wodą i zasysa powietrze") }
+        let gasps = |feed: bool| (0..self.pumps.len()).find(|&n| (self.pumps[n].of == Circle::Feed) == feed && self.pumps[n].of != Circle::Recirc && self.gasping(n) > 0.05);
+        let (air, steam) = (gasps(false).is_some(), gasps(true).map(|n| self.pumps[n].need > 0.1));
+        if air { self.murmur("Pompa stoi nad wodą i zasysa powietrze") }
+        if let Some(high) = steam { self.murmur(if high { "Pompa stoi nad wodą i zasysa parę" } else { "Skraplacz jest prawie pusty: pompa zasilająca zasysa parę" }) }
+        if self.recirc_on && self.recirc > 0.3 && self.suction() < 0.95 { self.murmur("Pompy obiegowe zasysają parę i tłoczą coraz mniej wody") }
         let (cool, recirc, feed) = (self.share(Circle::Cool), self.share(Circle::Recirc), self.share(Circle::Feed));
         let toward = |x: &mut f64, goal: f64, rate: f64| *x += (goal - *x).clamp(-rate * dt, rate * dt);
         toward(&mut self.cooling, if self.cooling_ok { self.cooling_set * cool * (1.0 - self.worn) } else { 0.0 }, 0.12);
@@ -2186,8 +2220,7 @@ impl Plant {
         // Regulator poziomu nastraja sie do reaktora: przy o wiele za duzej turbinie nie moze lac wody wiele razy za ostro.
         let gain = k.steam.min(0.8 * k.rated);
         self.fbias = (self.fbias + e * 0.0028 * gain * dt).clamp(-0.19 * gain, 0.19 * gain);
-        let has = k.turbine && self.condenser.water() > 0.019 * k.steam;
-        let goal = if self.feed_on && has { (self.steam + 0.424 * gain * e + self.fbias).clamp(0.0, 1.3 * k.steam * feed) } else { 0.0 };
+        let goal = if self.feed_on && k.turbine { (self.steam + 0.424 * gain * e + self.fbias).clamp(0.0, 1.3 * k.steam * feed) } else { 0.0 };
         let goal = if level > 1.067 * k.level { 0.0 } else { goal };
         self.feed += (goal - self.feed) * dt / if self.feed_on { 2.5 } else { 18.0 };
         if self.scram.is_some() && !self.bath.jammed {
@@ -2903,7 +2936,7 @@ impl Plant {
         let goal = if k.contained && !self.exploded { goal } else { 1.013 };
         self.containment += (goal - self.containment) * dt / if k.primary.is_some() && goal < self.containment { 60.0 } else { 2.0 };
 
-        // --- wtrysk awaryjny z basenu ---
+        // --- wtrysk awaryjny ze zbiornika albo z dna obudowy ---
         let level = self.level();
         let mut inject = 0.0;
         self.upkeep(dt);
@@ -2916,18 +2949,19 @@ impl Plant {
             let cool = !self.primary.boiling && self.primary.level > 0.6 && self.primary.t < at_p(now).t - 25.0;
             let need = wants(self, Act::Inject) > 0.0 && !cool || (self.injection > 0.0 && !cool);
             if motor && need && !self.starting {
-                inject = self.might() * k.rated / 2772.0 * (70.0 * (1.0 - (now / 200.0).powi(2)).max(0.0) + 400.0 * (1.0 - now / 40.0).clamp(0.0, 1.0));
-                self.murmur("Rusza wtrysk awaryjny");
-            }
+                let want = self.might() * k.rated / 2772.0 * (70.0 * (1.0 - (now / 200.0).powi(2)).max(0.0) + 400.0 * (1.0 - now / 40.0).clamp(0.0, 1.0));
+                inject = self.draw(want, dt);
+                if inject > 0.0 { self.murmur("Rusza wtrysk awaryjny") }
+            } else { self.draw(0.0, dt); }
             inject += self.gush(now, !cool && !self.starting && (self.primary.boiling || self.primary.level < 0.3), dt);
         } else if (motor || turbo && v.p > 8.0) && wants(self, Act::Inject) > 0.0 {
             // Male cisnienie: dochodza mocne pompy na prad. Bez pradu zostaje pompa, ktora napedza para.
-            inject = k.rated / 3926.0 * if v.p > 12.0 || !motor { 36.3 } else { 36.3 + 253.8 * 3.0 * self.might() };
-            self.murmur("Rusza wtrysk awaryjny");
-        }
-        self.pool_mass -= (inject - if k.primary.is_some() { self.backup.gush } else { 0.0 }) * dt;
+            let want = k.rated / 3926.0 * if v.p > 12.0 || !motor { 36.3 } else { 36.3 + 253.8 * 3.0 * self.might() };
+            inject = self.draw(want, dt);
+            if inject > 0.0 { self.murmur("Rusza wtrysk awaryjny") }
+        } else { self.draw(0.0, dt); }
         if k.primary.is_none() {
-            self.vessel.add(inject, CP * self.pool, dt);
+            self.vessel.add(inject, CP * self.backup.cold, dt);
             let need = !k.open && !self.starting && level < 0.9 * k.level;
             let extra = self.gush(v.p, need, dt);
             self.vessel.add(extra, CP * 30.0, dt);

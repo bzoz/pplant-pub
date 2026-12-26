@@ -205,6 +205,8 @@ pub fn worth(plan: &Plan, i: &Item) -> f64 {
     let double = plan.first(Kind::Boiler).is_some();
     let fuel = plan.first(Kind::Core).map_or(Fuel::Bwr, |c| c.fuel);
     let g = if double { fuel.spec().rated / 3926.0 } else { 1.0 };
+    // Pompa i zawor wtrysku sa juz w jego cenie.
+    if matches!(i.kind, Kind::Pump | Kind::Valve) && plan.kit(i.id) { return 0.0 }
     let own = match i.kind {
         Kind::Core => {
             // Placi sie za moc, a te rdzenie maja w gotowcu inne wymiary. Kule z paliwem sa cztery razy drozsze.
@@ -253,7 +255,8 @@ pub fn cost(plan: &Plan) -> f64 {
 /// Cennik od najdrozszego: rodzaj, ile sztuk i ile kosztuja razem.
 pub fn prices(plan: &Plan) -> Vec<(Kind, usize, f64)> {
     let mut all: Vec<(Kind, usize, f64)> = vec![];
-    for i in &plan.items {
+    // Pompa i zawor wtrysku sa w cenie zbiornika, wiec nie licza sie osobno.
+    for i in plan.items.iter().filter(|i| !(i.kind.inline() && plan.kit(i.id))) {
         let v = worth(plan, i);
         match all.iter_mut().find(|a| a.0 == i.kind) {
             Some(a) => (a.1, a.2) = (a.1 + 1, a.2 + v),
@@ -909,7 +912,7 @@ pub(crate) mod tests {
         for p in (0..ORDERS.len()).flat_map(|n| [begin(n), solved(n)]) {
             let l = prices(&p);
             assert!((l.iter().map(|a| a.2).sum::<f64>() - cost(&p)).abs() < 1.0e-6 && l.windows(2).all(|w| w[0].2 >= w[1].2), "{l:?}");
-            assert_eq!(l.iter().find(|a| a.0 == Kind::Pump).unwrap().1, p.items.iter().filter(|i| i.kind == Kind::Pump).count());
+            assert_eq!(l.iter().find(|a| a.0 == Kind::Pump).unwrap().1, p.items.iter().filter(|i| i.kind == Kind::Pump).count() - p.standby().len());
         }
         assert!(waste(&begin(TOWN)).is_empty() && (0..ORDERS.len()).filter(|&n| n != TOWN).all(|n| waste(&solved(n)).is_empty()));
     }

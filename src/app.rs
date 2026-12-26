@@ -2312,7 +2312,9 @@ impl App {
     fn chips(&self, k: &mut Ink, org: V2) {
         let s = self.scale * if self.small { 0.72 } else { 1.0 };
         let run = self.run.as_ref().map(|r| &r.plant);
-        let mut list: Vec<(u32, usize)> = self.plan.items.iter().filter(|i| i.kind == Kind::Pump).map(|i| (i.id, self.plan.number(i.id))).collect();
+        let not = self.plan.standby();
+        let own: Vec<u32> = self.plan.items.iter().filter(|i| i.kind == Kind::Pump && !not.contains(&i.id)).map(|i| i.id).collect();
+        let mut list: Vec<(u32, usize)> = own.iter().map(|&i| (i, own.iter().filter(|&&j| j <= i).count())).collect();
         list.extend(self.check.pumps.iter().filter(|p| p.inside).map(|p| (p.id, p.number)));
         for (id, number) in list {
             let Some(at) = self.chip_at(id) else { continue };
@@ -2357,6 +2359,15 @@ impl App {
                 Kind::Pool => tag([c[0], i.at[1] + i.size[1] * 0.2], format!("{} °C", num(p.vessel.s.t, 0)), !p.spec.magic && p.vessel.s.t > 70.0),
                 Kind::Condenser => tag([c[0], i.at[1] + i.size[1] * 0.42], format!("{} °C", num(p.condenser.s.t, 0)), p.back() > 0.3),
                 Kind::Tower => tag([c[0], i.at[1] + i.size[1] + 24.0], format!("{} °C", num(p.basin, 0)), p.basin > 45.0),
+                Kind::Injection if p.backup.line(i.id).is_some_and(|n| p.backup.lines[n].on || p.backup.lines[n].left < 0.995) => {
+                    let l = &p.backup.lines[p.backup.line(i.id).unwrap()];
+                    let t = if l.on && p.backup.sump { tr("woda z dna obudowy").into() } else { format!("{}%", num(100.0 * l.left, 0)) };
+                    tag([c[0], i.at[1] + i.size[1] * 0.5], t, l.on && p.backup.pull < 0.5)
+                }
+                Kind::Pump if p.choking(i.id) > 0.05 => {
+                    let of = p.pumps.iter().find(|x| x.id == i.id).map(|x| x.of);
+                    tag([c[0], c[1] + 52.0], tr(gulp(of)).into(), true)
+                }
                 Kind::Sea => tag([c[0], i.at[1] + i.size[1] + 24.0], format!("{} °C", num(p.basin, 0)), false),
                 Kind::Core if p.spec.engine.is_some() => tag([c[0], i.at[1] + i.size[1] * 0.5 - 4.0], format!("{} °C", num(p.dry, 0)), p.rocket.peak > crate::plant::rocket::EDGE),
                 Kind::Tank => tag(c, format!("{} t", num(p.rocket.tank / 1000.0, 1)), p.rocket.tank < p.spare()),
@@ -2424,7 +2435,7 @@ impl App {
         let id = inside.or(gear.as_ref().filter(|i| i.kind == Kind::Pump).map(|i| i.id));
         if let (Some(id), Some(r)) = (id, &mut self.run) {
             let p = &mut r.plant;
-            let Some(n) = p.pumps.iter().position(|x| x.id == id) else { return };
+            let Some(n) = p.pumps.iter().position(|x| x.id == id) else { return self.valve_line(k, id, click) };
             if click {
                 p.press(n);
                 self.sounds.push((Snd::Click, 0.5, 1.0));
@@ -2458,7 +2469,9 @@ impl App {
         let role = self.check.gear(i.id).0;
         let Some(r) = &mut self.run else { return };
         let p = &mut r.plant;
+        if role == Role::Injection { return self.valve_line(k, i.id, click) }
         let state = match (i.kind, role) {
+            (Kind::Valve, Role::Reserve) => Some((&mut p.backup.on[Source::Tank as usize], true, "Kliknij, aby zamknąć zawór.", "Kliknij, aby otworzyć zawór.")),
             (Kind::Relief, _) => Some((&mut p.relief_ok, true, "Kliknij, aby zablokować zawór.", "Kliknij, aby odblokować zawór.")),
             _ => None,
         };
@@ -2484,6 +2497,18 @@ impl App {
         };
         if click { self.sounds.push((Snd::Click, 0.5, 1.0)) }
         self.tip(k, tr(i.kind.name()), tr(text), false);
+    }
+
+    /// Pompa i zawor wtrysku maja jeden przelacznik, ten sam co w panelu.
+    fn valve_line(&mut self, k: &mut Ink, id: u32, click: bool) {
+        let Some(p) = self.run.as_mut().map(|r| &mut r.plant) else { return };
+        let Some(n) = p.backup.line(id) else { return };
+        if click {
+            if n == 0 { p.injection_ok = !p.injection_ok } else { p.backup.spare_ok = !p.backup.spare_ok }
+            self.sounds.push((Snd::Click, 0.5, 1.0));
+        }
+        let text = if n == 0 && p.backup.dead[0] { "Ta pompa jest zepsuta. Wyślij do niej ekipę." } else if p.backup.allowed(n, p.injection_ok) { "Rusza sam, gdy brakuje wody. Kliknij, aby wyłączyć wtrysk." } else { "Kliknij, aby włączyć wtrysk." };
+        self.tip(k, tr(if n == 0 { "Wtrysk awaryjny" } else { "Drugi wtrysk" }), tr(text), false);
     }
 
     /// Karta obok stabilizatora: automat albo cztery reczne ruchy.
@@ -2786,6 +2811,9 @@ impl App {
                     y = k.p.wrap(x, y + 70.0 * s, wide, tr("Grafit pomaga paliwu, gdy pręt jest wyciągnięty, ale na początku SCRAM dodaje mocy."), 16.5 * s, l.sub) + 26.0 * s;
                 }
             }
+            // Pompa wtrysku ma stala moc, dobrana do reaktora, a kupuje sie ja ze zbiornikiem.
+            let kit = self.plan.kit(i.id);
+            if kit { y = k.p.wrap(x, y, wide, tr("Należy do zbiornika z wodą awaryjną i jest już w jego cenie."), 16.5 * s, l.sub) + 26.0 * s }
             if i.kind == Kind::Pump {
                 k.text(x, y, tr("Strona tłoczenia"), 17.5, Medium, l.sub);
                 y += 14.0 * s;
@@ -2793,6 +2821,8 @@ impl App {
                 if k.button([x, y, 156.0 * s, 44.0 * s], tr("Zwykła"), fwd) && !fwd { new.flip = !new.flip }
                 if k.button([x + 162.0 * s, y, 156.0 * s, 44.0 * s], tr("Odwrotna"), !fwd) && fwd { new.flip = !new.flip }
                 y += 82.0 * s;
+            }
+            if i.kind == Kind::Pump && !kit {
                 let what = match role {
                     Role::Feed => num(i.power as f64 * self.check.spec.map_or(0.0, |q| q.steam), 0) + " kg/s",
                     Role::Hot | Role::Cold => num(self.check.spec.map_or(0.0, |q| q.coolant) / 1000.0, 1) + " t/s",
@@ -3259,7 +3289,7 @@ impl App {
         if self.flying() { return self.rocket_left(k, h) }
         let s = self.scale;
         let relief = self.check.relief;
-        let injection = self.check.injection;
+        let (injection, shut) = (self.check.injection, self.check.shut);
         // Suwak doskakuje do liczby, o ktora prosi lekcja.
         let step = self.lesson.as_ref().and_then(|l| l.step());
         let snug = |name: &str, v: f64| step.map_or(v, |q| q.goal.snug(name, v));
@@ -3308,6 +3338,9 @@ impl App {
                 _ if x.dead || x.of == Circle::Feed && p.backup.dead[1] => tr("zepsuta").into(),
                 _ if !on => tr("stoi").into(),
                 Circle::Cool if !p.cooling_ok => tr("rura pęknięta").into(),
+                Circle::Cool | Circle::Basin if p.gasping(n) > 0.05 => tr(gulp(Some(x.of))).into(),
+                Circle::Feed if p.gasping(n) > 0.05 => format!("{}, {}", tr(gulp(Some(x.of))), part(p.feed / p.spec.steam.max(0.01))),
+                Circle::Recirc if p.gasping(n) > 0.05 => format!("{}, {}", tr(gulp(Some(x.of))), part(p.ring())),
                 Circle::Feed => part(p.feed / p.spec.steam.max(0.01)),
                 Circle::Recirc => part(p.recirc) + if x.inside { tr(", wbudowana w reaktor") } else { "" },
                 Circle::Cool | Circle::Basin => tr("pracuje").into(),
@@ -3351,12 +3384,13 @@ impl App {
         if relief && sw(k, "Zawór bezpieczeństwa", tr(if !p.relief_ok { "zablokowany" } else if p.stuck && p.relief > 0.02 && p.primary.p < 152.0 { "lampka mówi: zamknięty" } else if p.relief > 0.02 { "otwarty" } else { "zamknięty, gotowy" }).into(), p.relief_ok) {
             p.relief_ok = !p.relief_ok;
         }
-        // Woda z wozow i spod azotu nie plynie przez pompy wtrysku.
-        let (numb, pumps) = (!p.trains().1 && (p.spec.primary.is_some() || !p.trains().0), p.injection - p.hosed - p.backup.gush > 0.0);
-        if injection && sw(k, "Wtrysk awaryjny", tr(if p.backup.dead[0] { "zepsuty" } else if !p.injection_ok { "wyłączony" } else if numb { "brak prądu" } else if pumps { "pracuje" } else { "gotowy" }).into(), p.injection_ok) {
-            p.injection_ok = !p.injection_ok;
-        }
-        if p.backup.spare && sw(k, "Drugi wtrysk", tr(if !p.backup.spare_ok { "wyłączony" } else if numb { "brak prądu" } else if pumps { "pracuje" } else { "gotowy" }).into(), p.backup.spare_ok) { p.backup.spare_ok = !p.backup.spare_ok }
+        // Stan pompy, a za nim, ile wody zostalo w jej zbiorniku.
+        let look = |p: &Plant, n: usize| {
+            let (t, l) = (tr(p.outlook(n)), &p.backup.lines[n]);
+            if l.wet() || !l.on { format!("{t}, {} {}%", tr("woda"), num(100.0 * l.left, 0)) } else { t.to_string() }
+        };
+        if injection && sw(k, "Wtrysk awaryjny", look(p, 0), p.injection_ok) { p.injection_ok = !p.injection_ok }
+        if p.backup.spare && sw(k, "Drugi wtrysk", look(p, 1), p.backup.spare_ok) { p.backup.spare_ok = !p.backup.spare_ok }
         // Zabezpieczenia: male kafelki po dwa w rzedzie.
         let count = [Source::Diesel, Source::Battery, Source::Tank, Source::Filter].iter().filter(|&&k| !magic && p.backup.has(k)).count();
         let mut n = 0;
@@ -3379,7 +3413,8 @@ impl App {
             k.text(r[0] + 12.0 * s, r[1] + 22.0 * s, tr(name), 17.0, Medium, k.l.text);
             k.text(r[0] + 12.0 * s, r[1] + 42.0 * s, &state, 15.0, Regular, k.l.sub);
             k.mark(r, tr(name));
-            if k.hit(r) { p.backup.on[kind as usize] = !on }
+            // Bez zaworu na rurze azotu nie da sie zatrzymac.
+            if k.hit(r) && (kind != Source::Tank || shut) { p.backup.on[kind as usize] = !on }
             n += 1;
         }
         at.set(at.get() + ((n + 1) / 2) as f32 * 58.0 * s);
@@ -4252,6 +4287,10 @@ fn spark(p: &mut Paint, h: &[crate::run::Point], col: usize, r: R, c: Col, s: f3
     }
 }
 
+/// Co lapie pompa zamiast wody. W obiegu i w skraplaczu nad woda stoi para, a w zbiorniku i w chlodni powietrze.
+fn gulp(c: Option<Circle>) -> &'static str {
+    if matches!(c, Some(Circle::Feed | Circle::Recirc)) { "zasysa parę" } else { "zasysa powietrze" }
+}
 fn pump_name(c: Circle, k: &crate::plant::Spec) -> &'static str {
     match c {
         Circle::Recirc if k.gas.is_some() => "Dmuchawa helu",

@@ -109,7 +109,9 @@ fn losowe_wymiary_i_awarie() {
                     for i in p.items.iter_mut().filter(|i| !i.kind.inline()) {
                         for a in 0..2 { i.size[a] = (i.size[a] * (0.6 + 0.9 * r.next()) / 10.0).round().max(2.0) * 10.0 }
                     }
-                    for i in &mut p.items { i.power = 0.3 + 1.5 * r.next() }
+                    // Pompa i zawor wtrysku nie maja suwaka wydajnosci.
+                    let kit: Vec<u32> = p.items.iter().map(|i| i.id).filter(|&i| p.kit(i)).collect();
+                    for i in p.items.iter_mut().filter(|i| !kit.contains(&i.id)) { i.power = 0.3 + 1.5 * r.next() }
                     if f == Fuel::Rocket { tidy(&mut p) }
                     let Some(mut m) = p.check().plant() else { continue };
                     ran += 1;

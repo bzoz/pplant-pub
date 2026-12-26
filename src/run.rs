@@ -440,12 +440,20 @@ impl Run {
             m.spins[n] += (p.running(n) as u8 as f32 - m.spins[n]) * (dt * 1.5).min(1.0);
             m.wheels[n] = (m.wheels[n] + m.spins[n] * 1.3 * flow).fract();
         }
+        let truck = p.hosed > 0.0;
+        for (n, l) in p.backup.lines.iter().enumerate().take(m.lines.len()) {
+            let q = &mut m.lines[n];
+            q[1] += (l.on as u8 as f32 - q[1]) * (dt * 1.5).min(1.0);
+            q[0] = (q[0] + q[1] * 1.3 * flow).fract();
+            // Zawor otwiera sie razem z pompa, a wozom strazackim takze bez niej.
+            q[2] += ((l.on || truck && n == 0) as u8 as f32 - q[2]) * (dt * 2.5).min(1.0);
+        }
         m.relief += (p.relief * 18.0) as f32 * flow;
         m.bypass += (p.bypass * 16.0) as f32 * flow;
-        m.injection += if p.injection > p.backup.gush + p.hosed || p.hosed > 0.0 { 6.0 * flow } else { 0.0 };
+        m.injection += if p.injection > p.backup.gush + p.hosed || p.hosed > 0.0 { 6.0 * flow * if p.hosed > 0.0 { 1.0 } else { p.backup.pull as f32 } } else { 0.0 };
         m.reserve += if p.backup.gush > 0.0 { 6.0 * flow } else { 0.0 };
         // Polaczona z siecia turbina kreci sie zawsze tak samo szybko; po odcieciu dlugo wybiega.
-        m.primary += (p.recirc + (1.0 - p.recirc) * k.natural) as f32 * 14.0 * flow;
+        m.primary += (p.ring() + (1.0 - p.ring()) * k.natural) as f32 * 14.0 * flow;
         // Predkosc wzoru w jednostkach rysunku na sekunde.
         let rate = |a: f32, b: f32| if dt > 0.0 { (a - b) * 10.0 / dt } else { 0.0 };
         m.speed = [rate(m.main, old.main), rate(m.exhaust, old.exhaust), rate(m.bypass, old.bypass), rate(m.relief, old.relief), rate(m.primary, old.primary), rate(m.feed, old.feed), rate(m.cooling, old.cooling), rate(m.injection, old.injection), rate(m.reserve, old.reserve)];
@@ -536,6 +544,9 @@ impl Run {
         let power = (p.power() / k.rated).min(1.5) as f32;
         self.loops[BOIL] = 0.10 * power.max(0.0).sqrt() + 0.25 * p.void as f32 * if k.open && !k.magic { 0.0 } else { 1.0 };
         self.loops[HUM] = 0.22 * p.speed as f32;
+        // Pompa, ktora lapie pare, terkocze, jakby mielila zwir.
+        let choke = plan.items.iter().filter(|i| i.kind == Kind::Pump).map(|i| p.choking(i.id)).fold(0.0, f64::max) as f32;
+        if choke > 0.05 { self.loops[BOIL] = self.loops[BOIL].max(0.15 + 0.35 * choke * (0.7 + 0.3 * (self.motion.shaft * 7.0 + p.time as f32 * 23.0).sin())) }
         let leak = (p.leak / (0.3 * k.steam.max(20.0))).min(1.0) as f32;
         self.loops[STEAM] = (0.6 * leak + 0.5 * p.relief as f32).min(0.8);
         if m.wave > 0.0 && m.wave < 14.0 { self.loops[STEAM] = 0.7 * (1.0 - m.wave / 14.0) }

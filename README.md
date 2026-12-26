@@ -88,13 +88,15 @@ Uważaj na licznik **mnożenia neutronów**. Dwie świeże kasety obok siebie s�
 
 ## Próby awarii
 
-Do projektu możesz dołożyć **zabezpieczenia**: generator awaryjny, akumulatory, zbiornik pod azotem, filtr upustu i drugi wtrysk. Każde kosztuje. Przycisk **Próby awarii** przeprowadza elektrownię przez pięć wypadków, między innymi zanik sieci i tsunami, i mówi, co zawiodło.
+Do projektu możesz dołożyć **zabezpieczenia**: generator awaryjny, akumulatory, zbiornik pod azotem, filtr upustu i drugi wtrysk. Każde kosztuje. Wtrysk to zbiornik z wodą, pompa i zawór na rurze do reaktora. Zapas w zbiorniku ubywa, a gdy się skończy, pompa bierze wodę z dna obudowy. Przycisk **Próby awarii** przeprowadza elektrownię przez pięć wypadków, między innymi zanik sieci i tsunami, i mówi, co zawiodło.
 
 Gotowy BWR zdaje dwie próby z pięciu, bo jego jedyny generator stoi w piwnicy, jak w Fukushimie. Da się zdać wszystkie i zmieścić w budżecie.
 
 ## Gdy coś się zepsuje
 
 Awarię wywołasz przyciskiem po lewej albo klikając rurę. W czasie awarii panel **Co zrobić** podaje następny ruch, na przykład kiedy wcisnąć SCRAM, otworzyć obejście turbiny albo wyłączyć wtrysk. Tych samych ruchów uczą lekcje z rozdziałów Wycieki i Awarie. Podpowiedzi nie ma na dyżurze ani w scenariuszu Fukushima: tam radzisz sobie sam.
+
+Pompy tłoczą wodę, a nie parę. Gdy reaktor traci wodę i zaczyna wrzeć, przy pompie zobaczysz napis **zasysa parę**: drży, hałasuje i daje coraz mniej wody.
 
 ## Stabilizator ciśnienia
 
@@ -107,7 +109,7 @@ Elementy z listy możesz też złożyć samodzielnie. Postaw pusty zbiornik ciś
 - rurki: wytwornica pary (zbiornik stojący), skraplacz albo wymiennik ciepła (leżący),
 - grzałka: stabilizator ciśnienia,
 - azot: zbiornik pod azotem,
-- pompa: wtrysk awaryjny.
+- pompa: wtrysk awaryjny, od razu z pompą i zaworem na rurze. Sam połącz go z reaktorem.
 
 ## Okręt podwodny
 

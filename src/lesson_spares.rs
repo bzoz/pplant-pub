@@ -94,7 +94,7 @@ fn bought(a: &App) -> bool {
 
 /// Nowa pompa stoi w rurze, w ktorej nie pomaga zadnemu z obiegow.
 fn lost(a: &App) -> bool {
-    a.plan.items.iter().filter(|i| i.kind == Kind::Pump).count() > count(&a.check)
+    a.plan.items.iter().filter(|i| i.kind == Kind::Pump).count() > count(&a.check) + a.plan.standby().len()
 }
 
 type Advice = Option<(&'static str, &'static str)>;

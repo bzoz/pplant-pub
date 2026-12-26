@@ -102,7 +102,7 @@ pub fn remedy(p: &Plant) -> Option<(Move, &'static str)> {
     }
     if p.cooling_ok && still(Circle::Cool) { return Some((Cool, "Włącz pompę chłodzącą, żeby skraplacz mógł odbierać parę.")) }
     if p.bare() > 0.02 {
-        return Some((Watch, if p.injection > 0.0 { "Wtrysk dolewa wodę, a rdzeń jeszcze wystaje. Nie wyłączaj wtrysku, dopóki poziom nie wróci." } else { "Rdzeń wystaje z wody, a wtrysk nie płynie. Sprawdź, czy ma prąd." }));
+        return Some((Watch, if p.injection > 0.0 { "Wtrysk dolewa wodę, a rdzeń jeszcze wystaje. Nie wyłączaj wtrysku, dopóki poziom nie wróci." } else if p.backup.lines.iter().any(|l| l.on) { "Rdzeń wystaje z wody, a zapas wody się skończył. Pompa wtrysku zasysa już tylko powietrze." } else { "Rdzeń wystaje z wody, a wtrysk nie płynie. Sprawdź, czy ma prąd." }));
     }
     // Wtrysk rusza i staje co chwile, wiec rada jest jedna.
     if p.hole.is_some() { return Some((Watch, "Opanowane. Zostaw wtrysk włączony. Sam rusza i staje, gdy trzeba dolać wody.")) }

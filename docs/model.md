@@ -111,13 +111,29 @@ Kod: `src/backup.rs` (urządzenia) i `src/trial.rs` (próby).
 - **Akumulatory** standardowej wielkości wystarczają na 4 godziny. Bez diesli utrzymują zawory i pompę, którą napędza para: w BWR i RBMK dolewa ona wodę do reaktora, w PWR do wytwornicy. Przestaje działać poniżej 8 bar.
 - **Zbiornik pod azotem** ma 240 t wody (dla mocy 3926 MW) i ciśnienie 45 bar, które spada w miarę opróżniania. Nie potrzebuje prądu.
 - **Zawory spuszczające ciśnienie** otwierają się same, gdy w BWR jest mało wody, a zbiornik pod azotem albo mocne pompy mogą ją uzupełnić. Bez tego woda nie przepchnęłaby się do reaktora.
-- **Drugi wtrysk** działa niezależnie od pierwszego. Obie pompy naraz nie dają więcej wody niż jedna.
+- **Wtrysk** to zbiornik z zimną wodą (32 °C), pompa i zawór na jednej rurze. Bez pompy albo zaworu woda nie płynie. Zawór jest potrzebny, bo w reaktorze ciśnienie jest o wiele większe niż w zbiorniku i gorąca woda cofałaby się rurą. Otwiera się razem z pompą.
+- **Zapas wtrysku** wynosi 450 kg na megawat ciepła: 1250 t w PWR i 1770 t w BWR. Woda, która dopływa do reaktora, ubywa ze zbiornika. W spoczynku zapas uzupełnia stacja uzdatniania, o ile jest prąd z sieci: pusty zbiornik napełnia się dobę.
+- **Woda z dna obudowy.** Gdy w zbiorniku zostanie 1% wody, pompa bierze wodę z basenu na dnie obudowy, do którego spływa też wyciek. [Tak samo przełącza się pompy w elektrowniach Westinghouse](https://www.nrc.gov/docs/ml1122/ML11223A220.pdf), zanim w zbiorniku zrobi się wir i pompa złapie powietrze. Ostatnia jedna piąta basenu zostaje pod wylotem rury. Gdy nad nim jest mniej niż 15 kg na megawat, wydatek spada w proporcji do wody. Bez obudowy (RBMK) pompa zasysa powietrze i staje dopływ. Woda w basenie jest od początku, także w PWR, gdzie prawdziwe bloki mają zwykle suchą podłogę.
+- **Drugi wtrysk** działa niezależnie od pierwszego i ma własny zbiornik. Obie pompy naraz nie dają więcej wody niż jedna, ale starcza jej na dwa razy dłużej.
+- **Zawór zbiornika pod azotem** jest zawsze otwarty i zamyka go przycisk. Bez niego wody nie da się zatrzymać, ale zbiornik działa.
 - **Filtr upustu** otwiera się przy 3,8 bar w obudowie i przepuszcza jedną tysięczną lotnych produktów rozpadu.
 - **Fala** zalewa diesle i akumulatory stojące niżej niż 7,5 m nad ziemią.
 
 Próby liczy ten sam model co zwykłą grę: brak sieci (4 h), trzęsienie ziemi i fala (10 h), pęknięta rura bez sieci (2 h), awaria głównego wtrysku (2 h) i stopiony rdzeń, do którego nikt nie dolewa wody (4 h). W czterech pierwszych rdzeń i zbiornik muszą przetrwać, a obudowa musi pozostać szczelna. W ostatniej na zewnątrz może wyjść najwyżej 0,1% jodu. Zlecenia mają jeszcze dwie próby: w CANDU brak sieci z zaciętymi prętami (2 h), a w HTR ucieczkę helu bez prądu (do 36 h, krócej, gdy kule już stygną). W HTR zdana próba znaczy, że żadna kula nie przekroczyła 1620 °C. Nikt nie steruje reaktorem ręcznie, działa tylko automatyka projektu.
 
 Ceny, budżet, pojemności, wydajności i skuteczność filtra są przyjęte dla gry. Diesle nie zużywają paliwa, a woda dla wytwornicy PWR się nie kończy.
+
+## Pompy, które zasysają parę
+
+Kod: `Plant::pull`, `Plant::suction` i `Plant::ring` w `src/plant.rs`, `Plant::draw` w `src/backup.rs`. Wirnik jest zrobiony do wody. W parze i w powietrzu prawie nie podnosi ciśnienia, dlatego pompa, która je łapie, tłoczy mniej, drży i terkocze. Na rysunku i w panelu pojawia się wtedy „zasysa parę” albo „zasysa powietrze”.
+
+- **Pompy obiegowe PWR, CANDU i okrętu.** Przepływ mnoży się przez (0,95 − α) / 0,75, ograniczone do przedziału od 0 do 1, gdzie α to udział pary w obiegu. Do 20% pary pompa radzi sobie z mieszaniną, a powyżej 95% nie tłoczy nic. Mała pompa z doświadczenia Semiscale [prawie nic nie tłoczyła przy udziale pary od 20 do 90%, a duże pompy, jak w LOFT, traciły o wiele mniej](https://www.osti.gov/servlets/purl/5444880). Przyjęta prosta leży pomiędzy nimi. Do chłodzenia odsłoniętego rdzenia wystarcza jedna piąta przepływu, więc działające pompy chronią go, dopóki pary jest mniej niż ok. 80%.
+- **Pompa zasilająca** traci wydatek, gdy skraplacz jest prawie pusty: od 12 do 10% zwykłego zapasu wody spada on równo do zera. Pompa stojąca wyżej łapie parę odpowiednio wcześniej.
+- **Pompa basenu i pompa chłodni** działają albo nie działają wcale, zależnie od tego, czy stoją pod lustrem wody.
+- **Pompa wtrysku** łapie powietrze, gdy pusty jest zbiornik i brakuje wody na dnie obudowy.
+- **Dmuchawa helu** tłoczy gaz, więc jej to nie dotyczy.
+
+Granice 20 i 95% oraz próg skraplacza są przyjęte dla gry. Pompa nie psuje się od kawitacji, choć prawdziwa by się zużyła.
 
 ## Okręt podwodny
 
@@ -245,9 +261,9 @@ PWR jest wzorowany na bloku TMI-2 (2772 MW ciepła). Dane pochodzą z [artykułu
 | SCRAM od wysokiego ciśnienia | 8 s | ok. 21 s |
 | Odsłania się góra rdzenia | niedługo po 2 h | ok. 1 h 45 min |
 | Ile wody uciekło | ok. 120 m³ | ok. 103 t w chwili odsłonięcia |
-| Wodór | ok. 460 kg | do ok. 770 kg, jeśli nikt nie zareaguje |
-| Stopiony rdzeń | co najmniej 45% | ok. 75%, jeśli nikt nie zareaguje |
-| Spalenie wodoru | 9 h 50 min, skok o ok. 2 bar | ok. 2 h 59 min, wyraźnie słabsze |
+| Wodór | ok. 460 kg | do ok. 760 kg, jeśli nikt nie zareaguje |
+| Stopiony rdzeń | co najmniej 45% | ok. 79%, jeśli nikt nie zareaguje |
+| Spalenie wodoru | 9 h 50 min, skok o ok. 2 bar | ok. 3 h 2 min, wyraźnie słabsze |
 
 Pole zaworu, objętość obiegu i chwila zatrzymania pomp są dobrane tak, żeby rdzeń odsłaniał się po około dwóch godzinach. Zgodność tego czasu nie jest więc niezależnym sprawdzianem. Potem model idzie dalej niż rzeczywistość: w TMI operatorzy zamknęli zawór i wrócili do chłodzenia, a w modelu robi to gracz.
 

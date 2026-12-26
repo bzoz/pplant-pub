@@ -330,6 +330,8 @@ fn main() {
                 "close" => app.menu = false,
                 "en" => elektrownia::tr::set_english(true),
                 "speed" => app.run.as_mut().unwrap().speed = num(1),
+                // Jaka czesc zapasu zostala w zbiornikach wtrysku.
+                "tank" => for l in &mut app.run.as_mut().unwrap().plant.backup.lines { l.left = num(1) as f64 },
                 "scram" => app.run.as_mut().unwrap().plant.trip(Trip::Manual),
                 "rod" => {
                     let r = app.run.as_mut().unwrap();
