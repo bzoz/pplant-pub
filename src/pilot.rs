@@ -216,7 +216,7 @@ pub const MODEL: &str = include_str!("../assets/programy/wzor.py");
 
 /// Sadza program za sterami, gdy model jest juz rozgrzany i widac pelna moc. Magicznego zrodla nie prowadzi.
 pub fn board(p: &mut Plant, program: Option<&Program>) {
-    p.pilot = program.filter(|q| q.on && !p.spec.magic).map(|q| Box::new(Pilot::new(fit(&q.text, &p.spec))));
+    p.pilot = program.filter(|q| q.on && !p.spec.magic && p.spec.engine.is_none()).map(|q| Box::new(Pilot::new(fit(&q.text, &p.spec))));
     if p.pilot.as_ref().is_some_and(|q| !q.flies()) { p.log(STOPPED) }
 }
 /// Zapamietuje pelna moc tej elektrowni.

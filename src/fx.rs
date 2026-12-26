@@ -33,6 +33,8 @@ pub struct Fx {
     pub flash: f32,
     pub shake: f32,
     pub floor: f32,
+    /// W kosmosie nic nie spada i nic sie nie unosi.
+    pub adrift: bool,
     /// Szczelne pomieszczenie: co w nim powstanie, nie wyleci.
     pub room: Option<[f32; 4]>,
     /// Zrodla gazu w tej klatce, dla widoku realistycznego.
@@ -133,7 +135,8 @@ impl Fx {
     }
 
     pub fn step(&mut self, dt: f32) {
-        let floor = self.floor;
+        let floor = if self.adrift { f32::MAX } else { self.floor };
+        let weight = if self.adrift { 0.0 } else { 1.0 };
         let room = self.room;
         self.flash = (self.flash - dt * 1.6).max(0.0);
         self.shake = (self.shake - dt * 0.8).max(0.0);
@@ -149,7 +152,7 @@ impl Fx {
                 Puff::Spark => (0.4, 300.0),
             };
             let k = (-drag * dt).exp();
-            b.v = [b.v[0] * k, b.v[1] * k + pull * dt];
+            b.v = [b.v[0] * k, b.v[1] * k + weight * pull * dt];
             b.p = [b.p[0] + b.v[0] * dt, b.p[1] + b.v[1] * dt];
             if let (true, Some(r)) = (b.caged, room) {
                 for a in 0..2 {

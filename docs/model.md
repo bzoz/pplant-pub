@@ -190,6 +190,33 @@ Porównywane liczby to także obliczenia. W 2023 roku próbę zrobiono naprawdę
 
 Przyjęte, a nie wzięte ze źródeł: masa helu (3500 kg), pojemność cieplna grafitu i stali, mieszanie ciepła w pionie, zanik ciepła po wielu godzinach i siła prętów. Przewodzenie w złożu dobrano tak, żeby wyniki były blisko powyższych obliczeń. Prądu wychodzi 96 MW, a w prawdziwym bloku przypada ok. 105 MW na reaktor. Gra nie liczy powietrza ani wody, które mogłyby wejść do gorącego grafitu przez pękniętą rurę.
 
+## Silnik statku kosmicznego
+
+Wzorem jest SNRE, mały silnik jądrowy zaprojektowany w Los Alamos w 1972 roku. Nigdy go nie zbudowano, ale rdzenie tego typu pracowały na stanowiskach prób. Kod: `src/rocket.rs`, z testami.
+
+| Wielkość przy pełnym ciągu | [SNRE](https://ntrs.nasa.gov/citations/20150023036) | Model |
+|---|---|---|
+| Moc cieplna | ok. 367 MW | 363 MW |
+| Ciąg | ok. 16,4 tys. funtów, czyli 73 kN | 73 kN |
+| Przepływ wodoru | ok. 8,5 kg/s | 8,5 kg/s |
+| Impuls właściwy | ok. 875 s | 877 s |
+| Gaz przed dyszą | ok. 2695 K | 2700 K |
+| Ciśnienie w komorze | ok. 450 psia, czyli 31 bar | 31 bar |
+| Najgorętsze paliwo | ok. 2860 K | 2920 K |
+
+Stan pracy zgadza się dlatego, że model jest na niego nastrojony. Niezależnie wychodzi tylko bilans: strumień niesie 80–92% mocy rdzenia, a zysk prędkości zgadza się ze wzorem Ciołkowskiego do 3%.
+
+- **Droga wodoru.** Zbiornik, zawór, turbopompa, ścianka dyszy, reflektor, turbina pompy, rdzeń, dysza. Ciepło liczy się z entalpii wodoru od 20 do 3000 K, a powyżej 1500 K także z rozpadu cząsteczek na atomy. W SNRE turbinę kręcił głównie wodór z rurek podtrzymujących rdzeń. Tu dla prostoty robi to gaz z dyszy i reflektora.
+- **Ciąg.** Prędkość gazu w próżni rośnie z pierwiastkiem temperatury i zależy od tego, ile razy wylot dyszy jest szerszy od gardzieli (tu 100 razy pod względem pola). Na tarcie i rozchylenie strumienia przyjęto 7% straty.
+- **Neutrony.** Kinetyka punktowa z sześcioma grupami i siedem grup ciepła powyłączeniowego. Bębny odsłaniają rdzeń od -5 do +5 dolarów. Wodór w kanałach dodaje do 1,5 dolara, więc przy nieruchomych bębnach moc sama idzie za przepływem. Rozgrzane paliwo odejmuje 1,5 pcm na stopień.
+- **Paliwo** ma trzy odcinki wzdłuż osi. Pęka, gdy grzeje się szybciej niż 80 K/s, od 2950 K wyżera je wodór, a od 3100 K się topi. Reaktor nie wybucha jak bomba: nawet przy skoku mocy gasi go gorące paliwo, a potem jego ubytek.
+- **Dochładzanie.** Automat trzyma przepływ, aż paliwo spadnie poniżej 600 K, i włącza go znowu powyżej 1000 K. Na to zostaje 5% zbiornika. Gdy zapas się zaczyna, silnik sam się wyłącza.
+- **Rury.** Póki nie ostygną do 45–60 K, wodór w nich wrze i pompa niczego nie tłoczy. Bez pompy pod samym ciśnieniem zbiornika płynie 5% pełnego przepływu.
+
+Przyjęte, a nie wzięte ze źródeł: pojemności cieplne i wymiana ciepła, siła bębnów i sprzężeń, tempo grzania, przy którym pęka paliwo, progi wyżerania i topnienia, przepływ bez pompy, wielkość wycieku, masa statku (18 t) i zapas wodoru (20 t). Źródło podaje dla tego rodzaju paliwa topnienie od ok. 2900 do 3050 K, zależnie od ilości uranu, więc paliwo w grze jest trochę wytrzymalsze. Gra nie liczy promieniowania przy statku ani tego, że prędkość zależy od kierunku lotu: zysk prędkości to wynik dla prostego lotu z dala od planet. Tarcza na rysunku liczy się tylko w uwagach do projektu.
+
+Paliwa się nie wymienia (`Spec::refuels`). Cały zbiornik wodoru to ok. 40 minut pracy, a przy 367 MW ubywa w tym czasie kilkanaście gramów uranu, a w SNRE było go ok. 60 kg.
+
 ## Porównanie z podręcznikiem
 
 Dane BWR pochodzą z podręcznika IAEA *Boiling Water Reactor Simulator with Active Safety Systems*, Training Course Series No. 23, wyd. 2.

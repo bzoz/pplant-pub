@@ -4,7 +4,10 @@ use crate::flow::{Fluid, Key};
 use crate::paint::{alpha, blend, hex, Col, Paint, Shape, Weight, V2};
 use crate::plan::{Check, Fuel, Item, Kind, Plan, Role, DIRS, PLATE};
 use crate::plant::{Plant, Source};
+use crate::space::Craft;
 use Kind::*;
+#[path = "scene_rocket.rs"]
+mod rocket;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Look {
@@ -54,6 +57,14 @@ pub struct Motion {
     /// Okret: kat sruby i przeplynieta droga na obrazie.
     pub screw: f32,
     pub sail: f32,
+    /// Silnik statku: droga cieczy, gazu w kanalach i gazu za dysza, kat wirnika pompy oraz predkosc cieczy i gazu w rurach.
+    pub liquid: f32,
+    pub gas: f32,
+    pub jet: f32,
+    pub rotor: f32,
+    pub rush: [f32; 2],
+    /// Na ile ciag przyciska wodor do dna zbiornika: 0 plywa, 1 stoi.
+    pub settled: f32,
 }
 
 /// Czolo fali idzie z prawej strony na lewa.
@@ -86,7 +97,7 @@ pub struct Scene<'a> {
 
 const WATER: f32 = 1.0;
 const STEAM: f32 = 2.0;
-const STEEL: f32 = 3.0;
+pub const STEEL: f32 = 3.0;
 const BOIL: f32 = 4.0;
 const MIST: f32 = 5.0;
 const STONE: f32 = 7.0;
@@ -96,7 +107,7 @@ const DROPS: f32 = 10.0;
 // Tylko w widoku realistycznym (real.wgsl).
 const HOLLOW: f32 = 11.0;
 const HALL: f32 = 12.0;
-const LAMP: f32 = 13.0;
+pub const LAMP: f32 = 13.0;
 const FUEL: f32 = 14.0;
 const BLUE: f32 = 15.0;
 const WHEEL: f32 = 16.0;
@@ -109,9 +120,9 @@ const FLOOD: f32 = 22.0;
 /// Obraz z `fluid`: miejsce w teksturze i bok piksela.
 const FLUID: f32 = 23.0;
 /// Stal i beton, ktore stoja w tle: gaz przechodzi przed nimi.
-const BEHIND: [f32; 4] = [STEEL, 1.0, 0.0, 0.0];
+pub const BEHIND: [f32; 4] = [STEEL, 1.0, 0.0, 0.0];
 /// Malowana blacha poszycia, bez rdzy.
-const PAINTED: [f32; 4] = [STEEL, 0.0, 1.0, 0.0];
+pub const PAINTED: [f32; 4] = [STEEL, 0.0, 1.0, 0.0];
 /// Wysokosc garbu nad wyrzutniami rakiet.
 const HUMP: f32 = 118.0;
 const PILLAR: [f32; 4] = [STONE, 1.0, 0.0, 0.0];
@@ -121,7 +132,7 @@ pub fn pipe_width(r: Role) -> f32 {
         Role::Exhaust => 40.0,
         Role::Main | Role::HotLeg | Role::ColdLeg => 24.0,
         Role::Hot | Role::Cold | Role::PoolOut | Role::PoolIn => 20.0,
-        Role::Feed | Role::Bypass => 16.0,
+        Role::Feed | Role::Bypass | Role::Suction | Role::Propellant => 16.0,
         _ => 14.0,
     }
 }
@@ -141,11 +152,13 @@ pub fn curve(plan: &Plan, i: &Item) -> f32 {
     match i.kind {
         Vessel if plan.first(Core).is_some_and(|c| c.fuel == Fuel::Rbmk) => 30.0,
         Vessel | Boiler | Pressurizer => i.size[0].min(i.size[1]) * 0.48,
+        Tank => rocket::dome(i),
         _ => 0.0,
     }
 }
 /// Jak daleko od przylacza jest zaokraglona sciana, liczac przy krawedzi rury o szerokosci `wide`.
 pub fn gap(plan: &Plan, i: &Item, q: &crate::plan::Socket, wide: f32) -> f32 {
+    if i.kind == Nozzle { return rocket::shy(i) }
     let (b, r) = (i.bounds(), curve(plan, i));
     let a = if q.dir[0] != 0.0 { 1 } else { 0 };
     let near = (q.at[a] - b[a]).min(b[a + 2] - q.at[a]) - wide / 2.0;
@@ -360,10 +373,10 @@ fn ember(t: f64) -> Col {
 }
 
 impl Scene<'_> {
-    fn at(&self, p: V2) -> V2 {
+    pub fn at(&self, p: V2) -> V2 {
         [self.org[0] + p[0] * self.zoom, self.org[1] + p[1] * self.zoom]
     }
-    fn steel(&self) -> Col {
+    pub fn steel(&self) -> Col {
         match self.look {
             Look::Edit => LINE,
             Look::Blocks => hex(0x8FA3C4),
@@ -377,15 +390,15 @@ impl Scene<'_> {
             Look::Real => hex(0x10161D),
         }
     }
-    fn block(&mut self, b: [f32; 4], r: f32, stroke: f32, clip: f32, col: Col, mat: [f32; 4], alt: [f32; 2]) {
+    pub fn block(&mut self, b: [f32; 4], r: f32, stroke: f32, clip: f32, col: Col, mat: [f32; 4], alt: [f32; 2]) {
         let (a, c) = (self.at([b[0], b[1]]), self.at([b[2], b[3]]));
         let clip = if clip != 0.0 && clip > b[1] { self.at([0.0, clip])[1].max(0.01) } else { 0.0 };
         self.p.push(Shape { ab: [a[0], a[1], c[0], c[1]], geo: [0.0, r * self.zoom, stroke * self.zoom, clip], col, alt: [alt[0], alt[1], 0.0, 0.0], mat });
     }
-    fn fill(&mut self, b: [f32; 4], r: f32, col: Col) {
+    pub fn fill(&mut self, b: [f32; 4], r: f32, col: Col) {
         self.block(b, r, 0.0, 0.0, col, [0.0; 4], [0.0; 2]);
     }
-    fn real(&self) -> bool {
+    pub fn real(&self) -> bool {
         self.look == Look::Real
     }
     /// Wnetrze urzadzenia.
@@ -394,7 +407,7 @@ impl Scene<'_> {
         self.block(b, r, 0.0, 0.0, self.hollow(), mat, [0.0; 2]);
     }
     /// Prostokat z materialem.
-    fn slab(&mut self, b: [f32; 4], r: f32, col: Col, mat: [f32; 4]) {
+    pub fn slab(&mut self, b: [f32; 4], r: f32, col: Col, mat: [f32; 4]) {
         self.block(b, r, 0.0, 0.0, col, mat, [0.0; 2]);
     }
     /// Naczynie wypelnione policzona woda i para; bez symulacji nic nie rysuje.
@@ -416,14 +429,14 @@ impl Scene<'_> {
         Some([FLUID, l.strip.place[0] as f32 + from(l) / f.cell, l.strip.place[1] as f32, f.cell])
     }
     /// Lampy gasna, gdy fala zaleje generatory, a w czasie trzesienia ziemi mrugaja.
-    fn lit(&self) -> f32 {
+    pub fn lit(&self) -> f32 {
         match self.run {
             Some((p, m)) if p.dark && !(0.001..2.6).contains(&m.wave) => 0.0,
             Some((_, m)) if m.quake > 0.0 => if (m.quake * 19.0).sin() + (m.quake * 7.3).sin() > 0.4 { 0.25 } else { 1.0 },
             _ => 1.0,
         }
     }
-    fn lamp(&mut self, b: [f32; 4], col: Col, k: f32) {
+    pub fn lamp(&mut self, b: [f32; 4], col: Col, k: f32) {
         let on = self.lit();
         let (k, col) = (k * on, blend(hex(0x2A2E32), col, 0.15 + 0.85 * on));
         self.slab(b, 0.0, col, [LAMP, k, 0.0, 0.0]);
@@ -445,14 +458,15 @@ impl Scene<'_> {
                 (true, _) => hex(0x7587A8),
                 _ => self.steel(),
             };
-            self.block(b, r, w, 0.0, c, [if stone { STONE } else { STEEL }, 0.0, 0.0, 0.0], [0.0; 2]);
+            // W kosmosie nic nie rdzewieje.
+            self.block(b, r, w, 0.0, c, [if stone { STONE } else { STEEL }, 0.0, self.plan.space() as u8 as f32, 0.0], [0.0; 2]);
         }
     }
-    fn bar(&mut self, a: V2, b: V2, w: f32, col: Col, mat: [f32; 4]) {
+    pub fn bar(&mut self, a: V2, b: V2, w: f32, col: Col, mat: [f32; 4]) {
         let (p, q) = (self.at(a), self.at(b));
         self.p.push(Shape { ab: [p[0], p[1], q[0], q[1]], geo: [1.0, w * self.zoom, 0.0, 0.0], col, alt: [0.0; 4], mat });
     }
-    fn thin(&mut self, a: V2, b: V2, col: Col) {
+    pub fn thin(&mut self, a: V2, b: V2, col: Col) {
         let w = 1.6 * self.ui / self.zoom;
         self.bar(a, b, w, col, [0.0; 4]);
     }
@@ -460,15 +474,18 @@ impl Scene<'_> {
         let (p, q) = (self.at(a), self.at(b));
         self.p.dash(p, q, 1.4 * self.ui, 10.0 * self.ui, col);
     }
-    fn glow(&mut self, c: V2, r: f32, col: Col) {
+    pub fn glow(&mut self, c: V2, r: f32, col: Col) {
         let q = self.at(c);
         self.p.glow(q[0], q[1], r * self.zoom, col);
     }
 
     pub fn draw(&mut self) {
-        self.ground();
-        self.hull();
-        if self.real() { self.pillars() }
+        // Jedyne miejsce, w ktorym wybiera sie tlo.
+        if let Some(c) = Craft::of(self.plan) { self.space(c) } else {
+            self.ground();
+            self.hull();
+            if self.real() { self.pillars() }
+        }
         self.flood();
         self.parts();
         self.rescue();
@@ -574,11 +591,16 @@ impl Scene<'_> {
                 Diesel => self.diesel(i),
                 Battery => self.battery(i),
                 Filter => self.filter(i),
+                Tank => self.hydrogen(i),
+                Shield => self.shield(i),
+                Reflector => self.reflector(i),
+                Nozzle => self.nozzle(i),
+                Turbopump => self.turbopump(i),
                 _ => self.tank(i),
             }
         }
         for i in items.iter().filter(|i| i.kind == Core) {
-            self.core(i);
+            if self.plan.space() { self.rods(i) } else { self.core(i) }
         }
         // Sciana zbiornika na wierzchu: prety przechodza przez nia, a nie nad nia.
         for i in items.iter().filter(|i| i.kind == Vessel) {
@@ -790,13 +812,13 @@ impl Scene<'_> {
         self.p.push(Shape { ab: [a[0], a[1], c[0], c[1]], geo: [9.0, nose * z, stroke * z, tail * z], col, alt: [end * z, top as u8 as f32, 0.0, 0.0], mat });
     }
     /// Czesc poszycia: w edycji z kreska, w widoku realistycznym malowana blacha.
-    fn plate(&mut self, b: [f32; 4], r: f32, col: Col) {
+    pub fn plate(&mut self, b: [f32; 4], r: f32, col: Col) {
         let mat = if self.real() { PAINTED } else { [0.0; 4] };
         self.slab(b, r, col, mat);
         if self.look == Look::Edit { self.block(b, r, 1.6 * self.ui / self.zoom, 0.0, LINE, [0.0; 4], [0.0; 2]) }
     }
     /// Trojkatna czesc poszycia, bez kreski.
-    fn wedge(&mut self, a: V2, b: V2, c: V2, col: Col) {
+    pub fn wedge(&mut self, a: V2, b: V2, c: V2, col: Col) {
         let (p, q, r) = (self.at(a), self.at(b), self.at(c));
         let mat = if self.real() { PAINTED } else { [0.0; 4] };
         self.p.push(Shape { ab: [p[0], p[1], q[0], q[1]], geo: [3.0, 0.0, 0.0, 0.0], col, alt: [r[0], r[1], 0.0, 0.0], mat });
@@ -2179,6 +2201,7 @@ impl Scene<'_> {
         }
         let open = match role {
             Role::Main => 1.0 - p.closed,
+            Role::Suction => p.rocket.valve,
             Role::Bypass => p.bypass,
             Role::Relief => p.relief,
             _ => 1.0,
@@ -2263,6 +2286,7 @@ impl Scene<'_> {
             _ => {
                 let open = self.run.map_or(1.0, |(p, _)| match role {
                     Role::Main => (1.0 - p.closed) as f32,
+                    Role::Suction => p.rocket.valve as f32,
                     Role::Bypass => p.bypass as f32,
                     Role::Relief => p.relief as f32,
                     _ => 1.0,
@@ -2471,6 +2495,8 @@ impl Scene<'_> {
             Tower => [self.at([i.at[0] + 0.19 * i.size[0] - 8.0, 0.0])[0] - wide, q[1] + 16.0 * self.ui],
             // Po lewej stronie wisi mapa rdzenia, wiec podpis stoi przy prawej krawedzi.
             Containment if self.look != Look::Edit => [self.at([i.at[0] + i.size[0], 0.0])[0] - wide, up],
+            // Dzwon rozszerza sie ku wylotowi, wiec podpis stoi nad krawedzia, a nie nad gardziela.
+            Nozzle => [self.at([if i.flip { i.at[0] } else { i.at[0] + i.size[0] }, 0.0])[0] - if i.flip { 0.0 } else { wide }, up],
             // Nad skraplaczem wchodza dwie rury: podpis stoi miedzy nimi a krawedzia.
             Condenser => [self.at([i.at[0] + if i.flip { 0.0 } else { 0.5 * i.size[0] }, 0.0])[0], up],
             // Nad wytwornica srodkiem idzie rura z para, wiec podpis konczy sie przed nia.
@@ -2483,6 +2509,7 @@ impl Scene<'_> {
     pub fn background(&self) -> Col {
         match self.look {
             Look::Edit => FIELD,
+            Look::Blocks if self.plan.space() => hex(0x05070F),
             Look::Blocks if self.plan.hull.is_some() => hex(0x08283C),
             Look::Blocks => NIGHT,
             Look::Real => DARK,

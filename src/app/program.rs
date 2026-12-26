@@ -15,9 +15,9 @@ const SEEN: usize = 8;
 const ROW: f32 = 24.0;
 
 impl App {
-    /// Magiczne zrodlo i lekcje o czyms innym obywaja sie bez programow.
+    /// Magiczne zrodlo, silnik statku i lekcje o czyms innym obywaja sie bez programow.
     pub(super) fn codes(&self) -> bool {
-        self.lesson.as_ref().is_none_or(|l| l.course().codes()) && !self.magic()
+        self.lesson.as_ref().is_none_or(|l| l.course().codes()) && !self.magic() && !self.plan.space()
     }
     /// Otwiera strone programu; to druga karta strony automatyki.
     pub fn coding(&mut self) {
@@ -26,6 +26,8 @@ impl App {
     }
     /// Przyciski obu kart w lewym panelu.
     pub(super) fn page_buttons(&mut self, k: &mut Ink, y: f32) {
+        // Silnik statku ma wlasny automat i zabezpieczenia, wiec nie ma ich gdzie ustawiac.
+        if self.plan.space() { return }
         let s = self.scale;
         let (codes, on) = (self.codes(), self.rules);
         let wide = if codes { 132.0 } else { 272.0 } * s;

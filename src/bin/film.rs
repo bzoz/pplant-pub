@@ -31,6 +31,7 @@ fn main() {
             "okret" => Plan::preset(Fuel::Sub),
             "candu" => Plan::preset(Fuel::Heavy),
             "kule" => Plan::preset(Fuel::Pebble),
+            "silnik" => Plan::preset(Fuel::Rocket),
             "czajnik" => Plan::kettle(),
             "magiczny" => Plan::preset(Fuel::Magic),
             f => Plan::load(&std::fs::read_to_string(f).unwrap()).unwrap(),
@@ -94,6 +95,22 @@ fn main() {
             let kind = |s: &str| serde_json::from_str::<Kind>(&format!("\"{s}\"")).expect("element");
             match c[0].as_str() {
                 "start" => app.start(),
+                // Silnik statku: "rocket" i kolejne rozkazy: zawor, pompa, stop, wirnik, beben, rura, zacinka, gwaltem, a liczba przeskakuje tyle sekund.
+                "rocket" => for w in &c[1..] {
+                    let p = &mut app.run.as_mut().unwrap().plant;
+                    match w.as_str() {
+                        "zawor" => p.open_tank(!p.rocket.open),
+                        "pompa" => p.spin_up(!p.rocket.spin),
+                        "stop" => p.trip(elektrownia::plant::Trip::Manual),
+                        "wirnik" => p.fail_pump(),
+                        "beben" => p.fail_drum(),
+                        "rura" => p.fail_pipe(),
+                        "zacinka" => p.fail_valve(),
+                        "gwaltem" => p.rocket.hasty = true,
+                        "reczny" => (p.auto, p.guard) = (false, false),
+                        t => p.run(t.parse().unwrap()),
+                    }
+                },
                 "cold" => app.start_cold(),
                 "duty" => app.duty(num(1) as u64),
                 "dpi" => app.dpi = num(1),

@@ -12,9 +12,12 @@ mod backup;
 mod pebble;
 #[path = "heavy.rs"]
 mod heavy;
+#[path = "rocket.rs"]
+pub mod rocket;
 #[path = "bench.rs"]
 pub mod bench;
 pub use pebble::{Bed, Gas, HOTTEST, LIMIT as TRISO};
+pub use rocket::{Engine, Rocket, ROCKET};
 pub use backup::{bulk, Backup, Source, Unit, HOURS};
 
 use crate::clad::Clad;
@@ -126,6 +129,8 @@ pub struct Spec {
     pub draft: f64,
     /// Ile wody tlocza razem wszystkie pompy chlodzace wzgledem tego, czego potrzebuje rdzen. Z zapasowa pompa wiecej niz 1.
     pub swift: f64,
+    /// Silnik jadrowy statku: wodor zamiast wody, a zamiast pradu ciag.
+    pub engine: Option<Engine>,
 }
 
 /// Chlodnia gotowego projektu przy jego pompie.
@@ -262,6 +267,7 @@ pub const BWR: Spec = Spec {
     sweeps: 1,
     draft: DRAFT,
     swift: 1.0,
+    engine: None,
 };
 
 /// Reaktor basenowy do nauki: 1 MW, rdzen 5 m pod woda, paliwo samo hamuje reakcje (jak TRIGA).
@@ -320,6 +326,7 @@ pub const POOL: Spec = Spec {
     sweeps: 1,
     draft: DRAFT,
     swift: 1.0,
+    engine: None,
 };
 
 /// Maly reaktor pod pokrywa, wzorowany na SL-1 (1961): jeden pret o ogromnej wadze,
@@ -379,6 +386,7 @@ pub const LIDDED: Spec = Spec {
     sweeps: 1,
     draft: DRAFT,
     swift: 1.0,
+    engine: None,
 };
 
 /// RBMK-1000: grafit zamiast wody jako moderator, dlatego para dodaje mocy.
@@ -438,6 +446,7 @@ pub const RBMK: Spec = Spec {
     sweeps: 1,
     draft: DRAFT,
     swift: 1.0,
+    engine: None,
 };
 
 /// PWR wzorowany na TMI-2: woda pod cisnieniem 150 bar nie wrze, a pare robi wytwornica.
@@ -497,6 +506,7 @@ pub const PWR: Spec = Spec {
     sweeps: 1,
     draft: DRAFT,
     swift: 1.0,
+    engine: None,
 };
 
 /// Ile razy reaktor okretowy jest mniejszy od wielkiego PWR.
@@ -750,6 +760,10 @@ pub enum Trip {
     Grid,
     /// Regula dopisana przez gracza.
     Rule,
+    /// Silnik statku: za malo plynacego wodoru, przegrzane paliwo, wodor tylko na dochlodzenie.
+    Flow,
+    Heat,
+    Empty,
     Manual,
 }
 
@@ -993,6 +1007,8 @@ pub struct Plant {
     pub dark: bool,
     /// Moderator reaktora na ciezka wode.
     pub bath: heavy::Bath,
+    /// Silnik statku.
+    pub rocket: Rocket,
     /// Nie ma sieci: diesle zasilaja tylko wtrysk awaryjny.
     pub lost: bool,
     /// Ratunek bez pradu: zawory otwarte z akumulatorow, wozy strazackie, upust gazu z obudowy.
@@ -1607,6 +1623,7 @@ impl Plant {
             weak: false,
             dose: Default::default(),
             bath: Default::default(),
+            rocket: Default::default(),
         };
         if k.gas.is_some() {
             p.lay();
@@ -1639,6 +1656,7 @@ impl Plant {
             p.feed = 0.0;
             p.coil = 30.0;
         }
+        if k.engine.is_some() { p.ignite(false) }
         p
     }
 
@@ -1646,6 +1664,7 @@ impl Plant {
     pub fn power(&self) -> f64 {
         let k = self.spec;
         if k.magic { return k.rated * self.neutrons }
+        if k.engine.is_some() { return self.blaze() }
         let all: f64 = k.after().iter().map(|d| d[0]).sum();
         k.rated * (self.neutrons * (1.0 - all) + self.decay.iter().sum::<f64>())
     }
@@ -1657,6 +1676,7 @@ impl Plant {
 
     /// Cieplo z produktow rozpadu [MW].
     pub fn residual(&self) -> f64 {
+        if self.spec.engine.is_some() { return self.embers() }
         self.spec.rated * self.decay.iter().sum::<f64>()
     }
 
@@ -1690,7 +1710,7 @@ impl Plant {
     pub fn bare(&self) -> f64 {
         let k = self.spec;
         // W helu nie ma lustra wody, spod ktorego rdzen moglby wystawac.
-        if k.gas.is_some() { return 0.0 }
+        if k.gas.is_some() || k.engine.is_some() { return 0.0 }
         if let Some(l) = k.primary {
             // Pracujace pompy pedza mieszanine wody i pary przez rdzen, wiec jeszcze go chlodza.
             let dry = ((l.bare[0] - self.primary.water) / (l.bare[0] - l.bare[1])).clamp(0.0, 1.0);
@@ -1718,6 +1738,9 @@ impl Plant {
                 Trip::Period => "SCRAM: moc rośnie za szybko",
                 Trip::Grid => "SCRAM: brak prądu",
                 Trip::Rule => "SCRAM: zadziałała reguła automatu",
+                Trip::Flow => "SCRAM: za mało wodoru płynie przez rdzeń",
+                Trip::Heat => "SCRAM: przegrzane paliwo",
+                Trip::Empty => "SCRAM: wodoru zostało tylko na dochłodzenie",
                 Trip::Manual => "SCRAM ręczny",
             });
         }
@@ -1749,6 +1772,12 @@ impl Plant {
     /// Rdzen zostaje ten sam, wiec zimny ma wiecej reaktywnosci niz goracy.
     pub fn cool_down(&mut self) {
         let k = self.spec;
+        if k.engine.is_some() {
+            self.ignite(true);
+            (self.scram, self.time, self.peak, self.racing) = (None, 0.0, 0.0, 0.0);
+            self.events.clear();
+            return self.murmurs.clear();
+        }
         let t = if k.open { 25.0 } else { 60.0 };
         let s = at_t(t);
         self.vessel = if k.open { Node::pool(t, k.level * k.area) } else { Node::wet(s.p, k.level * k.area, k.volume) };
@@ -1831,6 +1860,7 @@ impl Plant {
             self.log("Źródło włączone");
             return true;
         }
+        if self.spec.engine.is_some() && !self.relight() { return false }
         if self.outage || self.lost || self.scram.is_none() || self.rods < 0.98 || self.shattered || self.ruptured {
             return false;
         }
@@ -2011,6 +2041,7 @@ impl Plant {
 
     pub fn step(&mut self) {
         let dt = DT;
+        if self.spec.engine.is_some() { return self.fly(dt) }
         self.time += dt;
         let before = self.vessel.s.t;
         self.control(dt);
@@ -2257,12 +2288,14 @@ impl Plant {
     /// Czemu zabezpieczenia nie pozwalaja teraz wyciagac pretow. Taka blokade maja prawdziwe BWR: dziala, zanim potrzebny bedzie SCRAM.
     pub fn block(&self) -> Option<&'static str> {
         if !self.guarded() || self.scram.is_some() { return None }
+        if self.spec.engine.is_some() { return self.drum_block() }
         if self.racing > HASTE && self.neutrons > 1.0e-8 { return Some("Blokada zatrzymuje pręty: moc rośnie za szybko") }
         (self.neutrons > 1.08).then_some("Blokada zatrzymuje pręty: moc jest już za duża")
     }
     /// Operator przesuwa prety w strone `goal`. Wyciaga sie je grupami, wiec przy malej mocy tempo zalezy od tego, ile kazdy
     /// kawalek dodaje reaktywnosci: w zimnym BWR dwa procent drogi wystarczy, zeby reakcja ruszyla.
     pub fn haul(&mut self, goal: f64) {
+        if self.spec.engine.is_some() { return self.twist(goal) }
         let k = self.spec;
         let d = goal - self.rods;
         if d >= 0.0 { return self.rods += d.min(0.05 * DT) }
@@ -2727,6 +2760,7 @@ impl Plant {
 
     /// Stopiona czesc rdzenia.
     pub fn melted(&self) -> f64 {
+        if self.spec.engine.is_some() { return self.rocket.slag }
         self.core.molten.iter().filter(|m| **m).count() as f64 / self.core.molten.len() as f64
     }
 

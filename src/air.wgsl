@@ -46,9 +46,10 @@ fn force(@builtin(global_invocation_id) id: vec3u) {
     let n = g / (length(g) + 0.02);
     v += clamp(vec2f(n.y, -n.x) * w0 * 0.22, vec2f(-1.5), vec2f(1.5)) * view.dt;
     // Goracy gaz idzie w gore, kurz siada, u gory wieje. Babelki w wodzie wznosza sie szybciej.
-    v.y += (0.012 * gas.z - select(0.013, 0.05, wet) * min(gas.x, 1.2) - 0.05 * min(gas.w, 2.0) - 0.006 * gas.y) * view.dt;
+    // W kosmosie nic nie ciazy i nie wieje.
+    if (view.space < 0.5) { v.y += (0.012 * gas.z - select(0.013, 0.05, wet) * min(gas.x, 1.2) - 0.05 * min(gas.w, 2.0) - 0.006 * gas.y) * view.dt; }
     let open = m.a < 0.5;
-    if (open) {
+    if (open && view.space < 0.5) {
         let wind = 0.55 * smoothstep(floor_y(), 60.0, p.y);
         v.x += (wind - v.x) * 0.004 * view.dt * min(gas.x + gas.y + gas.z, 1.0);
     }

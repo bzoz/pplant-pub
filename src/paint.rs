@@ -262,7 +262,7 @@ impl Press {
         let (device, queue) = adapter.request_device(&want, None).await.expect("karta");
         let sh = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,
-            source: wgpu::ShaderSource::Wgsl(concat!(include_str!("shape.wgsl"), include_str!("paint.wgsl")).into()),
+            source: wgpu::ShaderSource::Wgsl(concat!(include_str!("shape.wgsl"), include_str!("engine.wgsl"), include_str!("paint.wgsl")).into()),
         });
         let pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: None,

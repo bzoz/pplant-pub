@@ -247,7 +247,7 @@ impl Plant {
     }
     /// Czy reaktor da sie teraz ostudzic i otworzyc.
     pub fn openable(&self) -> bool {
-        !self.spec.magic && !self.online() && !self.outage && self.scram.is_some() && self.rods > 0.98 && self.whole()
+        self.spec.refuels() && !self.online() && !self.outage && self.scram.is_some() && self.rods > 0.98 && self.whole()
     }
     /// Studzi i otwiera reaktor. To kilka dni, wiec gra je przeskakuje.
     pub fn open_up(&mut self) -> bool {

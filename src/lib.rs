@@ -23,6 +23,7 @@ pub mod real;
 pub mod remedy;
 pub mod steam;
 pub mod run;
+pub mod space;
 pub mod store;
 pub mod touch;
 pub mod tr;

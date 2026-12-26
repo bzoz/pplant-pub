@@ -11,7 +11,7 @@ struct View {
     frame: f32,
     white: f32,         // mnoznik bieli papieru
     top: f32,           // ile razy jasniej od bieli umie ekran
-    srgb: f32,
+    space: f32,         // 0 na Ziemi, w kosmosie 1 i do tego ciag silnika 0..1
     dim: f32,           // jaka czesc okien w miescie zgasla
     sea: f32,           // 1 pod woda
     sail: f32,          // przeplynieta droga w pikselach sceny

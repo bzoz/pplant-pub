@@ -15,6 +15,10 @@ fn material(i: V) -> vec4f {
         return vec4f(lin(mix(vec3f(0.72, 0.82, 0.90), vec3f(1.0, 0.91, 0.77), q.b)), min(q.g * i.col.a, 1.0));
     }
     let w = (i.p - fr.org) / fr.zoom;
+    if (id >= 41u && id <= 48u) {
+        let e = engine(i, (floor(w / 2.5) + 0.5) * 2.5 * fr.zoom + fr.org, id);
+        return vec4f(lin(e.col), e.a * i.col.a);
+    }
     let axis = i.box_.zw - i.box_.xy;
     let dir = axis / max(length(axis), 1.0e-3);
     let flow = select(vec2f(0.0), dir, u32(i.geo.x) == 1u) * i.mat.w;

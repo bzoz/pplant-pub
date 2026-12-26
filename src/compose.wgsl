@@ -220,7 +220,9 @@ fn compose_fs(i: FV) -> @location(0) vec4f {
     let base = textureLoad(tex_a, p, 0);
     let glow = textureLoad(tex_b, p, 0).rgb;
     let gas = textureSampleLevel(tex_c, samp, uv, 0.0);
-    let light = min(textureSampleLevel(tex_d, samp, uv, 0.0).rgb * 4.6, vec3f(7.0));
+    var light = min(textureSampleLevel(tex_d, samp, uv, 0.0).rgb * 4.6, vec3f(7.0));
+    // Tuz przy strumieniu silnika blacha nie ma swiecic jak neon.
+    if (view.space > 0.5) { light /= 1.0 + 0.32 * max(lum(light) - 0.7, 0.0); }
     let dir = textureSampleLevel(tex_e, samp, uv, 0.0).xy;
     let m = textureLoad(tex_f, p, 0);
     let bump = textureLoad(tex_g, p, 0).xy;
@@ -229,10 +231,11 @@ fn compose_fs(i: FV) -> @location(0) vec4f {
     let near = length(i.at.xy * 0.5 - view.blast);
     let scorch = step(0.0, view.since) * smoothstep(0.0, 0.4, max(view.since, 0.0)) * smoothstep(210.0, 40.0, near + 60.0 * hash(vec2f(p)));
     let wet = water(m);
-    let moon = vec2f(0.45, -0.75);
+    let moon = select(vec2f(0.45, -0.75), vec2f(-0.74, -0.47), view.space > 0.5);
 
     var col: vec3f;
     if (ground) { col = soil(p, scorch) * (0.42 + light * 0.9); }
+    else if (view.space > 0.5) { col = space(p); }
     else if (view.sea > 0.5) { col = deep(p, min(air, vec3f(6.0))); }
     else { col = backdrop(p, min(air, vec3f(6.0))); }
     if (!ground && grass(p) > 0.0) {
@@ -329,7 +332,7 @@ fn final_fs(i: FV) -> @location(0) vec4f {
     }
     let out = max(max(-w, w - SCENE), vec2f(0.0));
     // Pod woda nie ma czego odbijac: za brzegiem obrazu morze ciagnie sie dalej.
-    let open = view.sea > 0.5 && max(out.x, out.y) > 0.0;
+    let open = view.sea + view.space > 0.5 && max(out.x, out.y) > 0.0;
     let far = floor(w);
     w = vec2f(fold(w.x, SCENE.x, 240.0, 240.0), fold(w.y, SCENE.y, 110.0, 260.0));
     // Piksele maja rowna wielkosc przy kazdym powiekszeniu: ostry srodek,
@@ -337,7 +340,11 @@ fn final_fs(i: FV) -> @location(0) vec4f {
     let t = w - 0.5;
     let uv = (floor(t) + 0.5 + clamp((fract(t) - 0.5) * max(view.scale, 1.0) + 0.5, vec2f(0.0), vec2f(1.0))) / SCENE;
     var col = textureSampleLevel(tex_a, samp, uv, 0.0).rgb + textureSampleLevel(tex_b, samp, w / SCENE, 0.0).rgb * 0.42;
-    if (open) { col = deep(vec2i(far), vec3f(0.0)); }
+    if (view.space > 0.5) {
+        // Strumien z silnika siega dalej niz obraz, wiec przy prawym brzegu rozplywa sie w tle.
+        let thin = select(smoothstep(SCENE.x - 260.0, SCENE.x - 4.0, far.x), 1.0, open);
+        if (thin > 0.0) { col = mix(col, space(vec2i(far)), thin); }
+    } else if (open) { col = deep(vec2i(far), vec3f(0.0)); }
     col *= exp(-max(out.x, out.y) / 1100.0);
     let q = rel / view.field.zw - 0.5;
     col *= 1.0 - dot(q, q) * 0.45;

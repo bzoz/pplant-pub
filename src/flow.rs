@@ -61,7 +61,7 @@ pub struct Sight<'a> {
 impl Sight<'_> {
     /// Na ile otwarta jest armatura w tym ciagu.
     fn open(&self, role: Role) -> f64 {
-        match role { Role::Main => 1.0 - self.p.closed, Role::Bypass => self.p.bypass, Role::Relief => self.p.relief, _ => 1.0 }
+        match role { Role::Main => 1.0 - self.p.closed, Role::Suction => self.p.rocket.valve, Role::Bypass => self.p.bypass, Role::Relief => self.p.relief, _ => 1.0 }
     }
     /// Czy pompa siega wody. Obieg bez pompy na rysunku nie ma czego zasysac.
     fn primed(&self, id: u32) -> bool {
@@ -127,6 +127,7 @@ impl Sight<'_> {
             Role::Injection => water(s[7], 0.0, 0.0),
             Role::Reserve => water(s[8], 0.0, 0.0),
             Role::HotLeg | Role::ColdLeg | Role::Surge => self.leg(role),
+            Role::Suction | Role::Propellant | Role::Drive | Role::Spent => self.propellant(role, before),
             _ => Flow::default(),
         }
     }

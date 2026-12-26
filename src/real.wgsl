@@ -2,7 +2,8 @@
 // Kolor, zar, material (predkosc, rodzaj) i nachylenie powierzchni. Dolaczany za shape.wgsl.
 // Materialy: 1 woda, 2 para, 3 stal, 4 wrzaca woda, 5 skraplacz, 7 beton, 8 woda w rurze (gradient), 9 uzwojenie,
 // 10 krople, 11 puste wnetrze, 12 sciana hali, 13 lampa, 14 paliwo, 15 blekit Czerenkowa, 16 wirnik pompy,
-// 17 lopatki turbiny, 18 zrodlo babelkow, 19 cien, 20 pret, 21 grafit, 22 tsunami.
+// 17 lopatki turbiny, 18 zrodlo babelkow, 19 cien, 20 pret, 21 grafit, 22 tsunami,
+// 31 zebrowana sciana statku, 32 folia, 33 ogniwa sloneczne, 34 radiator (pod koniec), 41-48 silnik statku (engine.wgsl).
 
 struct Out {
     @location(0) col: vec4f,
@@ -81,6 +82,18 @@ fn shade(i: V) -> Out {
             o.col = vec4f(lin(c), 1.0);
             o.stuff = vec4f(0.0, 0.0, min(f.g * 1.1, 1.0), 1.0);
         }
+        return o;
+    }
+    if (id >= 41u && id <= 48u) {
+        let e = engine(i, px + 0.5, id);
+        if (e.a <= 0.003) { discard; }
+        // Gaz tylko swieci: scianka dyszy za nim zostaje.
+        if (id == 42u) { o.col = vec4f(0.0); o.glow = vec4f(e.glow, 0.0); return o; }
+        // Swiatlo dolicza sie pozniej, wiec wodor w zbiorniku jest tu ciemniejszy niz na schemacie.
+        o.col = vec4f(lin(e.col) * select(vec3f(1.0), vec3f(0.78, 0.70, 0.60), id == 45u), 1.0);
+        o.glow = vec4f(e.glow, 0.0);
+        o.norm = vec4f(e.norm, 0.0, 1.0);
+        o.stuff = vec4f(0.0, 0.0, 2.0, 1.0) * select(1.0, 0.0, id == 41u || id == 45u);
         return o;
     }
     if (id == 1u || id == 4u || id == 8u) {
@@ -301,8 +314,92 @@ fn shade(i: V) -> Out {
         o.col = vec4f(lin(c), 1.0);
         return o;
     }
+    if (id >= 31u) { return ship(i, id, d0, d, slope, px); }
     return o;
 }
+
+// Czesci statku kosmicznego.
+fn ship(i: V, id: u32, d0: f32, d: f32, slope: vec2f, px: vec2f) -> Out {
+    var o: Out;
+    o.glow = vec4f(0.0); o.stuff = vec4f(0.0); o.norm = vec4f(0.0);
+    let a = i.box_.xy;
+    let b = i.box_.zw;
+    let at = floor(i.p - a) + 0.5;
+    let size = b - a;
+    var c = i.col.rgb;
+    var n = vec2f(0.0);
+    if (id == 31u) {
+        // Tylna sciana przedzialu: aluminium frezowane w trojkaty, wiazki kabli i szafy z lampkami.
+        let s = vec2f(44.0, 38.0);
+        let e1 = abs(fract(at.y / s.y + 0.5) - 0.5) * s.y;
+        let e2 = abs(fract(at.x / s.x + at.y / s.y * 0.5 + 0.5) - 0.5) * s.x * 0.87;
+        let e3 = abs(fract(at.x / s.x - at.y / s.y * 0.5 + 0.5) - 0.5) * s.x * 0.87;
+        let e = min(e1, min(e2, e3));
+        c = vec3f(0.150, 0.178, 0.215) * (0.86 + 0.20 * noise(at * vec2f(0.05, 0.4)) + 0.10 * hash(px));
+        if (e < 1.4) { c = vec3f(0.250, 0.285, 0.330) * (0.92 + 0.12 * hash(px)); }
+        else if (e1 < 3.2 && fract(at.y / s.y + 0.5) > 0.5) { c *= 0.70; }
+        if (max(e1, max(e2, e3)) < 3.5) { c = vec3f(0.30, 0.335, 0.375); }
+        // Wiazki kabli.
+        let run = abs(at.y - size.y * 0.115 - 1.5 * sin(at.x * 0.03));
+        if (run < 5.0) { c = wire(u32(floor(run)) % 3u) * (0.8 + 0.25 * hash(px)); if (at.x % 64.0 < 3.0) { c = vec3f(0.34, 0.36, 0.38); } }
+        // Szafy przy podlodze.
+        let bay = floor(at.x / 104.0);
+        let u = at.x - bay * 104.0 - 20.0;
+        let up = size.y - at.y - 20.0;
+        let h = hash(vec2f(bay, 5.0));
+        let tall = 40.0 + 26.0 * hash(vec2f(bay, 9.0));
+        if (h > 0.36 && u >= 0.0 && u < 60.0 && up < tall) {
+            c = vec3f(0.205, 0.225, 0.250);
+            if (u < 1.0 || u >= 59.0 || up > tall - 1.0 || abs(u - 30.0) < 0.6) { c = vec3f(0.085, 0.10, 0.12); }
+            let l = floor(vec2f(u, up) / 4.0);
+            if (up > 18.0 && up < 32.0 && floor(u) % 4.0 == 1.0 && floor(up) % 4.0 < 1.0 && abs(u - 30.0) < 26.0) {
+                let on = hash(l + bay * 7.0 + floor(fr.time * 1.2 + hash(l) * 9.0));
+                c = vec3f(0.08, 0.09, 0.10);
+                if (on > 0.4 && i.mat.y < 0.5) { o.glow = vec4f(select(vec3f(0.12, 0.55, 0.95), vec3f(0.95, 0.60, 0.12), on > 0.82) * 0.6, 0.0); }
+            }
+        }
+        let rim = min(min(at.x, size.x - at.x), min(at.y, size.y - at.y));
+        c *= 0.62 + 0.38 * smoothstep(8.0, 34.0, rim);
+        o.col = vec4f(lin(c), 1.0);
+        return o;
+    }
+    if (id == 32u) {
+        // Zlota folia: pognieciona w male plaszczyzny, kazda lapie swiatlo inaczej.
+        let q = px + vec2f(noise(px * 0.11), noise(px * 0.11 + 40.0)) * 9.0;
+        let cell = floor(q / vec2f(7.0, 6.0) + vec2f(0.0, 0.5 * floor(q.x / 7.0)));
+        let f = vec2f(hash(cell), hash(cell + 19.0)) - 0.5;
+        let shine = hash(cell + 7.0);
+        c *= 0.42 + 0.55 * shine + 0.12 * hash(px);
+        if (shine > 0.90) { c = mix(c, vec3f(1.0, 0.93, 0.74), 0.55); }
+        let edge = select(smoothstep(-9.0, 0.0, d), clamp((d0 + i.geo.z * 0.5) / max(i.geo.z * 0.5, 1.0), -1.0, 1.0), i.geo.z > 0.0);
+        n = slope * edge * 0.9 + f * 1.1;
+        c *= 1.0 - 0.35 * step(-1.0, d);
+    }
+    if (id == 33u) {
+        // Ogniwa: granatowe plytki, srebrne sciezki i odblask, ktory po nich wedruje.
+        let g = at % vec2f(9.0, 12.0);
+        let k = floor(at / vec2f(9.0, 12.0));
+        c *= 0.62 + 0.30 * hash(k + i.mat.z * 5.0) + 0.06 * hash(px);
+        let gloss = smoothstep(26.0, 0.0, abs(at.x + at.y * 0.55 + i.mat.z * 40.0 - 160.0 * fract(fr.time * 0.012) - 20.0));
+        c = mix(c, vec3f(0.42, 0.56, 0.86), 0.45 * bands(gloss, 4.0, px));
+        if (g.x < 1.0 || g.y < 1.0) { c = mix(c, vec3f(0.55, 0.60, 0.68), 0.45); }
+        if (min(min(at.x, size.x - at.x), min(at.y, size.y - at.y)) < 2.0) { c = vec3f(0.60, 0.63, 0.66); }
+        n = vec2f(-0.35, -0.25);
+    }
+    if (id == 34u) {
+        // Radiator: bialy panel z rurkami; im mocniej pracuje reaktor, tym cieplejszy blisko kolektora.
+        let g = at.x % 11.0;
+        c *= 0.70 + 0.10 * noise(at * vec2f(0.4, 0.05)) + 0.06 * hash(px);
+        if (g < 3.0) { c *= select(1.14, 0.80, g >= 2.0); }
+        if (min(min(at.x, size.x - at.x), min(at.y, size.y - at.y)) < 2.0) { c = vec3f(0.50, 0.55, 0.62); }
+        n = vec2f(select(0.0, (g - 1.0) * -0.5, g < 3.0) - 0.3, -0.25);
+        if (g < 3.0) { o.glow = vec4f(vec3f(0.55, 0.10, 0.03) * i.mat.y * 0.16, 0.0); }
+    }
+    o.col = vec4f(lin(c), 1.0);
+    o.norm = vec4f(n, 0.0, 1.0);
+    return o;
+}
+fn wire(k: u32) -> vec3f { return select(select(vec3f(0.50, 0.26, 0.10), vec3f(0.42, 0.44, 0.46), k == 1u), vec3f(0.12, 0.13, 0.15), k == 2u); }
 
 @fragment
 fn fs(i: V) -> Out {

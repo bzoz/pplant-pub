@@ -26,11 +26,11 @@ cargo run --release
 
 ## Od czego zacząć
 
-Najlepiej od **samouczka** na ekranie startowym. Siedemdziesiąt dwie krótkie lekcje podświetlają, co kliknąć, i od razu pokazują skutek. Są w dziesięciu rozdziałach:
+Najlepiej od **samouczka** na ekranie startowym. Siedemdziesiąt trzy krótkie lekcje podświetlają, co kliknąć, i od razu pokazują skutek. Są w dziesięciu rozdziałach:
 
 - **Od czajnika do prądu**: zaczynasz od magicznego źródła ciepła, a kończysz na całej elektrowni i rozruchu od zera.
 - **Części elektrowni**: obudowa bezpieczeństwa, generator i sieć, zawory, zasilanie awaryjne, pompy, zapasowa pompa, próby awarii, własne reguły automatyki i powiększanie elektrowni.
-- **Rodzaje reaktorów**: PWR i bor, CANDU, okręt podwodny, reaktor z kulami i reaktor testowy.
+- **Rodzaje reaktorów**: PWR i bor, CANDU, okręt podwodny, reaktor z kulami, reaktor testowy i silnik statku kosmicznego.
 - **Budowa reaktorów**: stabilizator ciśnienia, wytwornica i zapas wody złożone z pustych zbiorników, powiększanie PWR do 1600 MW, a potem CANDU, okręt podwodny, reaktor z kul i RBMK.
 - **Paliwo**: ksenon, zużycie paliwa, koszulki i wzbogacenie, wymiana paliwa w hali, basen i wypadek krytyczny.
 - **Wycieki**: dziura w basenie, pęknięta rura parowa, zasilająca i rurka wytwornicy, duży wyciek, CANDU bez wody w rurach i RBMK bez obudowy.
@@ -53,6 +53,7 @@ Przycisk Wstecz pozwala przeczytać jeszcze raz poprzednie kroki. Potem weź pus
 | CANDU, ciężka woda | Reaktor na uran bez wzbogacania. Wymienia paliwo w czasie pracy, a po awarii ratuje go zimna woda wokół rur. |
 | Okręt podwodny | Jak zmieścić reaktor w kadłubie, chłodzić go morzem i płynąć cicho. |
 | HTR, reaktor z kulami | Reaktor, który po wyłączeniu wszystkiego sam stygnie. |
+| Silnik jądrowy statku | Reaktor, który zamiast prądu daje ciąg. Trzeba go chłodzić wodorem także po wyłączeniu. |
 
 Przycisk **Rozruch** zaczyna od zimnego, wyłączonego reaktora i prowadzi krok po kroku do pełnej mocy. Można to zostawić automatowi albo samemu wyciągać pręty.
 
@@ -128,6 +129,12 @@ Są dwie rzeczy do wypróbowania:
 Paliwo siedzi w grafitowych kulach, a zamiast wody chłodzi je hel. Przycisk **Wyłącz wszystko** zatrzymuje dmuchawę, pompy i automat, a pręty zostawia tam, gdzie były. Kule same gaszą reakcję, a ciepło wychodzi przez ścianę zbiornika. Najcieplej jest po kilkunastu godzinach, więc przyspiesz czas do 600×.
 
 Pęknięta rura z helem też nie niszczy paliwa. Uda się to dopiero wtedy, gdy zrobisz złoże szersze albo mocniejsze: ciepło nie zdąży wtedy dojść do ściany. Projekt ostrzega, kiedy to grozi.
+
+## Silnik statku kosmicznego
+
+Rdzeń nie spala wodoru, tylko go rozgrzewa, a gorący gaz ucieka dyszą i pcha statek. Ten sam wodór po drodze chłodzi dyszę i reflektor oraz kręci turbopompą. Zamiast prętów są tu obrotowe **bębny** z borem wokół rdzenia, a zamiast prądu **ciąg** i **impuls właściwy**, który mówi, jak dobrze silnik wykorzystuje wodór. Paliwa się nie wymienia: wodór kończy się o wiele wcześniej niż uran.
+
+Przy rozruchu najpierw otwórz **Zawór wodoru** i poczekaj, aż rury ostygną, a dopiero potem włącz **Turbopompę**, bo pary nie umie tłoczyć. Po SCRAM automat przepuszcza jeszcze trochę wodoru, bo rdzeń dalej się grzeje. Bez automatu pilnujesz tego sam. Do wypróbowania są: turbopompa, która staje, zacięty bęben, wyciek wodoru, zacięty zawór i za szybki rozruch, od którego pęka paliwo.
 
 ## Dyżur
 

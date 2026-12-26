@@ -13,6 +13,7 @@ use crate::run::Run;
 use crate::real::{Window, World};
 use crate::store;
 use crate::scene::{Look, Scene, ACCENT, FIELD, LINE};
+use crate::space::Craft;
 use crate::tr::{english, set_english, tr};
 use blocks::Twin;
 use Weight::*;
@@ -23,6 +24,7 @@ mod duty;
 mod hall;
 mod keep;
 mod program;
+mod rocket;
 mod rules;
 mod trials;
 mod contest;
@@ -744,6 +746,7 @@ impl App {
     fn called(&self, k: Kind) -> (&'static str, &'static str) {
         match k {
             Kind::Core if self.magic() => ("Źródło ciepła", "Magiczne: daje tyle ciepła, ile nastawisz, i gaśnie od razu po wyłączeniu."),
+            Kind::Core if self.plan.space() => ("Rdzeń silnika", "Uran w grafitowych prętach z kanałami. Wodór płynie nimi wzdłuż osi i nagrzewa się do 2400 °C."),
             Kind::Pool if self.magic() => ("Czajnik", "Otwarte naczynie z wodą. Para ucieka w powietrze."),
             _ => (k.name(), k.about()),
         }
@@ -880,14 +883,14 @@ impl App {
             ("Rdzeń", _) => "Naciśnij u góry:",
             ("Rura za zaworem" | "Rura przed zaworem" | "Rura przed pompą" | "Rura za pompą" | "Rura z basenu" | "Rura do basenu" | "Zawór na rurze parowej", _) => if small { "Stuknij na rysunku:" } else { "Kliknij na rysunku:" },
             ("Zużycie" | "Miesiąc pracy" | "Najciemniejsza kolumna", _) => if small { "Stuknij na mapie rdzenia:" } else { "Kliknij na mapie rdzenia:" },
-            ("Poziom wody" | "Bor w wodzie" | "Ksenon w paliwie" | "Najgorętsza kula" | "Ciśnienie helu" | "Ciśnienie w reaktorze" | "Woda w stabilizatorze" | "Prędkość okrętu" | "Moderator" | "Dawka na zewnątrz" | "Ciśnienie w skraplaczu", _) => if small { "Otwórz Pomiary i wybierz:" } else { "Kliknij po prawej:" },
+            ("Poziom wody" | "Gaz przed dyszą" | "Bor w wodzie" | "Ksenon w paliwie" | "Najgorętsza kula" | "Ciśnienie helu" | "Ciśnienie w reaktorze" | "Woda w stabilizatorze" | "Prędkość okrętu" | "Moderator" | "Dawka na zewnątrz" | "Ciśnienie w skraplaczu", _) => if small { "Otwórz Pomiary i wybierz:" } else { "Kliknij po prawej:" },
             (n, Goal::Set(b, now, [lo, ..])) if n == *b => match (self.run.as_ref().is_some_and(|r| now(r) < *lo), small) {
                 (true, true) => "Otwórz Sterowanie i przesuń w prawo suwak:",
                 (true, false) => "W panelu po lewej przesuń w prawo suwak:",
                 (false, true) => "Otwórz Sterowanie i przesuń w lewo suwak:",
                 (false, false) => "W panelu po lewej przesuń w lewo suwak:",
             },
-            ("Moc zadana" | "Blok 1: moc zadana" | "Blok 2: moc zadana", _) => if small { "Otwórz Sterowanie i przesuń:" } else { "W panelu po lewej przesuń suwak:" },
+            ("Moc zadana" | "Ciąg zadany" | "Blok 1: moc zadana" | "Blok 2: moc zadana", _) => if small { "Otwórz Sterowanie i przesuń:" } else { "W panelu po lewej przesuń suwak:" },
             ("Otwarcie obejścia", _) => if small { "Otwórz Sterowanie i przesuń w prawo suwak:" } else { "W panelu po lewej przesuń w prawo suwak:" },
             _ => if small { "Otwórz Sterowanie i naciśnij:" } else { "Naciśnij po lewej:" },
         };
@@ -1145,6 +1148,8 @@ impl App {
         let f = self.field(w, h);
         if self.fit {
             let mut e = self.plan.whole().filter(|_| self.whole).unwrap_or(self.plan.extent());
+            // Sonde widac cala, a na telefonie sam naped.
+            if let Some(c) = Craft::of(&self.plan) { e = if self.small { c.drive() } else { c.whole() } }
             if let Some(l) = &self.lesson {
                 // Od poczatku widac miejsce na cala budowe.
                 let m = l.model.extent();
@@ -1196,7 +1201,7 @@ impl App {
         if self.run.is_some() && self.real && !hall {
             // Scena ma brzegi. Na duzym ekranie wypelnia cale pole; na telefonie miesci sie
             // cala obok karty lekcji i ma luz, a za jej brzegiem ciagnie sie niebo i grunt.
-            let win = self.plan.whole().map_or_else(|| Window::around(self.plan.extent()), Window::entire);
+            let win = Craft::of(&self.plan).map(|c| c.whole()).or(self.plan.whole()).map_or_else(|| Window::around(self.plan.extent()), Window::entire);
             let size = win.size();
             let c = self.clear(w, h);
             let fill = [c[2] / size[0], c[3] / size[1]];
@@ -1225,13 +1230,13 @@ impl App {
             paint.world = None;
         } else {
             let run = self.run.as_ref().map(|r| (&r.plant, r.motion));
-            let fluid = Some(&self.fluid).filter(|f| run.is_some() && !f.tanks.is_empty());
+            let fluid = Some(&self.fluid).filter(|f| run.is_some() && !(f.tanks.is_empty() && f.lanes.is_empty()));
             let mut s = Scene { p: &mut paint, plan: &self.plan, check: &self.check, run, fluid, look, org, zoom: self.zoom, ui: self.scale * if self.small { 0.76 } else { 1.0 }, time: self.time };
             if let (Look::Real, Some(r)) = (look, &self.run) {
                 // Elektrownia w pikselach sceny; karta doda gaz, swiatlo i tlo, a na wierzchu zostaja podpisy.
                 let e = self.plan.extent();
                 let half = f[2] / 2.0 / self.zoom;
-                let win = self.plan.whole().map_or_else(|| Window::around(e), |all| Window::along(e, all, [self.cam[0] - half, self.cam[0] + half]));
+                let win = Craft::of(&self.plan).map(|c| Window::entire(c.whole())).unwrap_or_else(|| self.plan.whole().map_or_else(|| Window::around(e), |all| Window::along(e, all, [self.cam[0] - half, self.cam[0] + half])));
                 (s.org, s.zoom) = ([-win.from[0] / win.unit, -win.from[1] / win.unit], 1.0 / win.unit);
                 s.draw();
                 r.fx.grains(s.p, s.org, s.zoom);
@@ -1243,8 +1248,9 @@ impl App {
                     emits: r.fx.emits.clone(),
                     window: win,
                     // Pod okretem dna nie widac z bliska: grunt lezy pod obrazem.
-                    ground: if self.plan.hull.is_some() { win.from[1] + win.size()[1] + 300.0 } else { self.plan.floor() },
+                    ground: if self.plan.hull.is_some() || self.plan.space() { win.from[1] + win.size()[1] + 300.0 } else { self.plan.floor() },
                     sea: self.plan.hull.map(|_| r.motion.sail),
+                    space: s.burn(),
                     field: f,
                     dt: if r.paused { 0.0 } else { dt },
                     time: self.time,
@@ -1989,12 +1995,12 @@ impl App {
             return;
         }
         if kind == Kind::Wall { return self.plank(k, m, to) }
-        let mut size = Plan::preset(self.plan.first(Kind::Core).map_or(Fuel::Bwr, |c| c.fuel)).first(kind).map_or(kind.size(), |i| i.size);
+        let mut size = Plan::preset(self.plan.first(Kind::Core).map_or(if self.plan.space() { Fuel::Rocket } else { Fuel::Bwr }, |c| c.fuel)).first(kind).map_or(kind.size(), |i| i.size);
         if kind == Kind::Lid {
             if let Some(v) = self.plan.first(Kind::Vessel) { size[0] = v.size[0] + 20.0 }
         }
         let mut at = [((m[0] - size[0] / 2.0) / SNAP).round() * SNAP, ((m[1] - size[1] / 2.0) / SNAP).round() * SNAP];
-        let mut fuel = self.plan.first(Kind::Core).map_or(Fuel::Bwr, |c| c.fuel);
+        let mut fuel = self.plan.first(Kind::Core).map_or(if self.plan.space() { Fuel::Rocket } else { Fuel::Bwr }, |c| c.fuel);
         // Rdzen stawiany w basenie dostaje paliwo, ktore w nim pracuje.
         if kind == Kind::Core && self.plan.first(kind).is_none() && self.plan.items.iter().any(|i| i.kind == Kind::Pool && i.holds(m)) { fuel = Fuel::Pool }
         // Przeciagniecie rysuje element od rogu do rogu, a samo klikniecie stawia zwykly rozmiar.
@@ -2352,6 +2358,9 @@ impl App {
                 Kind::Condenser => tag([c[0], i.at[1] + i.size[1] * 0.42], format!("{} °C", num(p.condenser.s.t, 0)), p.back() > 0.3),
                 Kind::Tower => tag([c[0], i.at[1] + i.size[1] + 24.0], format!("{} °C", num(p.basin, 0)), p.basin > 45.0),
                 Kind::Sea => tag([c[0], i.at[1] + i.size[1] + 24.0], format!("{} °C", num(p.basin, 0)), false),
+                Kind::Core if p.spec.engine.is_some() => tag([c[0], i.at[1] + i.size[1] * 0.5 - 4.0], format!("{} °C", num(p.dry, 0)), p.rocket.peak > crate::plant::rocket::EDGE),
+                Kind::Tank => tag(c, format!("{} t", num(p.rocket.tank / 1000.0, 1)), p.rocket.tank < p.spare()),
+                Kind::Nozzle => tag([c[0] + 0.32 * i.size[0], i.at[1] + i.size[1] + 24.0], format!("{} kN", num(p.rocket.thrust, if p.rocket.thrust < 9.95 { 1 } else { 0 })), false),
                 Kind::Core if p.spec.magic => tag([c[0], i.at[1] - 26.0], format!("{} °C", num(p.fuel, 0)), p.bare() > 0.02),
                 Kind::Core if p.bare() > 0.02 || p.shattered => tag([c[0], i.at[1] - 26.0], format!("{} °C", num(p.dry.max(if p.spec.primary.is_some() { 0.0 } else { p.fuel }), 0)), true),
                 _ => {}
@@ -2370,7 +2379,7 @@ impl App {
     fn counters(&self, k: &mut Ink, org: V2) {
         let Some(r) = &self.run else { return };
         let p = &r.plant;
-        if p.spec.magic { return }
+        if p.spec.magic || p.spec.engine.is_some() { return }
         let s = self.scale * if self.small { 0.72 } else { 1.0 };
         let mut list = vec![];
         if let Some(b) = self.plan.first(Kind::Containment).filter(|_| p.spec.contained) {
@@ -2409,6 +2418,7 @@ impl App {
         let m = self.world(k.i.mouse, w, h);
         let click = k.i.click();
         let slack = if k.i.touch { 20.0 * self.scale / self.zoom } else { 0.0 };
+        if self.flying() { return self.rocket_touch(k, m, slack) }
         let inside = self.check.pumps.iter().find(|p| p.inside && self.chip_at(p.id).is_some_and(|c| (c[0] - m[0]).abs() < 24.0 + slack && (c[1] - m[1]).abs() < 18.0 + slack)).map(|p| p.id);
         let gear = self.gear_at(m, slack).cloned();
         let id = inside.or(gear.as_ref().filter(|i| i.kind == Kind::Pump).map(|i| i.id));
@@ -2647,17 +2657,23 @@ impl App {
     fn left_edit(&mut self, k: &mut Ink) -> f32 {
         let s = self.scale;
         let mut y = 104.0 * s;
-        let groups: [(&str, &[Tool]); 6] = [
+        let space = self.plan.space();
+        let groups: [(&str, &[Tool]); 6] = if space { [
+            ("Silnik", &[Tool::Place(Kind::Tank), Tool::Place(Kind::Turbopump), Tool::Place(Kind::Shield), Tool::Place(Kind::Reflector), Tool::Place(Kind::Core), Tool::Place(Kind::Nozzle)]),
+            ("Rury i armatura", &[Tool::Pipe, Tool::Place(Kind::Valve)]),
+            ("", &[]), ("", &[]), ("", &[]), ("", &[]),
+        ] } else { [
             ("Zbiorniki", &[Tool::Place(Kind::Wall), Tool::Place(Kind::Vessel), Tool::Place(Kind::Pool), Tool::Place(Kind::Containment), Tool::Place(Kind::Lid)]),
             ("Reaktor", &[Tool::Place(Kind::Core), Tool::Place(Kind::Injection), Tool::Place(Kind::Boiler), Tool::Place(Kind::Pressurizer)]),
             ("Rury i armatura", &[Tool::Pipe, Tool::Place(Kind::Pump), Tool::Place(Kind::Valve), Tool::Place(Kind::Relief)]),
             ("Maszyny", &[Tool::Place(Kind::Turbine), Tool::Place(Kind::Generator), Tool::Place(Kind::Condenser), Tool::Place(Kind::Exchanger), Tool::Place(if self.plan.hull.is_some() { Kind::Sea } else { Kind::Tower })]),
             ("Zabezpieczenia", &[Tool::Place(Kind::Diesel), Tool::Place(Kind::Battery), Tool::Place(Kind::Accumulator), Tool::Place(Kind::Filter)]),
             ("Do pustego zbiornika", &[Tool::Fit(Fill::Coil), Tool::Fit(Fill::Heater), Tool::Fit(Fill::Gas)]),
-        ];
+        ] };
         let mut about = None;
         let row = if self.small { 45.0 } else { 41.0 } * s;
         for (n, (name, tools)) in groups.into_iter().enumerate() {
+            if tools.is_empty() { continue }
             // Magiczne zrodlo i wiekszosc lekcji obywaja sie bez zasilania awaryjnego.
             if n == 5 && (self.magic() || self.lesson.as_ref().is_some_and(|l| !l.course().fits())) { continue }
             if n == 4 && (self.magic() || self.lesson.as_ref().is_some_and(|l| !l.course().guards())) { continue }
@@ -2723,14 +2739,19 @@ impl App {
             y = if i.kind == Kind::Core && i.fuel.clads() && !self.small { y + 30.0 * s } else { k.p.wrap(x, y + 32.0 * s, wide, tr(about), 16.5 * s, l.sub) + 22.0 * s };
             let mut new = i.clone();
             let role = self.check.gear(i.id).0;
-            if i.kind == Kind::Core && !(self.magic() && self.plan.first(Kind::Pool).is_some()) {
+            if i.kind == Kind::Turbopump {
+                if let Some(v) = k.slider(1, &mut self.drag, x, y, wide, tr("Wydajność"), &format!("{}%", num(i.power as f64 * 100.0, 0)), (i.power - 0.25) / 1.75) { new.power = ((0.25 + v * 1.75) * 20.0).round() / 20.0 }
+                y += 66.0 * s;
+            }
+            // Statek ma jedno paliwo, a w elektrowni silnik nie mialby czego pchac.
+            if i.kind == Kind::Core && i.fuel != Fuel::Rocket && !(self.magic() && self.plan.first(Kind::Pool).is_some()) {
                 k.text(x, y, tr("Rodzaj paliwa"), 17.5, Medium, l.sub);
                 y += 14.0 * s;
-                for (n, f) in Fuel::ALL.into_iter().chain([Fuel::Magic]).filter(|&f| f != Fuel::Magic || self.plan.first(Kind::Pool).is_none()).enumerate() {
+                for (n, f) in Fuel::ALL.into_iter().filter(|&f| f != Fuel::Rocket).chain([Fuel::Magic]).filter(|&f| f != Fuel::Magic || self.plan.first(Kind::Pool).is_none()).enumerate() {
                     let r = [x + (n % 2) as f32 * 162.0 * s, y + (n / 2) as f32 * 52.0 * s, 156.0 * s, 44.0 * s];
                     if k.button(r, tr(f.name()), i.fuel == f) && i.fuel != f { (new.fuel, new.enrich, new.clad, new.blunt) = (f, 0.0, Default::default(), false) }
                 }
-                y += (((Fuel::ALL.len() + 1 + self.plan.first(Kind::Pool).is_none() as usize) / 2) as f32 * 52.0 + 24.0) * s;
+                y += (((Fuel::ALL.len() + self.plan.first(Kind::Pool).is_none() as usize) / 2) as f32 * 52.0 + 24.0) * s;
                 if i.fuel != Fuel::Magic {
                     let normal = i.fuel.spec().feed.normal as f32;
                     let now = if i.enrich > 0.0 { i.enrich } else { normal };
@@ -2927,7 +2948,7 @@ impl App {
             y = k.p.wrap(x + 26.0 * s, y, wide - 26.0 * s, tr(&t), 17.5 * s, l.text) + 9.0 * s;
         }
         let ready = self.check.ready();
-        if ready && self.lesson.as_ref().is_none_or(|l| l.course().guards()) && self.plan.bench.is_none() && self.check.spec.is_some_and(|q| !q.open && !q.magic && !q.ship) {
+        if ready && self.lesson.as_ref().is_none_or(|l| l.course().guards()) && self.plan.bench.is_none() && self.check.spec.is_some_and(|q| !q.open && !q.magic && !q.ship && q.engine.is_none()) {
             y += 20.0 * s;
             let (paid, limit) = self.bill();
             let ordered = self.order.is_some();
@@ -3041,7 +3062,7 @@ impl App {
             for (t, v) in [("1×", 1.0), ("10×", 10.0), ("60×", 60.0), ("600×", 600.0)] {
                 if next(k, 56.0, t, !r.paused && r.speed == v) { (r.speed, r.paused) = (v, false) }
             }
-            if !r.plant.spec.magic && !bench && !hall && next(k, 76.0, tr("Rdzeń"), self.map) { self.map = !self.map }
+            if !r.plant.spec.magic && !bench && !hall && next(k, 76.0, tr(if r.plant.spec.engine.is_some() { "Bębny" } else { "Rdzeń" }), self.map) { self.map = !self.map }
             // Bez WebGPU nie ma czego przelaczac.
             if !self.flat && !bench && !hall && next(k, 106.0, tr("Realistyczny"), self.real) { self.show(!self.real) }
         } else {
@@ -3217,9 +3238,11 @@ impl App {
         if r.bench.is_some() || r.hall.as_ref().is_some_and(|h| h.inside) { return }
         x -= 100.0 * s;
         let core = !r.plant.spec.magic;
-        if core && k.button([x, 17.0 * s, 92.0 * s, 38.0 * s], tr("Rdzeń"), self.map) { self.map = !self.map }
-        x -= 130.0 * s;
-        let auto = k.button([x, 17.0 * s, 122.0 * s, 38.0 * s], tr("Automatyka"), self.rules);
+        let space = r.plant.spec.engine.is_some();
+        if core && k.button([x, 17.0 * s, 92.0 * s, 38.0 * s], tr(if space { "Bębny" } else { "Rdzeń" }), self.map) { self.map = !self.map }
+        if !space { x -= 130.0 * s }
+        // W kosmosie progi i program elektrowni nie maja czego pilnowac.
+        let auto = !space && k.button([x, 17.0 * s, 122.0 * s, 38.0 * s], tr("Automatyka"), self.rules);
         // Dwa widoki tej samej elektrowni.
         x -= 290.0 * s;
         if k.button([x, 17.0 * s, 124.0 * s, 38.0 * s], tr("Schemat"), !self.real) { self.real = false }
@@ -3227,7 +3250,13 @@ impl App {
         if auto { self.automation(!self.rules) }
     }
 
+    /// Czy na ekranie leci statek: ma wlasne panele i nie ma ani sieci, ani hali paliwa, ani miasta.
+    fn flying(&self) -> bool {
+        self.run.as_ref().is_some_and(|r| r.plant.spec.engine.is_some())
+    }
+
     fn left_run(&mut self, k: &mut Ink, h: f32) -> f32 {
+        if self.flying() { return self.rocket_left(k, h) }
         let s = self.scale;
         let relief = self.check.relief;
         let injection = self.check.injection;
@@ -3519,6 +3548,7 @@ impl App {
     }
 
     fn right_run(&mut self, k: &mut Ink, w: f32, h: f32) -> f32 {
+        if self.flying() { return self.rocket_right(k, w, h) }
         let s = self.scale;
         let l = k.l;
         let Some(r) = &self.run else { return 0.0 };
@@ -3608,6 +3638,7 @@ impl App {
     }
     /// Przekroj rdzenia: kazda komorka siatki osobno.
     fn core_map(&mut self, k: &mut Ink, h: f32) {
+        if self.flying() { return self.drum_card(k, h) }
         enum Do { Month, Hall, Swap(usize) }
         let mut act = None;
         let Some(r) = self.run.as_ref().filter(|r| !r.plant.spec.magic) else { return };
@@ -3724,10 +3755,13 @@ impl App {
         let s = self.scale;
         let Some((r, done)) = self.run.as_ref().and_then(|r| Some((r, r.steps?))) else { return };
         let p = &r.plant;
-        let names = ["Uruchom reakcję", "Rozgrzej reaktor do ciśnienia pracy", "Rozpędź turbinę", "Połącz generator z siecią", "Wejdź na pełną moc"];
-        let list: Vec<usize> = (0..5).filter(|n| !p.spec.open && (p.generator || *n != 3) || [0, 4].contains(n)).collect();
+        let space = p.spec.engine.is_some();
+        let names = if space { rocket::STAGES } else { ["Uruchom reakcję", "Rozgrzej reaktor do ciśnienia pracy", "Rozpędź turbinę", "Połącz generator z siecią", "Wejdź na pełną moc"] };
+        let list: Vec<usize> = (0..5).filter(|n| space || !p.spec.open && (p.generator || *n != 3) || [0, 4].contains(n)).collect();
         let now = list.iter().copied().find(|&n| !done[n]);
+        let (guide, gauge) = if space { rocket::coach(r, now) } else { ("", String::new()) };
         let hint = match now {
+            _ if space => guide,
             _ if !p.auto && matches!(p.scram, Some((Trip::Period | Trip::Flux, _))) => "Moc rosła za szybko i reaktor się wyłączył. Skasuj SCRAM i wysuwaj pręty po trochu.",
             _ if !p.auto && matches!(p.scram, Some((Trip::LevelHigh, _))) => "Za duża moc: woda spuchła od ciepła i pary, więc reaktor się wyłączył. Skasuj SCRAM i grzej wolniej.",
             _ if p.scram.is_some() => "Reaktor się wyłączył. Usuń przyczynę, skasuj SCRAM i spróbuj jeszcze raz.",
@@ -3759,8 +3793,9 @@ impl App {
             }
             k.text(x, y0 + 50.0 * s, tr(names[n]), 17.5, if now == Some(n) { Bold } else { Regular }, if done[n] || now == Some(n) { LINE } else { WORK.sub });
         }
-        let hot = p.warming > 1.5 * crate::plant::WARMING;
+        let hot = !space && p.warming > 1.5 * crate::plant::WARMING;
         let value = match now {
+            _ if space => gauge,
             Some(0) => format!("{} pcm", num(p.rho * 1.0e5, 0)),
             Some(1) => format!("{} °C/h", num(p.warming, 0)),
             Some(2) => format!("{}%", num(p.speed * 100.0, 0)),
@@ -3824,7 +3859,7 @@ impl App {
     }
     fn projects(&mut self, k: &mut Ink, w: f32) {
         let s = self.scale;
-        let cards: [(Fuel, &str, &str); 8] = [
+        let cards: [(Fuel, &str, &str); 9] = [
             (Fuel::Pool, "Reaktor szkolny w basenie", "Rdzeń stoi pod siedmioma metrami wody. Wyrwij pręt: moc skoczy i sama zgaśnie, bo gorące paliwo hamuje reakcję."),
             (Fuel::Test, "Reaktor testowy z pokrywą", "Mały, zamknięty i bez hamulca w paliwie. Wyłącz automat i wyrwij pręt: para podrywa pokrywę, tak jak w SL-1 w 1961 roku."),
             (Fuel::Bwr, "BWR, wodny wrzący", "Prawdziwa elektrownia, 1385 MW. Woda wrze w reaktorze, a para idzie prosto na turbinę."),
@@ -3833,6 +3868,7 @@ impl App {
             (Fuel::Rbmk, "RBMK, reaktor grafitowy", "Reaktor z Czarnobyla. Para dodaje mu mocy, a przycisk awaryjny w złej chwili robi to samo."),
             (Fuel::Sub, "Okręt podwodny", "Mały reaktor w ciasnym kadłubie. Paliwo wystarcza na lata, a chłodnię zastępuje morze. Zatrzymaj pompy, a okręt ucichnie."),
             (Fuel::Pebble, "HTR, reaktor z kulami", "Paliwo jest w grafitowych kulach, a chłodzi je hel. Wyłącz wszystko i patrz, jak reaktor sam stygnie."),
+            (Fuel::Rocket, "Silnik statku kosmicznego", "Reaktor ogrzewa wodór do 2400 °C, a gaz ucieka dyszą i pcha statek. Rozpędź turbopompę i nie rozgrzewaj rdzenia za szybko."),
         ];
         let (mut cw, ch, mut gap) = (400.0 * s, 330.0 * s, 26.0 * s);
         // Na telefonie jedna albo dwie kolumny.
@@ -3950,16 +3986,17 @@ impl App {
             // Miniatura to prawdziwy projekt.
             let plan = Plan::preset(f);
             let check = plan.check();
-            let e = plan.whole().unwrap_or(plan.extent());
-            let z = ((cw - if plan.hull.is_some() { 24.0 } else { 50.0 } * s) / (e[2] - e[0])).min(150.0 * s / (e[3] - e[1]));
-            let org = [x + cw / 2.0 - (e[0] + e[2]) / 2.0 * z, y0 + 100.0 * s - (e[1] + e[3]) / 2.0 * z];
+            let craft = Craft::of(&plan);
+            let e = craft.map(|c| c.whole()).or(plan.whole()).unwrap_or(plan.extent());
+            let z = ((cw - if plan.hull.is_some() || craft.is_some() { 24.0 } else { 50.0 } * s) / (e[2] - e[0])).min(150.0 * s / (e[3] - e[1]));
+            let org = [x + cw / 2.0 - (e[0] + e[2]) / 2.0 * z, y0 + 90.0 * s - (e[1] + e[3]) / 2.0 * z];
             let mut view = Scene { p: k.p, plan: &plan, check: &check, run: None, fluid: None, look: Look::Edit, org, zoom: z, ui: 0.55 * s, time: 0.0 };
-            view.hull();
+            if let Some(c) = &craft { view.probe(c) } else { view.hull() }
             view.draw_items();
             // Na waskiej karcie dluga nazwa jest mniejsza.
             let px = 21.0 * ((cw - 40.0 * s) / k.p.width(tr(name), 21.0 * s, Bold)).min(1.0);
-            k.text(x + 24.0 * s, y0 + 206.0 * s, tr(name), px, Bold, LINE);
-            k.p.wrap(x + 24.0 * s, y0 + 234.0 * s, cw - 48.0 * s, tr(text), 16.5 * s, hex(0xC5D4F0));
+            k.text(x + 24.0 * s, y0 + 188.0 * s, tr(name), px, Bold, LINE);
+            k.p.wrap(x + 24.0 * s, y0 + 215.0 * s, cw - 48.0 * s, tr(text), 16.5 * s, hex(0xC5D4F0));
             if k.hit(r) { open = Some(plan) }
         }
         let mut y = y0 + spot(cards.len() - 1, ch)[1] + ch + 60.0 * s;
@@ -4032,9 +4069,9 @@ fn scram(k: &mut Ink, p: &mut Plant, b: R) {
         return;
     }
     let done = p.scram.is_some();
-    let back = done && !p.outage && !p.lost && p.rods >= 0.98 && !p.shattered && !p.ruptured && p.dry < 1200.0;
+    let back = done && !p.outage && !p.lost && p.rods >= 0.98 && !p.shattered && !p.ruptured && p.dry < 1200.0 && (p.spec.engine.is_none() || p.relight());
     k.p.rect(b[0], b[1], b[2], b[3], 8.0 * s, if back { ACCENT } else if done { alpha(RED, 0.4) } else { RED });
-    let t = if back { tr("Skasuj SCRAM") } else if done && p.bath.jammed && p.rods < 0.98 { tr("Pręty się zacięły") } else if done { tr("Pręty w rdzeniu") } else { "SCRAM" };
+    let t = if back { tr("Skasuj SCRAM") } else if done && p.spec.engine.is_some() { tr("Silnik wyłączony") } else if done && p.bath.jammed && p.rods < 0.98 { tr("Pręty się zacięły") } else if done { tr("Pręty w rdzeniu") } else { "SCRAM" };
     let px = if k.p.width(t, 23.0 * s, Bold) > b[2] - 10.0 * s { 18.0 } else { 23.0 };
     k.p.center(b[0] + b[2] / 2.0, b[1] + b[3] / 2.0 + 0.39 * px * s, t, px * s, Bold, if back { INK } else { LINE });
     k.mark(b, if back { tr("Skasuj SCRAM") } else { "SCRAM" });
@@ -4156,6 +4193,24 @@ fn icon(p: &mut Paint, t: Tool, x: f32, y: f32, s: f32, c: Col) {
                 p.line([x + 7.0 * s, y - a], [x + 5.0 * s, y - 2.0 * s], l, c);
                 p.line([x + 5.0 * s, y - 2.0 * s], [x + 10.0 * s, y + a], l, c);
             }
+            Kind::Tank => {
+                p.frame(x - a, y - 8.0 * s, 2.0 * a, 16.0 * s, 7.0 * s, l, c);
+                p.line([x - 2.0 * s, y - 8.0 * s], [x - 2.0 * s, y + 8.0 * s], l * 0.7, c);
+            }
+            Kind::Shield => (0..3).for_each(|n| p.rect(x + (n as f32 * 6.0 - 8.0) * s, y - a, 3.5 * s, 2.0 * a, 0.0, c)),
+            Kind::Reflector => {
+                p.ring(x, y, a, l, c);
+                (0..8).for_each(|n| { let (v, u) = (n as f32 * std::f32::consts::FRAC_PI_4).sin_cos(); p.disc(x + 7.0 * s * u, y + 7.0 * s * v, 1.9 * s, c) });
+            }
+            Kind::Nozzle => for k in [-1.0, 1.0] {
+                p.line([x - a, y + k * 5.0 * s], [x - 6.0 * s, y + k * 2.5 * s], l, c);
+                p.line([x - 6.0 * s, y + k * 2.5 * s], [x + a, y + k * 11.0 * s], l, c);
+            },
+            Kind::Turbopump => {
+                p.ring(x - 7.0 * s, y, 5.5 * s, l, c);
+                p.ring(x + 7.0 * s, y, 5.5 * s, l, c);
+                p.line([x - 2.0 * s, y], [x + 2.0 * s, y], 2.0 * l, c);
+            }
         },
         Tool::Fit(Fill::Coil) => {
             for n in 0..4 { p.line([x - a, y + (6.0 * n as f32 - 9.0) * s], [x + a, y + (6.0 * n as f32 - 9.0) * s], l, c) }
@@ -4222,6 +4277,10 @@ fn role_name(r: Role) -> &'static str {
         Role::HotLeg => "Gorąca woda z reaktora",
         Role::ColdLeg => "Woda wraca do reaktora",
         Role::Surge => "Rura stabilizatora",
+        Role::Suction => "Ciekły wodór do pompy",
+        Role::Propellant => "Wodór do dyszy",
+        Role::Drive => "Gaz do turbiny pompy",
+        Role::Spent => "Gaz do rdzenia",
         Role::None => "Rura donikąd",
     }
 }
@@ -4241,6 +4300,10 @@ fn role_about(r: Role) -> &'static str {
         Role::HotLeg => "Woda ma tu 320 °C i nie wrze, bo ściska ją 150 barów.",
         Role::ColdLeg => "Woda oddała ciepło w wytwornicy i pompa pcha ją z powrotem przez rdzeń.",
         Role::Surge => "Gdy woda w obiegu puchnie, jej nadmiar wciska się tędy do stabilizatora.",
+        Role::Suction => "Wodór ma tu -253 °C. Dopóki rury są ciepłe, wrze w nich i pompa nie ma czego tłoczyć.",
+        Role::Propellant => "Pompa wtłacza zimny wodór w ściankę dyszy. Chłodzi ją, a sam się ogrzewa.",
+        Role::Drive => "Wodór ogrzany w dyszy i reflektorze jest już gazem i kręci turbiną pompy.",
+        Role::Spent => "Gaz oddał turbinie trochę energii i wchodzi do rdzenia, gdzie ogrzeje się do 2400 °C.",
         Role::None => "Te dwa przyłącza do siebie nie pasują, więc nic tędy nie płynie.",
     }
 }

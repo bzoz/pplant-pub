@@ -294,7 +294,7 @@ impl Hall {
     /// Hala z paliwem z poprzednich postojow. Reaktory z kulami i rurami maja wlasne maszyny, wiec hali nie dostaja.
     pub fn new(p: &Plant) -> Option<Hall> {
         let k = p.spec;
-        if k.magic || k.gas.is_some() || k.heavy { return None }
+        if !k.refuels() || k.gas.is_some() || k.heavy { return None }
         let online = p.online();
         let parts: &[Part] = if online { &[] } else if k.ship { &[Hatch, Head, Guides] } else if k.primary.is_some() { &[Shield, Head, Guides] } else if k.open { &[] } else if k.turbine { &[Shield, Head, Dryer, Separator] } else { &[Head] };
         let mut racks = [None; RACKS];

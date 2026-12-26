@@ -9,6 +9,8 @@ use crate::plant::bench::Bench;
 use crate::plant::{Break, Plant};
 use crate::scene::Motion;
 use crate::shift::Shift;
+#[path = "run_rocket.rs"]
+mod rocket;
 
 /// Punkt historii: moc, prad, cisnienie, poziom, proznia [kPa], woda chlodzaca [C], ksenon [pcm], stabilizator [%], bor [ppm].
 /// Magiczne zrodlo ma na koncu wlasna temperature, temperature wody i pare [g/s].
@@ -136,7 +138,7 @@ impl Run {
 
     /// Zwykla praca, bez scenariusza i dyzuru: mozna przeskakiwac miesiace i wymieniac paliwo.
     pub fn calm(&self) -> bool {
-        self.shift.is_none() && self.bench.is_none() && !self.fuku && self.tmi.is_none() && !self.plant.spec.magic
+        self.shift.is_none() && self.bench.is_none() && !self.fuku && self.tmi.is_none() && self.plant.spec.refuels()
     }
     pub fn month(&mut self) -> bool {
         let done = self.plant.month();
@@ -257,6 +259,7 @@ impl Run {
             Role::Hot | Role::Cold => p.cooling_ok = false,
             Role::Exhaust => p.air_leak = true,
             Role::HotLeg | Role::ColdLeg | Role::Surge => p.hole = Some(Break::Loop(0.010 * big.max(0.05))),
+            Role::Suction | Role::Propellant | Role::Drive | Role::Spent => p.rocket.leak = true,
             Role::None => return,
         }
         if role == Role::Feed {
@@ -361,7 +364,7 @@ impl Run {
     fn note(&mut self) {
         if self.plant.time >= self.next {
             let p = &self.plant;
-            self.history.push([p.power() as f32, if p.spec.ship { p.thrust } else { p.electric } as f32, p.pressure() as f32, p.gauge() as f32, p.back() as f32 * 100.0, p.outlet() as f32, if p.spec.magic { p.fuel as f32 } else { (p.poisoning() * 1.0e5) as f32 }, if p.spec.magic { p.water_t() as f32 } else if p.spec.gas.is_some() { p.dry as f32 } else { p.primary.level as f32 * 100.0 }, if p.spec.magic { p.vapour as f32 * 1000.0 } else if p.spec.ship { p.knots as f32 } else if p.spec.gas.is_some() { p.bed.lost as f32 } else { p.boron as f32 }, (p.dose.outside / crate::dose::NATURAL).log10() as f32]);
+            self.history.push(if p.spec.engine.is_some() { self.flown() } else { [p.power() as f32, if p.spec.ship { p.thrust } else { p.electric } as f32, p.pressure() as f32, p.gauge() as f32, p.back() as f32 * 100.0, p.outlet() as f32, if p.spec.magic { p.fuel as f32 } else { (p.poisoning() * 1.0e5) as f32 }, if p.spec.magic { p.water_t() as f32 } else if p.spec.gas.is_some() { p.dry as f32 } else { p.primary.level as f32 * 100.0 }, if p.spec.magic { p.vapour as f32 * 1000.0 } else if p.spec.ship { p.knots as f32 } else if p.spec.gas.is_some() { p.bed.lost as f32 } else { p.boron as f32 }, (p.dose.outside / crate::dose::NATURAL).log10() as f32] });
             self.next = p.time + self.every;
             if self.history.len() > 1600 {
                 let mut k = 0;
@@ -379,7 +382,7 @@ impl Run {
         }
         if let Some(s) = &mut self.steps {
             let p = &self.plant;
-            let now = [p.neutrons > 1.0e-5, p.vessel.s.p > 0.97 * p.spec.pressure, p.speed > 0.995, p.grid, p.power() > 0.95 * p.spec.rated];
+            let now = if p.spec.engine.is_some() { Self::ignition(p) } else { [p.neutrons > 1.0e-5, p.vessel.s.p > 0.97 * p.spec.pressure, p.speed > 0.995, p.grid, p.power() > 0.95 * p.spec.rated] };
             // Kazdy krok liczy sie dopiero po poprzednim i zostaje zaliczony.
             for n in 0..5 {
                 let skip = p.spec.open && (1..4).contains(&n);
@@ -420,6 +423,7 @@ impl Run {
     }
 
     fn animate(&mut self, dt: f32, plan: &Plan) {
+        if self.plant.spec.engine.is_some() { return self.soar(dt, plan) }
         let p = &self.plant;
         let k = p.spec;
         let flow = dt * self.speed.min(4.0);

@@ -55,6 +55,8 @@ mod spares;
 pub use blocks::settle;
 #[path = "lesson_same.rs"]
 mod same;
+#[path = "lesson_rocket.rs"]
+mod rocket;
 
 /// Przylacze w projekcie: rodzaj elementu i numer przylacza.
 pub type Spot = (Kind, usize);
@@ -378,7 +380,7 @@ fn dial<const N: usize>(r: &Run) -> f64 {
 pub const CHAPTERS: [(&str, &[usize]); 10] = [
     ("Od czajnika do prądu", &[6, 7, 9, 10, 0, 8, 1, 2, 3]),
     ("Części elektrowni", &[39, 24, 40, 25, 52, 26, 27, 28, 70]),
-    ("Rodzaje reaktorów", &[14, 5, 15, 16, 13, 17]),
+    ("Rodzaje reaktorów", &[14, 5, 15, 16, 13, 17, 72]),
     ("Budowa reaktorów", &[37, 38, 57, 43, 41, 42, 44]),
     ("Paliwo", &[11, 12, 30, 31, 32, 33]),
     ("Wycieki", &[49, 18, 45, 50, 19, 34, 35, 36, 53]),
@@ -392,7 +394,7 @@ pub fn order() -> impl Iterator<Item = usize> {
     CHAPTERS.iter().flat_map(|c| c.1.iter().copied())
 }
 
-pub static COURSES: [Course; 72] = [
+pub static COURSES: [Course; 73] = [
     Course {
         name: "Zbuduj pierwszy reaktor",
         about: "Od pustej kartki do działającego reaktora w basenie.",
@@ -789,6 +791,7 @@ pub static COURSES: [Course; 72] = [
     rods::FOAM_ROD,
     spares::SPARE,
     same::SAME,
+    rocket::ROCKET,
 ];
 
 pub struct Lesson {

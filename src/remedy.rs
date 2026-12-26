@@ -27,6 +27,7 @@ pub enum Move {
 pub fn remedy(p: &Plant) -> Option<(Move, &'static str)> {
     use Move::*;
     let k = p.spec;
+    if k.engine.is_some() { return crate::plant::rocket::advice(p) }
     if k.magic || p.outage || p.starting { return None }
     if !p.whole() && (p.shattered || p.lid[0] > 0.0 || p.fallen) {
         return Some((Lost, "Tego rdzenia nie da się już uratować. Naciśnij Od nowa i spróbuj zareagować wcześniej."));

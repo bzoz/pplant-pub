@@ -95,6 +95,8 @@ pub struct World {
     pub dim: f32,
     /// Okret pod woda: ile juz przeplynal [jednostki rysunku].
     pub sea: Option<f32>,
+    /// Naped statku w kosmosie: ciag silnika 0..1.
+    pub space: Option<f32>,
 }
 
 #[repr(C)]
@@ -247,7 +249,7 @@ impl Real {
         // --- mapy i zrodla gazu ---
         let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
         let maps = [big(), big(), big(), big()];
-        let m = shader(d, &[include_str!("shape.wgsl"), include_str!("real.wgsl")]);
+        let m = shader(d, &[include_str!("shape.wgsl"), include_str!("engine.wgsl"), include_str!("real.wgsl")]);
         let wet = sheet.create_view(&Default::default());
         let stamp = draw(d, &m, ("vs", "fs"), &[LAYOUT], true, &[(HDR, over); 4], &[(0, frame.as_entire_binding()), (3, tv(&wet))]);
         let src = [small(), small()];
@@ -309,7 +311,7 @@ impl Real {
         // --- obraz ---
         let scene = big();
         let bloom: Vec<_> = (0..BLOOM).map(|k| target(GRID[0] >> k, GRID[1] >> k)).collect();
-        let m = shader(d, &[common, include_str!("compose.wgsl")]);
+        let m = shader(d, &[common, include_str!("compose.wgsl"), include_str!("space.wgsl")]);
         let make = |fs: &str, format, blend, res: &[(u32, R)]| draw(d, &m, ("full_vs", fs), &[], false, &[(format, blend)], res);
         let compose = make("compose_fs", HDR, None, &[
             vw.clone(), sm.clone(), (2, tv(&maps[0])), (3, tv(&maps[1])), (4, tv(&gas[0])), (5, tv(&lamp[0])), (6, tv(&lamp[1])), (7, tv(&maps[2])), (8, tv(&maps[3])),
@@ -357,7 +359,7 @@ impl Real {
             frame: self.count,
             white: f.white,
             top: 1.0 + f.boost,
-            pad: [0.0, w.dim, w.sea.is_some() as u8 as f32, w.sea.unwrap_or(0.0) / u],
+            pad: [w.space.map_or(0.0, |b| 1.0 + b), w.dim, w.sea.is_some() as u8 as f32, w.sea.unwrap_or(0.0) / u],
         }));
         q.write_buffer(&self.shapes, 0, bytemuck::cast_slice(&w.shapes));
         // Zrodla w komorkach i na klatke.

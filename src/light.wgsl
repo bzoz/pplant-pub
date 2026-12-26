@@ -48,6 +48,11 @@ fn mip(@builtin(global_invocation_id) id: vec3u) {
 }
 
 fn sky(d: vec2f) -> vec3f {
+    if (view.space > 0.5) {
+        // Ostre Slonce z lewej i czerwonawe odbicie od Marsa z dolu.
+        return vec3f(1.55, 1.45, 1.30) * pow(max(dot(d, vec2f(-0.846, -0.532)), 0.0), 24.0) * 1.5
+            + vec3f(0.30, 0.135, 0.075) * smoothstep(0.1, 1.0, dot(d, vec2f(-0.35, 0.937))) + vec3f(0.012, 0.016, 0.028);
+    }
     if (view.sea > 0.5) { return vec3f(0.05, 0.17, 0.22) * smoothstep(0.3, -1.0, d.y) * 1.6; }
     if (d.y > 0.06) { return vec3f(0.0); }
     let up = clamp(-d.y, 0.0, 1.0);
@@ -73,7 +78,7 @@ fn cascade(k: u32, n: u32) {
     for (var t = t0 + 0.5 * h; t < t1; t += h) {
         let p = at + dir * t;
         if (p.x < 0.0 || p.y < 0.0 || p.x > WORLD.x) { break; }
-        if (p.y > WORLD.y) { tr = 0.0; break; }
+        if (p.y > WORLD.y) { if (view.space < 0.5) { tr = 0.0; } break; }
         let m = textureSampleLevel(medium, samp, p / WORLD, level);
         rad += tr * m.rgb * h;
         tr *= exp(-m.a * h);

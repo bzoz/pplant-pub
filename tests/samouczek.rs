@@ -382,7 +382,7 @@ fn act(a: &mut Bot) {
         }
         Goal::Set(..) => {
             // Suwak ma sam doskoczyc do celu, wiec wystarczy trafic obok.
-            let k = match name { "Wysuń pręty" => 0.39, "Dodaj boru" => 0.355, "Nastaw 90 °C" => 0.37, "Nastaw 120 °C" => 0.53, "Nastaw 2 kW" => 0.70, "Zmniejsz moc" => 0.29, "Zejdź za miastem" => 0.33, "Ratuj poranek" | "Obudź reaktor" => 0.97, "Ustaw moc dla miasta" => 0.81, "Zamknij obejście" => 0.02, "Otwórz obejście" => 0.9, _ => panic!("{name}") };
+            let k = match name { "Wysuń pręty" => 0.39, "Dodaj boru" => 0.355, "Nastaw 90 °C" => 0.37, "Nastaw 120 °C" => 0.53, "Nastaw 2 kW" => 0.70, "Zmniejsz moc" => 0.29, "Zmniejsz ciąg" => 0.43, "Zejdź za miastem" => 0.33, "Ratuj poranek" | "Obudź reaktor" => 0.97, "Ustaw moc dla miasta" => 0.81, "Zamknij obejście" => 0.02, "Otwórz obejście" => 0.9, _ => panic!("{name}") };
             let r = lit(a, name);
             if r[2] > 0.0 { click(a, [r[0] + k * r[2], r[1] + r[3] / 2.0]) }
         }
@@ -1711,7 +1711,12 @@ fn psoty_nie_blokuja_lekcji() {
     let stop: Prank = |p| p.trip(Trip::Manual);
     let relief: Prank = |p| p.relief_ok = false;
     let turbine: Prank = |p| p.turbine_on = false;
-    let list: [(&str, &str, Prank); 18] = [
+    let list: [(&str, &str, Prank); 23] = [
+        ("Reaktor w rakiecie", "Poczekaj, aż rury ostygną", |p| p.open_tank(false)),
+        ("Reaktor w rakiecie", "Rozgrzej rdzeń", auto),
+        ("Reaktor w rakiecie", "Rozgrzej rdzeń", |p| p.fail_drum()),
+        ("Reaktor w rakiecie", "Dojdź do pełnego ciągu", |p| p.fail_pump()),
+        ("Reaktor w rakiecie", "Poczekaj, aż pompa zwolni", |p| p.fail_valve()),
         ("Pęknięta rurka", "Przebij jedną rurkę", stop),
         ("Pęknięta rurka", "Patrz na mierniki", stop),
         ("Pęknięta rurka", "Patrz na mierniki", turbine),
@@ -1762,6 +1767,29 @@ fn clocked(name: &str) {
 #[test]
 fn w_lekcjach_o_paliwie_nie_czeka_sie_dlugo() {
     std::thread::scope(|t| for name in ["Wodór pod dachem", "Koszulki paliwa", "Wzbogacanie uranu", "Wymiana paliwa", "Basen i błysk"] { t.spawn(move || clocked(name)); });
+}
+
+/// Liczby, o ktorych mowi lekcja o silniku statku, i czas czekania na kolejne kroki.
+#[test]
+fn lekcja_o_silniku_mowi_prawde() {
+    const NAME: &str = "Reaktor w rakiecie";
+    std::thread::scope(|t| {
+        t.spawn(|| clocked(NAME));
+        t.spawn(|| {
+            let mut b = app(called(NAME), "silnik", SCREENS[0]);
+            until(&mut b, "Zacznij od zimnego silnika");
+            let full = b.run.as_ref().unwrap().plant.rocket.clone();
+            assert!((70.0..76.0).contains(&full.thrust) && (860.0..890.0).contains(&full.isp));
+            until(&mut b, "Porównaj oba wskaźniki");
+            let slow = b.run.as_ref().unwrap().plant.rocket.clone();
+            // Ciag spadl o ponad polowe, a impuls wlasciwy prawie sie nie zmienil i dalej jest prawie dwa razy wiekszy niz 450 s.
+            assert!(slow.thrust < 0.5 * full.thrust && slow.isp > 0.95 * full.isp && slow.isp > 1.8 * 450.0, "{} kN {} s", slow.thrust, slow.isp);
+            assert!(slow.cracks == 0.0 && slow.haste < 80.0);
+            until(&mut b, "Zrozum, po co był zapas");
+            let p = plant(&mut b).clone();
+            assert!(p.scram.is_some() && p.rocket.peak < 900.0 && p.rocket.cracks < 0.01 && p.rocket.tank > p.spare(), "{:?}", p.events);
+        });
+    });
 }
 
 /// Pomylki w lekcji o wodorze: ratunek za wczesnie, wybuch mimo upustu, wylaczony filtr.

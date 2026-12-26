@@ -5,8 +5,10 @@ use crate::clad::Clad;
 use crate::auto::Rule;
 use crate::pilot::Program;
 use crate::plant::bench::Rig;
-use crate::plant::{Circle, Fit, Plant, Pump as Motor, Source, Spec, Unit, BWR, DRAFT, HEAVY, KETTLE, LIDDED, MAGIC, PEBBLE, POOL, PWR, RBMK, SUB};
+use crate::plant::{Circle, Fit, Plant, Pump as Motor, Source, Spec, Unit, BWR, DRAFT, HEAVY, KETTLE, LIDDED, MAGIC, PEBBLE, POOL, PWR, RBMK, ROCKET, SUB};
 use serde::{Deserialize, Serialize};
+#[path = "plan_rocket.rs"]
+mod rocket;
 
 pub type V2 = [f32; 2];
 pub const SNAP: f32 = 10.0;
@@ -39,6 +41,12 @@ pub enum Kind {
     Battery,
     Accumulator,
     Filter,
+    /// Statek: zbiornik cieklego wodoru, tarcza, reflektor z bebnami, dysza i pompa napedzana wodorem.
+    Tank,
+    Shield,
+    Reflector,
+    Nozzle,
+    Turbopump,
 }
 use Kind::*;
 
@@ -89,6 +97,8 @@ pub enum Fuel {
     Pebble,
     /// Ciezka woda i naturalny uran.
     Heavy,
+    /// Silnik statku kosmicznego.
+    Rocket,
     /// Magiczne zrodlo ciepla z samouczka.
     Magic,
 }
@@ -98,7 +108,7 @@ impl Fuel {
     pub fn clads(self) -> bool {
         matches!(self, Fuel::Bwr | Fuel::Pwr | Fuel::Rbmk | Fuel::Sub | Fuel::Heavy)
     }
-    pub const ALL: [Fuel; 8] = [Fuel::Pool, Fuel::Test, Fuel::Bwr, Fuel::Pwr, Fuel::Rbmk, Fuel::Sub, Fuel::Pebble, Fuel::Heavy];
+    pub const ALL: [Fuel; 9] = [Fuel::Pool, Fuel::Test, Fuel::Bwr, Fuel::Pwr, Fuel::Rbmk, Fuel::Sub, Fuel::Pebble, Fuel::Heavy, Fuel::Rocket];
     pub fn spec(self) -> Spec {
         match self {
             Fuel::Bwr => BWR,
@@ -109,6 +119,7 @@ impl Fuel {
             Fuel::Sub => SUB,
             Fuel::Pebble => PEBBLE,
             Fuel::Heavy => HEAVY,
+            Fuel::Rocket => ROCKET,
             Fuel::Magic => MAGIC,
         }
     }
@@ -122,6 +133,7 @@ impl Fuel {
             Fuel::Sub => "Okrętowy",
             Fuel::Pebble => "Kule z grafitu",
             Fuel::Heavy => "Ciężkowodny",
+            Fuel::Rocket => "Silnik statku",
             Fuel::Magic => "Magiczne źródło",
         }
     }
@@ -190,8 +202,8 @@ pub struct Socket {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 22] =
-        [Vessel, Pool, Containment, Lid, Core, Pump, Valve, Relief, Injection, Turbine, Generator, Condenser, Exchanger, Tower, Sea, Boiler, Pressurizer, Wall, Diesel, Battery, Accumulator, Filter];
+    pub const ALL: [Kind; 27] =
+        [Vessel, Pool, Containment, Lid, Core, Pump, Valve, Relief, Injection, Turbine, Generator, Condenser, Exchanger, Tower, Sea, Boiler, Pressurizer, Wall, Diesel, Battery, Accumulator, Filter, Tank, Shield, Reflector, Nozzle, Turbopump];
     pub fn name(self) -> &'static str {
         match self {
             Vessel => "Zbiornik ciśnieniowy",
@@ -216,6 +228,11 @@ impl Kind {
             Battery => "Akumulatory",
             Accumulator => "Zbiornik pod azotem",
             Filter => "Filtr upustu",
+            Tank => "Zbiornik wodoru",
+            Shield => "Tarcza",
+            Reflector => "Reflektor z bębnami",
+            Nozzle => "Dysza",
+            Turbopump => "Turbopompa",
         }
     }
     pub fn about(self) -> &'static str {
@@ -242,6 +259,11 @@ impl Kind {
             Battery => "Zasilają zawory i pompę wtrysku, którą napędza para z reaktora. Większe wystarczają na dłużej. Fala im szkodzi.",
             Accumulator => "Ściśnięty gaz sam wypycha wodę do reaktora, bez prądu i bez pomp. Działa dopiero wtedy, gdy ciśnienie w reaktorze spadnie.",
             Filter => "Wypuszcza gaz z obudowy, zanim ta pęknie, i zatrzymuje prawie całą promieniotwórczość. Działa bez prądu.",
+            Tank => "Ciekły wodór w temperaturze −253 °C. Na rysunku jest dużo mniejszy niż naprawdę: miałby kilkanaście metrów.",
+            Shield => "Blok wolframu i lekkich pierwiastków. Zatrzymuje neutrony i promienie gamma, które leciałyby w stronę zbiornika i statku.",
+            Reflector => "Beryl odbija neutrony z powrotem do rdzenia. W środku stoi dwanaście bębnów: z jednej strony mają bor, który neutrony pochłania.",
+            Nozzle => "Rozpędza gorący wodór do ponad 8 km/s. Ściankę chłodzi zimny wodór płynący w rurkach.",
+            Turbopump => "Tłoczy ciekły wodór. Kręci nią turbina napędzana tym samym wodorem, ogrzanym w dyszy i reflektorze.",
         }
     }
     pub fn size(self) -> V2 {
@@ -268,6 +290,11 @@ impl Kind {
             Battery => [80.0, 60.0],
             Accumulator => [80.0, 100.0],
             Filter => [60.0, 90.0],
+            Tank => [460.0, 340.0],
+            Shield => [50.0, 230.0],
+            Reflector => [270.0, 260.0],
+            Nozzle => [320.0, 320.0],
+            Turbopump => [130.0, 80.0],
         }
     }
     /// Wstawia sie w rure.
@@ -314,7 +341,17 @@ impl Kind {
             Tower => &[(Port::Hot, [0.18, 0.42], [-1.0, 0.0]), (Port::Cold, [0.0, 0.93], [-1.0, 0.0])],
             Sea => &[(Port::Hot, [0.75, 0.0], [0.0, -1.0]), (Port::Cold, [0.25, 0.0], [0.0, -1.0])],
             Pump | Valve | Relief => &[(Port::In, [0.0, 0.5], [-1.0, 0.0]), (Port::Out, [1.0, 0.5], [1.0, 0.0])],
-            Lid | Core | Generator | Wall | Diesel | Battery | Filter => &[],
+            Tank => &[(Port::Drain, [0.8, 1.0], [0.0, 1.0])],
+            // Rozgrzany wodor wychodzi na turbine, a stamtad wraca przed rdzen.
+            Reflector => &[(Port::Hot, [0.5, 1.0], [0.0, 1.0]), (Port::Feed, [0.0, 0.8], [-1.0, 0.0])],
+            Nozzle => &[(Port::In, [0.56, 1.0], [0.0, 1.0])],
+            Turbopump => &[
+                (Port::In, [0.0, 0.5], [-1.0, 0.0]),
+                (Port::Out, [0.23, 1.0], [0.0, 1.0]),
+                (Port::Hot, [0.8, 0.0], [0.0, -1.0]),
+                (Port::Cold, [0.55, 0.0], [0.0, -1.0]),
+            ],
+            Lid | Core | Generator | Wall | Diesel | Battery | Filter | Shield => &[],
         }
     }
 }
@@ -355,7 +392,7 @@ impl Item {
         let b = self.bounds();
         p[0] >= b[0] && p[1] >= b[1] && p[0] <= b[2] && p[1] <= b[3]
     }
-    fn within(&self, o: &Item) -> bool {
+    pub fn within(&self, o: &Item) -> bool {
         o.holds(self.center())
     }
     /// Czy miesci sie w calosci.
@@ -434,6 +471,11 @@ pub enum Role {
     HotLeg,
     ColdLeg,
     Surge,
+    /// Silnik statku: ciekly wodor przed pompa i za nia, gaz na turbine i z turbiny do rdzenia.
+    Suction,
+    Propellant,
+    Drive,
+    Spent,
     None,
 }
 
@@ -771,7 +813,7 @@ impl Plan {
         // Wieksze pojemniki leza pod spodem.
         self.items.sort_by_key(|i| match i.kind {
             Containment => 0,
-            Vessel | Pool | Boiler => 1,
+            Vessel | Pool | Boiler | Reflector => 1,
             Lid | Core => 2,
             Pump | Valve | Relief => 4,
             _ => 3,
@@ -994,6 +1036,10 @@ impl Plan {
                 ((Vessel | Boiler, Port::Steam | Port::Relief), (Condenser, Port::In)) => Role::Bypass,
                 ((Injection, Port::Out), (Vessel | Pool, Port::Feed)) => Role::Injection,
                 ((Accumulator, Port::Out), (Vessel, Port::Feed)) => Role::Reserve,
+                ((Tank, _), (Turbopump, Port::In)) => Role::Suction,
+                ((Turbopump, Port::Out), (Nozzle, _)) => Role::Propellant,
+                ((Reflector, Port::Hot), (Turbopump, Port::Hot)) => Role::Drive,
+                ((Turbopump, Port::Cold), (Reflector, Port::Feed)) => Role::Spent,
                 ((Pool, Port::Drain), (Exchanger, Port::In)) => Role::PoolOut,
                 ((Exchanger, Port::Out), (Pool, Port::Feed)) => Role::PoolIn,
                 _ => Role::None,
@@ -1027,6 +1073,7 @@ impl Plan {
             return c;
         };
         c.rules = self.rules.as_ref().filter(|r| r.0 == core.fuel).map(|r| r.1.clone());
+        if core.fuel == Fuel::Rocket { return self.engine_check(core, c) }
         let Some(home) = self.items.iter().find(|i| matches!(i.kind, Vessel | Pool) && core.within(i)) else {
             say(Bad, "Rdzeń musi stać w zbiorniku albo w basenie");
             return c;
@@ -1453,6 +1500,7 @@ impl Plan {
             Fuel::Sub => submarine(),
             Fuel::Pebble => pebble(),
             Fuel::Heavy => heavy(),
+            Fuel::Rocket => rocket::rocket(),
             Fuel::Magic => magic(),
         }
     }
@@ -1508,6 +1556,7 @@ impl Plan {
     }
     /// Prostokat obejmujacy wszystko.
     pub fn extent(&self) -> [f32; 4] {
+        if let Some(e) = self.sight() { return e }
         let mut e = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
         let mut eat = |p: V2| {
             e = [e[0].min(p[0]), e[1].min(p[1]), e[2].max(p[0]), e[3].max(p[1])];
@@ -2117,7 +2166,7 @@ mod tests {
                     let r = p.power() / p.spec.rated;
                     assert!((0.95..1.05).contains(&r) && p.events.is_empty(), "{f:?} {r} {:?}", p.events);
                     assert!(p.bypass == 0.0, "{f:?}: obejście otwarte bez powodu, {}", p.bypass);
-                    assert!(f == Fuel::Pool || p.electric > 0.0);
+                    assert!(f == Fuel::Pool || p.electric > 0.0 || f == Fuel::Rocket && p.thrust > 70.0);
                 });
             }
         });

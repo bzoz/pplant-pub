@@ -33,12 +33,12 @@ impl App {
         }
     }
     pub fn automation(&mut self, on: bool) {
-        self.rules = on && self.check.spec.is_some();
+        self.rules = on && self.check.spec.is_some() && !self.plan.space();
         (self.rule, self.program, self.focus) = (None, false, false);
         self.scroll[3] = 0.0;
         if on {
             (self.menu, self.drawer, self.breaking) = (false, None, false);
-            if !self.rules { self.say(tr("Najpierw postaw reaktor z rdzeniem.")) }
+            if !self.rules && !self.plan.space() { self.say(tr("Najpierw postaw reaktor z rdzeniem.")) }
         }
     }
 
@@ -264,6 +264,7 @@ impl App {
     pub(super) fn sensors(&mut self, k: &mut Ink, org: V2, inside: bool) -> bool {
         let Some(run) = &self.run else { return false };
         let (p, spec) = (&run.plant, run.plant.spec);
+        if spec.engine.is_some() { return false }
         let s = self.scale * if self.small { 0.8 } else { 1.0 };
         let to = |q: V2| [org[0] + q[0] * self.zoom, org[1] + q[1] * self.zoom];
         let mut found = None;
