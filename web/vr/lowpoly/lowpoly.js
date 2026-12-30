@@ -20,7 +20,7 @@ const prosciej = (l, r) => l.length < 5 ? l : wybierz(l, r > 125 ? 15 : r > 28 ?
 /** Droga rury z kolankiem w trzech prostych odcinkach. */
 function lamana(w) {
   const { p, t } = w, n = p.length, at = [0]; for (let i = 1; i + 1 < n; i++) { const a = t[at.at(-1)], b = t[i], c = t[i + 1], k = (u, v) => Math.acos(Math.min(1, u[0] * v[0] + u[1] * v[1] + u[2] * v[2])); if (k(a, b) > 0.5 || k(a, b) < 1e-3 && k(b, c) > 1e-3 || k(a, b) > 1e-3 && k(b, c) < 1e-3) at.push(i); } at.push(n - 1);
-  return { ...w, p: at.map(i => p[i]), t: at.map(i => t[i]), s: at.map(i => w.s[i]) };
+  return { ...w, p: at.map(i => p[i]), t: at.map(i => t[i]), s: at.map(i => w.s[i]), m: w.m && at.map(i => w.m[i]) };
 }
 /** Wolane przed kazda bryla z `solid.js`: zmienia tylko liczbe bokow i gestosc obrysu. */
 export function oszczednie(co, a) {

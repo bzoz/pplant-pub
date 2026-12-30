@@ -134,8 +134,14 @@ export class Budowa {
     for (const i of M.items.filter(q => !pomin.has(q.kind) && q.name).sort((a, b) => (b.x1 - b.x0) * (b.y1 - b.y0) - (a.x1 - a.x0) * (a.y1 - a.y0))) {
       let best = null; poziomy.forEach((p, n) => { if (i.cx < p.x0 + 4 || i.cx > p.x1 - 4) return; const v = Math.abs(i.cy - p.y - 34) + (i.y1 < p.y + 6 ? 90 : 0) + (i.y0 > p.y + 150 ? 60 : 0); if (!best || v < best.v) best = { v, n, p }; }); if (!best) continue;
       const { p } = best, l = zajete[best.n]; let x = clamp(i.cx, p.x0 + W / 2 + 2, p.x1 - W / 2 - 2), stop = 0; while (stop++ < 8) { const q = l.find(q => Math.abs(q - x) < W + 3); if (q === undefined) break; x = q + (x < q || x === q && i.cx < (p.x0 + p.x1) / 2 ? -1 : 1) * (W + 4); } if (stop > 8 || x < p.x0 + W / 2 || x > p.x1 - W / 2) continue; l.push(x);
-      if (!p.stoi) { this.pulpity.push({ id: i.id, nazwa: i.name, x, y: p.y + 9.6, z: p.z + 1.6, w: W, h: H }); continue; }
-      const z = przod(i) + 20; for (const d of [-W / 2 + 3, W / 2 - 3]) { this.s.box([x + d - 1, p.y, z - 2.6], [x + d + 1, p.y + 34, z - 0.8], BELKA); this.s.box([x + d - 3, p.y, z - 6], [x + d + 3, p.y + 1.2, z + 3], C.dark); } this.mur(x - W / 2, x + W / 2, p.y, p.y + 34, z - 3, z + 1, { b: 1 }); this.pulpity.push({ id: i.id, nazwa: i.name, x, y: p.y + 25, z, w: W, h: H });
+      if (!p.stoi) {
+        // Tablica wisi na samym urzadzeniu, na wysokosci wzroku i tym wieksza, im jest dalej; gdy urzadzenie tam nie siega, stoi na barierce.
+        const f = przod(i), dal = p.z - f, wisi = dal > 14 && i.y1 > p.y + 40, r = wisi ? clamp(dal / 62, 1, 1.75) : 1, w = W * r, h = H * r; let y = wisi ? clamp(p.y + 40, i.y0 + h / 2 + 4, i.y1 - h / 2 - 4) : p.y + 29; if (wisi && ['pump', 'valve', 'relief', 'injection'].includes(i.kind)) y = Math.min(y, (i.kind === 'injection' ? (i.y0 + i.y1) / 2 : i.cy) - 6 - h / 2); let z = wisi ? f + 4 : p.z + 1.6;
+        if (wisi) { x = i.cx; for (const q of this.pulpity) if (Math.abs(q.x - x) < (q.w + w) / 2 && Math.abs(q.y - y) < (q.h + h) / 2 && Math.abs(q.z - z) < 40) { y = q.y + (q.h + h) / 2 + 2; z = q.z; } for (const d of [-0.3, 0.3]) this.s.bar([x + d * w, y, z - 0.6], [x + d * w, y, Math.min(z - 4, f - 12)], 1.6, BELKA); this.s.box([x - w / 2 - 0.8, y - h / 2 - 0.8, z - 1.6], [x + w / 2 + 0.8, y + h / 2 + 0.8, z - 0.4], C.dark); }
+        else for (const d of [-W / 2 + 4, W / 2 - 4]) this.s.box([x + d - 0.9, p.y, z - 2.2], [x + d + 0.9, p.y + 29 + H / 2, z - 0.4], BELKA);
+        this.pulpity.push({ id: i.id, nazwa: i.name, x, y, z, w, h }); continue;
+      }
+      const z = przod(i) + 20; for (const d of [-W / 2 + 3, W / 2 - 3]) { this.s.box([x + d - 1, p.y, z - 2.6], [x + d + 1, p.y + 40, z - 0.8], BELKA); this.s.box([x + d - 3, p.y, z - 6], [x + d + 3, p.y + 1.2, z + 3], C.dark); } this.mur(x - W / 2, x + W / 2, p.y, p.y + 40, z - 3, z + 1, { b: 1 }); this.pulpity.push({ id: i.id, nazwa: i.name, x, y: p.y + 31, z, w: W, h: H });
     }
   }
 }

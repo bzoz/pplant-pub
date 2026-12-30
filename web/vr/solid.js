@@ -257,10 +257,12 @@ export class Solid {
     const n = o.n ?? 12, z = this.n, P = way.p;
     let u = frame(way.t[0])[0];
     P.forEach((p, j) => {
-      const t = way.t[j];
+      // W scietym kolanie (`sciete`) przekroj to rzut rury na plaszczyzne ciecia, a dalej idzie ta sama rama, tylko obrocona.
+      const n_ = way.t[j], m = way.m?.[j], t = m ? m.a : n_;
       u = unit(add(u, t, -dot(u, t)));
       const v = cross(t, u);
-      for (let i = 0; i <= n; i++) { const q = TAU * i / n, e = add(add([0, 0, 0], u, Math.cos(q)), v, Math.sin(q)); this.vertex(add(p, e, r), e, q * r, way.s[j], f); }
+      for (let i = 0; i <= n; i++) { const q = TAU * i / n, e = add(add([0, 0, 0], u, Math.cos(q)), v, Math.sin(q)); this.vertex(add(p, m ? add(e, t, -dot(e, n_) / dot(t, n_)) : e, m ? 1.03 * r : r), e, q * r, way.s[j], f); }
+      if (m) u = add(u, add(m.a, m.b), -dot(m.b, u) / (1 + dot(m.a, m.b)));
     });
     // Na prostych odcinkach wystarczy koniec i poczatek, a w kolanku co drugi punkt.
     const R = [0]; for (let j = 1, a = 0; j + 1 < P.length; j++) { const l = dot(way.t[a], way.t[j]), k = len(cross(sub(P[j + 1], P[a]), sub(P[j], P[a]))) / (len(sub(P[j + 1], P[a])) || 1); if (k > 0.9 || l < 0.8) { R.push(j); a = j; } } R.push(P.length - 1);
@@ -372,6 +374,16 @@ export const ring = (r0, r1, y0, y1) => [[r0, y0], [r1, y0], [r1, y1], [r0, y1]]
  * Droga rury: punkty, styczne i odleglosc od poczatku, z okraglymi kolankami jak w grze (`scene::bends`).
  * Do odleglosci liczy sie tylko droga w plaszczyznie rysunku: tak mierzy ja model.
  */
+/** Droga rury o promieniu `R`, w ktorej kolana ciasniejsze niz ona sama i te tuz przy koncu sa sciete pod katem: inaczej rura zwezalaby sie na luku w szpic albo skrecala juz w kolnierzu. */
+export function sciete(way, R) {
+  const { p, t, s } = way, o = { ...way, p: [], t: [], s: [], m: [] }, daj = (a, b, c, m) => { o.p.push(a); o.t.push(b); o.s.push(c); o.m.push(m); };
+  for (let a = 0; a < p.length; a++) {
+    let b = a; while (b + 1 < p.length && dot(t[b], t[b + 1]) < 0.9995) b++; const c = dot(t[a], t[b]), half = Math.sqrt((1 + c) / 2), brzeg = Math.min(s[a] - s[0], s.at(-1) - s[b]) < 26, L = b > a ? len(sub(p[b], p[a])) / (2 * half) : 0;
+    if (c > 0.8 || c < -0.2 || !brzeg && L / Math.sqrt((1 - c) / (1 + c)) > R + 2) { daj(p[a], t[a], s[a]); continue; }
+    if (a === 0) daj(p[a], t[a], s[a]); daj(add(p[a], t[a], L), unit(add(t[a], t[b])), (s[a] + s[b]) / 2, { a: t[a], b: t[b] }); if (b === p.length - 1) daj(p[b], t[b], s[b]); a = b;
+  }
+  return o;
+}
 export function path(pts, dia, o = {}) {
   const p = [], t = [], s = [];
   let sum = 0, flat = 0;

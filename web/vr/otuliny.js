@@ -2,7 +2,7 @@
 // wodowskazy z lustrem z modelu i kontrolki. Barwa bierze sie ze stanu modelu tak samo jak w wodzie i parze na przekroju. Wszystko lezy w siatce pomostow.
 import * as THREE from 'three';
 import { solidMaterial, STATE } from './look.js';
-import { GROUP as G, TEX, paint } from './solid.js';
+import { sciete, GROUP as G, TEX, paint } from './solid.js';
 import { C } from './parts.js';
 import { HEAD } from './fluid.js';
 import { BELKA } from './pomosty.js';
@@ -12,7 +12,7 @@ const FARBA = paint(0xffffff, { rough: 0.5, tex: TEX.smooth }), SZKLO = paint(0x
 export const znak = (b, z, f) => { const a = b.s.n; f(); b.zywe.push([a, b.s.n, z]); };
 
 function rury(b, c) {
-  for (const r of c.ribbons) { if (r.group !== G.pipes || r.duct) continue; const R = r.half + 4.4; znak(b, [R, r.at, r.phase, r.len], () => b.s.with({ keep: true }, () => b.s.tube(r.way, R, FARBA, { n: 2 * r.half > 29 ? 28 : 18 }))); }
+  for (const r of c.ribbons) { if (r.group !== G.pipes || r.duct) continue; const R = r.half + 4.4; znak(b, [R, r.at, r.phase, r.len], () => b.s.with({ keep: true }, () => b.s.tube(sciete(r.way, R), R, FARBA, { n: 2 * r.half > 29 ? 28 : 18 }))); }
 }
 /** Rurka ze skala przed zbiornikiem: widac w niej ten sam poziom wody, co na schemacie. */
 function wodowskazy(b, c, przod) {

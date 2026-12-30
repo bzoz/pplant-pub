@@ -159,7 +159,16 @@ function wieszaki(c, i, h, Z) {
   const A = dom && i.x0 < dom.x0 ? [i.x0 - 6, dom.x0 - 0.5] : null, B = dom && i.x1 > dom.x1 + 60 ? [dom.x1 + 0.5, i.x1 + 6] : null, D = 118, gora = i.y1 + 36;
   for (const q of dom ? [A, B] : [[i.x0 - 6, i.x1 + 6]]) { if (!q || q[1] - q[0] < 40) continue; const n = Math.max(1, Math.round((q[1] - q[0]) / 135));
     for (const d of [-1, 1]) s.box([q[0], gora, d > 0 ? 0 : -D - 14], [q[1], gora + 5, d > 0 ? D + 14 : 0], w(C.paleSiding, d > 0 ? G.walls : G.none), { step: 80 });
-    for (let k = 0; k <= n; k++) { const x = q[0] + 14 + (q[1] - q[0] - 28) * k / n, y = c.under(x, 0); for (const d of [-1, 1]) { const f = w(C.frame, d > 0 ? G.walls : G.none); s.box([x - 6, y, d * D - 6], [x + 6, gora - 10, d * D + 6], f); s.box([x - 13, y, d * D - 13], [x + 13, y + 7, d * D + 13], w(C.concrete, d > 0 ? G.walls : G.none)); s.box([x - 4, gora - 10, d > 0 ? 0 : -D - 10], [x + 4, gora, d > 0 ? D + 10 : 0], f); s.bar([x, gora - 60, d * D], [x, gora - 8, d * (D - 52)], 4, f); } wieszak(x, gora - 9); } }
+    for (let k = 0; k <= n; k++) { const x = q[0] + 14 + (q[1] - q[0] - 28) * k / n, y = c.under(x, 0); for (const d of [-1, 1]) { const f = w(C.frame, d > 0 ? G.walls : G.none); s.box([x - 6, y, d * D - 6], [x + 6, gora - 10, d * D + 6], f); s.box([x - 13, y, d * D - 13], [x + 13, y + 7, d * D + 13], w(C.concrete, d > 0 ? G.walls : G.none)); s.box([x - 4, gora - 10, d > 0 ? 0 : -D - 10], [x + 4, gora, d > 0 ? D + 10 : 0], f); s.bar([x, gora - 60, d * D], [x, gora - 8, d * (D - 52)], 4, f); } wieszak(x, gora - 9); }
+    if (c.zgodna) lacznik(c, h, q, dom && q === B ? 1 : -1, D + 8, gora); }
+}
+/** Oslona toru nad placem: przedluzenie hali na slupach, dolem otwarte dla ciezarowek. Przednia sciana znika razem ze scianami hali. */
+function lacznik(c, h, [x0, x1], strona, D, gora) {
+  const { s } = c, y0 = Math.min(h.rim - 150, gora - 200), g = G.walls, blacha = w(C.blueSiding, g), rama = w(C.frame, g), T = 6, o = { step: 80 }, konc = strona < 0 ? [x0 - T, x0] : [x1, x1 + T], n = Math.max(2, Math.round((x1 - x0) / 92)), y1 = gora;
+  for (const d of [-1, 1]) { const [a, b] = d > 0 ? [D, D + T] : [-D - T, -D]; s.box([x0, y0, a], [x1, y1, b], d > 0 ? blacha : w(C.blueSiding, G.none), o); s.box([x0, y0 - 8, a - 2], [x1, y0, b + 2], d > 0 ? rama : w(C.frame, G.none), o); for (let k = 0; k <= n; k++) { const x = x0 + 5 + (x1 - x0 - 10) * k / n; s.box([x - 4, y0, d > 0 ? b : a - 3], [x + 4, y1, d > 0 ? b + 3 : a], w(C.cream, d > 0 ? g : G.none), o); } }
+  s.box([konc[0], y0, -D - T], [konc[1], y1, D + T], blacha, o); s.box([konc[0] - 2, y0 - 8, -D - T - 2], [konc[1] + 2, y0, D + T + 2], rama, o);
+  // Pas okien pod dachem, jak w hali.
+  for (let k = 0; k < n; k++) { const x = x0 + (x1 - x0) * (k + 0.5) / n, m = (x1 - x0) / n * 0.36; for (const d of [-1, 1]) { const f = d > 0 ? g : G.none; s.box([x - m, y1 - 84, d > 0 ? D - 1 : -D - T - 1], [x + m, y1 - 58, d > 0 ? D + T + 1 : -D + 1], w(C.glass, f)); s.box([x - m - 2, y1 - 86.5, d > 0 ? D + T : -D - T - 1.6], [x + m + 2, y1 - 84, d > 0 ? D + T + 1.6 : -D - T], w(C.frame, f)); s.box([x - m - 2, y1 - 58, d > 0 ? D + T : -D - T - 1.6], [x + m + 2, y1 - 55.5, d > 0 ? D + T + 1.6 : -D - T], w(C.frame, f)); } }
 }
 function hak(c, i, h) {
   const { m } = c, k = h.k, u = h.u, w_ = Math.min(9, Math.max(3, 0.3 * u)), gora = (i.y0 + i.y1) / 2;
