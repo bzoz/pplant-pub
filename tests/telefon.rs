@@ -295,3 +295,41 @@ fn pasek_pod_szuflada_wraca_do_lekcji() {
     }
     set_english(false);
 }
+
+/// Tablica alarmow bez alarmow nie zajmuje miejsca, w awarii nie lezy na elektrowni ani na przyciskach, a stukniecie pokazuje i chowa wyjasnienia.
+#[test]
+fn alarmy_nie_zaslaniaja_schematu() {
+    for f in [Fuel::Bwr, Fuel::Pwr, Fuel::Rbmk, Fuel::Heavy, Fuel::Pebble, Fuel::Sub, Fuel::Test, Fuel::Pool] {
+        let mut a = phone(&format!("alarmy-{f:?}"));
+        a.open(Plan::ready(f));
+        a.menu = false;
+        a.start();
+        a.message = None;
+        idle(&mut a, 120);
+        assert!(a.siren.is_none() && !a.alarmed, "{f:?}: tablica bez alarmow");
+        a.run.as_mut().unwrap().plant.blackout();
+        for t in 0..240 {
+            idle(&mut a, 1);
+            if t < 30 { continue }
+            let (r, s) = (a.siren.unwrap_or_else(|| panic!("{f:?}: nie ma tablicy")), a.scale);
+            assert!(r[1] > 112.0 * s && r[1] + r[3] < TALL[1] * 0.5 && r[0] >= 0.0 && r[0] + r[2] <= TALL[0], "{f:?}: {r:?}");
+            if let Some(b) = a.bubble { assert!(r[0] >= b[0] + b[2] || b[0] >= r[0] + r[2] || r[1] >= b[1] + b[3] || b[1] >= r[1] + r[3] || t < 40, "{f:?}, klatka {t}: {r:?} na komunikacie {b:?}") }
+            for i in &a.plan.items {
+                let b = i.bounds();
+                let (p, q) = (a.screen([b[0], b[1]], TALL[0], TALL[1]), a.screen([b[2], b[3]], TALL[0], TALL[1]));
+                assert!(r[0] >= q[0] || p[0] >= r[0] + r[2] || r[1] >= q[1] || p[1] >= r[1] + r[3], "{f:?}, klatka {t}: {r:?} zaslania {:?} {p:?} {q:?}", i.kind);
+            }
+        }
+        let low = a.siren.unwrap();
+        let mid = [low[0] + low[2] / 2.0, low[1] + low[3] / 2.0];
+        finger(&mut a, mid, &[]);
+        idle(&mut a, 2);
+        assert!(a.alarmed && a.siren.unwrap()[3] > low[3], "{f:?}: nie ma wyjasnien");
+        finger(&mut a, mid, &[]);
+        idle(&mut a, 2);
+        assert!(!a.alarmed && a.siren.is_some());
+        a.menu = true;
+        idle(&mut a, 2);
+        assert!(a.siren.is_none(), "{f:?}: tablica na menu");
+    }
+}

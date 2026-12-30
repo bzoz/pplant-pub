@@ -374,6 +374,7 @@ impl View<'_> {
             "still": self.lacks(), "hull": plan.hull, "shaft": plan.shaft(), "fuel": core.map(|c| c.fuel), "homely": plan.homely(),
             "below": k.below, "gas": k.gas.is_some(), "heavy": k.heavy, "primary": k.primary.is_some(), "open": k.open, "engine": k.engine.is_some(),
             "items": items, "pipes": pipes,
+            "alarms": crate::alarm::ALARMS.iter().enumerate().map(|(n, a)| json!({ "key": a.key, "name": tr(a.name), "about": tr(crate::alarm::about(n, k)) })).collect::<Vec<_>>(),
             "head": HEAD, "part": PART, "tube": TUBE, "cell": CELL,
             "grid": grid, "cells": self.cells(), "len": self.len(), "hala": crate::vr_hall::layout(plan, self.run, self.hall_at()),
         })
@@ -509,6 +510,8 @@ impl View<'_> {
         out.push(p.wet.ruin.map_or(0.0, |(how, at)| if how == Ruin::Water { 0.0 } else { (1.0 - (p.time - at) / crate::run::BURNS).clamp(0.0, 1.0) as f32 }));
         // 88: burza z dyzuru, 0..1.
         out.push(self.run.shift.as_ref().and_then(|s| s.storm.as_ref()).map_or(0.0, |s| gale(s.told, s.at, p.time)));
+        // 89: ktore alarmy sie pala (bit to numer w `alarm::ALARMS`), 90: od ktorego zaczela sie seria, liczac od jednego, albo 0.
+        out.extend([p.alarms.lit as f32, p.alarms.first.map_or(0.0, |n| n as f32 + 1.0)]);
         out.resize(HEAD, 0.0);
         for i in &self.plan.items { out.extend(self.part(&s, i)) }
         for q in &self.plan.pipes { out.extend(self.tube(&s, q)) }
@@ -867,6 +870,22 @@ mod tests {
             assert!(!t.to_string().contains("NaN") && !t.to_string().contains("inf"), "{name}: {t}");
         }
         assert!(v.info(u32::MAX).is_none());
+    }
+
+    /// Nastawnia czyta alarmy z miejsc 89 i 90, a ich kolejnosc z ukladu.
+    #[test]
+    fn alarmy_ida_do_nastawni() {
+        let mut v = Vr::ready(0, false).unwrap();
+        v.step(0.1);
+        assert_eq!(v.state()[89..91], [0.0, 0.0]);
+        v.run.plant.blackout();
+        v.step(1.0);
+        let (s, a) = (v.state(), v.run.plant.alarms);
+        assert!(a.lit != 0 && s[89] == a.lit as f32 && s[90] == a.first.unwrap() as f32 + 1.0);
+        let l = v.layout();
+        let list = l["alarms"].as_array().unwrap();
+        assert_eq!(list.len(), crate::alarm::COUNT);
+        assert_eq!(list[s[90] as usize - 1]["key"], "grid");
     }
 
     /// Zapisana chwila wraca co do liczby w swiezo wczytanej elektrowni i idzie dalej tak samo, takze po awarii.

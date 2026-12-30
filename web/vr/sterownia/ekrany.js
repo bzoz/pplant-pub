@@ -59,7 +59,7 @@ const heat = t => { const s = [[18, 24, 70], [40, 90, 190], [60, 180, 150], [240
 
 /** Kafle bezpieczenstwa: kazde okienko alarmowe tej elektrowni. */
 export const tiles = c => ({ draw(g, w, h, H, R, W, tr) {
-  const p = new Pen(g, w, h, c, tr), u = p.u, l = W.list, n = w > h * 1.5 ? 6 : 5, rows = Math.ceil(l.length / n), a = (w - 20 * u) / n, b = (h - 46 * u) / rows; p.head('Alarmy', H.time ?? ''); l.forEach((q, k) => { const x = 10 * u + (k % n) * a, y = 42 * u + Math.floor(k / n) * b, lit = q.state > 0, tone = q.level > 1 ? c.bad : q.level ? c.warn : c.ink, s = H.say(q.text).split('\n'); p.box(x + 2 * u, y + 2 * u, a - 4 * u, b - 4 * u, lit ? tone : c.box, lit ? null : c.dim, 3 * u); s.forEach((t, j) => p.text(t, x + a / 2, y + b / 2 + (j - (s.length - 1) / 2) * 14 * u, 12.5 * u, lit ? (c === LCD ? '#fff' : '#111') : c.dim, 'center', a - 12 * u)); });
+  const p = new Pen(g, w, h, c, tr), u = p.u, l = W.list, n = w > h * 1.5 ? 6 : 5, rows = Math.ceil(l.length / n), a = (w - 20 * u) / n, b = (h - 46 * u) / rows; p.head('Alarmy', H.time ?? ''); l.forEach((q, k) => { const x = 10 * u + (k % n) * a, y = 42 * u + Math.floor(k / n) * b, lit = q.state > 0, tone = q.level > 1 ? c.bad : q.level ? c.warn : c.ink, s = H.say(q.text).split('\n'); p.box(x + 2 * u, y + 2 * u, a - 4 * u, b - 4 * u, lit ? tone : c.box, lit ? null : c.dim, 3 * u); if (q.model && q.key === W.lead) p.box(x + 8 * u, y + b - 9 * u, a - 16 * u, 4 * u, '#35b4ff', null, 2 * u); s.forEach((t, j) => p.text(t, x + a / 2, y + b / 2 + (j - (s.length - 1) / 2) * 14 * u, 12.5 * u, lit ? (c === LCD ? '#fff' : '#111') : c.dim, 'center', a - 12 * u)); });
 } });
 
 /** Zasilanie: siec, generator, awaryjne generatory i akumulatory. */

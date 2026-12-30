@@ -351,7 +351,7 @@ void main() { vec3 V = vEye - vP; float d = length(V); vec2 q = vP.xz; vec4 s = 
   // ---- Budowanie wokol elektrowni ------------------------------------------------------------------------------
   /** `c` to wynik `build`: `c.site` mowi, gdzie sa plot, droga i lampy (metry), a `c.feet` podaje obrysy budynkow. */
   set(plant) {
-    const c = plant.c, M = c.M, U = plant.layout.unit, s = c.site; this.kind = M.hull ? 'sea' : M.engine ? 'space' : 'land'; this.unit = U; shared.uUnit.value = U; this.root.scale.setScalar(U); this.c = c; this.level = 0;
+    const c = plant.c, M = c.M, U = plant.layout.unit, s = c.site; this.kind = M.hull ? 'sea' : M.engine ? 'space' : 'land'; if (K) K.uniforms.uRdza.value = this.kind === 'space' ? 0 : 1; this.unit = U; shared.uUnit.value = U; this.root.scale.setScalar(U); this.c = c; this.level = 0;
     if (this.kind === 'land') this._land(c, s, U); else if (this.kind === 'sea') { this.bed.position.y = (M.hull.y0 / U) - 11; }
     this.show(this.shown); this.when(this.key, true);
   }

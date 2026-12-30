@@ -22,6 +22,7 @@ pub(crate) use hall::{FUEL, LEAVE};
 use refuel::{fuel_icon, GLIDE};
 use Weight::*;
 
+mod alarms;
 mod bench;
 mod bookmark;
 pub mod blocks;
@@ -452,6 +453,9 @@ pub struct App {
     pub message: Option<(String, f32)>,
     /// Gdzie na ekranie lezy komunikat.
     pub bubble: Option<R>,
+    /// Gdzie lezy tablica alarmow i czy jest rozwinieta.
+    pub siren: Option<R>,
+    pub alarmed: bool,
     /// Tyle miejsca na dole otwartej strony albo szuflady zajmuje komunikat.
     tray: f32,
     pub time: f32,
@@ -628,6 +632,8 @@ impl App {
             doomed: String::new(),
             message: None,
             bubble: None,
+            siren: None,
+            alarmed: false,
             tray: 0.0,
             time: 0.0,
             sounds: vec![],
@@ -1224,6 +1230,8 @@ impl App {
         } else if free && !self.small {
             let left = [self.held, self.map_card(h)].into_iter().flatten().map(|c| c[0] + c[2]).fold(f[0], f32::max);
             let right = self.ship_map(w, h).filter(|_| self.lesson.is_none()).map_or(f[0] + f[2], |c| c[0]);
+            // Tablica alarmow stoi przy ktoryms brzegu.
+            let (left, right) = match self.siren { Some(c) if c[0] + c[2] / 2.0 < (left + right) / 2.0 => (left.max(c[0] + c[2]), right), Some(c) => (left, right.min(c[0])), None => (left, right) };
             if right - left > 500.0 * s { f = [left, f[1] - 8.0 * s, right - left, f[3]] }
         }
         // W projekcie u gory jest przycisk basenu, a pod rysunkiem pusto.
@@ -1525,7 +1533,7 @@ impl App {
             let c = l.card;
             i.mouse[0] > c[0] && i.mouse[0] < c[0] + c[2] && i.mouse[1] > c[1] && i.mouse[1] < c[1] + c[3]
         });
-        let inside = inside && !self.deep_over(i.mouse);
+        let inside = inside && !self.deep_over(i.mouse) && !self.siren.is_some_and(|c| i.mouse[0] > c[0] && i.mouse[1] > c[1] && i.mouse[0] < c[0] + c[2] && i.mouse[1] < c[1] + c[3]);
         let hall = self.in_hall();
         if inside && !deep && !self.menu && (!hall || { let a = self.stage(w, h).0; i.mouse[0] > a[0] && i.mouse[0] < a[0] + a[2] && i.mouse[1] > a[1] && i.mouse[1] < a[1] + a[3] }) {
             self.navigate(i, w, h);
@@ -1680,6 +1688,8 @@ impl App {
         // Panele dostaja jeszcze przycisk z nastawni 3D.
         let near = Input { reach: self.deep_reach(), ..i.clone() };
         ink.i = &near;
+        self.alarm_board(&mut ink, w, h);
+        if let Some(c) = self.siren { ink.p.busy.push([c[0], c[1], c[0] + c[2], c[1] + c[3]]) }
         if !remote && !deep && (!hall || self.dock.is_none()) {
             // Podpisy omijaja plakietki, ale leza pod nimi i pod dymkami.
             let seen = ink.p.shapes.len();
@@ -1697,7 +1707,8 @@ impl App {
                 ink.p.rect(f[0], f[1], f[2], f[3], 0.0, if self.plan.hull.is_some() { alpha(hex(0xE4F6FF), k.powi(8)) } else { alpha(hex(0xFFF2D8), k * k * 0.85) });
             }
         }
-        if let Some(r) = map.filter(|_| !self.menu && !self.rules) { self.ship_view(&mut ink, r, [f[2], f[3]], remote) }
+        // Na telefonie rozwinieta lista alarmow lezy w miejscu mapki.
+        if let Some(r) = map.filter(|_| !self.menu && !self.rules && !(self.small && self.alarmed && self.siren.is_some())) { self.ship_view(&mut ink, r, [f[2], f[3]], remote) }
         self.arrow_buttons(&mut ink, w, sides);
         // Klikniecie, ktore dopiero otwiera menu, nie moze trafic w karte pod spodem.
         let menu = self.menu;

@@ -152,6 +152,34 @@ Bez paliwa 2,4% moc ucieka sama już ok. 12 s po zwolnieniu pomp, dlatego przy S
 
 Ceny, budżet, pojemności, wydajności i skuteczność filtra są przyjęte dla gry. Diesle nie zużywają paliwa, a woda dla wytwornicy PWR się nie kończy.
 
+## Alarmy
+
+Model liczy jedną listę 16 alarmów (`src/alarm.rs`), dziesięć razy na sekundę modelu. Z niej biorą i tablica na schemacie (`src/app/alarms.rs`), i okienka [nastawni 3D](vr.md#nastawnia), więc zawsze pokazują to samo. SCRAM do niej nie należy, bo to stan reaktora. Alarm, który nie dotyczy danej elektrowni, się nie pojawia. Każdy gaśnie przy innej wartości, niż się zapala, żeby nie migał na granicy.
+
+| Alarm, od najważniejszego | Zapala się | Gaśnie |
+| --- | --- | --- |
+| Paliwo się topi | stopiła się choć jedna komórka | po „Od nowa” |
+| Rdzeń wystaje z wody | odsłonięty ponad 1% wysokości | 0,3% |
+| Przegrzane paliwo | koszulka 800 °C (basen i reaktor testowy: 70% temperatury topnienia), kule 1620 °C, silnik 30 K ponad granicę | 50 stopni niżej |
+| Za duża moc | 2 punkty przed SCRAM od mocy, najwyżej 112%; silnik 120% | 4 punkty niżej |
+| Moc rośnie za szybko | przy tym tempie za 2 s byłoby 125% mocy; silnik: 0,4 na sekundę | 105%; silnik 0,22 |
+| Brak zasilania pomp | nie ma sieci ani generatorów | wraca prąd |
+| Pęknięta rura | dziura w rurze, zbiorniku albo obiegu chłodzącym; silnik: wyciek wodoru | po naprawie albo „Od nowa” |
+| Mało wody w reaktorze | 86% zwykłego poziomu na czujniku, więc zepsuty czujnik myli też alarm; w obiegu pierwotnym stabilizator 10% | 90%; 15% |
+| Za wysokie ciśnienie | 106%; w obiegu pierwotnym tuż przed otwarciem zaworu bezpieczeństwa, na okręcie 106% | 104%; poniżej zamknięcia zaworu |
+| Za niskie ciśnienie | 86%; w obiegu pierwotnym tuż przed SCRAM od ciśnienia, a po SCRAM blisko progu wtrysku; nie w rozruchu | o 3,5–4 punkty wyżej |
+| Wyciek do obudowy | 1,25 bar w obudowie | 1,15 bar |
+| Pompa zasilająca stoi, Pompa obiegowa stoi | pracujące dają mniej niż 95% potrzeby; sama zapasowa może stać | gdy znów wystarcza |
+| Brak prądu z sieci | odcięta sieć | wraca |
+| Zła próżnia w skraplaczu | 20 kPa | 18 kPa |
+| Turbina odcięta | turbina stoi poza rozruchem | rusza |
+
+**Pierwszy alarm** to ten, od którego zaczęła się seria. Zostaje nim, aż zgasną wszystkie, choćby sam zgasł wcześniej. Gdy kilka zapala się w tej samej chwili, wygrywa ten, który zwykle powoduje pozostałe, na przykład brak prądu z sieci (`CAUSES`).
+
+Test `w_zwyklej_pracy_nic_sie_nie_pali` pilnuje, że we wszystkich gotowych elektrowniach i w dużym BWR pełna moc, zmiany mocy i rozruch nie zapalają niczego. Po zwykłym SCRAM pali się tylko „Turbina odcięta”.
+
+Na schemacie widać tylko palące się: na telefonie najwyżej trzy i „+N”, na komputerze sześć. Gdy na małym telefonie nie ma wolnego miejsca nawet na jeden wiersz, zostaje sama ich liczba. Dotknięcie rozwija listę ze zdaniem wyjaśnienia. Tablicy nie ma w menu, na stronach, nad stanowiskami, w hali, w zadaniu z lekcji, którego rozwiązanie zdradza, ani wtedy, gdy gracz ma wskazać rurę.
+
 ## Wyposażenie obudowy
 
 Kod: `src/shelter.rs` (model) i `src/scene_shelter.rs` (rysunek). Cztery przyciski po zaznaczeniu obudowy: natrysk, rekombinatory, misa pod rdzeń i woda na dachu. Wszystkie ceny są przyjęte dla gry.

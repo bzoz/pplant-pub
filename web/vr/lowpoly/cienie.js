@@ -5,7 +5,7 @@
 export const zmien = (s, l) => l.reduce((s, [a, b]) => { if (!(a instanceof RegExp ? a.test(s) : s.includes(a))) throw new Error('lowpoly: w shaderze brak ' + String(a).slice(0, 60)); return s.replace(a, b); }, s);
 /** Wspolne funkcje. Nazwy zaczynaja sie od `k`, zeby nie trafic w nazwy ze zwyklych shaderow. Szum jest zlozony z trojkatow, wiec kazda plama (rdza, chmura, kaluza, para) ma proste krawedzie, tak jak bryly. */
 export const WSPOLNE = /* glsl */`
-uniform float uPix; uniform vec3 uNie[4], uChm[4], uKsC; uniform vec4 uKs;
+uniform float uPix, uRdza; uniform vec3 uNie[4], uChm[4], uKsC; uniform vec4 uKs;
 vec3 klin(vec3 c) { return c * c * (c * .3 + .7); } // szybkie pow(c, 2.2)
 float khash(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 // Wartosci w wezlach siatki trojkatow, a w srodku trojkata plaszczyzna.
@@ -52,7 +52,7 @@ uniform highp sampler2D uPosts; uniform vec4 uPostA, uKin[6]; uniform float uNig
 float plamy(vec2 c) { return kprog((knoise(c / 52.) * .6 + knoise(c / 21. + 40.) * .4) * 5. + .5) / 5.; }
 float zacieki(vec2 c) { return .6 * ktnij(.66, knoise(c * vec2(.17, .016))) + .4 * ktnij(.74, knoise(c * vec2(.40, .011) + 9.)); }
 float rdzawe(vec2 c) { return knoise(c / 15. + 7.3) * .8 + knoise(c / 5.5 + 2.) * .2 + .30 * (knoise(c / 58. + 3.) - .5); }
-vec3 rdza(vec3 col, float n, float ile) { return mix(col, klin(vec3(.47, .25, .14)) * mix(.72, 1.1, ktnij(ile + .035, n)), .86 * ktnij(ile, n)); }
+vec3 rdza(vec3 col, float n, float ile) { return mix(col, klin(vec3(.47, .25, .14)) * mix(.72, 1.1, ktnij(ile + .035, n)), .86 * uRdza * ktnij(ile, n)); }
 // Lampy pod okapem: rzad stozkow swiatla na scianie budynku, liczony wprost, bo wypiek w wierzcholkach by go rozmyl.
 float okap(vec3 Q, vec3 N) {
   for (int i = 0; i < 6; i++) {

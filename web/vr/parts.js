@@ -23,6 +23,7 @@ export const C = {
   steel: paint(0x8f979d, { rough: 0.42, metal: 0.75, tex: TEX.steel }),
   vessel: paint(0x7f8b96, { rough: 0.4, metal: 0.6, tex: TEX.steel }),
   inside: paint(0xa9aeb0, { rough: 0.35, metal: 0.8, tex: TEX.steel }),
+  cryo: paint(0xa9aeb0, { rough: 0.35, metal: 0.8, tex: TEX.steel }), // Wnetrze zbiornika wodoru: w low-poly niebieskie jak wodor na schemacie.
   clad: paint(0xc3c8cc, { rough: 0.34, metal: 0.85, tex: TEX.steel }),
   frame: paint(0x55646a, { rough: 0.55, metal: 0.3 }),
   machine: paint(0xb9c7c4, { rough: 0.42, metal: 0.15, tex: TEX.steel }),
@@ -44,6 +45,7 @@ export const C = {
   lit: paint(0xffd89a, { rough: 0.5, glow: 0.55 }),
   tube: paint(0x8fa0a8, { rough: 0.3, metal: 0.85, tex: TEX.smooth }),
   graphite: paint(0x34373b, { rough: 0.7, tex: TEX.graphite }),
+  lead: paint(0x34373b, { rough: 0.7, tex: TEX.graphite }), // Oslona przed promieniowaniem na statku: w low-poly szara jak na schemacie.
   tile: paint(0x9fc3cf, { rough: 0.3, tex: TEX.brick, scale: 1.2 }),
   person: paint(0xe8792b, { rough: 0.7 }), trousers: paint(0x2f3b52, { rough: 0.8 }), skin: paint(0xd9a583, { rough: 0.7 }), helmet: paint(0xf2f2ee, { rough: 0.4 }),
 };
@@ -502,7 +504,7 @@ export const PARTS = {
   // ---- Statek kosmiczny ------------------------------------------------------------------------------------------
   tank(c, i) {
     const o = [0, i.cy, 0], R = i.hh, T = 10, g = G.vessel, L = i.x1 - i.x0;
-    shell(c.s, half(R, i.x0, i.x1, i.r, 10), half(R - T, i.x0 + T, i.x1 - T, i.r - T, 10), w(paint(0xdfe3e4, { rough: 0.45, metal: 0.2, tex: TEX.steel }), g), w(C.inside, g), { o, axis: 'x', n: 72, step: 34 });
+    shell(c.s, half(R, i.x0, i.x1, i.r, 10), half(R - T, i.x0 + T, i.x1 - T, i.r - T, 10), w(paint(0xdfe3e4, { rough: 0.45, metal: 0.2, tex: TEX.steel }), g), w(C.cryo, g), { o, axis: 'x', n: 72, step: 34 });
     for (const t of [0.3, 0.5, 0.7]) c.s.revolve(ring(R - 1, R + 3, i.x0 + L * t - 3, i.x0 + L * t + 3), w(C.steel, g), { o, axis: 'x', n: 64 });
     for (const q of i.sockets) if (q.pipe) nozzle(c, q, g, 7);
     c.water({ shape: 2, x: i.cx, y0: i.y0 + T, y1: i.y1 - T, R: i.hw - T, D: R - T, r: i.r - T, at: i.at, group: g });
@@ -542,7 +544,7 @@ export const PARTS = {
     for (const q of i.sockets) if (q.pipe) nozzle(c, q, g, 7);
     c.rest(i, R); i.deep = R;
   },
-  shield(c, i) { c.s.revolve([[0, i.x0], [i.hh, i.x0], [i.hh, i.x1], [0, i.x1]], w(C.graphite, G.vessel), { o: [0, i.cy, 0], axis: 'x', n: 56, step: 30 }); },
+  shield(c, i) { c.s.revolve([[0, i.x0], [i.hh, i.x0], [i.hh, i.x1], [0, i.x1]], w(C.lead, G.vessel), { o: [0, i.cy, 0], axis: 'x', n: 56, step: 30 }); },
   reflector(c, i) {
     const o = [0, i.cy, 0], R = i.hh, T = 8, g = G.vessel, core = c.M.find('core'), r = (core?.hh ?? R * 0.55) + 4;
     c.s.revolve(ring(R - T, R, i.x0, i.x1), w(C.vessel, g), { o, axis: 'x', n: 64, step: 30 });

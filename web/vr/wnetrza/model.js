@@ -121,7 +121,7 @@ export class Model extends Teren {
     else if (W.etap === 'krok') { const u = Math.min(1, (W.t - W.t0) / 0.4), g = this._przy(d, true); s.p.set(g.x, d.y1, stopa.z + (g.z - stopa.z) * u); if (u >= 1) { s.v.set(0, 0, 0); this.wsp = null; } }
     else {
       const reka = s.vr ? -(w.z * d.kier) : 0, wola = s.vr ? Math.abs(reka) > 0.25 ? Math.sign(reka) : 0 : kl; if (W.auto && wola && !W.trzyma) W.auto = false; if (!wola) W.trzyma = false; else if (W.trzyma === false) W.dir = wola; const v = W.auto ? 1.9 : wola ? (k.has('ShiftLeft') || k.has('ShiftRight') ? 2.2 : 1.35) : 0;
-      s.p.x = stopa.x; s.p.z = stopa.z; s.p.y = Math.min(d.y1, Math.max(d.y0, s.p.y + W.dir * v * dt)); s.szum.krok(v * dt * 1.4); if (W.dir > 0 && s.p.y >= d.y1 - 1e-4) { W.etap = 'krok'; W.t0 = W.t; } else if (W.dir < 0 && s.p.y <= d.y0 + 1e-4) { s.v.set(0, 0, 0); this.wsp = null; }
+      s.p.x = stopa.x; s.p.z = stopa.z; s.p.y = Math.min(d.y1, Math.max(d.y0, s.p.y + W.dir * v * dt)); s.szum.krok(v * dt * 1.4); s.hud.krok(v * dt); if (W.dir > 0 && s.p.y >= d.y1 - 1e-4) { W.etap = 'krok'; W.t0 = W.t; } else if (W.dir < 0 && s.p.y <= d.y0 + 1e-4) { s.v.set(0, 0, 0); this.wsp = null; }
     }
     s.cel = s.p.y; s.rece.przesuniety(); return true;
   }

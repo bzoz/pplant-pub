@@ -1,3 +1,4 @@
+pub mod alarm;
 pub mod app;
 pub mod audio;
 pub mod auto;

@@ -526,7 +526,7 @@ pub static COURSES: [Course; 94] = [
             s("Włącz turbinę", "Ciśnienie jest gotowe. Wpuść parę na łopatki.", Do("Turbina", |a| plant(a, |p| p.turbine_on))).hold(3),
             s("Poczekaj na pełne obroty", "Wał rozpędza się dziesięć minut. Generator musi kręcić się dokładnie w rytmie sieci.", Do("60×", |a| stage(a, 2)))
                 .hold(4).show(|r| vec![("Obroty turbiny", percent(r.plant.speed))]),
-            s("Połącz się z siecią", "Obroty się zgadzają, więc można się połączyć. Zrobione za wcześnie, odcięłoby turbinę.", Do("Sieć", |a| plant(a, |p| p.grid))).hold(5),
+            s("Połącz się z siecią", "Obroty się zgadzają. W grze wystarczy jeden przycisk. W prawdziwej elektrowni generator trzeba najpierw rozpędzić tak, żeby pracował dokładnie w takt z siecią, i dopiero wtedy go podłączyć. Podłączony nie w takt mógłby się poważnie uszkodzić, dlatego automat odciąłby wtedy turbinę.", Do("Sieć", |a| plant(a, |p| p.grid))).hold(5),
             s("Dojdź do pełnej mocy", "Automat podnosi moc reaktora, a za nią rośnie prąd.", Do("60×", |a| stage(a, 4)))
                 .hold(6).show(|r| vec![("Moc reaktora", mw(r.plant.power())), ("Moc generatora", mw(r.plant.electric))]),
         ],

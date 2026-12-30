@@ -1165,6 +1165,9 @@ pub struct Plant {
     pub weak: bool,
     /// Promieniotworczosc poza paliwem i mierniki.
     pub dose: crate::dose::Dose,
+    /// Lista alarmow wspolna dla obu widokow.
+    #[serde(default)]
+    pub alarms: crate::alarm::Alarms,
 }
 
 /// Obieg, w ktorym stoi pompa.
@@ -1877,6 +1880,7 @@ impl Plant {
             outage: false,
             weak: false,
             dose: Default::default(),
+            alarms: Default::default(),
             bath: Default::default(),
             rocket: Default::default(),
         };
@@ -2037,6 +2041,7 @@ impl Plant {
     /// Rdzen zostaje ten sam, wiec zimny ma wiecej reaktywnosci niz goracy.
     pub fn cool_down(&mut self) {
         let k = self.spec;
+        self.alarms = Default::default();
         if k.engine.is_some() {
             self.ignite(true);
             (self.scram, self.time, self.peak, self.racing) = (None, 0.0, 0.0, 0.0);
@@ -2350,7 +2355,10 @@ impl Plant {
 
     pub fn step(&mut self) {
         let dt = DT;
-        if self.spec.engine.is_some() { return self.fly(dt) }
+        if self.spec.engine.is_some() {
+            self.fly(dt);
+            return crate::alarm::watch(self);
+        }
         self.time += dt;
         let before = self.vessel.s.t;
         self.control(dt);
@@ -2386,6 +2394,7 @@ impl Plant {
         self.magazine(dt);
         self.sink(dt);
         if self.ticks % 10 == 0 && !self.spec.magic { crate::dose::spread(self, 10.0 * dt) }
+        if self.ticks % 10 == 0 { crate::alarm::watch(self) }
     }
 
     fn rotor(&mut self, dt: f64) {

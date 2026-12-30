@@ -3,7 +3,8 @@ import * as THREE from 'three';
 
 /** Uniformy nieba i farby. Szum farby nie schodzi ponizej 2,5 cm: z bliska widac pedzel, z daleka tylko barwe scianki. */
 export const uniforms = {
-  uPix: { value: 0.5 }, uNie: { value: new Float32Array(12) }, uChm: { value: new Float32Array(12) },
+  // `uRdza`: 0 w kosmosie, bo bez powietrza nic nie rdzewieje (`world.js`).
+  uRdza: { value: 1 }, uPix: { value: 0.5 }, uNie: { value: new Float32Array(12) }, uChm: { value: new Float32Array(12) },
   // Ksiezyc: azymut i wysokosc w stopniach, jego swiatlo na niebie.
   uKs: { value: new THREE.Vector4(-68, 15.5, 0, 0) }, uKsC: { value: new THREE.Color(1, 1, 1) },
 };
@@ -25,10 +26,10 @@ export function kinkiety(c, lit) {
 /** Farby z nazwami (`C` w `parts.js`): beton, ciemna zielen, rdza i stal z widoku 2D. Trzecia liczba to faktura z `TEX`. */
 const NAZWANE = {
   concrete: 0x8e8979, dome: 0x8b877a, dark: 0x5e5b52, floor: 0x74726a, green: 0x1f4f45, cream: 0x857f6e, blueSiding: 0x20493f, paleSiding: 0x4d5f57, deepSiding: 0x17382f, white: 0x9d9988, roof: 0x3a3632,
-  steel: 0x67727e, vessel: 0x66727f, inside: 0x26303a, clad: 0x7f8990, frame: 0x3a4549, machine: 0x7b8b86, low: 0x647887, feed: 0x3b634d, navy: 0x2a4763, motor: 0x2f6349, yellow: 0xd39a1e, rail: 0xd09a2c, red: 0xa8381f, orange: 0xc05f24,
+  steel: 0x67727e, vessel: 0x66727f, inside: 0x26303a, cryo: 0x2c6399, lead: 0x77766e, clad: 0x7f8990, frame: 0x3a4549, machine: 0x7b8b86, low: 0x647887, feed: 0x3b634d, navy: 0x2a4763, motor: 0x2f6349, yellow: 0xd39a1e, rail: 0xd09a2c, red: 0xa8381f, orange: 0xc05f24,
   copper: 0xb96a2c, plain: 0x7e888f, dryer: 0x47535b, shaft: 0xa9b2ba, blade: 0x9fa9b0, tube: 0x76858f, tile: 0x4f7a80, trousers: 0x26324a, helmet: 0xe0dccb,
 };
-export const paleta = C => { for (const k in NAZWANE) if (C[k]) { const v = NAZWANE[k]; C[k].c = [v >> 16, v >> 8 & 255, v & 255]; } C.inside.k[1] = 60; C.lit.c = [255, 226, 160]; C.lit.glow = 190; return C; };
+export const paleta = C => { for (const k in NAZWANE) if (C[k]) { const v = NAZWANE[k]; C[k].c = [v >> 16, v >> 8 & 255, v & 255]; } C.inside.k[1] = C.cryo.k[1] = 60; C.lit.c = [255, 226, 160]; C.lit.glow = 190; return C; };
 /** Farby pisane liczba: [barwa, faktura, jasnosc wlasna]. */
 const LICZBOWE = { 0x9fa39d: [0x474d4b, 15], 0xc9c9c0: [0x8a8a80, 14], 0xc3c7c4: [0x8a8a80, 14], 0xd98f3c: [0xf0a148], 0xb23524: [0x8f3421], 0xe6e2d8: [0xa29c8b], 0x6f7f88: [0x54636a], 0xd8d2c4: [0x8f8a7a], 0xb4412f: [0x8f3421], 0x66793f: [0x4c6b30], 0x728549: [0x4c6b30], 0xffe0a8: [0xffdc98], 0xffd9a0: [0xffdc98] };
 export function farba(color, o) {
@@ -50,6 +51,8 @@ const NIEBA = {
 export function pory(T) {
   Object.assign(T.dusk, { sun: od(38, 40), light: [1.05, 1.45, 1.75], fill: [0.16, 0.235, 0.265], amb: [0.42, 0.62, 0.68], mix: 0, gain: 1, tint: [1, 1, 1], ground: [0.030, 0.040, 0.040], haze: [0.075, 0.145, 0.150], lamps: 1, stars: 1, posts: 1, show: 1.0 });
   Object.assign(T.night, { sun: od(38, 40), light: [0.55, 0.78, 1.0], fill: [0.080, 0.120, 0.150], amb: [0.20, 0.31, 0.36], mix: 0, gain: 1, tint: [1, 1, 1], ground: [0.015, 0.020, 0.022], haze: [0.028, 0.055, 0.062], lamps: 1, stars: 1, posts: 1, show: 1.0 });
+  // W kosmosie slonce zostaje, a cien jest jasniejszy, zeby wnetrza silnika nie zlewaly sie z niebem.
+  Object.assign(T.space, { fill: [0.21, 0.25, 0.32], amb: [0.44, 0.52, 0.64] });
   Object.assign(T.day, { sun: od(128.9, 46), light: [3.4, 3.1, 2.6], fill: [0.42, 0.50, 0.58], amb: [0.95, 1.0, 1.05], mix: 0, gain: 1, tint: [1, 1, 1], ground: [0.12, 0.13, 0.09], haze: [0.50, 0.66, 0.74], lamps: 0.6, stars: 0, posts: 0, show: 0.9 });
 }
 /** Barwy nieba ida za pora dnia; `k` to krok przejscia. */

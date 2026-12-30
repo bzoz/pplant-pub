@@ -36,10 +36,10 @@ export class Reader {
     this.pipes = { feed: L?.pipes?.find(p => p.role === 'feed'), main: L?.pipes?.find(p => p.role === 'main') }; this.drum = I.find(i => i.inner?.ids)?.inner.ids ?? null;
   }
   _head(S, dt) {
-    const v = this.v, was = v.load; if (S[0] < v.t - 1e-3) v.again = true; else v.again = false; const gone = Math.max(0, S[0] - v.t); v.t = S[0]; v.dtm = v.again ? 0 : gone;
+    const v = this.v; if (S[0] < v.t - 1e-3) v.again = true; else v.again = false; const gone = Math.max(0, S[0] - v.t); v.t = S[0]; v.dtm = v.again ? 0 : gone;
     Object.assign(v, { load: S[1], mw: S[2], mwe: S[3], p: S[4], rpm: 3000 * S[5], rods: 100 * S[7], bare: S[9], melted: S[10], fuel: S[11], basin: S[12], cooling: 100 * S[15], scram: S[16] > 0.5, exploded: S[17] > 0.5, ruptured: S[18] > 0.5, box: S[20], voids: 100 * S[21], leak: S[22], h2: S[36], steam01: S[27], grid: S[28] > 0.5, popped: S[31] > 0.5, fallen: S[33] > 0.5, wrecked: S[34] > 0.5, flood: S[35], hole: S[37] > 0, dark: S[38] > 0.5, lost: S[39] > 0.5, diesel: S[40] > 0.5, eaten: S[46], quake: S[57], relief: 100 * S[59], burned: S[61] > 0.5, hatch: S[62] > 0.5, wet: S[64] > 0.5, stuck: S[66] > 0.5, inject: S[69], bath: 100 * S[30] });
-    // Jak szybko rosnie moc, na sekunde modelu, wzgledem niej samej.
-    const rate = v.dtm > 0 && was > 0 ? (v.load - was) / Math.max(0.01, was) / v.dtm : 0; v.rate = v.dtm > 0 ? (v.rate ?? 0) + (rate - (v.rate ?? 0)) * Math.min(1, v.dtm / 0.8) : 0;
+    // Alarmy liczy model: 89 to maska palacych sie, 90 numer pierwszego od jednego, a nazwy i zdania sa w ukladzie.
+    const A = this.L?.alarms ?? []; v.lit = new Set(A.filter((_, k) => S[89] >> k & 1).map(a => a.key)); v.lead = A[S[90] - 1]?.key; v.about = A;
     if (v.load > 0.02 && v.mw > 0) { const r = v.mw / v.load; if (Math.abs(r / (this.rated || 1e-9) - 1) > 0.02) { this.rated = r; v.fresh = true; } }
     if (this.old && v.dark) this.cold += dt; else this.cold = 0; this.old = v.dark;
   }
@@ -77,26 +77,28 @@ export class Past {
 }
 
 const HOT = 2, WARM = 1, CALM = 0;
+/** Alarm z listy `src/alarm.rs`: czy sie pali, mowi model gry, wiec schemat i nastawnia pokazuja to samo. */
+const model = null;
 /** Okienka alarmowe: klucz, napis, warunek i waga. Napisy mowia to samo co komunikaty gry. `only` ogranicza je do niektorych reaktorow. */
 export const ALARMS = [
-  ['scram', 'SCRAM\npręty w rdzeniu', v => v.scram, HOT], ['power', 'Za duża moc', v => v.load > 1.12, HOT], ['period', 'Moc rośnie\nza szybko', v => v.rate > 0.05 && v.load > 0.02, HOT], ['high', 'Za wysokie\nciśnienie', (v, n) => v.p > 1.06 * n.p, HOT], ['low', 'Za niskie\nciśnienie', (v, n) => v.p < 0.86 * n.p, HOT],
-  ['level', 'Mało wody\nw reaktorze', (v, n) => v.bare > 0 || v.level !== undefined && v.level < 0.86 * n.level, HOT], ['bare', 'Rdzeń wystaje\nz wody', v => v.bare > 0.01, HOT], ['fuel', 'Przegrzane\npaliwo', (v, n) => v.fuel > n.hot, HOT], ['melt', 'Paliwo\nsię topi', v => v.melted > 0, HOT], ['rods', 'Mało prętów\nw rdzeniu', v => !v.scram && v.rods < 12, HOT, ['rbmk']],
-  ['stuck', 'Pręty\nsię zacięły', v => v.stuck, HOT, ['heavy']], ['pipe', 'Pęknięta rura', v => v.hole || v.ruptured, HOT], ['leak', 'Wyciek', v => v.leak > 5, HOT], ['box', 'Wyciek\ndo obudowy', v => v.box > 1.25 && !!v.has?.containment, HOT, ['bwr', 'pwr', 'heavy', 'sub']], ['h2', 'Wodór', v => v.h2 > 2, HOT], ['relief', 'Zawór bezpiecz.\notwarty', v => v.relief > 2, WARM],
-  ['grid', 'Brak prądu\nz sieci', v => v.lost, HOT], ['dark', 'Brak zasilania\npomp', v => v.dark, HOT], ['diesel', 'Pracują generatory\nawaryjne', v => v.diesel, WARM], ['wet', 'Generatory\nzalane', v => v.wet && v.dark, HOT], ['battery', 'Pracują\nakumulatory', v => v.batteryOn, WARM],
-  ['trip', 'Turbina odcięta', v => !!v.has?.turbine && v.rpm < 2900, WARM], ['off', 'Generator\npoza siecią', v => !!v.has?.generator && !v.grid, WARM], ['valve', 'Zawór parowy\nzamknięty', v => !!v.has?.main && v.mainOpen < 50, WARM], ['bypass', 'Obejście turbiny\notwarte', v => v.bypassOpen > 3, WARM], ['vacuum', 'Zła próżnia\nw skraplaczu', v => v.vac > 20, WARM],
-  ['feed', 'Pompa zasilająca\nstoi', v => !!v.has?.feed && !v.feedOn, HOT], ['ring', 'Pompa obiegowa\nstoi', v => (v.has?.ring || v.has?.vessel?.inner) && v.known && !v.ringOn, HOT], ['cool', 'Pompa chłodząca\nstoi', v => !!v.has?.cool && !v.coolOn, WARM], ['inject', 'Wtrysk awaryjny\npracuje', v => v.inject > 1, WARM], ['stock', 'Kończy się woda\ndo wtrysku', v => v.stock < 15, HOT],
+  ['scram', 'SCRAM\npręty w rdzeniu', v => v.scram, HOT], ['power', 'Za duża moc', model, HOT], ['period', 'Moc rośnie\nza szybko', model, HOT], ['high', 'Za wysokie\nciśnienie', model, HOT], ['low', 'Za niskie\nciśnienie', model, HOT],
+  ['level', 'Mało wody\nw reaktorze', model, HOT], ['bare', 'Rdzeń wystaje\nz wody', model, HOT], ['fuel', 'Przegrzane\npaliwo', model, HOT], ['melt', 'Paliwo\nsię topi', model, HOT], ['rods', 'Mało prętów\nw rdzeniu', v => !v.scram && v.rods < 12, HOT, ['rbmk']],
+  ['stuck', 'Pręty\nsię zacięły', v => v.stuck, HOT, ['heavy']], ['pipe', 'Pęknięta rura', model, HOT], ['leak', 'Wyciek', v => v.leak > 5, HOT], ['box', 'Wyciek\ndo obudowy', model, HOT, ['bwr', 'pwr', 'heavy', 'sub']], ['h2', 'Wodór', v => v.h2 > 2, HOT], ['relief', 'Zawór bezpiecz.\notwarty', v => v.relief > 2, WARM],
+  ['grid', 'Brak prądu\nz sieci', model, HOT], ['dark', 'Brak zasilania\npomp', model, HOT], ['diesel', 'Pracują generatory\nawaryjne', v => v.diesel, WARM], ['wet', 'Generatory\nzalane', v => v.wet && v.dark, HOT], ['battery', 'Pracują\nakumulatory', v => v.batteryOn, WARM],
+  ['trip', 'Turbina odcięta', model, WARM], ['off', 'Generator\npoza siecią', v => !!v.has?.generator && !v.grid, WARM], ['valve', 'Zawór parowy\nzamknięty', v => !!v.has?.main && v.mainOpen < 50, WARM], ['bypass', 'Obejście turbiny\notwarte', v => v.bypassOpen > 3, WARM], ['vacuum', 'Zła próżnia\nw skraplaczu', model, WARM],
+  ['feed', 'Pompa zasilająca\nstoi', model, HOT], ['ring', 'Pompa obiegowa\nstoi', model, HOT], ['cool', 'Pompa chłodząca\nstoi', v => !!v.has?.cool && !v.coolOn, WARM], ['inject', 'Wtrysk awaryjny\npracuje', v => v.inject > 1, WARM], ['stock', 'Kończy się woda\ndo wtrysku', v => v.stock < 15, HOT],
   ['quake', 'Trzęsienie ziemi', v => v.quake > 0.02, HOT], ['shell', 'Stopiony rdzeń\nprzebił zbiornik', v => v.fallen, HOT], ['blast', 'Wybuch\nw reaktorze', v => v.exploded || v.popped, HOT], ['run', 'Praca\nz małą mocą', v => !v.scram && v.load < 0.35, CALM],
 ];
 
 /** Pilnuje okienek: nowe miga, dopoki operator go nie potwierdzi, potem swieci, dopoki trwa przyczyna. */
 export class Watch {
-  constructor(kind, sig) { this.sig = sig; this.list = ALARMS.filter(a => !a[4] || a[4].includes(kind)).map(([key, text, when, level]) => ({ key, text, when, level, state: 0 })); this.beat = 0; this.quiet = true; this.log = []; this.age = 0; this.test = 0; this.first = true; }
+  constructor(kind, sig) { this.sig = sig; this.list = ALARMS.filter(a => !a[4] || a[4].includes(kind)).map(([key, text, when, level]) => ({ key, text, when: when ?? (v => v.lit.has(key)), model: !when, level, state: 0, about: () => this.about?.find(q => q.key === key)?.about })); this.beat = 0; this.quiet = true; this.log = []; this.age = 0; this.test = 0; this.first = true; }
   get(key) { return this.list.find(a => a.key === key); }
   tick(v, n, dt, dead) {
     let fresh = false; if (v.again) { this.log.length = 0; for (const a of this.list) a.state = 0; this.quiet = true; this.first = true; }
     for (const a of this.list) { const on = !!a.when(v, n); if (on && !a.on) { this.log.unshift([v.t, a.text.replace('\n', ' '), a.level]); this.log.length = Math.min(this.log.length, 40); if (this.first) a.state = 2; else { a.state = a.level === CALM ? 2 : 1; if (a.state === 1) fresh = true; } } a.on = on; if (!on && a.state === 2) a.state = 0; } this.first = false;
     if (fresh) { this.quiet = false; this.age = 0; } this.age += dt; this.beat = (this.beat + dt * 1.6) % 1; this.test = Math.max(0, this.test - dt);
-    const flash = this.beat < 0.55 ? 1 : 0.08; for (const a of this.list) this.sig.set(`al.${a.key}`, dead ? 0 : this.test > 0 ? 1 : a.state === 1 ? flash : a.state === 2 ? 1 : 0);
+    this.lead = v.lead; this.about = v.about; const flash = this.beat < 0.55 ? 1 : 0.08; for (const a of this.list) if (a.model) this.sig.set(`first.${a.key}`, dead ? 0 : this.test > 0 || a.key === v.lead ? 1 : 0); for (const a of this.list) this.sig.set(`al.${a.key}`, dead ? 0 : this.test > 0 ? 1 : a.state === 1 ? flash : a.state === 2 ? 1 : 0);
     this.fresh = this.list.some(a => a.state === 1); this.sig.set('al.any', dead ? 0 : this.fresh ? flash : 0); return fresh;
   }
   /** Czy brzeczyk ma teraz grac: milknie po skasowaniu, a sam po pol minuty. */
@@ -105,6 +107,6 @@ export class Watch {
   accept() { this.quiet = true; for (const a of this.list) if (a.state === 1) a.state = a.on ? 2 : 0; }
 }
 
-/** Zwykla praca tej elektrowni: od niej zaleza konce skal i progi alarmow. */
-export function normal(kind, mw) { const p = { rbmk: 69, bwr: 70.7, pwr: 150, heavy: 100, pebble: 69, pool: 1, test: 21, sub: 150, rocket: 31 }[kind] ?? 70, level = { rbmk: 11, bwr: 13.5, pool: 6.8, test: 2.7 }[kind] ?? 0; return { mw, mwe: ({ sub: 0.019, test: 0.085 }[kind] ?? 0.353) * mw, p, level, steam: 0.54 * mw, sg: kind === 'sub' || kind === 'pebble' ? 3 : 9, sgP: { pwr: 64, heavy: 47, sub: 64, pebble: 132 }[kind] ?? 0, ring: { pwr: 14, sub: 14, heavy: 9.5, pebble: 1, pool: 60 }[kind], cool: { pool: 60, test: 70 }[kind], hot: kind === 'rocket' ? 2680 : 1200 }; }
+/** Zwykla praca tej elektrowni: od niej zaleza konce skal. */
+export function normal(kind, mw) { const p = { rbmk: 69, bwr: 70.7, pwr: 150, heavy: 100, pebble: 69, pool: 1, test: 21, sub: 150, rocket: 31 }[kind] ?? 70, level = { rbmk: 11, bwr: 13.5, pool: 6.8, test: 2.7 }[kind] ?? 0; return { mw, mwe: ({ sub: 0.019, test: 0.085 }[kind] ?? 0.353) * mw, p, level, steam: 0.54 * mw, sg: kind === 'sub' || kind === 'pebble' ? 3 : 9, sgP: { pwr: 64, heavy: 47, sub: 64, pebble: 132 }[kind] ?? 0, ring: { pwr: 14, sub: 14, heavy: 9.5, pebble: 1, pool: 60 }[kind], cool: { pool: 60, test: 70 }[kind] }; }
 export { clamp, ZERO };

@@ -46,7 +46,7 @@ Zwykły kod nie zna szczegółów stylu: pyta `web/vr/styl.js`, a ten w zwykłym
 - **Jasność sal** (`nastroj`, `przygas` i `zywo` w `sale.js`): cień dostaje więcej światła niż plama pod lampą, farba z bliska dochodzi najwyżej do 85% bieli, a barwy są nasycone przed światłem. Ekspozycja się nie zmieniła, więc lampy i ekrany się nie przepalają. Boki rur i zbiorników zwrócone w różne strony mają różną jasność także w świetle rozproszonym (`scianka`).
 - **Nowa bryła sali** działa od razu, bo w kodzie nie ma wymiarów. Sprawdziło się to przy nowym korytarzu i nowej hali turbin. Nową farbę dopisuje się do `BARWY`; bez tego kolor przelicza ogólna reguła.
 - **Odbite sale** (skala ujemna): normalna ścianki powstaje z położenia względem oka, więc odbicie jej nie odwraca. Kłęby pary i dymu są zamkniętymi bryłami i pokazują tylko przód, a three.js sam pilnuje, która strona to przód.
-- **Rdza** jest tylko w pasie 1–6 cm od krawędzi, spawu albo kołnierza, a z daleka znika. Czarne listwy, guma i stal pod wodą nie rdzewieją.
+- **Rdza** jest tylko w pasie 1–6 cm od krawędzi, spawu albo kołnierza, a z daleka znika. Czarne listwy, guma i stal pod wodą nie rdzewieją, a w kosmosie nie rdzewieje nic (`uRdza`). Silnik statku ma barwy schematu: wnętrze zbiornika jest niebieskie jak wodór, a osłona szara.
 - **Kłęby** to nieprzezroczyste bryły, które rosną i kurczą się zamiast się rozpływać. Najrzadsze mgiełki nie są rysowane, bo wyglądały jak szklane kule. W parze kałuże przestają odbijać okna.
 
 ## Pomiary
