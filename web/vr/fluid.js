@@ -2,14 +2,14 @@
 // Wszystko czyta stan modelu z jednej tekstury, wiec w kazdej klatce wysyla sie na karte tylko te jedna tablice.
 import * as THREE from 'three';
 import { Shader } from './tier.js';
-import { shared, LIGHT, STATE, FINISH, offscreen } from './look.js';
+import { shared, LIGHT, STATE, FINISH, WYPALENIE, offscreen } from './look.js';
 import { K } from './styl.js';
 import { Solid, TAU, paint, GROUP as G } from './solid.js';
 import { random } from './site.js';
 import { columns, isBlock } from './rbmk.js';
 
 export const HEAD = (K ? K.cienie.ciepla : f => f)(/* glsl */`
-uniform float uCut[9]; uniform mat4 uInv; uniform float uTime, uFloor; uniform sampler2D uNoise;
+uniform float uCut[9]; uniform mat4 uInv; uniform float uTime, uFloor, uJasno; uniform sampler2D uNoise;
 ${STATE}
 vec3 heat(float t) { float k = clamp(t, 0., 1.) * 2.; return pow(mix(mix(vec3(.118, .482, .878), vec3(.604, .357, .816), min(k, 1.)), vec3(1., .478, .235), max(k - 1., 0.)), vec3(2.2)); }`);
 export const own = extra => ({ ...shared, uFloor: { value: 0 }, uNoise, ...extra });
@@ -83,7 +83,7 @@ void main() {
   float warm = mix(vT0.y, vT0.z, clamp(s / len, 0., 1.)), ph = vK.x;
   vec3 col = wall;
   if (vT2.z > .5 && wet) {
-    vec3 w = heat(warm);
+    vec3 w = heat(warm) * (1. + .5 * uJasno);
     float d = 1. - exp(-h / r * 1.5);
     float n = texture2D(uNoise, vec2((s - ph) / 95., vF.y / 60. + s * .0007)).g, m = texture2D(uNoise, vec2((s + hit.x - ph * .8) / 60., hit.y / 48. + .37)).g;
     float k = .60 + 1.25 * (n - .32) + .55 * (m - .5);
@@ -140,7 +140,7 @@ bool inside(vec3 p) {
 }
 void main() {
   if (!inside(vP) || vP.z > vC + .1 || abs(vP.x - vA.x) > vD.w) discard;
-  vec3 V = normalize(vEye - vP), w = heat(vS.y); vec4 o;
+  vec3 V = normalize(vEye - vP), w = heat(vS.y) * (1. + .5 * uJasno); vec4 o;
   // Blekit Czerenkowa slabnie z odlegloscia od rdzenia.
   vec2 k = max(abs(vP.xy - uCore.xy) - uCore.zw, 0.); float near = exp(-length(k) / 34.) * vCher;
   // W obudowie wrze tylko nad stopem, ktory lezy pod reaktorem.
@@ -151,7 +151,7 @@ void main() {
     float f = .04 + .96 * pow(1. - max(dot(N, V), 0.), 5.);
     vec3 c = w * (uFill * .7 + uSunC * .09) + room(reflect(-V, N), .12) * f * 1.4 + vec3(.05, .3, 1.) * near * .5;
     c = mix(c, vec3(.75, .8, .85), clamp(b * 1.3, 0., .6) * smoothstep(.4, .7, n));
-    o = vec4(c * .75, .62 + .3 * f);
+    o = vec4(c * .75, .62 + .3 * f); if (vC > 1e5) o *= mix(1., .40, min(abs(V.y) * 1.3, 1.));
   } else if (vP.y < vL) {
     float d = vL - vP.y, x = vP.x - vA.x;
     float n = texture2D(uNoise, vec2(vP.x / 120., vP.y / 90. - uTime * (.02 + vS.z * .15))).r;
@@ -210,6 +210,9 @@ export function makeCore(c) {
     if (block) for (let a = 2; a < nb - 1; a += 3) for (const b of [0, -3, -6]) {
       const x = i.x0 + p * (a + 0.5), z = b * p + 0.01, q = p * 0.24; if (Math.hypot(x - i.cx, z) > R - p) continue; const n = Math.min(nx - 1, Math.floor((a + 0.5) / nb * nx));
       put(() => s.cyl([x, i.y0, z], [x, i.y1, z], q, p0, { n: 10 }), n, KIND.rod, x, z); if (M.find('vessel')?.inner?.tips) put(() => { s.cyl([x, i.y0 - H * 0.82, z], [x, i.y0 - H * 0.18, z], q, p0, { n: 10 }); s.cyl([x, i.y0 - H * 0.18, z], [x, i.y0, z], 0.8, p0, { n: 5 }); }, n, KIND.rod, x, z);
+    } else if (c.zgodna && !M.below) {
+    // Prety jak na schemacie: jeden w kazdej szczelinie miedzy kasetami, a nad nim cienki trzon az do pokrywy.
+    const L = Math.max(10, (home ? home.y1 - i.y1 : 0) + 24 - H); for (let a = 0; a + 1 < nx; a++) for (let b = 0; b > -nx / 2; b -= 2) { const x = i.x0 + p * (a + 1), z = b * p - 0.01, q = p * 0.15; if (Math.hypot(x - i.cx, z) > R - p * 0.5) continue; put(() => { s.box([x - q, i.y0, z - q], [x + q, i.y1, z + q], p0); s.box([x - q * 0.4, i.y1, z - q * 0.4], [x + q * 0.4, i.y1 + L, z + q * 0.4], p0); }, a, KIND.rod, x, z); }
     } else {
     // Prety: krzyzaki od dolu w BWR, peczki od gory w pozostalych.
     const step = M.fuel === 'pwr' || M.fuel === 'sub' ? 3 : nx > 20 ? 5 : nx < 8 ? 2 : 3;
@@ -221,7 +224,7 @@ export function makeCore(c) {
   }
   const g = s.geometry(); buffer(g, 'aCell', cell, 4);
   for (const n of ['aTint', 'aSkin']) g.deleteAttribute(n);
-  const m = new Shader({ side: THREE.DoubleSide, uniforms: own({ uBox: { value: new THREE.Vector4(i.x0, i.y0, W, H) }, uGrid: { value: new THREE.Vector4(nx, nz, M.cells, M.below ? 1 : -1) }, uPitch: { value: M.fuel === 'heavy' ? W / nx * 0.4 : pitch }, uPile: { value: new THREE.Vector4(isBlock(home) ? home.at : -1, i.y0 - 8.5, i.y1 + 8.5, 0) } }), vertexShader: /* glsl */`
+  const h = c.hala, m = new Shader({ side: THREE.DoubleSide, defines: h ? { HALA: h.at, GRUP: h.groups } : {}, uniforms: own({ uBox: { value: new THREE.Vector4(i.x0, i.y0, W, H) }, uGrid: { value: new THREE.Vector4(nx, nz, M.cells, M.below ? 1 : -1) }, uPitch: { value: M.fuel === 'heavy' ? W / nx * 0.4 : pitch }, uPile: { value: new THREE.Vector4(isBlock(home) ? home.at : -1, i.y0 - 8.5, i.y1 + 8.5, 0) } }), vertexShader: /* glsl */`
 attribute vec4 aCell; ${HEAD}
 uniform vec4 uBox, uGrid;
 varying vec3 vP, vN; varying vec2 vUv; flat varying vec4 vC; flat varying vec3 vEye;
@@ -237,6 +240,11 @@ vec4 cell(float col, float v) {
   float y = clamp(v * uGrid.y - .5, 0., uGrid.y - 1.), a = floor(y), b = min(a + 1., uGrid.y - 1.); int o = int(uGrid.z + col * uGrid.y * 4. + .5);
   return mix(state(o + int(a) * 4), state(o + int(b) * 4), y - a);
 }
+#ifdef HALA
+${WYPALENIE}
+// Wypalenie kasety z tej kolumny; ponizej zera kasety nie ma, bo wisi na haku albo stoi w basenie.
+float zuzycie(float col) { int o = HALA + 124 + int((col + .5) * float(GRUP) / uGrid.x); return state(o)[o & 3]; }
+#endif
 void main() {
   float cut = uCut[2]; if (vP.z > cut) discard;
   int kind = int(vC.y + .5); if (kind == 4 && uPile.x > 0. && (vP.y < uPile.y || vP.y > uPile.z)) discard; bool cap = !gl_FrontFacing && cut < 1e5;
@@ -254,6 +262,9 @@ void main() {
       // Prety paliwowe z siatkami dystansowymi.
       float n = 5., f = fract(u * n) * 2. - 1., g = step(.93, fract(v * 6. + .5)); N = normalize(N + (abs(N.x) > .5 ? vec3(0., 0., 1.) : vec3(1., 0., 0.)) * f * .9 * (1. - g));
       col = mix(vec3(.30, .29, .27), vec3(.46, .45, .42), g); glow = blue * (.22 + 2.6 * smoothstep(.45, 1., abs(f))) * (1. - .75 * g) + hot;
+#ifdef HALA
+      float z = zuzycie(vC.x); if (z < -.5) discard; if (state(HALA).y > .5) { vec3 b = pow(wypalenie(z), vec3(2.2)); col = mix(b * (.55 + .45 * (1. - abs(f))), vec3(.36, .42, .5), g); glow = b * .10 * (1. - g); metal = .1; }
+#endif
     } else {
       float j = max(smoothstep(.06, .0, u), smoothstep(.94, 1., u)), b = smoothstep(.985, 1., fract(v * 6.)); col = vec3(.075, .078, .085) * (1. - .6 * max(j, b)); rough = .7; metal = 0.;
       // Kanal w srodku bloku: rura, a w niej paliwo.
@@ -273,7 +284,12 @@ void main() {
       col = mix(vec3(.08, .1, .13), vec3(.5, .48, .42), f); col = mix(col, vec3(.55, .09, .05), smoothstep(.84, .87, q)); glow = blue * f * 1.6 + hot * f; metal = .2; }
     else glow = blue * .35 + hot * .4;
   } else if (kind == 3) { col = vec3(.12, .12, .13); rough = .55; metal = 0.; float t = smoothstep(650., 1150., k.y); glow = vec3(1., .20, .03) * (.20 + t * 1.4) * lit_ + hot; }
-  else if (kind == 4) { float b = step(.5, fract((vUv.x + vUv.y) / 9.)); col = mix(vec3(.02), vec3(.75, .48, .03), b); metal = 0.; rough = .5; glow = vec3(.02, .1, .35) * uCutGlow() * smoothstep(uBox.w * .35 + 20., 0., P.y - uBox.y - uBox.w); }
+  else if (kind == 4) { float b = step(.5, fract((vUv.x + vUv.y) / 9.)); col = mix(vec3(.02), vec3(.75, .48, .03), b); metal = 0.; rough = .5; glow = vec3(.02, .1, .35) * uCutGlow() * smoothstep(uBox.w * .35 + 20., 0., P.y - uBox.y - uBox.w);
+    if (uJasno > .5 && uPile.x < 0.) { bool t = vUv.y > uBox.y + uBox.w + .5; col = vec3(.92, .62, .035) * (t ? .55 : 1.); glow = col * (t ? .12 : .34); metal = 0.;
+#ifdef HALA
+      if (t && state(HALA).y > .5) discard;
+#endif
+    } }
   else { col = vec3(.14, .13, .13); metal = .1; glow = vec3(1., .32, .06) * lit_ * 1.1 + vec3(1., .7, .35) * lit_ * lit_ * .6; }
   if (kind == 4 && uPile.x > 0. && vUv.y < uBox.y - .5) { col = vec3(.17, .175, .185); rough = .75; glow = vec3(0.); }
   if (k.x < 0. && kind != 3) {

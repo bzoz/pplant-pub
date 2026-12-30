@@ -54,6 +54,10 @@ mod page {
         pub fn power(&mut self, part: f64) {
             self.0.power(part)
         }
+        /// Wymiana paliwa: "pokaz", "stop", "open", "close" albo miejsce dla haka, np. "rack 5".
+        pub fn refuel(&mut self, what: &str) -> bool {
+            self.0.refuel(what)
+        }
         pub fn again(&mut self) {
             self.0.again()
         }

@@ -2,7 +2,8 @@
 //!
 //! Uklad (`Vr::layout`) idzie raz jako JSON, a stan (`Vr::state`) w kazdej klatce jako jedna tablica f32.
 //! Kolejnosc liczb w tablicy: `HEAD` liczb wspolnych, po `PART` na element, po `TUBE` na rure, a na koncu siatka rdzenia:
-//! po `CELL` na komorke (kolumnami od lewej, w kolumnie od dolu) i glebokosc preta w kazdej kolumnie.
+//! po `CELL` na komorke (kolumnami od lewej, w kolumnie od dolu) i glebokosc preta w kazdej kolumnie. Za nimi, od miejsca
+//! podzielnego przez cztery, lezy hala paliwa (`vr_hall`).
 
 use crate::app::{num, pump_name, role_about, role_name};
 use crate::flow::Sight;
@@ -75,6 +76,8 @@ pub struct Vr {
     cause: &'static str,
     /// Chwila przetopienia dna na zegarze modelu.
     fell: Option<f64>,
+    /// Pokaz wymiany paliwa, ktory sam prowadzi suwnice.
+    show: Option<crate::vr_hall::Show>,
     since: [f32; SINCE],
     out: Vec<f32>,
 }
@@ -85,7 +88,7 @@ impl Vr {
         let check = plan.check();
         let still = !check.ready();
         let run = Run::new(&if still { stand_in(&check, &plan) } else { check.clone() }, &plan).ok_or("model")?;
-        let mut v = Vr { plan, check, run, still, cause: "", fell: None, since: [0.0; SINCE], out: vec![] };
+        let mut v = Vr { plan, check, run, still, cause: "", fell: None, since: [0.0; SINCE], show: None, out: vec![] };
         v.settle();
         Ok(v)
     }
@@ -100,7 +103,7 @@ impl Vr {
     pub fn again(&mut self) {
         if self.still { return }
         if let Some(r) = Run::new(&self.check, &self.plan) { self.run = r }
-        (self.cause, self.since) = ("", [0.0; SINCE]);
+        (self.cause, self.since, self.show) = ("", [0.0; SINCE], None);
         self.settle();
     }
     /// Elektrownia numer `n` z listy `names`; `hall` dostawia basen na paliwo, suwnice i plac.
@@ -123,6 +126,7 @@ impl Vr {
 
     pub fn step(&mut self, dt: f32) {
         if self.still { return }
+        if self.show.as_mut().is_some_and(|s| !s.step(&mut self.run)) { self.show = None }
         self.run.step(dt.clamp(0.0, 0.1), &self.plan);
         // Strona sama rysuje dym i pare, wiec czastek z plaskiego widoku nie trzeba dalej liczyc.
         self.run.sounds.clear();
@@ -133,6 +137,10 @@ impl Vr {
         self.fell = if p.fallen { self.fell.or(Some(p.time)) } else { None };
         age(&mut self.since, &self.run, dt);
         self.write();
+    }
+    /// Wymiana paliwa: polecenia opisuje `vr_hall::order`.
+    pub fn refuel(&mut self, what: &str) -> bool {
+        !self.still && { let ok = crate::vr_hall::order(&mut self.run, &mut self.show, what); self.write(); ok }
     }
     /// Ta chwila jako tekst: strona odklada go na czas ponownego wczytania, gdy gracz zmienia wyglad.
     pub fn save(&self) -> String {
@@ -145,7 +153,7 @@ impl Vr {
         run.resume(&v["run"])?;
         run.regain(&v["extra"])?;
         run.motion = serde_json::from_value(v["motion"].clone()).map_err(|e| e.to_string())?;
-        self.run = run;
+        (self.run, self.show) = (run, None);
         self.cause = self.faults().into_iter().map(|f| f.0).find(|k| v["cause"] == *k).unwrap_or("");
         self.fell = v["fell"].as_f64();
         self.since = serde_json::from_value(v["since"].clone()).unwrap_or_default();
@@ -367,7 +375,7 @@ impl View<'_> {
             "below": k.below, "gas": k.gas.is_some(), "heavy": k.heavy, "primary": k.primary.is_some(), "open": k.open, "engine": k.engine.is_some(),
             "items": items, "pipes": pipes,
             "head": HEAD, "part": PART, "tube": TUBE, "cell": CELL,
-            "grid": grid, "cells": self.cells(), "len": self.len(),
+            "grid": grid, "cells": self.cells(), "len": self.len(), "hala": crate::vr_hall::layout(plan, self.run, self.hall_at()),
         })
     }
     fn grid(&self) -> [usize; 2] {
@@ -452,9 +460,13 @@ impl View<'_> {
         json!({ "id": q.id, "name": tr(role_name(role)), "role": role_key(role), "w": w, "pts": pts, "ends": ends, "necks": necks, "len": len, "at": HEAD + PART * plan.items.len() + TUBE * n })
     }
 
-    fn len(&self) -> usize {
+    /// Gdzie zaczyna sie stan hali paliwa.
+    fn hall_at(&self) -> usize {
         let [nx, nz] = self.grid();
-        self.cells() + CELL * nx * nz + nx
+        (self.cells() + CELL * nx * nz + nx).next_multiple_of(4)
+    }
+    fn len(&self) -> usize {
+        self.hall_at() + crate::vr_hall::HALL
     }
     /// Zapisuje stan do tablicy.
     pub fn fill(&self, out: &mut Vec<f32>) {
@@ -511,6 +523,8 @@ impl View<'_> {
         }
         out.extend(c.depth.iter().map(|d| *d as f32));
         if self.still { self.chill(out) }
+        out.resize(self.hall_at(), 0.0);
+        crate::vr_hall::fill(self.run, out);
         // Strona dostaje same zwykle liczby, chocby model sie rozsypal.
         for v in out.iter_mut() { if !v.is_finite() { *v = 0.0 } }
     }
@@ -835,7 +849,7 @@ mod tests {
         let l = v.layout();
         assert_eq!(l["len"].as_u64().unwrap() as usize, v.state().len(), "{name}");
         let [nx, nz] = v.view().grid();
-        assert_eq!(v.state().len(), v.view().cells() + CELL * nx * nz + nx, "{name}");
+        assert_eq!(v.state().len(), (v.view().cells() + CELL * nx * nz + nx).next_multiple_of(4) + crate::vr_hall::HALL, "{name}");
         assert!(v.state().iter().all(|x| x.is_finite()), "{name}");
         // W JSON nieskonczonosc i NaN staja sie nullem, a strona liczy na liczby.
         for i in l["items"].as_array().unwrap() {
@@ -1040,12 +1054,34 @@ mod tests {
     #[test]
     fn stan_idzie_za_modelem() {
         let mut v = Vr::ready(0, false).unwrap();
-        let rods = |v: &Vr| { let s = v.state(); s[s.len() - v.view().grid()[0]..].iter().sum::<f32>() / v.view().grid()[0] as f32 };
+        let rods = |v: &Vr| { let [nx, nz] = v.view().grid(); let at = v.view().cells() + CELL * nx * nz; v.state()[at..at + nx].iter().sum::<f32>() / nx as f32 };
         let (was, lit) = (rods(&v), v.state()[1]);
         assert!(was < 0.9 && lit > 0.9, "{was} {lit}");
         v.run.plant.trip(crate::plant::Trip::Manual);
         for _ in 0..100 { v.step(0.1) }
         assert!(rods(&v) > 0.95 && v.state()[1] < 0.2 && v.state()[16] == 1.0, "{} {}", rods(&v), v.state()[1]);
+    }
+
+    /// Pokaz wymiany paliwa prowadzi hak przez cala wymiane, a stan hali zmienia sie razem z nim.
+    #[test]
+    fn wymiana_paliwa_w_stanie() {
+        for n in [1, 2] {
+            let mut v = Vr::ready(n, true).unwrap();
+            let at = v.layout()["hala"]["at"].as_u64().unwrap() as usize;
+            assert!(at % 4 == 0 && v.state()[at] == 1.0, "{n}");
+            let full = |v: &Vr| v.state()[at + 60..at + 92].iter().filter(|x| **x > -0.5).count();
+            let was = full(&v);
+            assert!(v.refuel("pokaz"), "{n}");
+            let (mut hung, mut most, mut steps) = (false, 0, 0);
+            while v.show.is_some() && steps < 40_000 {
+                v.step(0.05);
+                steps += 1;
+                hung |= v.state()[at + 7] == 2.0;
+                most = most.max(full(&v));
+            }
+            assert!(v.show.is_none() && hung && most > was, "{n}: {steps} {hung} {was} {most}");
+        }
+        assert!(Vr::ready(1, false).unwrap().layout()["hala"].is_null());
     }
 
     /// Kazda awaria z listy daje sie wlaczyc, scena dostaje same skonczone liczby, a "Od nowa" przywraca prace.

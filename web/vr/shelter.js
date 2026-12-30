@@ -171,10 +171,10 @@ export function torn(c) {
   const at = (a, u, q) => [x + u, y + q * Math.cos(a), q * Math.sin(a)], stay = mid => ({ wreck: WRECK.turbine, hidden: true, mid, land: mid, turn: 0, hop: 0, T: 0.02 }), n = 18, W = L * 0.3, A = 0.95;
   // Czarna dziura o poszarpanym brzegu na grzbiecie, troche od strony widza, i blachy wygiete na zewnatrz.
   const rim = Array.from({ length: n }, (_, j) => { const q = TAU * j / n, e = 0.8 + 0.34 * r(); return [0.2 + A * e * Math.sin(q) * 0.62, W * e * Math.cos(q)]; }), P0 = R * k + (K ? R * 0.13 : R * 0.12) + 2;
-  s.with(stay([x, y + R, 0]), () => {
+  s.with(stay([x, y + R, 0]), () => s.one(() => {
     const o = at(0.2, 0, P0), N = q => { const l = Math.hypot(0, q[1] - y, q[2]) || 1; return [0, (q[1] - y) / l, q[2] / l]; }, mid = s.vertex(o, N(o), 0, 0, black), id = rim.map(([a, u]) => { const q = at(a, u, P0); return s.vertex(q, N(q), u, a * R, black); }); id.forEach((v, j) => s.face(mid, id[(j + 1) % n], v));
     rim.forEach(([a, u], j) => { const [b, v] = rim[(j + 1) % n], h = 12 + 16 * r(), da = (a - 0.2) * 0.32, du = u * 0.34; const loop = [at(a, u, P0 - 3), at(b, v, P0 - 3), at((a + b) / 2 + da, (u + v) / 2 + du, P0 + h)]; const e1 = loop[1].map((q, t) => q - loop[0][t]), e2 = loop[2].map((q, t) => q - loop[0][t]), m = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]], l = Math.hypot(...m) || 1; for (const d of [1, -1]) { const nn = m.map(q => q * d / l), t = loop.map((q, z) => s.vertex(q, nn, z * 9, 0, d > 0 ? edge : body)); s.face(...(d > 0 ? t : [t[0], t[2], t[1]])); } });
-  });
+  }));
   // Lopatki, kawalki kadluba i sruby na podlodze dookola.
   for (let j = 0; j < 46; j++) {
     const big = j < 7, a = (r() - 0.5) * 2.6, q = 40 + 210 * r() ** 0.8, z = (r() < 0.62 ? 1 : -1) * (R + 26 + q * 0.55), land = [Math.min(i.x1 + 160, Math.max(i.x0 - 160, x + (r() - 0.5) * 2 * (L + 90))), base + (big ? 3 : 2), z], mid = [x + (r() - 0.5) * W, y + R * 0.9, z > 0 ? 10 : -10];

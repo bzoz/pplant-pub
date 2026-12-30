@@ -282,5 +282,5 @@ export const note = (c, name, about, group, lo, hi, id) => c.hits.push({ id: nul
 /** Wszystko, co nie nalezy do jednego elementu z rysunku. */
 export function furnish(c) {
   if (c.well) drywell(c, c.well);
-  if (!c.M.hull && !c.M.engine) shield(c);
+  if (!c.M.hull && !c.M.engine && !c.zgodna) shield(c);
 }

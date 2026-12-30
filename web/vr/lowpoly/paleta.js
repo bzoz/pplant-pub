@@ -13,10 +13,10 @@ export const latarnie = { uKin: { value: Array.from({ length: 6 }, () => new THR
 /** Lampy pod okapem: oprawy na scianach budynkow, a ich swiatlo na murze liczy shader. `lit` to farba lampy. */
 export function kinkiety(c, lit) {
   latarnie.uKin.value.forEach((v, i) => { const h = c.houses[i]; h ? v.set(h.x0, h.x1, h.D, h.top) : v.set(0, 0, 0, 0); }); const s = c.s;
-  for (const { x0, x1, D, top } of c.houses) {
-    const row = (len, at) => { const n = Math.max(1, Math.round(len / 92)); for (let k = 0; k < n; k++) at(len * (k + 0.5) / n); }, one = (a, b) => s.box(a, b, lit), y = top - 27;
-    row(x1 - x0, u => { for (const e of [-1, 1]) one([x0 + u - 13, y, e > 0 ? D + 1 : -D - 9], [x0 + u + 13, y + 4, e > 0 ? D + 9 : -D - 1]); });
-    row(2 * D, u => { one([x0 - 9, y, u - D - 13], [x0 - 1, y + 4, u - D + 13]); one([x1 + 1, y, u - D - 13], [x1 + 9, y + 4, u - D + 13]); });
+  for (const { x0, x1, D, top, los } of c.houses) {
+    const row = (len, at) => { const n = Math.max(1, Math.round(len / 92)); for (let k = 0; k < n; k++) at(len * (k + 0.5) / n); }, one = (a, b, name, u) => s.with(los ? los(name, u) : null, () => s.box(a, b, lit)), y = top - 27;
+    row(x1 - x0, u => { for (const e of [-1, 1]) one([x0 + u - 13, y, e > 0 ? D + 1 : -D - 9], [x0 + u + 13, y + 4, e > 0 ? D + 9 : -D - 1], e > 0 ? 'f' : 'b', u); });
+    row(2 * D, u => { one([x0 - 9, y, u - D - 13], [x0 - 1, y + 4, u - D + 13], 'l', u); one([x1 + 1, y, u - D - 13], [x1 + 9, y + 4, u - D + 13], 'r', u); });
   }
 }
 

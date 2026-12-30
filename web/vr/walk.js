@@ -14,6 +14,8 @@ import { Forma } from './wnetrza/forma.js';
 import { B } from './wnetrza/czesci.js';
 import { Obcy } from './wnetrza/obcy.js';
 import { Teren } from './wnetrza/teren.js';
+import { Model } from './wnetrza/model.js';
+import { zgodna } from './zgodnie.js';
 import { Hud } from './wnetrza/hud.js';
 import { Rece } from './wnetrza/rece.js';
 import { Szum } from './wnetrza/szum.js';
@@ -35,7 +37,7 @@ export class Spacer {
   constructor(app) {
     this.app = app; this.on = false; this.sale = new Map(); this.scena = new THREE.Scene(); this.swiat = new THREE.Group(); this.scena.add(this.swiat); this.kamera = new THREE.PerspectiveCamera(66, 1, 0.06, 260); this.kamera.rotation.order = 'YXZ';
     this.p = V(); this.pochyl = V(); this.nad = null; this.yaw = 0; this.pitch = 0; this.v = V(); this.klatka = 0; this.lampy = new Lampy(); this.klawisze = new Set(); this.drzwi = new Map(); this.opcje = { winieta: true, plynnie: true, ...JSON.parse(localStorage.getItem('elektrownia-spacer') ?? '{}') };
-    this.hud = new Hud(this); this.rece = new Rece(this); this.szum = new Szum(this); this.teren = new Teren(this); this.skutki = new Skutki(this); this.okno = new Okno(this); this.wstrzas = new Wstrzas(this);
+    this.hud = new Hud(this); this.rece = new Rece(this); this.szum = new Szum(this); this.teren = this.ziemia = new Teren(this); this.skutki = new Skutki(this); this.okno = new Okno(this); this.wstrzas = new Wstrzas(this);
   }
   get vr() { return !!this.app.xr?.mode; }
   get renderer() { return this.app.renderer; }
@@ -50,12 +52,14 @@ export class Spacer {
     if (this.wchodzi) return; const p = powod(this.app); if (p) { this.hud.uwaga(tr(p)); return false; } this.wchodzi = true;
     try {
       this.hud.zaslona(tr('Otwieram elektrownię…'), 0); const id = `${this.app.plant.layout.name}|${this.app.plant.layout.fuel}`; if (this.id !== id || this.dla !== this.renderer) { this._wyrzuc(); this.id = id; this.dla = this.renderer; }
-      this.dane ??= this._dane(); this.jezyk ??= isEnglish(); this.plan ??= plan(this.dane.kind, this.dane.moc, this.dane.turbina, this.dane.strona); cel ??= start(this.plan); if (!this.plan[cel[0]] && cel[0] !== 'teren') cel = [Object.keys(this.plan)[0], 'wejscie'];
-      await this._czcionki(); await faktury(this.renderer, q => this.hud.zaslona(null, 0.4 * q)); if (this.wrak()) cel = ['teren', 'brama']; if (cel[0] !== 'teren') await this.sala(cel[0]); this.hud.zaslona(null, 0.7);
-      if (!tier.light) { const l = Object.keys(this.plan); let k = 0; for (const s of l) { await this.sala(s).catch(e => console.error(s, e)); this.hud.zaslona(null, 0.7 + 0.3 * ++k / l.length); } }
+      this.dane ??= this._dane(); this.jezyk ??= isEnglish(); this._teren(); const po = this.teren.model; this.plan ??= (p => po ? this.teren.plan(p) : p)(plan(this.dane.kind, this.dane.moc, this.dane.turbina, this.dane.strona)); cel ??= po ? this.teren.start : start(this.plan); if (!this.plan[cel[0]] && cel[0] !== 'teren') cel = [Object.keys(this.plan)[0], 'wejscie'];
+      await this._czcionki(); if (!po) await faktury(this.renderer, q => this.hud.zaslona(null, 0.4 * q)); if (this.wrak()) cel = ['teren', 'brama']; if (cel[0] !== 'teren') await this.sala(cel[0]); this.hud.zaslona(null, 0.7);
+      if (!tier.light && !po) { const l = Object.keys(this.plan); let k = 0; for (const s of l) { await this.sala(s).catch(e => console.error(s, e)); this.hud.zaslona(null, 0.7 + 0.3 * ++k / l.length); } }
       if (!this.on) this._wlacz(); this._stan(0); this.skocz(cel[0], cel[1], true); this.hud.zaslona(''); return true;
     } catch (e) { console.error(e); this.hud.zaslona(''); this.hud.uwaga(tr('Nie udało się wejść do środka. Spróbuj jeszcze raz.')); if (this.on) this.wyjdz(); return false; } finally { this.wchodzi = false; }
   }
+  /** W elektrowni zgodnej ze schematem chodzi sie po samym modelu, w pozostalych po osobnych salach. */
+  _teren() { const t = zgodna(this.app.plant.layout) && (this.poModelu ??= new Model(this)).przygotuj() ? this.poModelu : this.ziemia; if (t !== this.teren) { this.teren.koniec(); this.teren = t; } }
   async _czcionki() { await Promise.race([Promise.all([500, 600].map(w => document.fonts.load(`${w} 20px Barlow`, 'ąŻ1'))), new Promise(r => setTimeout(r, 1500))]).catch(() => {}); }
   _wlacz() { this.on = true; this.wstrzas.dispose(); this.hud.pokaz(true); document.body.classList.add('spacer'); this.scena.background = new THREE.Color(0x050607); this._sluchaj(true); this.app.card.hide(); this.app.focus = null; this.app._mark?.(null); if (this.vr) this.rece.wejscie(); this.app.walked?.(true); }
   /** Wraca do widoku z zewnatrz. */
@@ -73,7 +77,7 @@ export class Spacer {
   /** Sala o tym kluczu, wczytana. */
   async sala(k) {
     const s = this.sale.get(k); if (s) return s.obietnica; const q = this.plan[k]; if (!q) throw new Error(`nie ma sali ${k}`);
-    const o = { obietnica: (async () => { const p = q.obcy ? await Obcy.wczytaj(this, q, this.dane.kind) : await new Pokoj(this.renderer, k, (await import(`./wnetrza/${q.plik}.js`))[q.fn], q.o, { mapa: q.mapa, dane: this.dane, odbita: q.odbita }).wczytaj(); p.klucz = k; this.sale.set(k, p); p.obietnica = Promise.resolve(p); this.swiat.add(p.root); p.root.visible = false; if (p.odbij) { this._stan(10); p.odbij(); } return p; })() }; this.sale.set(k, o);
+    const o = { obietnica: (async () => { await faktury(this.renderer); const p = q.obcy ? await Obcy.wczytaj(this, q, this.dane.kind) : await new Pokoj(this.renderer, k, (await import(`./wnetrza/${q.plik}.js`))[q.fn], q.o, { mapa: q.mapa, dane: this.dane, odbita: q.odbita }).wczytaj(); p.klucz = k; this.sale.set(k, p); p.obietnica = Promise.resolve(p); this.swiat.add(p.root); p.root.visible = false; if (p.odbij) { this._stan(10); p.odbij(); } return p; })() }; this.sale.set(k, o);
     try { return await o.obietnica; } catch (e) { this.sale.delete(k); throw e; }
   }
   get pokoj() { return this.sale.get(this.tu); }
@@ -145,11 +149,11 @@ export class Spacer {
     const s = Math.hypot(q.x - od.x, q.z - od.z); this.p.x = q.x; this.p.z = q.z; this.cel = q.y; return s;
   }
   _ruch(dt) {
-    const k = this.klawisze, s = this.tu === 'teren' ? 1.6 : 1, w = V(); if (!this.vr) { const x = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0), y = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0); if (x || y) { this.idzie = this.patrzy = this.nad = null; w.set(x, 0, -y).normalize().applyAxisAngle(UP, this.yaw).multiplyScalar((k.has('ShiftLeft') || k.has('ShiftRight') ? BIEG : IDZ) * s); } }
+    const zamiar = this.idzie, k = this.klawisze, s = this.tu === 'teren' ? this.teren.tempo : 1, w = V(); if (!this.vr) { const x = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0), y = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0); if (x || y) { this.idzie = this.patrzy = this.nad = null; w.set(x, 0, -y).normalize().applyAxisAngle(UP, this.yaw).multiplyScalar((k.has('ShiftLeft') || k.has('ShiftRight') ? BIEG : IDZ) * s); } }
     if (this.patrzy) { const q = this.patrzy, x = q.o.x - this.p.x, z = q.o.z - this.p.z, L = Math.hypot(x, z), cel = Math.atan2(-x, -z), kat = Math.atan2(Math.sin(cel - this.yaw), Math.cos(cel - this.yaw)), up = Math.atan2(q.o.y - this.p.y - OKO, L) - this.pitch, e = 1 - Math.exp(-dt * 3.2); this.yaw += kat * e; this.pitch += up * e; if (!this.idzie && (q.t += dt) > 0.2 && (q.t > 1.6 || Math.abs(kat) + Math.abs(up) < 0.01)) this.patrzy = null; }
     if (this.idzie?.dalej?.length && Math.hypot(this.idzie.p.x - this.p.x, this.idzie.p.z - this.p.z) < 0.22) this.idzie.p = this.idzie.dalej.shift();
     if (this.idzie) { const d = V().subVectors(this.idzie.p, this.p); d.y = 0; const L = d.length(); if (L < 0.12 || this.idzie.stoi > 0.5) this.idzie = null; else w.copy(d).multiplyScalar(Math.min(1, L * 2.2) * Math.min(BIEG, 1.6 + L * 0.35) * s / L); }
-    if (this.vr) w.add(this.rece.ruch); this.v.lerp(w, 1 - Math.exp(-dt * 11)); if (this.v.lengthSq() > 1e-4) { const d = this.v.length() * dt, szedl = this.przesun(this.v.x * dt, this.v.z * dt); if (this.idzie) this.idzie.stoi = szedl < d * 0.25 ? this.idzie.stoi + dt : 0; this.szum.krok(szedl); this.rece.przesuniety(); }
+    if (this.vr) w.add(this.rece.ruch); if (this.tu === 'teren' && this.teren.wspinaj?.(dt, w, zamiar)) return; this.v.lerp(w, 1 - Math.exp(-dt * 11)); if (this.v.lengthSq() > 1e-4) { const d = this.v.length() * dt, szedl = this.przesun(this.v.x * dt, this.v.z * dt); if (this.idzie) this.idzie.stoi = szedl < d * 0.25 ? this.idzie.stoi + dt : 0; this.szum.krok(szedl); this.rece.przesuniety(); }
     const h = this.podloga(this.p.x, this.p.z, this.p.y + 0.05); if (h !== null) this.p.y += (h - this.p.y) * (1 - Math.exp(-dt * 13)); if (this.tu !== 'teren') this._przejdz();
   }
   /** Za polowa muru gracz jest juz w sasiedniej sali. */
@@ -159,7 +163,7 @@ export class Spacer {
   }
   /** Gdzie na podloge trafia promien: `{p, dal}` albo `null`. Mury zaslaniaja. */
   wskaz(o, d, max = 40) {
-    const mury = this.tu === 'teren' ? this.teren.mury : this.pokoj.mury; let t0 = max, mur = false; for (const m of mury) { const t = promien(m, o, d); if (t !== null && t < t0) { t0 = t; mur = true; } }
+    const mury = this.tu === 'teren' ? this.teren.mury : this.pokoj.mury; let t0 = max, mur = false; for (const m of mury) { if (m.b) continue; const t = promien(m, o, d); if (t !== null && t < t0) { t0 = t; mur = true; } }
     if (this.tu === 'teren') return this.teren.wskaz(o, d, t0); let best = null; for (const q of this.pokoj.podlogi) { const a = V(q.c, 0, q.s), L = q.dy ? q.dy / (2 * (q.os === 'z' ? q.hz : q.hx)) : 0, n = V(-L * (q.os === 'z' ? -q.s : q.c), 1, -L * (q.os === 'z' ? q.c : q.s)), c = V(q.x, q.y + q.dy / 2, q.z), v = d.dot(n); if (v > -1e-4) continue; const t = c.sub(o).dot(n) / v; if (t < 0 || t > t0 || best && t > best.dal) continue; const x = o.x + d.x * t - q.x, z = o.z + d.z * t - q.z; if (q.r ? Math.hypot(x, z) > q.r || q.bez?.some(b => x + q.x > b[0] && x + q.x < b[2] && z + q.z > b[1] && z + q.z < b[3]) : Math.abs(x * a.x + z * a.z) > q.hx || Math.abs(z * a.x - x * a.z) > q.hz) continue; best = { p: V(o.x + d.x * t, o.y + d.y * t, o.z + d.z * t), dal: t }; }
     if (!best && mur) { const p = o.clone().addScaledVector(d, t0 - 0.5), h = this.podloga(p.x, p.z, this.p.y + 0.1, this.pokoj, 0.6, 3); if (h !== null) best = { p: V(p.x, h, p.z), dal: t0 }; } return best;
   }
@@ -187,7 +191,7 @@ export class Spacer {
   /** Promien od oka przez punkt ekranu (albo przez srodek). */
   promien(x, y) { const f = this.app.field, n = x === undefined ? V(0, 0, 0.5) : V((x - f.x) / f.w * 2 - 1, 1 - (y - f.y) / f.h * 2, 0.5), c = this.tu === 'teren' ? this.app.camera : this.kamera; c.updateMatrixWorld(); const o = V().setFromMatrixPosition(c.matrixWorld), d = n.unproject(c).sub(o).normalize(); if (this.tu === 'teren') { o.copy(this.p); o.y += OKO; } return [o, d]; }
   /** Stukniecie: uzywa tego, co pod palcem, a jak nic tam nie ma, idzie w to miejsce. */
-  tup(x, y) { const [o, d] = this.promien(x, y); if (this.uzyj(o, d)) return; const c = this.wskaz(o, d); if (c) { this.idzie = { p: c.p, stoi: 0 }; this.patrzy = this.nad = null; this.hud.cel(x, y); } }
+  tup(x, y) { const [o, d] = this.promien(x, y); if (this.uzyj(o, d)) return; const c = this.wskaz(o, d); if (c) { this.idzie = { p: c.p, stoi: 0, drabina: c.drabina }; this.patrzy = this.nad = null; this.hud.cel(x, y); } }
   /** Przyciski i przelaczniki w zasiegu reki: na razie ma je nastawnia. */
   uzyj(o, d) { if (!o) [o, d] = this.promien(); const p = this.pokoj; if (!p?.pick) return false; if (!this.vr && this._podejdz(p, o, d)) return true; const a = p.pick(o, d); if (!a) return false; a.act?.(); this.szum.pstryk(); return true; }
   /** Przyrzad dalej niz na wyciagniecie reki: gracz podchodzi do niego dookola mebli i patrzy na niego. Oddaje, czy stukniecie bylo w przyrzad, na ktory jeszcze za wczesnie. */
@@ -196,7 +200,12 @@ export class Spacer {
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) { this.mrok(1).then(() => { this._stoi(V(...m.pos), m.yaw); this.pitch = m.pitch; this.nad = cel; this.mrok(0); }); return true; } const [p0, ...dalej] = l.map(q => V(q[0], 0, q[1])); this.idzie = { p: p0, dalej, stoi: 0 }; this.patrzy = { o: cel, t: 0 }; this.nad = cel; return true;
   }
   /** Lista miejsc do skoku: [sala, miejsce, nazwa]. */
-  lista() { return spisMiejsc(this.plan, this.dane.kind, (s, m) => s === 'teren' ? this.teren.ma(m) : this.sale.get(s)?.d ? m in this.sale.get(s).d.miejsca : undefined); }
+  lista() { return [...(this.teren.lista?.() ?? []), ...spisMiejsc(this.plan, this.dane.kind, (s, m) => s === 'teren' ? this.teren.ma(m) : this.sale.get(s)?.d ? m in this.sale.get(s).d.miejsca : undefined).filter(([s]) => s !== 'teren' || !this.teren.model)]; }
+  /** Sala, w ktorej slychac i widac gracza; na modelu mowi to jego polozenie. */
+  get gdzie() { return this.tu === 'teren' ? this.teren.sala ?? 'teren' : this.tu; }
+  /** Polozenie do zapamietania na czas zmiany wygladu i powrot do niego. */
+  zapis() { return (this.tu === 'teren' && this.teren.zapis?.() || this.p).toArray(); }
+  postaw(p) { if (this.tu === 'teren' && this.teren.postaw) this.teren.postaw(V(...p)); else this.p.fromArray(p); }
 }
 
 /** Odleglosc, na ktorej promien wchodzi w mur. */

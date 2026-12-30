@@ -12,7 +12,7 @@ export class Obcy {
     try {
       const m = await import('../sterownia.js'); if (m.hasRoom && !m.hasRoom(kind)) throw null; const app = spacer.app, order = { scram: () => app.scram(), setPower: v => app.setPower(v), again: () => app.again(), fault: k => app.fault(k), setPace: v => app.setPace(v) };
       return new Obcy(spacer, q, await m.sterownia({ THREE, kind, order, quality: tier.light ? 'lite' : 'full', sound: app.sound }));
-    } catch (e) { if (e && !/sterownia|import|fetch/i.test(e.message ?? '')) console.error(e); const z = await import(`./${q.plik}.js`); return new Pokoj(spacer.renderer, 'sterownia', z[q.fn], q.o, { mapa: q.mapa, dane: spacer.dane }).wczytaj(); }
+    } catch (e) { if (e && !/sterownia|import|fetch/i.test(e.message ?? '')) console.error(e); const z = await import(`./${q.plik}.js`), p = await new Pokoj(spacer.renderer, 'sterownia', z[q.fn], q.o, { mapa: q.mapa, dane: spacer.dane }).wczytaj(), d = p.d.drzwi.korytarz; if (q.wyjscie && d) p.d.przejscia = [{ pos: d.pos, n: d.n, do: q.wyjscie }]; return p; }
   }
   constructor(spacer, q, s) {
     this.styl = !!K; this.s = s; this.sp = spacer; this.app = spacer.app; this.root = new THREE.Group(); this.root.matrixAutoUpdate = false; this.root.add(s.group); this.ready = true; const p = s.spawn.pos, D = s.door, n = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), D.yaw);

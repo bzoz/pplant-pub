@@ -242,17 +242,7 @@ impl<'a> Scene<'a> {
     }
     /// Gdzie jest hak, gdy maszyna sama wymienia kasete na zlecenie z mapy rdzenia.
     fn busy_hook(&self, h: &Hall) -> Option<(V2, Option<Load>)> {
-        let p = self.run?.0;
-        let (x, old, done) = p.changing?;
-        let (q, u, n, nx) = (&h.site, h.site.u, h.core.len(), p.core.nx);
-        let g = (0..n).find(|g| (g * nx / n..(g + 1) * nx / n).contains(&x))?;
-        let (from, to) = (h.place(Spot::Core(g)), h.place(Spot::Rack(SAFE + 1)));
-        let (t, fresh) = ((done as f32 * 2.0).fract(), done >= 0.5);
-        // Najpierw wyjmuje zuzyta kasete, odwozi ja do basenu i wraca ze swieza.
-        let (side, down) = if t < 0.4 { (if fresh { 1.0 - t / 0.4 } else { 0.0 }, 0.0) } else { (if fresh { 0.0 } else { ((t - 0.7) / 0.3).max(0.0) }, 1.0 - ((t - 0.55).abs() / 0.15).min(1.0)) };
-        let held = if fresh { t < 0.55 } else { t >= 0.55 };
-        let rod = Rod { burn: if fresh { 0.0 } else { old }, age: 0.05, broken: false, checked: true };
-        Some(([(from[0] + (to[0] - from[0]) * side) * u, (q.rail[2] + (from[1] - q.rail[2]) * down) * u], held.then_some(Load::Fuel(rod))))
+        serving(self.run?.0, h)
     }
 
     // ---------------------------------------------------------------- kasety, pojemniki i czesci
@@ -717,7 +707,21 @@ impl<'a> Scene<'a> {
     }
 }
 
+/// Hak maszyny, ktora sama wymienia kasete: polozenie w jednostkach rysunku i to, co niesie.
+pub(crate) fn serving(p: &Plant, h: &Hall) -> Option<(V2, Option<Load>)> {
+    let (x, old, done) = p.changing?;
+    let (q, u, n, nx) = (&h.site, h.site.u, h.core.len(), p.core.nx);
+    let g = (0..n).find(|g| (g * nx / n..(g + 1) * nx / n).contains(&x))?;
+    let (from, to) = (h.place(Spot::Core(g)), h.place(Spot::Rack(SAFE + 1)));
+    let (t, fresh) = ((done as f32 * 2.0).fract(), done >= 0.5);
+    // Najpierw wyjmuje zuzyta kasete, odwozi ja do basenu i wraca ze swieza.
+    let (side, down) = if t < 0.4 { (if fresh { 1.0 - t / 0.4 } else { 0.0 }, 0.0) } else { (if fresh { 0.0 } else { ((t - 0.7) / 0.3).max(0.0) }, 1.0 - ((t - 0.55).abs() / 0.15).min(1.0)) };
+    let held = if fresh { t < 0.55 } else { t >= 0.55 };
+    let rod = Rod { burn: if fresh { 0.0 } else { old }, age: 0.05, broken: false, checked: true };
+    Some(([(from[0] + (to[0] - from[0]) * side) * u, (q.rail[2] + (from[1] - q.rail[2]) * down) * u], held.then_some(Load::Fuel(rod))))
+}
+
 /// Jak mocno kaseta swieci w wodzie: okolo 1 prosto z rdzenia, po latach ledwo.
-fn fierce(r: &Rod, span: f64) -> f32 {
+pub(crate) fn fierce(r: &Rod, span: f64) -> f32 {
     (r.heat(span) / 400.0).powf(0.35).min(1.3) as f32
 }

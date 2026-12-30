@@ -1,6 +1,6 @@
 // Jedna elektrownia: siatki, przekroje i stan z modelu przepisywany co klatke na karte graficzna.
 import * as THREE from 'three';
-import { shared, solidMaterial, clipped, Light } from './look.js';
+import { shared, fate, solidMaterial, clipped, Light, OTWORY } from './look.js';
 import { tier } from './tier.js';
 import { Soft } from './soft.js';
 import { dress } from './climb.js';
@@ -9,6 +9,10 @@ import { GROUP } from './solid.js';
 import { Chunks, LIMIT, many } from './chunks.js';
 import { partTable, Havoc } from './havoc.js';
 import { makeShelter } from './shelter.js';
+import { makeBlask } from './paliwo.js';
+import { przeszkody } from './pomosty.js';
+import { pomosty } from './uklad.js';
+import { znaczniki, materialSpaceru } from './otuliny.js';
 import { makeRibbons, makeWater, makeCore, makePlume, makeDrops, makeLeds, makeFlame } from './fluid.js';
 
 export const CUTS = ['walls', 'containment', 'vessel', 'gear', 'pipes'];
@@ -35,10 +39,11 @@ export class Plant {
   /** Zamienia elektrownie; `model` to program z gry, a jego `read` przepisuje stan do podanej tablicy. */
   set(model) {
     // Materialy starej elektrowni ida do kosza po pierwszym obrazie nowej, zeby karta nie kompilowala tych samych programow od nowa.
+    this.spaceruj(null); this.kladki = undefined; this.kladka = null; this.wSpacerze = [];
     this.body.children.slice().forEach(m => { this.body.remove(m); m.geometry.dispose(); (this.worn ??= []).push(m.material); });
     this.model?.free();
     this.model = model;
-    const L = this.layout = JSON.parse(model.layout()); const c = this.c = build(L);
+    const L = this.layout = JSON.parse(model.layout()); const c = this.c = build(L); shared.uJasno.value = c.zgodna ? 1 : 0;
     const { index, list } = c.s.chunks(tier.cell); this.chunks = new Chunks(list);
     this.still = many(new THREE.Mesh(c.s.geometry(index), solidMaterial()), 2 * list.length);
     this.moving = new THREE.Mesh(c.m.geometry(c.s.parts.length - 1), solidMaterial(0, true));
@@ -54,7 +59,7 @@ export class Plant {
     this.S = new Float32Array(rows * 256);
     shared.uState.value?.dispose();
     this.texture = shared.uState.value = new THREE.DataTexture(this.S, 64, rows, THREE.RGBAFormat, THREE.FloatType);
-    this.kinds = [makeCore(c), makeRibbons(c), makeWater(c), makeLeds(c), makeDrops(c), makeFlame(c), makePlume(c), ...makeShelter(c)];
+    this.kinds = [makeCore(c), makeRibbons(c), makeWater(c), makeLeds(c), makeDrops(c), makeFlame(c), makePlume(c), makeBlask(c), ...makeShelter(c)];
     const meshes = [this.still, this.moving, ...this.extra.map(e => e?.mesh), ...this.kinds, ...(this.havoc = new Havoc(c, this.open)).meshes].filter(Boolean);
     for (const m of meshes) { m.frustumCulled = false; m.matrixAutoUpdate = false; this.body.add(m); }
     const b = c.box, s = b.getSize(new THREE.Vector3());
@@ -75,9 +80,9 @@ export class Plant {
   warm(draw) { this.cold = false; const back = this.havoc.rig(); draw(); back(); this.worn?.forEach(m => m.dispose()); this.worn = null; }
   /** Liczy cienie od nowa: przy nowej elektrowni i gdy przegladarka zgubi karte graficzna. */
   relight() {
-    const { c } = this, f = c.core, extra = this.extra.filter(Boolean), [stage, around] = this.extra;
+    const { c, kladka: kl } = this, f = c.core, extra = this.extra.filter(Boolean), [stage, around] = this.extra, widac = kl?.visible; if (kl) kl.visible = true;
     if (stage) stage.mesh.visible = !this.open; if (around) around.mesh.visible = this.open; this.light.open = this.open; this.light.wide = c.wide ?? null;
-    this.light.set([this.still, this.moving, ...extra.map(e => e.mesh)], c.box, c.lamps, f ? [f.cx, f.cy, 0, 150] : [0, -1e4, 0, 1], f ? [f.cx, 0, (c.M.find('vessel') ?? c.M.find('pool') ?? f).hw + 60] : [0, 0, 0], this.now, m => { const q = m === this.still ? this.chunks : extra.find(e => e.mesh === m)?.chunks; if (!q) return null; const d = many(new THREE.Mesh(m.geometry), q.list.length); q.whole(d); d.chunks = q; d.visible = m.visible; return d; });
+    this.light.set([this.still, this.moving, ...extra.map(e => e.mesh), ...(kl ? [kl] : [])], c.box, c.lamps, f ? [f.cx, f.cy, 0, 150] : [0, -1e4, 0, 1], f ? [f.cx, 0, (c.M.find('vessel') ?? c.M.find('pool') ?? f).hw + 60] : [0, 0, 0], this.now, m => { const q = m === this.still ? this.chunks : extra.find(e => e.mesh === m)?.chunks; if (!q) return null; const d = many(new THREE.Mesh(m.geometry), q.list.length); q.whole(d); d.chunks = q; d.visible = m.visible; return d; }); if (kl) kl.visible = widac;
   }
   /** Kanal wymiennika bierze ruch i cieplo od rur, ktore do niego wchodza. */
   _link(r) {
@@ -118,11 +123,19 @@ export class Plant {
     if (S[0] < (this.clock ?? 0) - 1e-3) this._fresh(); this.clock = S[0];
     c.drives.forEach((f, k) => { const o = c.free + k; S[o] = f(S, live, S[o]); });
     for (const f of this.links) f(S);
+    this._dziury(S);
     for (const r of c.ribbons) { const v = S[r.at]; S[r.phase] = (S[r.phase] + Math.sign(v) * Math.min(Math.abs(v), 240) * live) % 22800; }
     this.texture.needsUpdate = true;
     this.world.people(live, S[84]); this.world.weather(live, Math.max(S[88], this.gale ?? 0), S[28] > 0.5, (...a) => this.havoc.say(...a)); shared.uTime.value += live; this.slow = Math.max(0, this.slow - live, this.havoc.step(S, live)); if (this.havoc.scorch) this.world.u.uScorch.value.set(...this.havoc.scorch);
-    const b = Math.min(1.6, S[26]), hot = Math.min(1, Math.max(0, (S[11] - 1200) / 1500));
+    // Na schemacie wode w reaktorze widac po barwie jej ciepla, a blekit swieci tylko w samym rdzeniu.
+    const b = Math.min(1.6, S[26]) * (c.zgodna ? 0.3 : 1), hot = Math.min(1, Math.max(0, (S[11] - 1200) / 1500));
     shared.uGlow.value.setRGB(0.05 * b + 0.8 * hot, 0.32 * b + 0.17 * hot, 1.5 * b + 0.02 * hot);
+  }
+  /** Otwory w scianach: stale przejscia i te, ktore otwiera dopiero wymiana paliwa. Gdy przestawia sie dach albo rusza hak, cienie licza sie od nowa. */
+  _dziury(S) {
+    const l = this.c.otwory, h = this.c.hala, sa = l.map(o => !o.gdy || o.gdy(S)); if (!l.length && !h) return; const k = sa.join();
+    if (k !== this.klucz) { this.klucz = k; this.stale = 0.05; for (let n = 0; n < OTWORY; n++) { const o = sa[n] && l[n]; if (o) { shared.uOtwory.value[n].set(o.x0, o.y0, o.x1, o.y1); shared.uOtworyZ.value[n].set(o.z0, o.z1); } else shared.uOtwory.value[n].set(1, 0, 0, 0); } }
+    if (h) { const v = S[h.at + 4] * 1.3 + S[h.at + 5] + S[h.at + 35] + S[h.at + 33] + 50 * (S[h.at + 2] + S[h.at + 32] + S[h.at + 34]); if (Math.abs(v - (this.hak ?? v)) > 2) { this.hak = v; this.stale = 0.12; if (!tier.phone && performance.now() - (this.cien ?? 0) > 60) { this.cien = performance.now(); this.rusza = true; } } else this.hak ??= v; }
   }
   /** Gra pokazuje te elektrownie dopiero teraz albo po przerwie: ruiny i dym maja wygladac tak, jakby strona patrzyla od poczatku. */
   join() { this._read(); if (this.havoc.join(this.S)) this.flew = true; this.clock = this.S[0]; }
@@ -131,12 +144,30 @@ export class Plant {
   _fresh() { if (this.havoc.clear()) this.flew = true; this.slow = 0; }
   toggle(k, v = !this.on[k]) { this.on[k] = v; }
   all(v) { for (const k of CUTS) this.on[k] = v; }
+  // ---- Spacer po modelu ------------------------------------------------------------------------------------------
+  /** Pomosty, schody i mury dla spaceru; powstaja raz, przy pierwszym wejsciu. Swiatlo na nie pada, ale same cienia nie rzucaja, bo z zewnatrz ich nie ma. */
+  pomosty() {
+    if (this.kladki !== undefined) return this.kladki; const k = this.kladki = pomosty(this.c); if (!k) return null; przeszkody(this.c, k); const m = this.kladka = new THREE.Mesh(znaczniki(k, k.s.geometry()), materialSpaceru(this.c.M.floor)); k.s = null; m.userData.bezCienia = true; clipped(m); this.doklej(m); this.relight(); return k;
+  }
+  /** To, co widac tylko w spacerze. */
+  doklej(m) { m.frustumCulled = false; m.matrixAutoUpdate = false; m.visible = !!this.tryb; this.wSpacerze.push(m); this.body.add(m); }
+  wyrzuc(m) { this.wSpacerze = this.wSpacerze.filter(q => q !== m); this.body.remove(m); m.geometry.dispose(); m.material.dispose(); }
+  /**
+   * `dom`: gracz stoi w srodku i wszystko wokol niego jest cale i zamkniete; tylko swiatlo liczy sie dalej jak dla makiety otwartej od przodu.
+   * `dwor`: pod golym niebem wszystko stoi cale. `null`: koniec spaceru. `zaraz` pomija plynne przejscie.
+   */
+  spaceruj(tryb, zaraz = false, pomosty = true) {
+    const c = this.c; if (tryb && !this.tryb) { this.przedtem = { on: { ...this.on }, plane: this.plane }; this.plane = this.now = 0; fate.uCut.value = Float32Array.from(shared.uCut.value); }
+    if (!tryb) { if (!this.tryb) return; this.tryb = null; if (c) c.spacer = false; fate.uCut.value = shared.uCut.value; Object.assign(this.on, this.przedtem.on); this.plane = this.now = this.przedtem.plane; for (const k of CUTS) this.t[k] = this.on[k] ? 1 : 0; for (const m of this.wSpacerze) m.visible = false; if (this.S) { this._dziury(this.S); this._cut(); this.stale = 0.02; this.light.cast(); } return; }
+    const zmiana = tryb !== this.tryb; this.tryb = tryb; c.spacer = pomosty; for (const m of this.wSpacerze) m.visible = pomosty; if (!zmiana && !zaraz) return; this.all(tryb === 'dom'); if (zaraz) { for (const k of CUTS) this.t[k] = this.on[k] ? 1 : 0; this._dziury(this.S); this._cut(); if (zmiana) { this.light.cast(); this.stale = 0.02; } }
+  }
   _cut() {
-    for (const k of CUTS) { const t = this.t[k], f = this.front[k], z = f + (Math.max(-f, Math.min(this.now, f - 1)) - f) * ease(t); shared.uCut.value[GROUP[k]] = t <= 0 ? 1e6 : z; }
+    for (const k of CUTS) { const t = this.t[k], f = this.front[k], z = f + (Math.max(-f, Math.min(this.now, f - 1)) - f) * ease(t); fate.uCut.value[GROUP[k]] = t <= 0 ? 1e6 : z; }
     // Stropy ida za sciana, ale nie spod maszyn, ktore stoja na nich cale.
-    const C = shared.uCut.value, deep = Math.min(C[GROUP.gear], 95); C[GROUP.floor] = Math.max(C[GROUP.walls], deep); C[GROUP.base] = Math.max(C[GROUP.containment], deep);
+    const C = fate.uCut.value, deep = Math.min(C[GROUP.gear], 95); C[GROUP.floor] = Math.max(C[GROUP.walls], deep); C[GROUP.base] = Math.max(C[GROUP.containment], deep);
     // Ziemia pod budynkiem otwiera sie dopiero, gdy wszystko nad nia jest przeciete.
-    C[GROUP.slab] = this.open ? Math.max(C[GROUP.walls], C[GROUP.containment], C[GROUP.vessel], C[GROUP.gear]) : 1e6; this.world.dig(C[GROUP.slab]);
+    C[GROUP.slab] = this.open ? Math.max(C[GROUP.walls], C[GROUP.containment], C[GROUP.vessel], C[GROUP.gear]) : 1e6; this.world.dig(this.tryb ? 1e6 : C[GROUP.slab]);
+    if (this.tryb) shared.uCut.value.fill(1e6);
   }
   /** Plynne przejscie przekrojow; cien idzie za nim w kazdej klatce, a swiatlo rozproszone na koniec. */
   tick(dt, count) {
@@ -148,7 +179,7 @@ export class Plant {
     if (moved) { this._cut(); shared.uMaskZ.value = 1e9; this.stale = 0.12; } else if (land) this.stale = 0.02;
     // Obrys ciecia opisuje to, co stoi: dopoki cos leci, nikt go nie czyta.
     if (fly) shared.uMaskZ.value = 1e9;
-    if (moved || fly || land) this.light.cast();
+    const rusza = this.rusza; this.rusza = false; if (moved || fly || land || rusza) this.light.cast();
     else if (this.stale > 0) { if ((this.stale -= dt) <= 0) { this.light.start(); this.light.section(this.now); } }
     else this.light.tick(dt, tier.light ? 1 : count);
     this.havoc.sway(this.body.position);

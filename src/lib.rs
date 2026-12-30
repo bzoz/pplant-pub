@@ -42,4 +42,5 @@ pub mod touch;
 pub mod tr;
 pub mod trial;
 pub mod vr;
+mod vr_hall;
 pub mod wreck;

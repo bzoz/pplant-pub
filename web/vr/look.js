@@ -4,6 +4,9 @@ import * as THREE from 'three';
 import { Shader, tier } from './tier.js';
 import { K } from './styl.js';
 
+/** Ile najwyzej otworow maja sciany; `dziury.sa` wlacza je w shaderach nastepnej elektrowni. */
+export const OTWORY = 12;
+export const dziury = { sa: false };
 /** Wspolne dla wszystkich materialow; `uCut[g]` to polozenie plaszczyzny ciecia grupy `g` (GROUP w `solid.js`). */
 export const shared = {
   uCut: { value: new Float32Array(9).fill(1e6) },
@@ -18,6 +21,8 @@ export const shared = {
   uFill: { value: new THREE.Color(0.30, 0.38, 0.52) },
   uLamps: { value: 1 }, uAmb: { value: new THREE.Color(1, 1, 1) }, uRuin: { value: 0 },
   uGlow: { value: new THREE.Color(0, 0, 0) },
+  // Woda i para w barwach schematu 2D: tylko w elektrowniach, ktore maja byc z nim zgodne (`zgodnie.js`).
+  uJasno: { value: 0 },
   // Swiat dookola: dwa zdjecia nieba i przejscie miedzy nimi (x), obrot (y), jasnosc (z), a w ma byc 1, gdy swiat jest; barwa nieba, ziemi w odbiciach i mgly z gestoscia.
   uSkyA: { value: null }, uSkyB: { value: null }, uEnv: { value: new THREE.Vector4(0, 0, 1, 0) }, uSkyT: { value: new THREE.Color(1, 1, 1) }, uGround: { value: new THREE.Color(0.1, 0.1, 0.08) }, uVeil: { value: new THREE.Vector4(0, 0, 0, 0) },
   // Ile swiatla pada na pare i dym.
@@ -31,11 +36,13 @@ export const shared = {
   uMask: { value: null }, uMaskA: { value: new THREE.Vector4() }, uMaskZ: { value: 1e9 },
   uState: { value: null },
   uTime: { value: 0 },
+  // Otwory w scianach i w obudowie (tylko w modelu zgodnym ze schematem): x0, y0, x1, y1 i zakres z; pusty ma x0 > x1.
+  uOtwory: { value: Array.from({ length: OTWORY }, () => new THREE.Vector4(1, 0, 0, 0)) }, uOtworyZ: { value: Array.from({ length: OTWORY }, () => new THREE.Vector2()) },
   ...K?.uniforms,
 };
 
 /** Swiatlo pory dnia, zanim awaria zgasi lampy: ustawia je `world.js`, a nanosi `havoc.js`. `table` to pokoj z prawdziwym stolem. */
-export const base = { sun: [2.75, 2.4, 1.95], fill: [0.30, 0.38, 0.52], amb: [1, 1, 1], lamps: 1, table: true, rich: true };
+export const base = { sun: [2.75, 2.4, 1.95], fill: [0.30, 0.38, 0.52], amb: [1, 1, 1], lamps: 1, table: true, rich: true, dom: 0 }; // `dom`: 1, gdy gracz stoi w srodku modelu; oko przywyka do polmroku, wiec lampy i odbite swiatlo sa mocniejsze.
 
 /**
  * Plaszczyzna ciecia: karta odcina trojkaty sama (`gl_ClipDistance`), a gdy nie umie, piksele odrzuca shader.
@@ -158,6 +165,12 @@ vec3 lit(vec3 col, vec3 N, vec3 V, float rough, float metal, vec3 amb, float sun
 /** Swiatlo wspolne dla bryl, wody i pary. */
 export const LIGHT = K ? K.cienie.swiatlo(LAMPY) : LAMPY;
 
+/** Przejscia przez sciany i obudowe. Otwor nalezy do scian (grupy ponizej 1.5), wiec niczego innego nie wycina. */
+export const DZIURY = /* glsl */`
+#ifdef OTWORY
+uniform vec4 uOtwory[OTWORY]; uniform vec2 uOtworyZ[OTWORY];
+bool dziura(vec3 p) { for (int i = 0; i < OTWORY; i++) { vec4 q = uOtwory[i]; if (p.x > q.x && p.x < q.z && p.y > q.y && p.y < q.w && p.z > uOtworyZ[i].x && p.z < uOtworyZ[i].y) return true; } return false; }
+#endif`;
 export const FINISH = /* glsl */`
 #include <tonemapping_fragment>
 #include <colorspace_fragment>`;
@@ -167,11 +180,19 @@ export const STATE = /* glsl */`
 uniform highp sampler2D uState;
 vec4 state(int o) { int t = o >> 2; return texelFetch(uState, ivec2(t & 63, t >> 6), 0); }`;
 
+/** Barwa kasety po ulamku wypalenia, ta sama co `tint` w `scene_refuel.rs`. */
+export const WYPALENIE = /* glsl */`
+vec3 wypalenie(float t) { t = clamp(t > 1.5 ? t - 2. : t, 0., 1.) * 2.; return t < 1. ? mix(vec3(.482, .878, .541), vec3(.788, .541, .180), t) : mix(vec3(.788, .541, .180), vec3(.420, .227, .165), t - 1.); }`;
 /** Ruch czesci ze stanu modelu: `least` pomija to, co tylko sie kreci. Bryla bez `aMove` stoi. */
 const MOVE = /* glsl */`
 attribute vec4 aMove;
-${STATE}
+${STATE}${WYPALENIE}
 void move(inout vec3 P, inout vec3 N, float least) {
+  if (aMove.z > 4.5) {
+    // Suwnica i to, co nosi: cztery liczby obok siebie. 5 i 6: przesuniecie x, y i czy to widac; 7: lina od y do w (bryla ma wtedy wysokosc od 0 do 1).
+    vec4 q = state(int(aMove.w + .5)); P.x += q.x; if (aMove.z > 6.5 && aMove.z < 7.5) P.y = mix(q.y, q.w, P.y); else P.y += q.y;
+    if (q.z < .5) P = vec3(0., -1e5, 0.); return;
+  }
   if (aMove.z < least || least > 0. && aMove.z > 3.5) return;
   // aMove: srodek x i y, sposob ruchu, miejsce w tablicy stanu.
   float s = state(int(aMove.w + .5))[int(aMove.w + .5) & 3];
@@ -208,6 +229,10 @@ void main() {
   vBake = vec4(mix(texelFetch(uBakeA, t, 0).rgb, texelFetch(uBakeB, t, 0).rgb, uBakeMix) * uBakeK * uAmb + lamp.rgb * uLamps, lamp.a);
   vEye = (uInv * vec4(cameraPosition, 1.)).xyz;
   vTint.rgb *= mix(1., .58, flown);
+#ifdef MOVING
+  // Kaseta: zielona jest swieza, brazowa zuzyta, tak jak na schemacie.
+  if (aMove.z > 5.5 && aMove.z < 6.5) vTint.rgb = pow(wypalenie(state(int(aMove.w + .5)).w), vec3(2.2)) * vTint.r;
+#endif
   gl_Position = projectionMatrix * modelViewMatrix * vec4(P, 1.);${CLIPPED('P.z', 'cut')}
 }`;
 
@@ -217,6 +242,7 @@ uniform sampler2DArray uDetail; uniform vec3 uGlow, uFireC, uFlash; uniform vec4
 varying vec3 vP; varying vec3 vN; varying vec2 vUv; varying vec4 vTint; varying vec4 vBake;
 varying vec4 vSkin; varying vec3 vEye; varying float vCut;
 ${LIGHT}
+${DZIURY}
 const float TILE[14] = float[14](96., 72., 46., 120., 150., 90., 110., 190., 90., 60., 80., 48., 60., 700.);
 uniform float uUnit, uSea;
 vec3 bump(vec3 P, vec3 N, vec2 uv, vec2 g) {
@@ -245,7 +271,13 @@ void main() {
   if (!cap && abs(cut - uMaskZ) < .5 && vEye.z > cut) {
     vec2 q = vEye.xy + (vP.xy - vEye.xy) * (cut - vEye.z) / min(vP.z - vEye.z, -.001);
     cap = textureLod(uMask, q * uMaskA.xy + uMaskA.zw, 0.).r > .99;
+#ifdef OTWORY
+    if (cap && dziura(vec3(q, cut))) cap = false;
+#endif
   }
+#ifdef OTWORY
+  if (vSkin.w < 1.5 && dziura(cap ? vEye + (vP - vEye) * (cut - vEye.z) / min(vP.z - vEye.z, -.001) : vP)) discard;
+#endif
   vec3 P = vP, N = normalize(vN), col = vTint.rgb, amb = vBake.rgb; vec2 uv = vUv;
   float rough = vSkin.x / 255., metal = vSkin.y / 255., glow = vBake.a;
   if (!gl_FrontFacing) N = -N;
@@ -291,7 +323,7 @@ void main() {
 
 /** Material bryl. `base` to numer pierwszego wierzcholka siatki w teksturze wypieku. */
 export function solidMaterial(base = 0, moving = false) {
-  return new Shader(cutting({ vertexShader: K ? K.cienie.wierzcholki(VERT) : VERT, fragmentShader: K ? K.cienie.bryla(LIGHT, FINISH) : FRAG, side: THREE.DoubleSide, defines: moving ? { MOVING: 1 } : {}, uniforms: { ...shared, ...K?.latarnie, uBase: { value: base } } }));
+  return new Shader(cutting({ vertexShader: K ? K.cienie.wierzcholki(VERT) : VERT, fragmentShader: K ? K.cienie.bryla(LIGHT, FINISH, DZIURY) : FRAG, side: THREE.DoubleSide, defines: { ...(moving && { MOVING: 1 }), ...(dziury.sa && { OTWORY }) }, uniforms: { ...shared, ...K?.latarnie, uBase: { value: base } } }));
 }
 
 // ---- Cienie i swiatlo rozproszone ------------------------------------------------------------------------------
@@ -315,7 +347,7 @@ uniform vec4 uMaskA; uniform float uMaskZ; varying float vOver; varying float vS
 void main() {
   vec3 P = position, N = normal; move(P, N, 1.5); float cut = place(P, N);
   vOver = P.z - cut; vSteel = float(int(aSkin.z + .5) == 3); gl_Position = vec4((P.xy * uMaskA.xy + uMaskA.zw) * 2. - 1., 0., 1.);${CLIPPED('P.z', 'cut')}
-  if (abs(cut - uMaskZ) > .5) gl_Position = vec4(2., 2., 2., 1.);
+  if (abs(cut - uMaskZ) > .5 || aMove.z > 4.5) gl_Position = vec4(2., 2., 2., 1.);
 }`, fragment: /* glsl */`
 varying float vOver; varying float vSteel;
 void main() {
@@ -369,8 +401,11 @@ export function offscreen(renderer, to, f) {
   renderer.setClearColor(color, alpha);
 }
 
-/** To, od czego zalezy polozenie i ciecie wierzcholka. */
-const fate = { uCut: shared.uCut, uWreck: shared.uWreck, uParts: shared.uParts, uState: shared.uState };
+/**
+ * To, od czego zalezy polozenie i ciecie wierzcholka. Swiatlo ma wlasny wskaznik na ciecia: w spacerze po modelu sciany stoja cale, a cienie i swiatlo
+ * zostaja takie, jakie widac z zewnatrz, wiec w srodku jest jasno i niczego nie trzeba liczyc od nowa.
+ */
+export const fate = { uCut: { value: shared.uCut.value }, uWreck: shared.uWreck, uParts: shared.uParts, uState: shared.uState };
 
 export class Light {
   constructor(renderer) {
@@ -407,7 +442,7 @@ export class Light {
     this.scene = new THREE.Scene(); this.points = new THREE.Scene();
     let base = 0;
     for (const m of meshes) {
-      const d = draw?.(m) ?? new THREE.Mesh(m.geometry); d.material = this.solidDepth; d.frustumCulled = false; clipped(d); this.scene.add(d);
+      const d = draw?.(m) ?? new THREE.Mesh(m.geometry); d.material = this.solidDepth; d.frustumCulled = false; clipped(d); if (!m.userData.bezCienia) this.scene.add(d);
       const g = new THREE.BufferGeometry(); for (const k of ['position', 'normal', 'aSkin', 'aPart', 'aMove']) if (m.geometry.attributes[k]) g.setAttribute(k, m.geometry.attributes[k]);
       const p = new THREE.Points(g, new Shader({ vertexShader: GATHER.vertex, fragmentShader: GATHER.fragment, uniforms: { ...this.g, uBase: { value: base } }, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor, depthTest: false, depthWrite: false, transparent: true }));
       p.material.defaultAttributeValues = STAYS; p.frustumCulled = false; this.points.add(p);

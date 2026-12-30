@@ -36,6 +36,7 @@ mod dry;
 #[path = "scene_rbmk.rs"]
 mod rbmk;
 pub use refuel::tint;
+pub(crate) use refuel::{fierce, serving};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Look {

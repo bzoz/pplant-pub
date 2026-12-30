@@ -105,7 +105,7 @@ export function grounds(world) {
   const m = 9; fence([x0 + m, z0 + m], [x1 - m, z0 + m]); fence([x0 + m, z0 + m], [x0 + m, zr - 14]); fence([x1 - m, z0 + m], [x1 - m, zr - 14]);
   // Rozdzielnia za hala.
   if (hall && M.find('generator')) yard(world, s, hall, M.find('generator'), z0), c.keep = world.keep;
-  if (c.boxed && c.houses.some(h => h.kind === 'reactor') && M.fuel !== 'pool') { // Komin wentylacyjny.
+  if (c.boxed && !c.hala && c.houses.some(h => h.kind === 'reactor') && M.fuel !== 'pool') { // Komin wentylacyjny.
     const h = c.houses.find(q => q.kind === 'reactor'), x = h.x0 + 56, z = -h.D - 52, H = h.top + 120, st = [paint(0xd8d2c4, { rough: 0.8, tex: TEX.concrete }), paint(0xb4412f, { rough: 0.8, tex: TEX.concrete })];
     { const s = still, c = world; s.cyl([x, 0, z], [x, 26, z], 30, C.concrete, { n: 28, r1: 26 }); const n = 11, R = t => 21 - 9 * t; for (let q = 0; q < n; q++) s.cyl([x, 26 + (H - 26) * q / n, z], [x, 26 + (H - 26) * (q + 1) / n, z], R(q / n), st[q > n - 6 ? q % 2 : 0], { n: 28, r1: R((q + 1) / n) });
     c.vent = [x, H + 8, z]; s.cyl([x, H, z], [x, H + 1, z], 9, C.black, { n: 20 }); for (const q of [0.5, 0.82]) { s.revolve(ring(R(q), R(q) + 13, 0, 2.5), C.frame, { o: [x, 26 + (H - 26) * q, z], n: 24 }); } for (let q = 0; q < 3; q++) s.ball([x + 12 * Math.cos(q * 2.1), H + 3, z + 12 * Math.sin(q * 2.1)], 3, paint(0xff4030, { glow: 0.8 }), { n: 8 });

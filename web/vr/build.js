@@ -8,6 +8,10 @@ import { body, isBlock } from './rbmk.js';
 import { wetwell, spare, furnish, dodge, dip, tees } from './lwr.js';
 import { torn, tray } from './shelter.js';
 import { K } from './styl.js';
+import { dziury } from './look.js';
+import { HALA, miary, nadReaktorem } from './paliwo.js';
+import { zgodna } from './zgodnie.js';
+import { szyb, bez } from './pomosty.js';
 
 /** Ruchome czesci: kazdy wierzcholek wie, wokol czego sie kreci i skad bierze polozenie. */
 class Mover extends Solid {
@@ -50,7 +54,7 @@ export function build(L) {
   const c = {
     M, s, m, plate, H: Math.min(107, Math.max(26, 1.78 * L.unit)), waters: [], lamps: [], leds: [], ribbons: [], drives: [], slabs: [], houses: [], stacks: [], free, phases, records, used: 0,
     // Rzeczy, ktorych nie ma na rysunku, a da sie je kliknac, i drugie agregaty.
-    hits: [], sets: [],
+    hits: [], sets: [], otwory: [],
     drive(f) { c.drives.push(f); return free + c.drives.length - 1; },
     water(o) { c.waters.push(o); },
     lamp(p, reach, rgb, f, size = [26, 3, 7]) { c.lamps.push([p[0], p[1] - 6, p[2], reach, rgb, c.lampSpan ?? 1e6]); if (f) s.box([p[0] - size[0], p[1] - size[1], p[2] - size[2]], [p[0] + size[0], p[1], p[2] + size[2]], f); },
@@ -68,7 +72,7 @@ export function build(L) {
     inside: x => c.houses.some(h => x > h.x0 && x < h.x1),
     deep: i => i.kind === 'exchanger' ? 62 : 88,
     roomAbove: (x, y) => Math.max(0, (c.houses.find(h => x > h.x0 && x < h.x1)?.top ?? c.sky ?? 1e4) - y - 30),
-    domeRise: i => c.boxed ? 34 : i.hw * 0.5,
+    domeRise: i => c.zgodna ? 1 : c.boxed ? 34 : i.hw * 0.5,
     /** Ile miejsca na wale jest do nastepnej maszyny po stronie `d` (-1 w lewo, 1 w prawo); 1e3, gdy wal sie tam konczy. */
     gap(i, d) { return Math.min(1e3, ...M.items.filter(o => o !== i && SHAFT.includes(o.kind) && Math.abs(o.axle - i.axle) < 25).map(o => d > 0 ? o.x0 - i.x1 : i.x0 - o.x1).filter(v => v > -4 && v < 170)); },
     /** Srodek i polowa szerokosci lozyska przy koncu maszyny: ciasna przerwe miedzy dwiema maszynami dzieli jedno lozysko, ktore stawia ta z lewej. */
@@ -86,16 +90,19 @@ export function build(L) {
   c.shaft = c.drive(S => S[6] % TAU);
   c.boxed = L.fuel === 'bwr' || !M.find('containment');
   if (L.hull) c.boxed = false;
+  // Elektrownia zgodna ze schematem: hala paliwa stoi nad obudowa, tak jak na nim, a urzadzen, ktorych na nim nie ma, tu tez nie ma.
+  c.zgodna = dziury.sa = zgodna(L); c.hala = miary(c); if (c.hala) c.boxed = true;
   plan(c);
   if (L.hull) decks(c);
   c.well = wetwell(c);
-  for (const i of M.all('diesel')) { const d = spare(c, i); if (d) c.sets.push({ id: i.id, kind: 'diesel', x0: i.x0 + d[0], x1: i.x1 + d[0], y0: i.y0, y1: i.y1, move: d, span: [d[1] - 32, d[1] + 32] }); }
+  for (const i of c.zgodna ? [] : M.all('diesel')) { const d = spare(c, i); if (d) c.sets.push({ id: i.id, kind: 'diesel', x0: i.x0 + d[0], x1: i.x1 + d[0], y0: i.y0, y1: i.y1, move: d, span: [d[1] - 32, d[1] + 32] }); }
   grounds(c);
   c.houses.forEach(h => house(c, h)); if (K) K.kinkiety(c, w(C.lit, G.walls));
+  nadReaktorem(c);
   for (const i of M.items) {
     if (i.kind === 'containment' && L.hull) { drum(c, i); continue; }
     const own = { host: hostOf(c, i) };
-    s.with(own, () => m.with(own, () => { try { (PARTS[i.kind] ?? PARTS.other)(c, i); } catch (e) { console.warn('element', i.kind, e); } }));
+    s.with(own, () => m.with(own, () => { try { (c.hala && HALA[i.kind] || PARTS[i.kind] || PARTS.other)(c, i); } catch (e) { console.warn('element', i.kind, e); } }));
   }
   pedestals(c); furnish(c);
   if (L.hull) boat(c);
@@ -151,7 +158,7 @@ function plan(c) {
   reactor ??= [null, null];
   // Pompy i zawory, ktore nie sa w hali ani na dworze, tez stoja pod dachem.
   const out = near.filter(i => !hall || i.cx < hall[0] || i.cx > hall[1]), e = span(out) ?? r;
-  const lo = reactor[0] ?? Math.min(e[0], r[0]) - 26, hi = reactor[1] ?? Math.max(e[1], r[1]) + 26;
+  const pod = c.hala ? M.all('store', 'supply', 'containment', 'vessel') : [], lo = reactor[0] ?? Math.min(e[0], r[0], ...pod.map(i => i.x0)) - 26, hi = reactor[1] ?? Math.max(e[1], r[1], ...pod.map(i => i.x1)) + 26;
   const top = l => Math.max(...l.map(i => i.y1));
   if (hall) {
     const list = M.items.filter(i => i.cx > hall[0] && i.cx < hall[1] && !OUTSIDE.includes(i.kind) && i.kind !== 'containment');
@@ -169,12 +176,14 @@ function plan(c) {
     for (const h of c.houses) if (h.kind === 'annex') { const crane = M.find('crane'); h.top = Math.min(h.top, dome.y1 - 20); if (crane && crane.x0 < h.x1 && crane.x1 > h.x0) h.top = Math.max(h.top, crane.y1 + 56); if (Math.min(...h.items.map(i => i.y0)) > 300) h.low = Math.min(...h.items.map(i => i.y0)) - 40; }
   } else {
     const list = M.items.filter(i => i.cx > lo && i.cx < hi && !OUTSIDE.includes(i.kind)), con = M.find('containment'), crane = M.find('crane'), pool = M.find('pool') ?? (M.find('lid') && M.find('vessel'));
-    const t = Math.max(top(list) + 74, con ? con.y1 + 34 + 112 : 0, pool ? top([pool]) + 170 : 0, crane && crane.x0 < hi && crane.x1 > lo ? crane.y1 + 60 : 0);
-    c.houses.push({ kind: 'reactor', x0: lo, x1: hi, top: t, D: Math.min(deep, 330), items: list, shared: hall ? (reactor[0] === null ? 'x1' : 'x0') : null, con });
+    const t = c.hala ? crane.y1 + 56 : Math.max(top(list) + 74, con ? con.y1 + 34 + 112 : 0, pool ? top([pool]) + 170 : 0, crane && crane.x0 < hi && crane.x1 > lo ? crane.y1 + 60 : 0);
+    c.houses.push({ kind: 'reactor', x0: lo, x1: hi, top: t, D: Math.min(deep, 330), chord: c.hala ? 14 : undefined, items: list, shared: hall ? (reactor[0] === null ? 'x1' : 'x0') : null, con });
   }
   // Stropy: pod maszynami i pod tym, co wisi nad ziemia.
   for (const h of c.houses) {
     h.levels = [];
+    // Hala nad obudowa jest na schemacie pusta w srodku: pomosty stawia dopiero spacer.
+    if (c.hala && h.con) continue;
     const add = (y, o = {}) => { if (y > 26 && y < h.top - 60 && !h.levels.some(l => Math.abs(l.y - y) < 34)) h.levels.push({ y, ...o }); };
     const t = h.items.filter(i => SHAFT.includes(i.kind));
     if (t.length) add(Math.min(...t.map(i => i.y0)) - 10, { deck: true });
@@ -191,6 +200,7 @@ function plan(c) {
     const through = y => h.items.some(o => o.y0 < y - 2 && o.y1 > y - 7 && ['heater', 'diesel', 'injection', 'pump', 'condenser', 'exchanger', 'low_turbine', 'turbine', 'accumulator', 'battery'].includes(o.kind)), below = i => i.y0 - (i.kind === 'heater' ? 26 : 9);
     for (const i of small) if (!h.levels.some(l => l.y <= i.y0 && i.y0 - l.y < 90) && !through(below(i))) add(below(i), h.con ? { hole: { x: h.con.cx, r: h.con.hw + 5 } } : h.dome ? { hole: { x: h.dome.cx, r: h.dome.hw + 5 } } : {});
     for (const l of h.levels) c.slabs.push({ x0: h.x0, x1: h.x1, y: l.y });
+    if (c.zgodna && h.levels.length) h.szyb = szyb(c, h);
   }
 }
 
@@ -240,7 +250,7 @@ function house(c, h) {
   // Budynek reaktora jest z betonu, a lekka blacha oslania dopiero hale nad obudowa.
   const split = big ? (h.levels.filter(l => l.hole).map(l => l.y).sort((a, b) => b - a)[0] ?? top * 0.62) : skirt, body = big ? w(C.concrete, g) : out;
   // Slupy co przeslo; sciany i dach lekkiej hali nad reaktorem sa z plyt, bo wybuch moze ja rozrzucic.
-  const n = Math.max(1, Math.round((x1 - x0) / 92)), bay = (x1 - x0) / n, torn = big && (h.con || c.M.fuel === 'rbmk'), low1 = Math.max(skirt, split);
+  h.xs = xs; const n = Math.max(1, Math.round((x1 - x0) / 92)), bay = (x1 - x0) / n, torn = big && (h.con || c.M.fuel === 'rbmk'), low1 = Math.max(skirt, split);
   const from = [h.con?.cx ?? c.M.find('vessel')?.cx ?? (x0 + x1) / 2, low1, 0], cast = torn && thrower(c, 31, from, WRECK.hall), pot = c.M.fuel === 'rbmk' && torn && c.M.find('vessel'), lift = pot && thrower(c, 33, from, WRECK.roof), luck = random(32), rows = [low1, low1 + (top - 9 - low1) * 0.42, top - 9], fates = {};
   /** Plyta sciany: dolny rzad czesciowo zostaje na slupach, gorny leci. Nad dziura w murze nie ma na czym zostac. */
   const slab = (key, lo, hi, dir, paints, f = out, o) => {
@@ -249,6 +259,8 @@ function house(c, h) {
     s.with(fate, () => s.box(lo, hi, f, { step, paints }));
   };
   const zs = Array.from({ length: 6 }, (_, k) => -D + T + (2 * D - 2 * T) * k / 5);
+  // To, co wisi na gornej plycie sciany, leci razem z nia.
+  h.los = torn && ((name, u) => { const k = `${name === 'f' || name === 'b' ? Math.min(n - 1, Math.floor(u / bay)) : Math.min(4, Math.floor(u / (2 * D) * 5))}|1`; return fates[name + k] ?? fates['s' + k]; });
   const upper = (a, b, inner, name) => {
     if (inner >= 4) for (let k = 0; k < n; k++) for (let j = 0; j < 2; j++) slab(`${name}${k}|${j}`, [x0 + bay * k, rows[j], a[1]], [x0 + bay * (k + 1), rows[j + 1], b[1]], [0, 0.2, inner === 4 ? 1 : -1], { [inner]: pale });
     else for (let k = 0; k < 5; k++) for (let j = 0; j < 2; j++) if (rows[j + 1] > a[2]) slab(`${name}${k}|${j}`, [a[0], Math.max(rows[j], a[2]), zs[k]], [b[0], rows[j + 1], zs[k + 1]], [inner === 1 ? -1 : 1, 0.2, 0], { [inner]: pale });
@@ -313,11 +325,11 @@ function house(c, h) {
       if (low >= split) post(base, top - 9); else { post(base, low); s.with(fall([x, (low + split) / 2, D], [12, split - low, 12], [0, 0.2, 1], { near: 20, far: 110, hop: 30, up: [1, 6], fast: [1.5, 6] }), () => post(low, split)); s.with(fall([x, (split + top) / 2, D], [12, top - split, 12], [0, 0.2, 1], { near: 20, far: 160, hop: 40, up: [2, 9], fast: [2, 8] }), () => post(split, top - 9)); }
     }
     if (big || hall) {
-      const y = top - 9;
+      const y = top - 9, w = h.chord ?? 32;
       // Kratownice nad szybem zrzuca wybuch, dalsze wisza dalej na slupach.
       s.with(pot && Math.abs(x - pot.cx) < pot.hw * 0.95 ? { wreck: WRECK.hall, mid: [x, y - 16, 0], land: [x + (x - pot.cx) * 0.5, split + 12, 30], axis: [0, 1], turn: 1.35, hop: 90, T: 2.2, wait: 0.05, far: { land: [x + (x - pot.cx) * 0.4, split - 6, 40], turn: (x < pot.cx ? 1 : -1) * 0.5, T: 2.9, hop: 206 } } : null, () => {
-        s.box([x - 3, y - 6, -D + T], [x + 3, y, D - T], inner); s.box([x - 3, y - 32, -D + T], [x + 3, y - 28, D - T], inner);
-        const m = 10; for (let q = 0; q < m; q++) { const a = -D + T + (2 * D - 2 * T) * q / m, b = -D + T + (2 * D - 2 * T) * (q + 1) / m; s.bar([x, q % 2 ? y - 4 : y - 30, a], [x, q % 2 ? y - 30 : y - 4, b], 2.6, inner); }
+        s.box([x - 3, y - 6, -D + T], [x + 3, y, D - T], inner); s.box([x - 3, y - w, -D + T], [x + 3, y - w + 4, D - T], inner);
+        const m = 10; for (let q = 0; q < m; q++) { const a = -D + T + (2 * D - 2 * T) * q / m, b = -D + T + (2 * D - 2 * T) * (q + 1) / m; s.bar([x, q % 2 ? y - 4 : y - w + 2, a], [x, q % 2 ? y - w + 2 : y - 4, b], 2.6, inner); }
       });
     }
   }
@@ -344,13 +356,13 @@ function house(c, h) {
     // Tam, gdzie przez strop przechodzi wysoki zbiornik, zostaje szyb na cala glebokosc budynku.
     const a = x0 + (h.shared === 'x0' && !hall ? 0 : T), b = x1 - T, tall = l.hole ? l.hole.box ? [l.hole.box] : [] : h.items.filter(i => ['vessel', 'pool', 'boiler', 'store', 'pressurizer', 'tank'].includes(i.kind) && i.y0 < l.y && i.y1 > l.y - 9).map(i => [(i.wide ?? i).x0 - 5, (i.wide ?? i).x1 + 5]).sort((p, q) => p[0] - q[0]);
     let from = a; l.parts = []; for (const [p, q] of [...tall, [b, b]]) { if (p - from > 26) l.parts.push([from, Math.min(p, b)]); from = Math.max(from, q); }
-    for (const [p, q] of l.parts) { plate(s, p, q, -D + T, D - T, l.y - 9, l.y, w(C.concrete, G.floor), w(C.floor, G.floor), l.hole?.box ? null : l.hole); for (const [e, o] of [[p, 4], [q, -4]]) if (e !== a && e !== b) rail(c, l.y, [[e + o, -D + T + 4], [e + o, D - T - 4]], w(C.rail, g)); }
-    for (const x of xs) if (free(x, 0) && l.parts.some(([p, q]) => x > p && x < q) && !(l.hole && Math.abs(x - l.hole.x) < l.hole.r + 12)) s.box([x - 4, l.y - 20, -D + T], [x + 4, l.y - 9, D - T], w(C.frame, G.floor));
+    for (const [p, q] of l.parts) { for (const r of h.szyb ? bez([{ x0: p, x1: q, z0: -D + T, z1: D - T }], h.szyb) : [{ x0: p, x1: q, z0: -D + T, z1: D - T }]) plate(s, r.x0, r.x1, r.z0, r.z1, l.y - 9, l.y, w(C.concrete, G.floor), w(C.floor, G.floor), l.hole?.box ? null : l.hole); for (const [e, o] of [[p, 4], [q, -4]]) if (e !== a && e !== b) rail(c, l.y, [[e + o, -D + T + 4], [e + o, D - T - 4]], w(C.rail, g)); }
+    for (const x of xs) if (free(x, 0) && l.parts.some(([p, q]) => x > p && x < q) && !(l.hole && Math.abs(x - l.hole.x) < l.hole.r + 12)) s.box([x - 4, l.y - 20, -D + T], [x + 4, l.y - 9, h.szyb && x > h.szyb.x0 - 6 && x < h.szyb.x1 + 6 ? h.szyb.z0 - 4 : D - T], w(C.frame, G.floor));
     if (l.hole && big && l.hole.r + 20 < Math.min(D, l.hole.x - x0, x1 - l.hole.x)) { const p = []; for (let k = 0; k <= 40; k++) { const a = TAU * k / 40; p.push([l.hole.x + (l.hole.r + 5) * Math.cos(a), (l.hole.r + 5) * Math.sin(a)]); } rail(c, l.y, p, w(C.rail, g)); }
   }
   if (!h.low) s.box([x0 + 1, 0, -D + 1], [x1 - 1, 1.6, D - 1], w(C.floor, G.slab), { step: 40 });
   // Suwnica pod dachem.
-  if ((hall || big) && !(big && c.M.find('crane')) && x1 - x0 > 150) {
+  if ((hall || big) && !(big && c.M.find('crane')) && !c.zgodna && x1 - x0 > 150) {
     const y = top - 48, z = D - T - 14;
     for (const e of [-1, 1]) { s.box([x0 + T, y - 9, e * z - 5], [x1 - T, y, e * z + 5], inner); for (const x of xs) if (free(x, D)) s.box([x - 4, y - 16, e > 0 ? z - 4 : -D + T], [x + 4, y - 9, e > 0 ? D - T : -z + 4], inner); }
     const t = hall ? c.M.find('turbine') ?? c.M.find('condenser') : h.con ?? c.M.find('vessel') ?? c.M.find('pool'), x = Math.min(x1 - 70, Math.max(x0 + 70, (t?.cx ?? (x0 + x1) / 2) + (hall ? -34 : 60)));
@@ -404,8 +416,8 @@ function facade(c, h, xs, y0, y1) {
 function pedestals(c) {
   const { M, s } = c;
   if (M.hull || M.engine) return;
-  const con = M.find('containment'), g = con ? G.containment : G.vessel;
-  if (con && con.y0 > 1) s.revolve([[0, 0], [con.hw + 14, 0], [con.hw + 14, con.y0 - 4], [con.hw + 6, con.y0 + 1], [0, con.y0 + 1]], w(C.concrete, g), { o: [con.cx, 0, 0], n: 96, step: 60 });
+  const con = M.find('containment'), g = con && !c.zgodna ? G.containment : G.vessel;
+  if (con && con.y0 > 1) s.revolve([[0, 0], [con.hw + 14, 0], [con.hw + 14, con.y0 - 4], [con.hw + 6, con.y0 + 1], [0, con.y0 + 1]], w(C.concrete, con ? G.containment : g), { o: [con.cx, 0, 0], n: 96, step: 60 });
   for (const v of M.all('vessel', 'pool')) {
     const inside = con && v.cx > con.x0 && v.cx < con.x1, base = inside ? con.y0 + 14 : c.under(v.cx, v.y0);
     if (v.y0 - base < 4 || (v.kind === 'vessel' && M.heavy) || isBlock(v)) continue;
@@ -420,6 +432,7 @@ function pedestals(c) {
 
 /** Drobiazgi, ktore wypelniaja hale: osuszacze, podgrzewacze, szafy i zbiorniki. Stoja z tylu, za plaszczyzna rysunku. */
 function fittings(c) {
+  if (c.zgodna) return;
   const { M, s } = c, hall = c.houses.find(h => h.kind === 'hall');
   if (hall) {
     const { x0, x1, D, T = c.T } = hall, z = -D + T, wide = x1 - x0, lv = hall.levels.map(l => l.y).sort((a, b) => a - b), deck = lv.at(-1), mid = lv.length > 1 ? lv[0] : null, t = M.find('turbine');

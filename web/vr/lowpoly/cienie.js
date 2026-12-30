@@ -40,11 +40,12 @@ export const swiatlo = LIGHT => WSPOLNE + zmien(LIGHT, [[/vec3 heaven\(vec3 d, f
 /** Wierzcholki bryl: do zwyklego shadera dochodzi polozenie wzgledem oka, a lampy sa cieplejsze. */
 export const wierzcholki = s => zmien(s, [['varying vec3 vP;', 'varying vec3 vE; varying vec3 vP;'], ['+ lamp.rgb * uLamps', '+ lamp.rgb * vec3(1.16, .98, .70) * uLamps'], ['vTint.rgb *= mix(1., .58, flown);', 'vE = P - vEye; vTint.rgb *= mix(1., .58, flown);']]);
 
-export const bryla = (LIGHT, FINISH) => /* glsl */`
+export const bryla = (LIGHT, FINISH, DZIURY = '') => /* glsl */`
 precision highp sampler2DArray;
-uniform sampler2DArray uDetail; uniform vec3 uGlow, uFireC, uFlash; uniform vec4 uFire, uBurn; uniform vec2 uFireIn; uniform float uLamps, uUnit; uniform sampler2D uMask; uniform vec4 uMaskA; uniform float uMaskZ;
+uniform sampler2DArray uDetail; uniform vec3 uGlow, uFireC, uFlash; uniform vec4 uFire, uBurn; uniform vec2 uFireIn; uniform float uLamps, uUnit, uJasno; uniform sampler2D uMask; uniform vec4 uMaskA; uniform float uMaskZ;
 varying vec3 vE, vP, vN; varying vec2 vUv; varying vec4 vTint, vBake, vSkin; varying vec3 vEye; varying float vCut;
 ${LIGHT}
+${DZIURY}
 ${PLASKO}
 uniform highp sampler2D uPosts; uniform vec4 uPostA, uKin[6]; uniform float uNight;
 // Farba: duze, spokojne plamy w kilku tonach, o prostych krawedziach i bez ziarna.
@@ -66,7 +67,14 @@ void main() {
   if (vP.z > cut) discard;
 #endif
   int tex = int(vSkin.z + .5); bool cap = !gl_FrontFacing && cut < 1e5;
-  if (!cap && abs(cut - uMaskZ) < .5 && vEye.z > cut) { vec2 q = vEye.xy + (vP.xy - vEye.xy) * (cut - vEye.z) / min(vP.z - vEye.z, -.001); cap = textureLod(uMask, q * uMaskA.xy + uMaskA.zw, 0.).r > .99; }
+  if (!cap && abs(cut - uMaskZ) < .5 && vEye.z > cut) { vec2 q = vEye.xy + (vP.xy - vEye.xy) * (cut - vEye.z) / min(vP.z - vEye.z, -.001); cap = textureLod(uMask, q * uMaskA.xy + uMaskA.zw, 0.).r > .99;
+#ifdef OTWORY
+    if (cap && dziura(vec3(q, cut))) cap = false;
+#endif
+  }
+#ifdef OTWORY
+  if (vSkin.w < 1.5 && dziura(cap ? vEye + (vP - vEye) * (cut - vEye.z) / min(vP.z - vEye.z, -.001) : vP)) discard;
+#endif
   vec3 P = vP, F = plasko(vE), G = normalize(vN), N = F, col = vTint.rgb, amb = vBake.rgb; vec2 u = vUv; float metal = vSkin.y / 255., glow = vBake.a; if (dot(G, F) < 0.) G = -G;
   if (cap) { P = vEye + (vP - vEye) * (cut - vEye.z) / min(vP.z - vEye.z, -.001); N = vec3(0., 0., 1.); u = P.xy; }
   float s = kbok(fwidth(u), uPix); vec2 c = u; bool pion = abs(N.y) < .6; float n = plamy(c), zc = zacieki(c), rn = rdzawe(c), mk = ktnij(.56, kfbm2(c / 47.)), shine = 0., cien = 1.;
@@ -89,7 +97,7 @@ void main() {
     float bay = mod(c.x, 92.), t = mod(c.y, 168.); col = klin(vec3(.47, .465, .43)) * (.66 + .46 * n); if (t < 74.) col = klin(vec3(.13, .29, .26)) * (.74 + .42 * n); else if (t < 78.) col = klin(vec3(.07, .13, .13));
     if (bay < 9.) col = klin(vec3(.36, .37, .345)) * (bay < 2. ? 1.3 : bay > 7. ? .62 : 1.); if (t > 160.) col = klin(vec3(.38, .39, .365)) * (t < 162. ? .58 : 1.); if (!pion) col = klin(vec3(.36, .37, .35)) * (.7 + .4 * n); else col *= 1. - .18 * zc;
   } else if (tex == 15) { // Wnetrze obudowy: ciemne blachy.
-    vec2 q = vec2(136., 96.), g = mod(c, q), r = min(g, q - g); col = klin(mix(vec3(.19, .215, .225), vec3(.27, .29, .28), n)) * (.92 + .16 * khash(floor(c / q))); if (min(r.x, r.y) < 1.5) col *= .62; col = rdza(col, rn, .92);
+    vec2 q = vec2(136., 96.), g = mod(c, q), r = min(g, q - g); col = klin(mix(vec3(.19, .215, .225), vec3(.27, .29, .28), n) + uJasno * vec3(.07, .11, .18)) * (.92 + .16 * khash(floor(c / q))); if (min(r.x, r.y) < 1.5) col *= .62; col = rdza(col, rn, .92);
   } else if (tex == 2) { // Blacha trapezowa.
     float x = mod(c.x, 24.); if (pion) col *= (x < 5. ? .70 : x < 11. ? 1.14 : 1.) * (1. - .16 * zc); col *= .78 + .34 * n; if (abs(mod(c.y, 192.) - 96.) > 95.) col *= .66; col = rdza(col, rn, .91);
   } else if (tex == 3) { col *= .74 + .36 * n; if (mod(c.x, 104.) < 1.5) col *= .78; col = rdza(col, rn, .88); }
@@ -105,6 +113,8 @@ void main() {
   // Slady przy ziemi i sadza po wybuchu.
   if (!cap && vSkin.w < 1.5 && pion) col *= 1. - .30 * smoothstep(30., 6., P.y);
   float dead = 0.; if (uBurn.w > 0.) { float q = distance(P * vec3(1., .85, 1.), vec3(uBurn.x, uBurn.y * .85, 0.)), k = kfbm(vec2(P.x + P.z * .7, P.y * .6) / 90.); q = uBurn.w * smoothstep(uBurn.z, uBurn.z * .30, q + (k - .5) * uBurn.z * .9); col *= mix(1., .16, q); metal *= 1. - q; amb *= 1. - .72 * q; dead = q; }
+  // Tlo za urzadzeniami nie moze byc czarne, bo na schemacie tez nie jest: we wnetrzu zostaje zawsze troche swiatla z lamp.
+  if (!cap && (tex == 14 || tex == 15 || vSkin.w > .5 && vSkin.w < 4.5)) amb = max(amb, uJasno * uLamps * vec3(.115, .12, .13) * (1. - dead));
   float on = uLamps * step(dead, .30); bool pane = vTint.a > .25 && vTint.a < .45, sheet = !cap && (pane || vSkin.x < 32. && tex == 0);
   if (!cap && vTint.a > .0 && vTint.a < .92) { if (pane && uEnv.w > .5) on = smoothstep(.55, .95, uLamps); col = pane ? mix(vec3(.010, .020, .026), col, on) : col * mix(.10, 1., on); }
   vec3 V = normalize(vEye - P); float nl = dot(N, uSun); if (!cap) amb *= scianka(N, G, normalize(uSun * vec3(1.2, .6, 1.2) + vec3(0., .55, 0.)));
@@ -248,7 +258,7 @@ export const miasto = FRAG => zmien(FRAG, [['vec2 q = vW.xy / vec2(3.3, 2.9)', '
 // ---- Woda, para i rdzen ------------------------------------------------------------------------------------------
 
 /** Barwa cieczy z 2D: zimna niebieska, letnia fioletowa, goraca ceglasta. */
-export const ciepla = HEAD => zmien(HEAD, [[/vec3 heat\(float t\) \{[^\n]*\}/, `vec3 heat(float t) { float k = clamp(t, 0., 1.); return pow(mix(vec3(.10, .40, .58), mix(vec3(.36, .36, .62), vec3(.74, .34, .30), smoothstep(.58, .84, k)), smoothstep(.04, .55, k)), vec3(2.2)); }`]]);
+export const ciepla = HEAD => zmien(HEAD, [[/vec3 heat\(float t\) \{[^\n]*\}/, `vec3 heat(float t) { float k = clamp(t, 0., 1.); return pow(mix(vec3(.10, .40, .58), mix(vec3(.36, .36, .62), vec3(.74, .34, .30), smoothstep(.58, .84, k)), smoothstep(.04, .55, k)), vec3(2.2)) * (1. - uJasno) + uJasno * pow(mix(mix(vec3(.118, .482, .878), vec3(.70, .38, .72), min(k * 2., 1.)), vec3(.98, .44, .30), max(k * 2. - 1., 0.)), vec3(2.2)); }`]]);
 
 /** Plyn w rurze przecietej nozem: ciemniej przy sciankach, jasna kreska lustra. */
 export const rura = (HEAD, LIGHT, FINISH) => zmien(/* glsl */`${HEAD}${LIGHT}
@@ -260,14 +270,14 @@ void main() {
   vec3 wall = klin(vec3(.115, .14, .165)) * (.75 + .5 * (y0 / r * .5 + .5)), col = wall;
   if (vT2.z > .5 && wet) {
     vec3 w = heat(warm); float n = kfbm(vec2((s - ph) / 17., y0 / 7. + s * .002)), m = kfbm2(vec2((s - ph * .8) / 6., y0 / 4. + 5.));
-    col = mix(w * .34, w * 1.02, kstopnie(clamp((n - .5) * 2.2 + .54 + .55 * (m - .5), 0., 1.), 4.)) * (k > 1. - 2.4 / r ? .52 : k > .72 ? .82 : 1.) * (y0 / r > .45 && y0 / r < .62 ? 1.16 : 1.);
+    col = mix(w * mix(.34, .74, uJasno), w * mix(1.02, 1.22, uJasno), kstopnie(clamp((n - .5) * 2.2 + .54 + .55 * (m - .5), 0., 1.), 4.)) * (k > 1. - 2.4 / r ? .52 : k > .72 ? .82 : 1.) * (y0 / r > .45 && y0 / r < .62 ? 1.16 : 1.);
     float f = vT1.y; if (f > .01) { float e = texture2D(uNoise, vec2((s - ph) / 40., y0 / 40.)).b; col = mix(col, klin(vec3(.78, .84, .88)), step(1. - min(f * 1.4, .8), e + .05)); }
     float line = s < vT1.z ? y - vT1.w : y - vT2.y; if (line < t && line > 0.) col = mix(col, vec3(.7), .45);
   } else {
-    float n = kfbm(vec2((s - ph) / 34., y0 / 12.)), a = clamp(vT0.w, 0., 1.1); vec3 fog = klin(mix(mix(vec3(.30, .355, .39), vec3(.70, .76, .78), kstopnie(clamp(n * 1.5 - .25, 0., 1.), 5.)), vec3(.66, .58, .46), vT1.x * .6)) * (k > .8 ? .72 : 1.);
+    float n = kfbm(vec2((s - ph) / 34., y0 / 12.)), a = clamp(vT0.w, 0., 1.1); vec3 fog = klin(mix(mix(vec3(.30, .355, .39), vec3(.70, .76, .78), kstopnie(clamp(n * 1.5 - .25, 0., 1.), 5.)), mix(vec3(.66, .58, .46), vec3(.86, .77, .60), uJasno), vT1.x * mix(.6, 1., uJasno))) * (k > .8 ? .72 : 1.);
     col = mix(wall, fog, clamp(kstopnie(a * (.45 + .8 * n), 7.), 0., .92));
   }
-  gl_FragColor = vec4(col * (.52 + .24 * uLamps + uFill * .6), 1.);
+  gl_FragColor = vec4(col * mix(.52 + .24 * uLamps + uFill * .6, clamp(.52 + .24 * uLamps + uFill * .6, .85, 1.12), uJasno), 1.);
   ${FINISH}
 }`, [['uniform sampler2D uSkyA', 'uniform float uLamps; uniform sampler2D uSkyA']]);
 
@@ -278,11 +288,11 @@ export const zbiornik = FRAG => zmien(FRAG, [[/void main\(\) \{[\s\S]*$/, () => 
   vec2 k = max(abs(P.xy - uCore.xy) - uCore.zw, 0.); float near = kstopnie(exp(-length(k) / 34.), 9.) * vCher;
   float spot = vD.z < -.5 ? smoothstep(uCore.z * 2.6, uCore.z * .5, abs(P.x - uCore.x) + abs(P.z) * .6) : 1.;
   if (vB.w > .5) {
-    float n = kfbm2(c / 17. + uTime * .16), b = vS.z * spot, f = .04 + .80 * pow(1. - abs(V.y), 4.); vec3 a = mix(w * .55, w * 1.25, kstopnie(n, 4.)) * (.4 + uFill * .8) + room(reflect(-V, vec3(0., sign(V.y), 0.)), .2) * f + vec3(.05, .3, 1.) * near * .5;
-    a = mix(a, klin(vec3(.80, .85, .88)), step(.62, n) * clamp(b * 1.3, 0., .7)); if (n > .70) a += .10; o = vec4(a * .85, .85);
+    float n = kfbm2(c / 17. + uTime * .16), b = vS.z * spot, f = .04 + .80 * pow(1. - abs(V.y), 4.); vec3 a = mix(w * .55, w * 1.25, kstopnie(n, 4.)) * (.4 + .4 * uJasno + uFill * .8) + room(reflect(-V, vec3(0., sign(V.y), 0.)), .2) * f + vec3(.05, .3, 1.) * near * .5;
+    a = mix(a, klin(vec3(.80, .85, .88)), step(.62, n) * clamp(b * 1.3, 0., .7)); if (n > .70) a += .10; o = vec4(a * .85, .85); if (vC > 1e5) o *= mix(1., .34, min(abs(V.y) * 1.3, 1.)); // Z brzegu basenu widac przez wode stojaki.
   } else if (P.y < vL) {
     // Fale: dlugie, niskie smugi; pod sama tafla jasniej.
-    float d = vL - P.y, n = kfbm(vec2(c.x / 19. + uTime * .05, c.y / 8. - uTime * (.10 + vS.z * .8) + sin(c.x / 31. + uTime * .3) * .5)) + .22 * (kfbm2(vec2(c.x / 6., c.y / 4. - uTime * .5)) - .5); vec3 a = mix(w * .30, w * .98, kstopnie(clamp((n - .5) * 2. + .42 + .35 * exp(-d / 26.), 0., 1.), 4.)); float al = .84;
+    float d = vL - P.y, n = kfbm(vec2(c.x / 19. + uTime * .05, c.y / 8. - uTime * (.10 + vS.z * .8) + sin(c.x / 31. + uTime * .3) * .5)) + .22 * (kfbm2(vec2(c.x / 6., c.y / 4. - uTime * .5)) - .5); vec3 a = mix(w * mix(.30, .72, uJasno), w * mix(.98, 1.16, uJasno), kstopnie(clamp((n - .5) * 2. + .42 + .35 * exp(-d / 26.), 0., 1.), 4.)); float al = .84;
     if (vS.z * spot > .01) { float up = uTime * .55, e = texture2D(uNoise, vec2(c.x / 62., c.y / 74. - up)).b, f = texture2D(uNoise, vec2(c.x / 34. + .4, c.y / 44. - up * 1.3)).b, rise = vD.z > .5 ? smoothstep(uCore.y - uCore.w, uCore.y + uCore.w, P.y) * smoothstep(uCore.z * 1.5, uCore.z * .9, abs(P.x - uCore.x)) : spot; if (max(e, f * .85) * rise * smoothstep(0., .5, vS.z) > .40) a = klin(vec3(.74, .82, .87)); }
     al *= .86; if (vD.z > .5) { al *= mix(1., .62, step(uCore.y + uCore.w, P.y) * step(abs(P.x - uCore.x), uCore.z * 1.02)); vec2 e = abs(P.xy - uCore.xy) - uCore.zw; // Prety i grzalki maja byc widoczne przez wode.
        float q = step(max(e.x, e.y), 0.); al *= 1. - .66 * q; near *= 1. - .7 * q; }
@@ -291,7 +301,7 @@ export const zbiornik = FRAG => zmien(FRAG, [[/void main\(\) \{[\s\S]*$/, () => 
     o = vec4(a * al * (1. - .75 * r * min(uFireC.r, 1.)) + vec3(.015, .17, .80) * near * .55 + uFireC * mix(w * 1.5, vec3(1., .7, .5), .35) * r * r * (.14 + .34 * n), al);
   } else {
     float n = kfbm(vec2(c.x / 38. + uTime * .05, c.y / 30. - uTime * .22)), a = clamp(vS.w, 0., 1.) * (.26 + .46 * kstopnie(clamp((n - .25) * 1.6, 0., 1.), 4.)); float q = vD.z > .5 && state(40).y > .01 ? smoothstep(700., 2300., state(40).z) : 0.; a *= 1. - .4 * q;
-    o = vec4(mix(klin(vec3(.74, .81, .84)), vec3(.36, .13, .06), q) * a, a);
+    o = vec4(mix(klin(mix(vec3(.74, .81, .84), vec3(.88, .79, .62), uJasno * smoothstep(.30, .55, vS.y))), vec3(.36, .13, .06), q) * a, a);
   }
   gl_FragColor = o;
 #include <tonemapping_fragment>

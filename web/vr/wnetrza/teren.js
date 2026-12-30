@@ -8,7 +8,7 @@ export class Teren {
   /** Budynki i wieksze urzadzenia jako przeszkody, a dachy jako podlogi. Liczy sie raz na elektrownie. */
   _bryly() {
     const { c, layout } = this.app.plant, U = layout.unit; if (this.dla === c) return; this.dla = c; this.mury = []; this.dachy = []; const box = (x0, x1, z0, z1, y1) => { const q = { x: (x0 + x1) / 2 / U, z: (z0 + z1) / 2 / U, hx: (x1 - x0) / 2 / U, hz: (z1 - z0) / 2 / U, c: 1, s: 0, y0: -20, y1: y1 / U }; this.mury.push(q); this.dachy.push(q); };
-    for (const h of c.houses) if (!h.low) box(h.x0, h.x1, -h.D, h.D, h.top); for (const i of c.M.items) { const hw = i.hw ?? (i.x1 - i.x0) / 2, cx = i.cx ?? (i.x0 + i.x1) / 2; if (i.kind === 'containment' && !c.houses.some(h => cx > h.x0 && cx < h.x1 && i.y1 <= h.top + 10)) this.mury.push({ x: cx / U, z: 0, r: (hw + 14) / U, y0: -20, y1: i.y1 / U }); if (i.kind === 'tower') this.mury.push({ x: cx / U, z: 0, r: hw / U, y0: -20, y1: i.y1 / U }); }
+    for (const h of c.houses) if (!h.low) { box(h.x0, h.x1, -h.D, h.D, h.top); this.mury.at(-1).dom = 1; } for (const i of c.M.items) { const hw = i.hw ?? (i.x1 - i.x0) / 2, cx = i.cx ?? (i.x0 + i.x1) / 2; if (i.kind === 'containment' && !c.houses.some(h => cx > h.x0 && cx < h.x1 && i.y1 <= h.top + 10)) this.mury.push({ x: cx / U, z: 0, r: (hw + 14) / U, y0: -20, y1: i.y1 / U, dom: 1 }); if (i.kind === 'tower') this.mury.push({ x: cx / U, z: 0, r: hw / U, y0: -20, y1: i.y1 / U }); }
     // Biurowiec i magazyn za elektrownia oraz centrale wentylacyjne na wszystkich dachach.
     const sprzet = (x0, z0, x1, z1, y0, y1) => this.mury.push({ x: (x0 + x1) / 2, z: (z0 + z1) / 2, hx: (x1 - x0) / 2, hz: (z1 - z0) / 2, c: 1, s: 0, y0, y1 });
     for (const h of c.houses) for (let k = 0; k < (h.fans?.length ?? 0); k += 2) { const [x, , z] = h.fans[k]; sprzet((x - 12) / U, (z - 14) / U, (x + 28) / U, (z + 14) / U, h.top / U, h.top / U + 1); }
@@ -43,10 +43,16 @@ export class Teren {
   koniec() { this.on = false; }
   podloga(x, z, y, gora, dol) { let h = this.app.world.kind === 'land' ? this.app.world.floor(x, z) - 1.6 : 0; for (const q of this.dachy) if (Math.abs(x - q.x) < q.hx && Math.abs(z - q.z) < q.hz && y > q.y1 - 1.2) h = Math.max(h, q.y1); return y - h > 1.6 && y > h + dol ? null : h; }
   wskaz(o, d, t0) { let t = 0; for (let i = 0; i < 160; i++) { const s = 0.4 + t * 0.02; t += s; if (t > Math.min(t0, 120)) return null; const x = o.x + d.x * t, z = o.z + d.z * t, y = o.y + d.y * t, h = this.podloga(x, z, this.sp.p.y + 0.1, 3, 6); if (h !== null && y <= h) return { p: V(x, h, z), dal: t }; } return null; }
-  tick(dt, frame) {
-    const a = this.app, s = this.sp, r = a.plant.root, k = 1 / a.plant.layout.unit, c = a.camera; a.plant.tick(dt, s.vr ? 1 : 3); a._bladeTick(dt); a.blade.visible = a.knob.visible = false;
-    // Wejscie: wystarczy podejsc do drzwi. Z przodu wchodzi sie prosto do hali turbin, z tylu do korytarza.
+  /** Tempo chodzenia pod golym niebem i ile jednostek obrazu ma jednostka rysunku. */
+  get tempo() { return 1.6; }
+  get metr() { return 1 / this.app.plant.layout.unit; }
+  /** Wejscie: wystarczy podejsc do drzwi. Z przodu wchodzi sie prosto do hali turbin, z tylu do korytarza. */
+  _wejscia() {
+    const s = this.sp;
     for (const [b, e, cel] of [[this.brama, 1, s.plan?.maszynownia ? ['maszynownia', 'brama'] : ['korytarz', 'wejscie']], [this.tyl, -1, ['korytarz', 'wejscie']]]) { const g = (s.p.z - b.z) * e, blisko = b.h && Math.abs(s.p.x - b.x) < 1.4 && g < 0.55 && g > -0.5 && s.p.y < 3; if (blisko && !this.wchodzi && s.v.z * e < -0.2) { this.wchodzi = true; s.skocz(...cel).finally(() => { this.wchodzi = false; }); } }
+  }
+  tick(dt, frame) {
+    const a = this.app, s = this.sp, r = a.plant.root, k = this.metr, c = a.camera; a.plant.tick(dt, s.vr ? 1 : 3); a._bladeTick(dt); a.blade.visible = a.knob.visible = false; this._wejscia(dt);
     if (s.vr) { s.rece.teren(r, k); } else { r.scale.setScalar(k); r.rotation.set(0, 0, 0); r.position.set(0, 0, 0); const f = a.field; c.position.set(s.p.x, s.p.y + OKO, s.p.z); c.rotation.order = 'YXZ'; c.rotation.set(s.pitch, s.yaw, 0); c.near = 0.12; c.far = 14000; c.fov = KAT(f); c.aspect = f.w / f.h; c.clearViewOffset(); c.updateProjectionMatrix(); } r.updateMatrixWorld(true);
     a.plant.aim(); s.skutki.poza(); s.szum.tick(dt); s.szum.alarm(dt, s.skutki); s.hud.tick(dt); if (a.plant.cold) a.plant.warm(() => rysuj(s.renderer, a.scene, c)); rysuj(s.renderer, a.scene, c); const i = s.renderer.info.render; a.load = { calls: i.calls, triangles: i.triangles };
   }

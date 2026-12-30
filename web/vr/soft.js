@@ -2,7 +2,7 @@
 // Karta graficzna telefonu dostaje tylko zwykle rysowanie: zadnych wypiekow, liczonych faktur, odczytow ani obrysu przekroju.
 import * as THREE from 'three';
 import { Shader, tier } from './tier.js';
-import { shared, Light, PLACE, STATE, FINISH } from './look.js';
+import { shared, fate, dziury, OTWORY, DZIURY, WYPALENIE, Light, PLACE, STATE, FINISH } from './look.js';
 import { K } from './styl.js';
 
 // ---- Bryly -----------------------------------------------------------------------------------------------------
@@ -20,7 +20,7 @@ float place(inout vec3 P, inout vec3 N) { return uCut[int(aSkin.w + .5)]; }
 attribute vec2 aUv; attribute vec4 aTint, aBake, aLamp;
 #ifdef MOVING
 attribute vec4 aMove;
-${STATE}
+${STATE}${WYPALENIE}
 float one(float at) { int o = int(at + .5), k = o & 3; vec4 v = state(o); return k == 0 ? v.x : k == 1 ? v.y : k == 2 ? v.z : v.w; }
 #endif
 uniform mat4 uInv; uniform float uLamps; uniform vec3 uAmb;
@@ -28,7 +28,7 @@ varying vec3 vP, vN, vEye; varying vec2 vUv; varying vec4 vTint, vBake, vSkin; v
 void main() {
   vec3 P = position, N = normal;
 #ifdef MOVING
-  if (aMove.z > -.5) {
+  if (aMove.z > 4.5) { vec4 q = state(int(aMove.w + .5)); P.x += q.x; if (aMove.z > 6.5) P.y = mix(q.y, q.w, P.y); else P.y += q.y; if (q.z < .5) P = vec3(0., -1e5, 0.); } else if (aMove.z > -.5) {
     float s = one(aMove.w), t = aMove.z > 2.5 && aMove.z < 3.5 ? one(aMove.w + 1.) : s, c = cos(t), d = sin(t); mat2 r = mat2(c, d, -d, c);
     if (aMove.z < .5) { P.yz = r * (P.yz - vec2(aMove.y, 0.)) + vec2(aMove.y, 0.); N.yz = r * N.yz; }
     else if (aMove.z < 1.5) { P.xy = r * (P.xy - aMove.xy) + aMove.xy; N.xy = r * N.xy; }
@@ -37,6 +37,9 @@ void main() {
   }
 #endif
   float cut = place(P, N); vP = P; vN = N; vUv = aUv; vTint = vec4(pow(aTint.rgb, vec3(2.2)) * mix(1., .58, flown), aTint.a); vSkin = aSkin;
+#ifdef MOVING
+  if (aMove.z > 5.5 && aMove.z < 6.5) vTint.rgb = pow(wypalenie(state(int(aMove.w + .5)).w), vec3(2.2)) * vTint.r;
+#endif
   vBake = vec4(aBake.rgb * aBake.rgb * ${RANGE.sky.toFixed(1)} * uAmb + aLamp.rgb * aLamp.rgb * ${RANGE.lamp.toFixed(1)} * uLamps, aLamp.a); vCut = vec2(cut, aBake.a);
   vEye = (uInv * vec4(cameraPosition, 1.)).xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4(P, 1.);
 }`;
@@ -54,11 +57,16 @@ float sunlit(vec3 P, vec3 N) {
   return .5 * (texture(uShade, c + vec3(.45 * uTexel, .25 * uTexel, 0.)) + texture(uShade, c - vec3(.45 * uTexel, .25 * uTexel, 0.)));
 }
 #endif
+${DZIURY}
 // Czolo ciecia ma barwy muzealnego przekroju, takie same jak na komputerze.
 vec3 section(int tex, vec3 col) { return tex == 1 || tex == 10 || tex == 11 ? vec3(.50, .44, .355) : tex == 2 || tex == 8 ? vec3(.42, .34, .20) : tex == 9 ? vec3(.16, .17, .19) : tex == 3 ? vec3(.20, .060, .046) : col; }
 void main() {
   float cut = vCut.x; if (vP.z > cut) discard;
-  int tex = int(vSkin.z + .5); bool cap = !gl_FrontFacing && cut < 1e5; vec3 P = vP, N = normalize(vN), col = vTint.rgb, amb = vBake.rgb; vec2 uv = vUv;
+  int tex = int(vSkin.z + .5); bool cap = !gl_FrontFacing && cut < 1e5;
+#ifdef OTWORY
+  if (vSkin.w < 1.5 && dziura(cap ? vEye + (vP - vEye) * (cut - vEye.z) / min(vP.z - vEye.z, -.001) : vP)) discard;
+#endif
+  vec3 P = vP, N = normalize(vN), col = vTint.rgb, amb = vBake.rgb; vec2 uv = vUv;
   float rough = vSkin.x / 255., metal = vSkin.y / 255., glow = vBake.a, sun = vCut.y; if (!gl_FrontFacing) N = -N;
   if (cap) { P = vEye + (vP - vEye) * (cut - vEye.z) / min(vP.z - vEye.z, -.001); N = vec3(0., 0., 1.); uv = P.xy; col = section(tex, col); rough = .62; metal = 0.; amb = uFill * .95; glow = 0.; sun = 1.; if (tex == 3) tex = 0; }
   bool pane = !cap && vTint.a > .25 && vTint.a < .45; float on = uLamps, k = 1., dead = 0.; if (pane) on = smoothstep(.55, .95, uLamps);
@@ -91,7 +99,7 @@ void main() {
 
 /** Material bryl w telefonie; `on` mowi, ktore stopnie juz dzialaja (`climb.js`). */
 export function solid(moving, on, haze) {
-  const defines = { ...(on.has('ruch') && { PARTS: 1, ...(moving && { MOVING: 1 }) }), ...(on.has('faktury') && { TEX: 1 }), ...(on.has('cienie') && { SHADE: 1 }) };
+  const defines = { ...(on.has('ruch') && { PARTS: 1, ...(moving && { MOVING: 1 }) }), ...(on.has('faktury') && { TEX: 1 }), ...(on.has('cienie') && { SHADE: 1 }), ...(dziury.sa && { OTWORY }) };
   const m = new Shader({ vertexShader: VERT(), fragmentShader: FRAG(), side: THREE.DoubleSide, defines, uniforms: { ...shared, uHaze: haze, uBase: { value: 0 } } }); m.defaultAttributeValues = { ...m.defaultAttributeValues, aMove: [0, 0, -1, 0] }; return m;
 }
 
@@ -193,13 +201,13 @@ export class Soft extends Light {
   set(meshes, box, lamps, core, reach, z, draw) {
     this.dispose(); this.box = box; this.scene = new THREE.Scene(); this.meshes = meshes; this.todo = 0; const id = this.id = ++turn, send = [], give = [];
     for (const m of meshes) {
-      const d = draw?.(m) ?? new THREE.Mesh(m.geometry); d.material = this.solidDepth; d.frustumCulled = false; this.scene.add(d); pack(m.geometry);
+      const d = draw?.(m) ?? new THREE.Mesh(m.geometry); d.material = this.solidDepth; d.frustumCulled = false; if (!m.userData.bezCienia) this.scene.add(d); pack(m.geometry);
       const a = m.geometry.attributes, n = a.position.count, sky = new Uint8Array(4 * n), N = a.normal, up = N.array.BYTES_PER_ELEMENT === 1 ? 127 : N.array.BYTES_PER_ELEMENT === 2 ? 32767 : 1;
       // Zanim watek policzy swoje, strona zwrocona do nieba jest jasniejsza.
       for (let i = 0; i < n; i++) { const y = N.array[i * N.itemSize + 1] / up; sky[4 * i] = 92 + 28 * y; sky[4 * i + 1] = 99 + 30 * y; sky[4 * i + 2] = 112 + 36 * y; sky[4 * i + 3] = 255; }
       m.geometry.setAttribute('aBake', new THREE.BufferAttribute(sky, 4, true)); m.geometry.setAttribute('aLamp', new THREE.BufferAttribute(new Uint8Array(4 * n), 4, true));
       // Cien rzuca makieta z daleka, bez drobiazgow i bez kawalkow, ktore widac dopiero po wybuchu.
-      const src = m.geometry.index.array, list = m.visible ? d.chunks?.list.filter(q => !q.hidden).map(q => [3 * (q.at + q.n[0]), 3 * (q.at + q.n[0] + q.n[1] + q.n[2])]) ?? [[0, src.length]] : [], index = new Uint32Array(list.reduce((s, [p, q]) => s + q - p, 0)); let at = 0; for (const [p, q] of list) { index.set(src.subarray(p, q), at); at += q - p; }
+      const src = m.geometry.index.array, list = m.visible && !m.userData.bezCienia ? d.chunks?.list.filter(q => !q.hidden).map(q => [3 * (q.at + q.n[0]), 3 * (q.at + q.n[0] + q.n[1] + q.n[2])]) ?? [[0, src.length]] : [], index = new Uint32Array(list.reduce((s, [p, q]) => s + q - p, 0)); let at = 0; for (const [p, q] of list) { index.set(src.subarray(p, q), at); at += q - p; }
       const group = new Uint8Array(n); for (let i = 0; i < n; i++) group[i] = a.aSkin.array[4 * i + 3]; const p = a.position.array.slice(), v = N.array.slice(); send.push({ p, v, up, step: N.itemSize, group, index, lit: m.visible }); give.push(p.buffer, v.buffer, group.buffer, index.buffer);
     }
     try {
@@ -210,7 +218,7 @@ export class Soft extends Light {
     this.cast(); this.start();
   }
   _take({ mesh, sky, lamp }) { const g = this.meshes[mesh].geometry; for (const [k, v] of [['aBake', sky], ['aLamp', lamp]]) if (v && g.attributes[k]) { g.attributes[k].array.set(v); g.attributes[k].needsUpdate = true; } }
-  start() { worker?.postMessage({ kind: 'sky', id: this.id, cut: [...shared.uCut.value], open: this.open, sun: shared.uSun.value.toArray() }); }
+  start() { worker?.postMessage({ kind: 'sky', id: this.id, cut: [...fate.uCut.value], open: this.open, sun: shared.uSun.value.toArray() }); }
   cast() { if (this.sun) { shared.uShade.value = this.shadow.depthTexture; super.cast(); } }
   /** Wlacza mape cienia. */
   shine(v) { this.sun = v; if (v) this.cast(); else { shared.uShade.value = this.none; shared.uShadeM.value.copy(AWAY); } }

@@ -129,32 +129,33 @@ export const PARTS = {
     const g = G.vessel, s = c.s, R = i.hw, o = [i.cx, i.y0, 0], H = i.y1 - i.y0, T = 11;
     if (c.M.heavy) return calandria(c, i);
     if (isBlock(i)) return block(c, i, nozzle);
-    const a = half(R, 0, H, i.r, 9), b = half(R - T, T, H - T, Math.max(i.r - T, 4), 9);
-    shell(s, a, b, w(C.vessel, g), w(C.inside, g), { o, n: 64, step: 26 });
-    const k = i.r > 40;
+    const a = half(R, 0, H, i.r, 9), b = half(R - T, T, H - T, Math.max(i.r - T, 4), 9), k = i.r > 40, glowica = k ? c.hala?.glowica : undefined, m = glowica === undefined ? s : c.m, y = glowica === undefined ? H - Math.min(i.r, H / 3) - 4 : c.hala.flange - i.y0;
+    // Pokrywa, ktora podnosi suwnica, jest osobna i ruchoma.
+    if (m !== s) { const nizej = (l, r) => [...l.filter(p => p[1] < Math.min(y, H - i.r + 1)), [r, y]], wyzej = (l, r) => [[r, y], ...l.filter(p => p[1] > y)]; m.aim(0, 0, 5, glowica); shell(s, nizej(a, R), nizej(b, R - T), w(C.vessel, g), w(C.inside, g), { o, n: 64, step: 26 }); shell(m, wyzej(a, R), wyzej(b, R - T), w(C.vessel, g), w(C.inside, g), { o, n: 64, step: 26 }); }
+    else shell(s, a, b, w(C.vessel, g), w(C.inside, g), { o, n: 64, step: 26 });
     if (k) {
       // Pokrywa na srubach.
-      const y = H - Math.min(i.r, H / 3) - 4;
       s.revolve(ring(R - 3, R + 11, y - 11, y - 1), w(C.vessel, g), { o, n: 64 });
-      s.revolve(ring(R - 3, R + 11, y + 1, y + 11), w(C.vessel, g), { o, n: 64 });
-      bolts(s, o, 'y', R + 6.5, y + 11, 36, w(C.shaft, g), 2, 6);
+      m.revolve(ring(R - 3, R + 11, y + 1, y + 11), w(C.vessel, g), { o, n: 64 });
+      bolts(m, o, 'y', R + 6.5, y + 11, 36, w(C.shaft, g), 2, 6);
       // Mocowanie podpory pod zbiornikiem.
       s.revolve(ring(R - 3, R + 8, i.r - 8, i.r), w(C.vessel, g), { o, n: 48 });
       for (let n = 0; n < 4; n++) { const q = TAU * (n + 0.5) / 4; const p = [o[0] + (R + 3) * Math.cos(q), o[1] + i.r - 22, (R + 3) * Math.sin(q)]; s.box([p[0] - 6, p[1], p[2] - 6], [p[0] + 6, p[1] + 14, p[2] + 6], w(C.vessel, g)); }
     }
     // Napedy pretow: w PWR nad pokrywa, w BWR pod dnem.
-    const below = c.M.below, n = 4, sp = R / 5.2, hd = c.M.gas || !k ? 0 : below ? 34 : Math.min(74, c.roomAbove(i.cx, i.y1));
+    const below = c.M.below, n = 4, sp = R / 5.2, hd = c.M.gas || !k ? 0 : below ? 34 : Math.min(glowica === undefined ? 74 : 46, c.roomAbove(i.cx, i.y1));
     if (hd > 10) for (let x = -n; x <= n; x++) for (let z = -n; z <= n; z++) {
       const r = Math.hypot(x + 0.5, z + 0.5) * sp * 0.98;
       if (r > R * 0.62) continue;
       const dome = i.r - Math.sqrt(Math.max(0, i.r * i.r - Math.max(0, r - (R - i.r)) ** 2));
       const X = i.cx + (x + 0.5) * sp * 0.98, Z = (z + 0.5) * sp * 0.98;
       if (below) { s.cyl([X, i.y0 + dome + 5, Z], [X, i.y0 - hd * 0.55, Z], 2.2, w(C.inside, g), { n: 6 }); s.cyl([X, i.y0 - hd * 0.55, Z], [X, i.y0 - hd, Z], 3.2, w(C.navy, g), { n: 6 }); }
-      else { s.cyl([X, i.y1 - dome - 5, Z], [X, i.y1 + hd * 0.72, Z], 2.4, w(C.inside, g), { n: 7 }); s.cyl([X, i.y1 + hd * 0.2, Z], [X, i.y1 + hd * 0.62, Z], 3.7, w(C.navy, g), { n: 7 }); }
+      else { m.cyl([X, i.y1 - dome - 5, Z], [X, i.y1 + hd * 0.72, Z], 2.4, w(m === s ? C.inside : C.yellow, g), { n: 7 }); m.cyl([X, i.y1 + hd * (m === s ? 0.2 : 0.02), Z], [X, i.y1 + hd * (m === s ? 0.62 : 0.3), Z], 3.7, w(m === s ? C.navy : C.clad, g), { n: 7 }); }
     }
-    if (hd > 10 && !below) s.with({ whole: true, edge: -R * 0.5 }, () => s.revolve(ring(R * 0.66, R * 0.66 + 4, hd * 0.55, hd * 0.55 + 8), w(C.yellow, g), { o: [i.cx, i.y1, 0], n: 40 }));
-    for (const q of i.sockets) nozzle(c, q, g);
-    c.water({ shape: 0, x: i.cx, y0: i.y0 + T, y1: i.y1 - T, R: R - T, r: Math.max(i.r - T, 4), at: i.at, group: g, glow: 1 });
+    if (hd > 10 && !below && m === s) m.with({ whole: true, edge: -R * 0.5 }, () => m.revolve(ring(R * 0.66, R * 0.66 + 4, hd * 0.55, hd * 0.55 + 8), w(C.yellow, g), { o: [i.cx, i.y1, 0], n: 40 }));
+    // Zaslepionego krocca na schemacie nie ma, a na pokrywie by przeszkadzal.
+    for (const q of i.sockets) if (m === s || q.pipe) nozzle(c, q, g);
+    c.water({ shape: 0, x: i.cx, y0: i.y0 + T, y1: i.y1 - T, R: R - T, r: Math.max(i.r - T, 4), at: glowica === undefined ? i.at : c.hala.woda(i), group: g, glow: c.zgodna ? 0.55 : 1 });
     if (c.M.below && k) innards(c, i, R - T); else seat(c, i, R - T);
   },
   core(c, i) { c.core = i; },
@@ -182,9 +183,10 @@ export const PARTS = {
     // Dno i walec jak na rysunku, a nad nimi kopula: w grze zmiescil sie tylko jej poczatek.
     const pale = w(paint(0x9fa39d, { rough: 0.7, tex: TEX.concrete }), g), arc = k => { const a = Math.PI / 2 * k; return [k === 1 ? 0 : R * Math.cos(a) ** 0.86, i.y0 + H - 40 + (up + 40) * Math.sin(a)]; };
     // Kopula to osobne kliny, bo wodor moze ja rozerwac; walec pod nia stoi zawsze.
-    const e = H - 40, wall = (r, d) => [[0, d], ...half(r, d, H, 44 - d, 6).slice(1, 8), [r, e]];
+    const plaska = c.zgodna, e = H - (plaska ? 44 : 40), wall = (r, d) => [[0, d], ...half(r, d, H, 44 - d, 6).slice(1, 8), [r, e]];
     s.revolve([...wall(R, 0), ...wall(R - T, T).reverse()], w(C.dome, g), { o, n: 96, step: 44, paints: (k, a, b) => a[0] <= R - T + 0.01 && b[0] <= R - T + 0.01 && a[1] >= T && b[1] >= T ? pale : w(C.dome, g) });
-    const line = [0, 0.13, 0.27, 0.43, 0.62, 0.82, 1].map(arc);
+    // Na schemacie obudowa ma plaski dach z zaokraglonym brzegiem.
+    const line = plaska ? [...[0, 0.34, 0.67, 1].map(k => [R - 44 + 44 * Math.cos(Math.PI / 2 * k), i.y1 - 44 + 44 * Math.sin(Math.PI / 2 * k)]), ...[0.72, 0.48, 0.24, 0].map(k => [(R - 44) * k, i.y1])] : [0, 0.13, 0.27, 0.43, 0.62, 0.82, 1].map(arc);
     dome(c, i, line.map((p, k) => { const a = line[Math.max(0, k - 1)], b = line[Math.min(line.length - 1, k + 1)], n = k ? vec.unit([b[1] - a[1], a[0] - b[0], 0]) : [1, 0]; return k === line.length - 1 ? [...p, 0, 1] : [...p, n[0], n[1]]; }), T, w(C.dome, g), pale);
     // Zebra i obrecze na zewnatrz.
     for (const y of [H * 0.22, H * 0.55, H - 46]) s.revolve(ring(R - 4, R + 6, y, y + 12), w(C.concrete, g), { o, n: 96 });
@@ -200,7 +202,7 @@ export const PARTS = {
     s.cyl(at(R - 6), at(R + 14), 40, w(C.concrete, g), { n: 32 }); s.cyl(at(R + 14), at(R + 19), 33, w(C.steel, g), { n: 32 });
     s.cyl(at(R + 19), at(R + 23), 8, w(C.yellow, g), { n: 12 });
     // Suwnica obrotowa pod kopula i prysznic.
-    if (c.M.primary || up > 90) {
+    if (!plaska && (c.M.primary || up > 90)) {
       const yc = i.y1 - 26, r = R - T - 2;
       s.revolve(ring(r - 12, r, yc - 8, yc), w(C.frame, g), { o: [i.cx, 0, 0], n: 80 });
       const t = -0.5, u = [Math.cos(t), 0, Math.sin(t)];
@@ -215,6 +217,7 @@ export const PARTS = {
     c.water({ shape: 0, x: i.cx, y0: i.y0 + T, y1: i.y1, R: R - T, r: 28, at: i.at, group: g, glow: -1 });
     for (let k = 0; k < 5; k++) { const q = Math.PI + Math.PI * (k + 0.5) / 5, r = (R - T) * 0.93, p = [i.cx + r * Math.cos(q), i.y1 - 60, r * Math.sin(q)]; c.lamp(p, R * 1.25, [0.75, 0.66, 0.5], w(C.lit, g)); }
     // Kladka dookola sciany.
+    if (plaska) { equip(c, i); return; }
     const yk = i.y0 + H * 0.5, rk = R - T;
     s.revolve(ring(rk - 26, rk, yk - 3, yk), w(C.frame, g), { o: [i.cx, 0, 0], n: 80 });
     const pts = []; for (let k = 0; k <= 28; k++) { const q = Math.PI * (1 + k / 28); pts.push([i.cx + (rk - 25) * Math.cos(q), (rk - 25) * Math.sin(q)]); }
@@ -355,7 +358,7 @@ export const PARTS = {
     s.cyl([i.cx, base + hb, 0], [i.cx, base + ys + 6, 0], 9, w(C.concrete, g), { n: 20 });
     for (let k = 0; k < 16; k++) { const a = TAU * k / 16; s.cyl([i.cx, base + ys, 0], [i.cx + rs * Math.cos(a), base + ys, rs * Math.sin(a)], 3.6, w(C.clad, g), { n: 8 }); }
     for (const t of [0.42, 0.72, 0.97]) s.revolve(ring(rs * t - 1.6, rs * t + 1.6, ys - 5, ys - 1.8), w(C.clad, g), { o, n: 56 });
-    for (let k = 0; k < 3; k++) { const yk = L + 24 + k * 15, rk = R(1 - yk / H) - 11; s.revolve(ring(10, rk, yk, yk + 9), w(paint(0x9c8f78, { rough: 0.95, tex: TEX.siding, scale: 1.7 }), g), { o, n: 64, step: 40 }); }
+    if (!c.zgodna) for (let k = 0; k < 3; k++) { const yk = L + 24 + k * 15, rk = R(1 - yk / H) - 11; s.revolve(ring(10, rk, yk, yk + 9), w(paint(0x9c8f78, { rough: 0.95, tex: TEX.siding, scale: 1.7 }), g), { o, n: 64, step: 40 }); }
     c.drops = { x: i.cx, y0: base + L * 0.7, y1: base + ys - 6, R: v => R(1 - (v - base) / H) - 14, at: i.at };
     c.plume = { x: i.cx, y: base + H, R: R(0) - 10 };
     // Drabina, swiatla na koronie i pomost.

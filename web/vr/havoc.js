@@ -444,9 +444,9 @@ export class Havoc {
     if (on('quake', S[57] > 0)) slow(7.5); if (S[57] > 0) this.shake = Math.max(this.shake, 0.55 * Math.min(1, S[57]));
     if (this.wave) { const t = S[58]; this.wave.visible = t > 0 && t < 24; this.wave.material.uniforms.uWave.value = t; if (on('wave', t > 0)) slow(13); const b = c.base, f = b.x1 - 520 * t + 60 + (this.open ? 2400 * Math.max(0, 1 - t / 2.6) ** 2 : 0); if (t > 0 && f > b.x0 + 150) p.puff(WATER, rate(150), { at: [f, 90, (b.z0 + b.z1) / 2], wide: 30, high: 14, deep: (b.z1 - b.z0) * 0.48, v: [-260, 90, 0], spread: 100, size: 2.6, life: 1.1 }); }
     // Swiatla gasna razem z siecia, a wracaja, gdy ruszy diesel.
-    const goal = S[38] > 0.5 ? 0.05 : 1; this.lamps += (goal - this.lamps) * Math.min(1, dt * 5); const l = this.lamps, set = (u, v, k) => u.value.setRGB(...v).multiplyScalar(k); shared.uLamps.value = l * base.lamps;
+    const goal = S[38] > 0.5 ? 0.05 : 1; this.lamps += (goal - this.lamps) * Math.min(1, dt * 5); const l = this.lamps, set = (u, v, k) => u.value.setRGB(...v).multiplyScalar(k); const dom = Math.max(base.dom, 0.4 * shared.uJasno.value); shared.uLamps.value = l * base.lamps * (1 + 1.1 * dom);
     // Lampa nad stolem tez przygasa: w ciemnej elektrowni widac kazda lampke i kazdy zar. Slonca awaria nie gasi.
-    set(shared.uSunC, base.sun, base.table ? 0.30 + 0.70 * l : 1); set(shared.uFill, base.fill, base.table ? 0.55 + 0.45 * l : 1); set(shared.uAmb, base.amb, base.table ? 0.45 + 0.55 * l : 1); shared.uAir.value.setRGB(...(base.table ? [1, 1, 1] : base.sun.map((v, i) => 0.17 * v + 0.9 * base.fill[i])));
+    set(shared.uSunC, base.sun, base.table ? 0.30 + 0.70 * l : 1); set(shared.uFill, base.fill, base.table ? 0.55 + 0.45 * l : 1); set(shared.uAmb, base.amb, (base.table ? 0.45 + 0.55 * l : 1) * (1 + 0.55 * dom)); shared.uAir.value.setRGB(...(base.table ? [1, 1, 1] : base.sun.map((v, i) => 0.17 * v + 0.9 * base.fill[i])));
     this.shake *= Math.exp(-dt * 1.7); this._glow(S, W, ruin, dt); this._after(W, dt);
     p.step(dt); return hold;
   }
