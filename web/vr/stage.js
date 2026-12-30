@@ -58,7 +58,7 @@ export class Stage {
   _set(model) {
     this.walk?.wyjdz();
     // Noc z Czarnobyla i odjazd kamery nie przechodza na nastepna elektrownie.
-    if (this.was) { this.world.when(this.was); this.was = null; } this.view.pull = null;
+    if (this.was) { this.world.when(this.was); this.was = null; } this.plant.gale = 0; this.view.pull = null;
     const root = this.plant.root; root.remove(this.extras);
     this.plant.set(model); root.add(this.extras); this.ctl = null; if (!this.tabs().includes(this.tab)) this.tab = 'cuts';
     const c = this.plant.c, b = c.base; this.list = targets(c); this.focus = this.spot = null; this.card.hide(); this.near = null;
@@ -77,11 +77,11 @@ export class Stage {
   scram() { this._do(m => m.scram()); if (!this.pace) this.setPace(1); }
   setPower(v) { this._do(m => m.power(0.05 + 0.95 * v)); }
   /** Awaria sama wybiera tempo, przy ktorym warto na nia patrzec. */
-  fault(key) { if (key === 'night' && this.world.kind === 'land') { this.was ??= this.world.key; this.world.when('night'); } this._do(m => { this.pace = this.plant.pace = m.act(key); }); }
-  again() { this.view.back(); if (this.was) { this.world.when(this.was); this.was = null; } this.plant.again(); this.ctl = null; this.setPace(1); }
+  fault(key) { if ((key === 'night' || key === 'island') && this.world.kind === 'land') { this.was ??= this.world.key; this.world.when('night'); } if (key === 'island') this.plant.gale = 1; this._do(m => { this.pace = this.plant.pace = m.act(key); }); }
+  again() { this.plant.gale = 0; this.view.back(); if (this.was) { this.world.when(this.was); this.was = null; } this.plant.again(); this.ctl = null; this.setPace(1); }
   clock() { const { going } = this.plant; return `${tr('Czas')} ${this.control().clock}${going < this.pace ? `, ${tr('teraz')} ${Math.round(going)}×` : ''}`; }
   /** Podpowiedz, gdy awaria czeka na ruch gracza. */
-  hint() { const c = this.control(); return c.faults.some(f => f.key === 'night' && f.on) && !c.scram ? tr('Mała moc i zatruty rdzeń. Teraz naciśnij SCRAM.') : c.spent ? tr('Z tego nie da się już wyjść. „Od nowa” stawia elektrownię od początku.') : ''; }
+  hint() { const c = this.control(), S = this.plant.S; return c.faults.some(f => f.key === 'night') && (S[19] > 0.02 || S[34] > 0.5) ? tr('Moc wymknęła się spod kontroli i para zerwała pokrywę reaktora. „Od nowa” stawia elektrownię od początku.') : c.faults.some(f => f.key === 'night' && f.on) && !c.scram ? tr('Mała moc i zatruty rdzeń. Teraz naciśnij SCRAM.') : c.spent ? tr('Z tego nie da się już wyjść. „Od nowa” stawia elektrownię od początku.') : ''; }
   cuts() { const M = this.plant.c?.M; return CUTS.filter(k => M && (k !== 'containment' || M.find('containment')) && (k !== 'walls' || M.hull || this.plant.c.houses.length)); }
   cutName(k) { const M = this.plant.c?.M; return k === 'walls' && M?.hull ? 'Kadłub' : k === 'vessel' && M?.engine ? 'Silnik i zbiornik' : k === 'vessel' && this.plant.c?.body ? 'Blok reaktora' : LABEL[k]; }
   toggle(k) { this.plant.toggle(k); this._page(); }
@@ -192,7 +192,7 @@ export class Stage {
 
   /** Dzwieki awarii, a na ekranie lekki wstrzas i powolny odjazd kamery, dopoki gracz sam nie ruszy widokiem. W goglach kamera stoi. */
   _hear() {
-    const s = this.sound; for (const [k, ...a] of this.plant.havoc.heard.splice(0)) if (k === 'stop') { for (const n in s.loops) s.hold(n, 0); } else if (k === 'rumble') s.rumble(...a); else if (k === 'ogien') s.hold(k, ...a); else { if (k === 'para' && !this.xr.mode && !matchMedia('(prefers-reduced-motion: reduce)').matches) this.view.recede(); s.play(k, ...a); }
+    const s = this.sound; for (const [k, ...a] of this.plant.havoc.heard.splice(0)) if (k === 'stop') { for (const n in s.loops) s.hold(n, 0); } else if (k === 'rumble') s.rumble(...a); else if (k === 'ogien' || k === 'deszcz') s.hold(k, ...a); else { if (k === 'para' && !this.xr.mode && !matchMedia('(prefers-reduced-motion: reduce)').matches) this.view.recede(); s.play(k, ...a); }
   }
   _shake() {
     const a = this.plant.havoc.shake; if (a < 0.02 || matchMedia('(prefers-reduced-motion: reduce)').matches) return; const t = shared.uTime.value, k = 0.0046 * Math.min(1.6, a); this.camera.rotateX(k * Math.sin(t * 47) * Math.cos(t * 13)); this.camera.rotateY(k * 0.7 * Math.sin(t * 41 + 1)); this.camera.rotateZ(k * 0.8 * Math.sin(t * 33 + 2));
@@ -201,6 +201,7 @@ export class Stage {
   look(dt) { this.view.tick(dt); }
   tick(dt, frame, whole = dt) {
     this.rate = (this.rate ?? 72) + (1 / Math.max(whole, 1e-3) - (this.rate ?? 72)) * 0.03;
+    if (this.world.key !== this.paged) { this.paged = this.world.key; this._page(); } // Zaznaczony przycisk pory dnia ma sie zgadzac z niebem, ktokolwiek ja zmienil.
     this._suit(whole); if (this.walk?.on) return this.walk.tick(dt, frame, whole); this.plant.step(dt); this.plant.tick(dt, this.xr.mode ? 1 : 3); this._bladeTick(dt);
     this._hear(); if (this.xr.mode) this.xr.update(dt, frame); else { this.look(dt); this._shake(); }
     this.plant.aim();

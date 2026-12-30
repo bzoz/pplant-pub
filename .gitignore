@@ -1,3 +1,4 @@
 target/
 filmy/
 *.ele
+__pycache__/

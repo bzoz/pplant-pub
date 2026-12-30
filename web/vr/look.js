@@ -7,7 +7,7 @@ import { Shader, tier } from './tier.js';
 export const shared = {
   uCut: { value: new Float32Array(9).fill(1e6) },
   // Ile sekund temu byl ktory wybuch; ujemne to wcale. I to, co z kawalkow ma sie stac.
-  uWreck: { value: new Float32Array(4).fill(-1) }, uParts: { value: null },
+  uWreck: { value: new Float32Array(5).fill(-1) }, uParts: { value: null },
   uInv: { value: new THREE.Matrix4() },
   uDetail: { value: null },
   uBakeA: { value: null }, uBakeB: { value: null }, uBakeMix: { value: 0 }, uBakeK: { value: 1 }, uBakeL: { value: null },
@@ -64,7 +64,7 @@ const cutting = o => (clips ? { ...o, extensions: { clipCullDistance: true }, de
  * wejdzie glebiej niz srodek makiety, a kawalki wybuchu leca do swojego miejsca na ziemi i tam zostaja.
  */
 export const PLACE = /* glsl */`
-uniform float uCut[9]; uniform float uWreck[4]; uniform highp sampler2D uParts;
+uniform float uCut[9]; uniform float uWreck[5]; uniform highp sampler2D uParts;
 attribute vec4 aSkin; attribute float aPart;
 #ifdef CLIPS
 out highp float gl_ClipDistance[1];

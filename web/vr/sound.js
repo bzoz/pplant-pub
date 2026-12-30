@@ -28,7 +28,7 @@ export class Sound {
   }
   /** Dzwiek ciagly o glosnosci `gain`; zero go wylacza. */
   hold(name, gain, rate = 1) {
-    const x = this.ctx, b = name === 'ogien' ? this.noise : this.list[name]; let l = this.loops[name]; if (!x || !b) return; if (!l) { if (!(gain > 0)) return; const s = x.createBufferSource(), g = x.createGain(), f = x.createBiquadFilter(); s.buffer = b; s.loop = true; s.playbackRate.value = rate; f.type = 'lowpass'; f.frequency.value = name === 'ogien' ? 420 : 9000; g.gain.value = 0; s.connect(f).connect(g).connect(this.out); s.start(); l = this.loops[name] = { s, g }; }
+    const x = this.ctx, b = name === 'ogien' || name === 'deszcz' ? this.noise : this.list[name]; let l = this.loops[name]; if (!x || !b) return; if (!l) { if (!(gain > 0)) return; const s = x.createBufferSource(), g = x.createGain(), f = x.createBiquadFilter(); s.buffer = b; s.loop = true; s.playbackRate.value = rate; f.type = name === 'deszcz' ? 'highpass' : 'lowpass'; f.frequency.value = name === 'ogien' ? 420 : name === 'deszcz' ? 1500 : 9000; g.gain.value = 0; s.connect(f).connect(g).connect(this.out); s.start(); l = this.loops[name] = { s, g }; }
     l.g.gain.setTargetAtTime(gain, x.currentTime, 0.4); if (!(gain > 0) && !l.end) { l.end = true; l.s.stop(x.currentTime + 2); delete this.loops[name]; }
   }
 }

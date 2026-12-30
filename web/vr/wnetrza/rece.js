@@ -8,7 +8,12 @@ const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), UP = V(0, 1, 0), 
 /** Tablica z miejscami: w grze stoi obok tabletu, bo na tablecie jest sama gra. */
 class Tablica extends Panel {
   constructor(rece) { super(rece.sp.app); this.rece = rece; }
-  _build() { const P = 48, W = this.w - 2 * P, s = this.rece.sp; return [{ kind: 'title', x: P, y: 40, w: W, h: 92, label: tr('Miejsca') }, ...this.rece.widgety(P, W, 150), { kind: 'button', x: P, y: 1190, w: W / 2 - 6, h: 84, label: tr('Wróć do makiety'), act: () => s.wyjdz() }, { kind: 'button', x: P + W / 2 + 6, y: 1190, w: W / 2 - 6, h: 84, label: tr('Zamknij'), act: () => this.rece.tablica(false) }]; }
+  _build() {
+    const P = 48, W = this.w - 2 * P, s = this.rece.sp, o = this.rece.nowina; if (o) { // Co sie stalo: tytul, zdania po wierszu i przyciski.
+      const l = [{ kind: 'title', x: P, y: 60, w: W, h: 92, label: o.tytul }], wiersze = []; for (const q of o.tekst.split(' ')) { const w = wiersze.at(-1); if (w !== undefined && w.length + q.length < 46) wiersze[wiersze.length - 1] = `${w} ${q}`; else wiersze.push(q); } wiersze.forEach((t, i) => l.push({ kind: 'text', x: P, y: 200 + i * 54, w: W, h: 44, label: t, color: '#eef3fc' })); let y = 240 + wiersze.length * 54; for (const [i, [napis, f]] of (o.guziki.length ? o.guziki : [[tr('Zamknij'), null]]).entries()) { l.push({ kind: 'button', x: P, y, w: W, h: 104, label: napis, on: !i, act: () => { s.hud.wiesc(null); f?.(); } }); y += 122; } return l;
+    }
+    return [{ kind: 'title', x: P, y: 40, w: W, h: 92, label: tr('Miejsca') }, ...this.rece.widgety(P, W, 150), { kind: 'button', x: P, y: 1190, w: W / 2 - 6, h: 84, label: tr('Wróć do makiety'), act: () => s.wyjdz() }, { kind: 'button', x: P + W / 2 + 6, y: 1190, w: W / 2 - 6, h: 84, label: tr('Zamknij'), act: () => this.rece.tablica(false) }];
+  }
 }
 
 export class Rece {
@@ -32,17 +37,21 @@ export class Rece {
   przesuniety() { if (this.sp.vr) this._zszyj(); }
   _zszyj() { const g = this.glowa.clone().setY(0).applyAxisAngle(UP, this.sp.yaw0 ?? 0); this.srodek.set(this.sp.p.x - g.x, this.sp.p.y, this.sp.p.z - g.z); }
   obroc(kat) { if (!this.sp.vr) return; this.sp.yaw0 = (this.sp.yaw0 ?? 0) + kat; this._zszyj(); }
+  /** Czy gracz ma tablice przed oczami: wyslanie jej na karte kosztuje kilka milisekund, wiec za plecami sie nie odswieza. */
+  widzi(m) { if (!m?.visible) return false; const c = this.sp.renderer.xr.getCamera().matrixWorld; return V(0, 0, -1).transformDirection(c).dot(V().setFromMatrixPosition(m.matrixWorld).sub(V().setFromMatrixPosition(c)).normalize()) > 0.62; }
   /** Raz na klatke przed ruchem: gdzie w sali jest glowa gracza. */
   licz(dt) {
     const s = this.sp, a = s.app; this._glowa(); s.yaw0 ??= 0; if (!this.gotowe && this.glowa.y > 0.2) { this.gotowe = true; this.stoi(); if (a.panel.point) this.tablica(true); } const g = this.glowa.clone().setY(0).applyAxisAngle(UP, s.yaw0).add(this.srodek), dx = g.x - s.p.x, dz = g.z - s.p.z;
     // Prawdziwy krok gracza przez sciane nie przechodzi: sala zostaje, a on staje przed nia.
     if (Math.hypot(dx, dz) > 0.002) { s.przesun(dx, dz); if (Math.hypot(g.x - s.p.x, g.z - s.p.z) > 0.35) this._zszyj(); } this.srodek.y += (s.p.y - this.srodek.y) * (1 - Math.exp(-dt * 12)); const d = V(0, 0, -1).transformDirection(s.renderer.xr.getCamera().matrixWorld); s.yaw = Math.atan2(-d.x, -d.z) + s.yaw0;
-    this.ruch.set(0, 0, 0); if (s.opcje.plynnie && this.galki) { const [x, y] = this.galki; if (x || y) { const l = Math.min(1, Math.hypot(x, y)); this.ruch.set(x, 0, y).applyAxisAngle(UP, s.yaw).setLength(2.2 * l * (s.tu === 'teren' ? 2.2 : 1)); } } this.galki = null; const w = s.opcje.winieta && s.v.lengthSq() > 0.09 ? 1 : 0; this.wokol += (w - this.wokol) * (1 - Math.exp(-dt * 9)); this.mrok += (this.ciemno - this.mrok) * (1 - Math.exp(-dt * 18)); this.w.uWokol.value = this.wokol; this.w.uMrok.value = this.mrok > 0.98 ? 1 : this.mrok; this._celuj(); this.przenies(true); this._tablica(); this._palce(); if (this.gotowe && (this.spij = (this.spij ?? 0) - dt) < 0) { this.spij = 0.5; if (this.tab?.mesh.visible) this.tab.draw(); }
+    this.ruch.set(0, 0, 0); if (s.opcje.plynnie && this.galki) { const [x, y] = this.galki; if (x || y) { const l = Math.min(1, Math.hypot(x, y)); this.ruch.set(x, 0, y).applyAxisAngle(UP, s.yaw).setLength(2.2 * l * (s.tu === 'teren' ? 2.2 : 1)); } } this.galki = null; const w = s.opcje.winieta && s.v.lengthSq() > 0.09 ? 1 : 0; this.wokol += (w - this.wokol) * (1 - Math.exp(-dt * 9)); this.mrok += (this.ciemno - this.mrok) * (1 - Math.exp(-dt * (this.wolno ? 4 : 18))); this.w.uWokol.value = this.wokol; this.w.uMrok.value = this.mrok > 0.98 ? 1 : this.mrok; this._celuj(); this.przenies(true); this._tablica(); this._palce(); if (this.gotowe && (this.spij = (this.spij ?? 0) - dt) < 0) { this.spij = 0.5; if (this.widzi(this.tab?.mesh)) this.tab.draw(); }
   }
   /** Pokazuje albo chowa tablice z miejscami, po prawej od tego, na co gracz patrzy. */
   tablica(v = !this.tab?.mesh.visible) {
     if (!v) { if (this.tab) this.tab.mesh.visible = false; return; } this.tab ??= new Tablica(this); const m = this.tab.mesh, oko = this._glowa(), d = V(0, 0, -1).transformDirection(this.sp.renderer.xr.getCamera().matrixWorld); d.y = 0; if (d.length() < 0.1) d.set(0, 0, -1); m.position.copy(d.normalize().applyAxisAngle(UP, -0.62).multiplyScalar(0.72)).add(oko); m.position.y = oko.y - 0.28; m.lookAt(oko.x, oko.y - 0.05, oko.z); m.visible = true; this.przenies(true); m.updateWorldMatrix(true, false); this.tab.draw(true);
   }
+  /** Nowina staje przed graczem na tablicy; `null` ja zdejmuje. */
+  wiesc(o) { if (!o && !this.nowina) return; this.nowina = o; if (!this.sp.vr) return; if (o) this.tablica(true); else if (this.tab?.mesh.visible) this.tablica(false); }
   /** Drugi przycisk kontrolera: lista miejsc. Na stronie jest zakladka panelu, w grze osobna tablica. */
   hudVr() { const a = this.sp.app; if (a.panel.point) this.tablica(); else { a.setTab('cuts'); a.summon(this._glowa().clone(), null); } }
   _tablica() {
@@ -73,6 +82,6 @@ export class Rece {
   async _skok(a) { this.celuje = null; const c = this.cel; if (!c) return; a.buzz(0.4, 24); const s = this.sp; await s.mrok(1); const q = c.clone(); s._pchnij(q); const h = s.podloga(q.x, q.z, q.y + 0.1); if (h !== null) { s.p.set(q.x, h, q.z); s.v.set(0, 0, 0); this._glowa(); this._zszyj(); this.srodek.y = h; } s.mrok(0); }
   /** Przyciski na panelu w goglach: [rodzaj, napis, stan, dzialanie]. */
   widgety(P, W, y) {
-    const s = this.sp, l = [], w = (W - 12) / 2; s.lista().slice(0, 14).forEach(([k, m, n], i) => l.push({ kind: 'button', x: P + (i & 1) * (w + 12), y: y + (i >> 1) * 82, w, h: 74, label: tr(n), on: false, act: () => s.skocz(k, m) })); y += Math.ceil(Math.min(14, s.lista().length) / 2) * 82 + 6; const ust = (k, n) => { l.push({ kind: 'switch', x: P, y, w: W, h: 78, label: tr(n), on: s.opcje[k], act: () => { s.opcje[k] = !s.opcje[k]; try { localStorage.setItem('elektrownia-spacer', JSON.stringify(s.opcje)); } catch {} } }); y += 86; }; ust('plynnie', 'Płynny ruch lewą gałką'); ust('winieta', 'Przyciemnianie boków w ruchu'); return l;
+    const s = this.sp, l = [], w = (W - 12) / 2, spis = s.lista().slice(0, 20), co = !!s.pokoj?.pokaz, r = Math.min(82, ((y < 200 ? 1186 : 1026) - y - 178) / (Math.ceil(spis.length / 2) + co)); /* Na panelu jest mniej miejsca niz na osobnej tablicy. */ spis.forEach(([k, m, n], i) => l.push({ kind: 'button', x: P + (i & 1) * (w + 12), y: y + (i >> 1) * r, w, h: r - 8, label: tr(n), on: false, act: () => s.skocz(k, m) })); y += Math.ceil(spis.length / 2) * r; if (co) { l.push({ kind: 'button', x: P, y, w: W, h: r - 8, label: tr('Pokaż, co działa'), on: false, act: () => s.pokoj.pokaz(12) }); y += r; } y += 6; const ust = (k, n) => { l.push({ kind: 'switch', x: P, y, w: W, h: 78, label: tr(n), on: s.opcje[k], act: () => { s.opcje[k] = !s.opcje[k]; try { localStorage.setItem('elektrownia-spacer', JSON.stringify(s.opcje)); } catch {} } }); y += 86; }; ust('plynnie', 'Płynny ruch lewą gałką'); ust('winieta', 'Przyciemnianie boków w ruchu'); return l;
   }
 }

@@ -15,6 +15,10 @@ mod page {
         pub fn ready(n: usize, hall: bool) -> Result<Model, String> {
             vr::Vr::ready(n, hall).map(Model)
         }
+        /// Cale wyposazenie obudowy albo zadne; elektrownia zaczyna od nowa, a uklad trzeba wczytac jeszcze raz.
+        pub fn equip(&mut self, on: bool) {
+            self.0.equip(on)
+        }
         /// Plik zapisany w grze.
         pub fn load(text: &str) -> Result<Model, String> {
             vr::Vr::load(text).map(Model)

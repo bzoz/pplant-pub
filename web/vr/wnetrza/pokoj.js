@@ -1,15 +1,15 @@
 // Jedna sala: siatki z `Forma`, mapy swiatla, napisy, wskazowki i odbicia. Wspolrzedne sali w metrach, podloga glownego poziomu w y = 0.
 import * as THREE from 'three';
-import { Forma, F, USE } from './forma.js';
+import { Forma, G } from './forma.js';
 import { B } from './czesci.js';
-import { material, sala, stan, tekstura, zloz, woda } from './wyglad.js';
+import { material, sala, stan, tekstura, zloz, woda, druga } from './wyglad.js';
 import { arkusz } from './napisy.js';
 import { liczba, zakres, granica } from './zywe.js';
 import { many } from '../chunks.js';
 import { offscreen } from '../look.js';
 import { tier } from '../tier.js';
 
-const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), KRATA = 0.55;
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), OBROT = new THREE.Matrix4();
 let puste = null; const biel = () => puste ??= (() => { const t = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1); t.needsUpdate = true; return t; })();
 /** Mapy swiatla lezace obok kodu: nazwa -> {h, suma, zakres, sred}. Wczytuje je pierwsza sala. */
 let spis = null; export const mapy = async () => spis ??= await fetch(new URL('./swiatlo/spis.json', import.meta.url)).then(r => r.ok ? r.json() : {}).catch(() => ({}));
@@ -25,6 +25,7 @@ export class Pokoj {
     const adres = k => new URL(`./swiatlo/${this.mapa}-${k}.webp`, import.meta.url), [a, b] = dobra ? await Promise.all([tekstura(adres('a'), { max: tier.phone ? 1024 : undefined }), zloz(this.renderer, adres('b'), { max: tier.phone ? 512 : undefined })]) : [biel(), biel()];
     this.u = sala({ a, b, zakres: dobra ? s.zakres : [4, 0], pud: d.pud, srodek: d.srodek, sred: dobra ? s.sred : 0.5, basen: d.basen }); this.u.uOko = { value: new THREE.Matrix4() }; Object.assign(this.u, d.uniforms); this.wlasne = dobra ? [a, b] : [];
     const ark = arkusz(f.napisy, { max: (co, v) => v || zakres(co, this.dane), zone: (co, p, q) => granica(co, p, q), tablica: () => this.dane.tablica() }), N = f.kosze.napisy; f.napisy.forEach((q, i) => { const [u0, v0, u1, v1] = ark.miejsca[i]; N.U.set([u0, v0, u1, v0, u1, v1, u0, v1], 8 * i); }); this.ark = ark.t;
+    this.swieci = new Set(f.lampy.map(l => G[l.zestaw])); for (const k of Object.values(f.kosze)) for (let i = 0; i < k.n; i++) this.swieci.add(k.S[4 * i] >> 4);
     const g = f.gotowe(f.wys); this.siatki = []; for (const [k, q] of Object.entries(g)) {
       if (k === 'ruchome') { const m = new THREE.Mesh(q.g, material('ruchome', this.u)); m.frustumCulled = false; this.root.add(m); this.ruchome.push(m); continue; }
       const m = many(new THREE.Mesh(q.g, material(k, this.u, k === 'napisy' ? { uniforms: { uNapisy: { value: ark.t } } } : { defines: d.defines })), 2 * q.list.length); m.frustumCulled = false; m.renderOrder = { stale: 0, krata: 1, napisy: 2, szklo: 3 }[k] ?? 0; m.userData.list = q.list.map(c => ({ ...c, box: new THREE.Box3(V(...c.lo), V(...c.hi)) })); m.onBeforeRender = (r, s, c) => this._wybierz(m, c); this.root.add(m); this.siatki.push(m); this.trojkaty = (this.trojkaty ?? 0) + q.trojkaty;
@@ -46,14 +47,14 @@ export class Pokoj {
   }
   /** Rzeczy zywe: `S` to stan z symulacji. Zegary maja bezwladnosc. */
   zyj(S, dt) {
-    if (!this.ready) return; const q = new THREE.Matrix4(), r = new THREE.Matrix4(); if (this.wsk) { this.zegary.forEach((z, i) => { const w = Math.min(1.06, Math.max(-0.02, (liczba(z.co, S, this.dane) - z.min) / (z.max - z.min))); z.v = z.v === null ? w : z.v + (w - z.v) * (1 - Math.exp(-dt * 4)); this.wsk.setMatrixAt(i, q.multiplyMatrices(z.m, r.makeRotationZ(-Math.PI * (0.75 + 1.5 * z.v) ))); }); this.wsk.instanceMatrix.needsUpdate = true; }
-    if (this.d.wal) for (const m of this.ruchome) { m.position.set(...this.d.wal); m.rotation.x = S[6] % (2 * Math.PI); } this.d.zyj?.(S, dt, this);
+    if (!this.ready) return; const drzy = Math.max(S[82], 3 * (this.drzy ?? 0)); if (this.wsk) { let rusza = false; this.zegary.forEach((z, i) => { const w = Math.min(1.06, Math.max(-0.02, (liczba(z.co, S, this.dane) - z.min) / (z.max - z.min))) + (drzy > 0.02 ? 0.035 * drzy * Math.sin(stan.uCzas.value * 29 + 1.7 * i) : 0); z.v = z.v === null ? w : z.v + (w - z.v) * (1 - Math.exp(-dt * 4)); if (Math.abs(z.v - (z.juz ?? 9)) < 4e-4) return; z.juz = z.v; rusza = true; this.wsk.setMatrixAt(i, this.m.multiplyMatrices(z.m, OBROT.makeRotationZ(-Math.PI * (0.75 + 1.5 * z.v)))); }); if (rusza) this.wsk.instanceMatrix.needsUpdate = true; }
+    if (this.d.wal) for (const m of this.ruchome) { m.position.set(...this.d.wal); if (S[82] > 0.02) m.position.y += 0.02 * S[82] * Math.sin(S[6]); m.rotation.x = S[6] % (2 * Math.PI); } this.d.zyj?.(S, dt, this);
   }
   /** Wysokosc lustra wody w basenie. */
   lustro(y) { if (Math.abs(this.u.uLustro.value.x - y) < 0.002) return; this.u.uLustro.value.x = y; if (this.tafla) this.tafla.position.y = y - this.d.basen.y; }
   ustaw(macierz) { this.root.matrix.copy(macierz); this.root.matrixWorldNeedsUpdate = true; }
   /** Raz na klatke, zanim cokolwiek sie narysuje. */
-  licz(klatka) { this.klatka = klatka; this.root.updateWorldMatrix(true, false); this.u.uOko.value.copy(this.root.matrixWorld).invert(); }
+  licz(klatka) { this.klatka = klatka; this.u.uDruga.value = druga(this.swieci); this.root.updateWorldMatrix(true, false); this.u.uOko.value.copy(this.root.matrixWorld).invert(); }
   /** Zdjecie sali we wszystkie strony: to, co odbija sie w posadzce i blasze. Robi sie je na nowo, gdy zmieni sie swiatlo. */
   odbij() {
     const n = tier.light ? 128 : 256; if (!this.kostka) { this.kostka = new THREE.WebGLCubeRenderTarget(n, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }); this.aparat = new THREE.CubeCamera(0.2, 200, this.kostka); }

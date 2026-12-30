@@ -5,6 +5,8 @@ import * as THREE from 'three';
 export const TAU = Math.PI * 2;
 /** Faktury z `faktury.js`: kolejnosc jak w tablicy na karcie. */
 export const F = { gladki: 0, tynk: 1, beton: 2, plytki: 3, zywica: 4, ryfel: 5, szczotka: 6, oslona: 7, odlew: 8, trapez: 9, lino: 10, glazura: 11, kable: 12, krata: 13 };
+/** Bok kafla kazdej z nich w metrach, a na koncu brud. */
+export const KAFEL = [1, 3, 3.6, 1.2, 2.5, 0.5, 0.6, 1.2, 0.8, 1.2, 2, 0.9, 0.6, 0.4, 6];
 /** Skad swieci to, co swieci: nic, lampy z sieci, lampy awaryjne, dzien za oknem, zawsze (akumulator), poswiata basenu, koguty alarmu. */
 export const G = { nic: 0, lampy: 1, awaryjne: 2, dzien: 3, stale: 4, basen: 5, alarm: 6 };
 /** Do czego sluzy trojkat: tylko z bliska, zawsze, tylko z daleka, drobiazg. */
@@ -35,7 +37,9 @@ export class Forma {
   /** `gest`: ile punktow mapy swiatla przypada na metr; `bok`: szerokosc mapy. */
   constructor({ gest = 10, bok = 2048 } = {}) {
     this.gest = gest; this.bok = bok; this.kosze = { stale: new Kosz() }; this.k = this.kosze.stale; this.cw = []; this.ch = []; this.tasmy = {}; this.tasma = null; this.kopia = 0; this.use = null;
-    this.M = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]; this.skala = 1; this.dom = 1;
+    this.M = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]; this.skala = 1; this.dom = 1; this.step = 7;
+    /** Sala wlacza to na poczatku: czesci z `czesci.js` dostaja mocowania, luki rur sa gladsze. Bez tego bryla zostaje dawna i pasuje do starej mapy swiatla. */
+    this.mocno = false;
     // To, co widzi reszta gry: lampy do wypieku, przeszkody, podlogi, zywe wskazniki i napisy.
     this.lampy = []; this.mury = []; this.podlogi = []; this.zywe = []; this.napisy = []; this.sr = new Map();
   }
@@ -71,6 +75,8 @@ export class Forma {
     const id = this.cw.push(c(w)) - 1; this.ch.push(c(h)); for (let q = t; q && !q.gra; q = q.over) q.l.push(id); return id;
   }
 
+  /** Obwod w metrach faktury, dobrany tak, zeby wzor zszedl sie po pelnym obrocie: na walcu nie widac wtedy szwu. */
+  szew(R, a, f) { if (a < TAU - 1e-6) return R; const k = KAFEL[f.tex] ?? 1, s = this.skala * f.skala, n = Math.round(a * R * s / k); return n ? n * k / (a * s) : R; }
   // ---- Wierzcholki ---------------------------------------------------------------------------------------------
   /** Wierzcholek: polozenie, normalna, faktura w metrach, plat i miejsce na nim (0..1). */
   v(p, n, u, v, f, c, a, b) {
@@ -103,27 +109,27 @@ export class Forma {
   plyta(o, u, v, n, f, { uv = [0, 0], d = 1 } = {}) {
     const lu = len(u), lv = len(v), c = this.plat(lu, lv, d); const q = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([a, b]) => this.v(add(add(o, u, a), v, b), n, uv[0] + a * lu, uv[1] + b * lv, f, c, a, b)); this.czw(...q); return c;
   }
-  /** Prostopadloscian. `bez` wymienia pominiete sciany ('-y+x'), `faza` scina krawedzie, `mur` czyni go przeszkoda, `f` moze byc lista farb dla scian -x +x -y +y -z +z. */
+  /** Prostopadloscian. `bez` wymienia pominiete sciany ('-y+x'; boki siegaja wtedy do samego brzegu, wiec nic nie odstaje od posadzki), `faza` scina krawedzie, `mur` czyni go przeszkoda, `f` moze byc lista farb dla scian -x +x -y +y -z +z. */
   box(a, b, f, { bez = '', faza = 0, mur = false, d = 1 } = {}) {
     const lo = [0, 1, 2].map(i => Math.min(a[i], b[i])), hi = [0, 1, 2].map(i => Math.max(a[i], b[i])), z = Math.min(faza, ...[0, 1, 2].map(i => (hi[i] - lo[i]) / 2.2)), G = [], ids = [], NAMES = 'xyz';
-    if (mur) this.mur(lo, hi);
+    if (mur) this.mur(lo, hi); const jest = (i, s) => !bez.includes((s ? '+' : '-') + NAMES[i]) && (Array.isArray(f) ? f[2 * i + s] : f), Z = [0, 1, 2].map(i => [jest(i, 0) ? z : 0, jest(i, 1) ? z : 0]);
     for (let i = 0; i < 3; i++) for (const s of [0, 1]) {
-      if (bez.includes((s ? '+' : '-') + NAMES[i])) continue; const m = Array.isArray(f) ? f[2 * i + s] : f; if (!m) continue; const [e, g] = i === 1 ? [0, 2] : i === 0 ? [2, 1] : [0, 1], n = [0, 0, 0]; n[i] = s ? 1 : -1;
-      const c = ids[2 * i + s] = this.plat(hi[e] - lo[e], hi[g] - lo[g], d), id = []; for (const [x, y] of [[0, 0], [1, 0], [1, 1], [0, 1]]) { const p = [0, 0, 0]; p[i] = s ? hi[i] : lo[i]; p[e] = x ? hi[e] - z : lo[e] + z; p[g] = y ? hi[g] - z : lo[g] + z; id.push(this.v(p, n, p[e], p[g], m, c, x, y)); }
+      const m = jest(i, s); if (!m) continue; const [e, g] = i === 1 ? [0, 2] : i === 0 ? [2, 1] : [0, 1], n = [0, 0, 0]; n[i] = s ? 1 : -1;
+      const c = ids[2 * i + s] = this.plat(hi[e] - lo[e], hi[g] - lo[g], d), id = []; for (const [x, y] of [[0, 0], [1, 0], [1, 1], [0, 1]]) { const p = [0, 0, 0]; p[i] = s ? hi[i] : lo[i]; p[e] = x ? hi[e] - Z[e][1] : lo[e] + Z[e][0]; p[g] = y ? hi[g] - Z[g][1] : lo[g] + Z[g][0]; id.push(this.v(p, n, p[e], p[g], m, c, x, y)); }
       this.czw(...id); if (z) G[2 * i + s] = { c, m, i, s, e, g, n };
     }
     if (z) for (let i = 0; i < 3; i++) { const [j, k] = [(i + 1) % 3, (i + 2) % 3]; for (const s of [0, 1]) for (const t of [0, 1]) {
       // Sciecie miedzy scianami j i k, rownolegle do osi i: swiatlo bierze z brzegu pierwszej z nich.
-      const A = G[2 * j + s], B = G[2 * k + t]; if (!A || !B) continue; const q = []; for (const [side, l] of [[A, 0], [A, 1], [B, 1], [B, 0]]) { const p = [0, 0, 0]; p[i] = l ? hi[i] - z : lo[i] + z; p[j] = s ? hi[j] : lo[j]; p[k] = t ? hi[k] : lo[k]; if (side === A) p[k] += t ? -z : z; else p[j] += s ? -z : z;
+      const A = G[2 * j + s], B = G[2 * k + t]; if (!A || !B) continue; const q = []; for (const [side, l] of [[A, 0], [A, 1], [B, 1], [B, 0]]) { const p = [0, 0, 0]; p[i] = l ? hi[i] - Z[i][1] : lo[i] + Z[i][0]; p[j] = s ? hi[j] : lo[j]; p[k] = t ? hi[k] : lo[k]; if (side === A) p[k] += t ? -z : z; else p[j] += s ? -z : z;
         const uv = A.e === i ? [l, t] : [t, l]; q.push(this.v(p, side.n, p[A.e], p[A.g] + (side === B ? z : 0), A.m, A.c, ...uv)); } this.czw(...q);
     } }
     return ids;
   }
   /** Walec albo stozek miedzy punktami. `kon`: ktore denka zamknac (0, 1 albo oba). */
   walec(a, b, r, f, { r1 = r, n = 16, kon = [0, 1], d = 1, uv = 0 } = {}) {
-    const t = sub(b, a), L = len(t); if (L < 1e-5) return; const [u, v, w] = frame(t), k = (r - r1) / L, s = Math.hypot(1, k), R = Math.max(r, r1), c = this.plat(TAU * R, L, d), z = this.k.n;
-    for (let j = 0; j < 2; j++) for (let i = 0; i <= n; i++) { const q = TAU * i / n, e = add(add([0, 0, 0], u, Math.cos(q)), v, Math.sin(q)), h = j ? r1 : r; this.v(add(add(a, w, L * j), e, h), add(e, w, k / s), q * R, uv + L * j, f, c, i / n, j); }
-    this.oczka((j, i) => z + j * (n + 1) + i, 1, n, 1, n > 10 ? n / Math.max(6, Math.round(n / 2.6)) : 1);
+    const t = sub(b, a), L = len(t); if (L < 1e-5) return; const [u, v, w] = frame(t), k = (r - r1) / L, s = Math.hypot(1, k), R = Math.max(r, r1), O = this.szew(R, TAU, f), c = this.plat(TAU * R, L, d), z = this.k.n;
+    for (let j = 0; j < 2; j++) for (let i = 0; i <= n; i++) { const q = TAU * i / n, e = add(add([0, 0, 0], u, Math.cos(q)), v, Math.sin(q)), h = j ? r1 : r; this.v(add(add(a, w, L * j), e, h), add(e, w, k / s), q * O, uv + L * j, f, c, i / n, j); }
+    this.oczka((j, i) => z + j * (n + 1) + i, 1, n, 1, n > 10 ? n / Math.max(6, Math.round(n / (R > 0.6 ? 1.7 : 2.6))) : 1);
     const id = [c]; for (const e of kon) id[1 + e] = this.kolo(e ? b : a, w, e ? r1 : r, f, { n, z: e ? 1 : -1, u, v, d }); return id;
   }
   /** Denko: kolo o normalnej `w` (razy `z`). `r0` robi z niego pierscien. */
@@ -134,25 +140,29 @@ export class Forma {
     if (small) { const q = every(n, 2.6); for (let i = 1; i + 2 < q.length; i++) this.tri(l, l + q[i], l + q[i + 1], USE.far); } }); return c;
   }
   /** Rura wzdluz lamanej z lukami o promieniu `luk`; zwraca droge (punkty, kierunki, odleglosci). */
-  rura(pts, r, f, { luk = 2.5 * r, n = 16, kon = [0, 1], d = 1, step = 7 } = {}) {
-    const w = droga(pts, luk, step), c = this.plat(TAU * r, w.s.at(-1), d), z = this.k.n, L = w.s.at(-1); let u = frame(w.t[0])[0]; const ends = [];
-    w.p.forEach((p, j) => { const t = w.t[j]; u = unit(add(u, t, -dot(u, t))); const v = cross(t, u); if (j === 0 || j === w.p.length - 1) ends.push([p, t, u, v]); for (let i = 0; i <= n; i++) { const q = TAU * i / n, e = add(add([0, 0, 0], u, Math.cos(q)), v, Math.sin(q)); this.v(add(p, e, r), e, q * r, w.s[j], f, c, i / n, w.s[j] / L); } });
-    this.oczka((j, i) => z + j * (n + 1) + i, w.p.length - 1, n, w.p.length > 3 ? 2 : 1, n > 8 ? n / Math.max(6, Math.round(n / 2.2)) : 1);
+  rura(pts, r, f, { luk = 2.5 * r, n = 16, kon = [0, 1], d = 1, step = this.step } = {}) {
+    const w = droga(pts, luk, step), c = this.plat(TAU * r, w.s.at(-1), d), z = this.k.n, L = w.s.at(-1); let u = frame(w.t[0])[0]; const ends = [], O = this.szew(r, TAU, f);
+    w.p.forEach((p, j) => { const t = w.t[j]; u = unit(add(u, t, -dot(u, t))); const v = cross(t, u); if (j === 0 || j === w.p.length - 1) ends.push([p, t, u, v]); for (let i = 0; i <= n; i++) { const q = TAU * i / n, e = add(add([0, 0, 0], u, Math.cos(q)), v, Math.sin(q)); this.v(add(p, e, r), e, q * O, w.s[j], f, c, i / n, w.s[j] / L); } });
+    this.oczka((j, i) => z + j * (n + 1) + i, w.p.length - 1, n, w.p.length > 3 && r < 0.15 ? 2 : 1, n > 8 ? n / Math.max(6, Math.round(n / (r > 0.3 ? 1.5 : 2.2))) : 1); // Grube rury widac z daleka: ich luki nie moga byc kanciaste.
     for (const e of kon) { const [p, t, u, v] = ends[e]; this.kolo(p, t, r, f, { n, z: e ? 1 : -1, u, v, d }); } return w;
   }
   /**
    * Bryla obrotowa z obrysu [[promien, wysokosc], ...] (otwartego albo zamknietego). Normalne patrza na lewo od kierunku obrysu;
    * `na` odwraca je. `os`: 'x', 'y' albo 'z'; `kat`: wycinek [od, do] w radianach; `ostro`: od ilu stopni krawedz jest ostra.
    */
-  obrot(l, f, { os = 'y', o = [0, 0, 0], n = 32, na = 1, kat = [0, TAU], ostro = 35, d = 1, farby, dal = 2.6 } = {}) {
+  obrot(l, f, { os = 'y', o = [0, 0, 0], n = 32, na = 1, kat = [0, TAU], ostro = 35, d = 1, farby, dal } = {}) {
+    dal ??= l.some(q => q[0] > 1) ? 1.7 : 2.6;
     const P = (r, h, s, c) => os === 'y' ? [o[0] + r * c, o[1] + h, o[2] + r * s] : os === 'x' ? [o[0] + h, o[1] + r * c, o[2] + r * s] : [o[0] + r * c, o[1] + r * s, o[2] + h], N = (r, h, s, c) => os === 'y' ? [r * c, h, r * s] : os === 'x' ? [h, r * c, r * s] : [r * c, r * s, h];
     const m = l.length - 1, e = [], lim = Math.cos(ostro * Math.PI / 180); for (let i = 0; i < m; i++) { const q = [l[i + 1][0] - l[i][0], l[i + 1][1] - l[i][1]], L = Math.hypot(...q) || 1e-9; e.push([q[1] / L * na, -q[0] / L * na, L]); }
     const ring = l[0][0] === l[m][0] && l[0][1] === l[m][1], full = Math.abs(kat[1] - kat[0] - TAU) < 1e-6; let i = 0;
     while (i < m) { // Odcinki, ktore przechodza w siebie gladko, dziela jeden plat.
       let j = i; while (j + 1 < m && e[j][0] * e[j + 1][0] + e[j][1] * e[j + 1][1] > lim && (farby?.[j] ?? f) === (farby?.[j + 1] ?? f)) j++;
-      const run = l.slice(i, j + 2), S = [0]; for (let k = i; k <= j; k++) S.push(S.at(-1) + e[k][2]); const R = Math.max(...run.map(q => q[0])), T = S.at(-1), a = kat[1] - kat[0], c = this.plat(a * R, T, d), z = this.k.n, g = farby?.[i] ?? f;
-      run.forEach((q, k) => { const A = k ? e[i + k - 1] : (ring && i === 0 && e[m - 1][0] * e[0][0] + e[m - 1][1] * e[0][1] > lim ? e[m - 1] : e[i]), B = k < run.length - 1 ? e[i + k] : A, x = [A[0] + B[0], A[1] + B[1]], h = Math.hypot(...x) || 1; for (let u = 0; u <= n; u++) { const w = kat[0] + a * u / n, s = Math.sin(w), co = Math.cos(w); this.v(P(q[0], q[1], s, co), N(x[0] / h, x[1] / h, s, co), w * R, S[k], g, c, u / n, S[k] / T); } });
-      this.oczka((k, u) => z + k * (n + 1) + u, run.length - 1, n, run.length > 4 ? 2 : 1, n > 8 ? dal : 1); i = j + 1;
+      const run = l.slice(i, j + 2), S = [0]; for (let k = i; k <= j; k++) S.push(S.at(-1) + e[k][2]); const R = Math.max(...run.map(q => q[0])), T = S.at(-1), a = kat[1] - kat[0], c = this.plat(a * R, T, d), g = farby?.[i] ?? f, O = this.szew(R, a, g), norm = run.map((q, k) => { const A = k ? e[i + k - 1] : (ring && i === 0 && e[m - 1][0] * e[0][0] + e[m - 1][1] * e[0][1] > lim ? e[m - 1] : e[i]), B = k < run.length - 1 ? e[i + k] : A, x = [A[0] + B[0], A[1] + B[1]], h = Math.hypot(...x) || 1; return [x[0] / h, x[1] / h]; });
+      // Dno i pokrywa maja fakture w kratke, a nie w promienie; walec miedzy nimi zwykla. Mapa swiatla zostaje jedna.
+      const plaski = k => Math.abs(e[i + k][1]) > 0.62 && R > 0.05; for (let p = 0; p < run.length - 1;) {
+        let t = p; while (t + 1 < run.length - 1 && plaski(t + 1) === plaski(p)) t++; const z = this.k.n, dno = plaski(p), od = run[p][0] < run[t + 1][0] ? p : t + 1;
+        for (let k = p; k <= t + 1; k++) { const q = run[k], ile = run[od][0] + Math.abs(S[k] - S[od]); for (let u = 0; u <= n; u++) { const w = kat[0] + a * u / n, s = Math.sin(w), co = Math.cos(w); this.v(P(q[0], q[1], s, co), N(norm[k][0], norm[k][1], s, co), dno ? ile * co : w * O, dno ? ile * s : S[k], g, c, u / n, S[k] / T); } }
+        this.oczka((k, u) => z + k * (n + 1) + u, t - p + 1, n, run.length > 4 ? 2 : 1, n > 8 ? dal : 1); p = t + 1; } i = j + 1;
     }
     return full;
   }
@@ -178,7 +188,7 @@ export class Forma {
     for (let j = 1; j < m; j++) { let s = 0; for (let i = 0; i < n; i++) s += len(sub(rings[j][i], rings[j - 1][i])); S.push(S.at(-1) + s / n); } let wide = 0; for (let j = 0; j < m; j++) { for (let i = 1; i <= cols; i++) W[j].push(W[j].at(-1) + len(sub(rings[j][i % n], rings[j][i - 1]))); wide = Math.max(wide, W[j].at(-1)); }
     const id = this.plat(wide, S.at(-1), d), z = this.k.n, P = (j, i) => rings[Math.min(m - 1, Math.max(0, j))][zamkniety ? (i + n) % n : Math.min(n - 1, Math.max(0, i))], mid = rings.map(q => q.reduce((a, p) => add(a, p, 1 / n), [0, 0, 0]));
     for (let j = 0; j < m; j++) for (let i = 0; i <= cols; i++) { const p = P(j, i); let g = unit(cross(sub(P(j, i + 1), P(j, i - 1)), sub(P(j + 1, i), P(j - 1, i)))); if (dot(g, sub(p, mid[j])) * na < 0) g = g.map(q => -q); this.v(p, g, W[j][i], S[j], f, id, W[j][i] / (W[j].at(-1) || 1), S[j] / S.at(-1)); }
-    this.oczka((j, i) => z + j * (cols + 1) + i, m - 1, cols, r, c);
+    this.oczka((j, i) => z + j * (cols + 1) + i, m - 1, cols, r, c); return id;
   }
   kula(o, r, f, { n = 16, m = n >> 1, k = [1, 1, 1], d = 1, od = 0, do: to = Math.PI } = {}) {
     const c = this.plat(TAU * r, Math.PI * r, d), z = this.k.n; for (let j = 0; j <= m; j++) for (let i = 0; i <= n; i++) { const a = od + (to - od) * j / m, b = TAU * i / n, e = [Math.sin(a) * Math.cos(b), Math.cos(a), Math.sin(a) * Math.sin(b)]; this.v([o[0] + r * k[0] * e[0], o[1] + r * k[1] * e[1], o[2] + r * k[2] * e[2]], [e[0] / k[0], e[1] / k[1], e[2] / k[2]], b * r, a * r, f, c, i / n, j / m); }

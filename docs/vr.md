@@ -105,12 +105,15 @@ Zakładka **Sterowanie** jest taka sama na ekranie i w goglach: SCRAM, moc zadan
 | Topi się rdzeń | duże reaktory wodne | odsłonięty rdzeń, stop na dnie zbiornika, potem na betonie |
 | Fukushima | BWR, PWR | trzęsienie, fala z daleka zalewa całą okolicę, brak prądu, stopienie, wybuch wodoru |
 | Noc w Czarnobylu | RBMK | zatruty rdzeń przy małej mocy; SCRAM naciska gracz |
+| Rozbiegana turbina | z turbiną | wał przyspiesza ponad miarę, wirnik niskoprężny pęka, przebija kadłub i dach |
+| Praca na własne potrzeby | z turbiną | burza zrywa linie, miasto na wzgórzu za rzeką gaśnie, a blok żywi tylko siebie; drugie naciśnięcie budzi pierwszą dzielnicę |
 | Wyrwany pręt | wszędzie poza kulowym | nagły skok mocy; w RBMK kończy się wybuchem |
 | Wyłącz wszystko | kulowy | reaktor sam przygasa, nic się nie topi |
 
 - **Skutki.** Co wybuch wodoru robi z BWR i PWR, opisuje rozdział „Bloki BWR i PWR”, a co dzieje się w RBMK, rozdział „Blok RBMK”. Kawałki dachu, ścian i kopuły lądują na trawie, drodze i sąsiednim dachu.
 - **Ruiny** zostają do „Od nowa”. Po wybuchu pozostałe awarie są wyszarzone, bo nie ma już czego psuć.
 - **Czas.** Długie awarie same włączają 60× albo 600×, a przy ważnym zdarzeniu zwalniają na 4–13 s do 1×. Gdy urządzenie nie nadąża z liczeniem, tempo spada i zegar to pokazuje.
+- **Burza.** W „Pracy na własne potrzeby” i na dyżurze z burzą robi się ciemno, pada, a piorun trafia w słup linii w chwili, gdy sieć się urywa. Na stronie kończy ją „Od nowa”. W goglach i przy ustawieniu „mniej ruchu” nie ma błysku: chmury powoli jaśnieją.
 - **Przekroje** działają także podczas awarii i na ruinach.
 - **Ekran.** Po wybuchu kamera lekko drży i przez 9 s odjeżdża, żeby było widać dym. Wybrane w tym czasie ujęcie też kończy się odjazdem. Z ziemi kamera cofa się tylko do płotu albo drzewa, a dalej poszerza kadr. Wystarczy ruszyć widokiem, a odjazd się kończy. Gdy system prosi o mniej ruchu, kamera stoi.
 - **Wygoda w goglach.** Kamera i panel stoją. Trzęsie się tylko elektrownia: zmniejszona najwyżej 2–3 mm, a w prawdziwej wielkości ok. 5 cm. Nie ma błysku, a blask narasta stopniowo i nie obejmuje całego widoku.
@@ -143,7 +146,7 @@ Walczak, pompa, zawór i basen mają własne karty z liczbami. Uproszczenia są 
 
 ## Noc w Czarnobylu
 
-„Noc w Czarnobylu” zmienia porę na noc, a „Od nowa” przywraca poprzednią. Po naciśnięciu SCRAM:
+„Noc w Czarnobylu” zmienia porę na noc, a „Od nowa” przywraca poprzednią. Tak samo jest w widoku 3D wewnątrz gry; na dyżurze pora wynika z zegara dyżuru. Po wybuchu gra mówi, co się stało, zamiast dalej prosić o SCRAM. Po naciśnięciu SCRAM:
 
 | Czas od pierwszego wybuchu | Co widać |
 |---|---|
@@ -177,6 +180,8 @@ Do sterowni bloku można wejść. Sala ma prawdziwe wymiary, a przyrządy czyta 
 
 - **Mówi prawdę.** Wskaźniki, zapisy na papierze, lampki i okienka biorą liczby z symulacji. Przyrząd, dla którego symulacja nie ma liczby, stoi na zerze i nazywa się „Rezerwa”. Tak samo jest z pokrętłami: pompami i zaworami steruje automat, więc pokazują stan, ale nie dają się przekręcić.
 - **Co działa.** SCRAM (najpierw klapka, potem przycisk), moc zadana, „Potwierdź”, „Cisza”, próba lampek, a na stanowisku instruktora awarie, tempo czasu i „Od nowa”.
+- **Skąd to wiadomo.** Przez pierwsze 10 s bursztynowe obwódki pokazują wszystko, co działa. Potem przywołuje je przycisk **Pokaż, co działa** (w goglach na tablicy z miejscami).
+- **Podejście.** Na liście miejsc są **Pulpit reaktora** i **Pulpit instruktora**. Stuknięcie w przyrząd dalej niż 1,7 m prowadzi do niego dookoła mebli, a na ekranie oczy pochylają się nad pulpitem, żeby dało się przeczytać napisy. Dopiero drugie stuknięcie go naciska.
 - **Brak prądu.** Gaśnie światło główne, zapala się awaryjne, a przyrządy działają z akumulatorów.
 
 Moduł to `web/vr/sterownia.js`, a jego umowa ze stroną jest opisana na początku pliku. Światło liczy wcześniej Blender: `python tools/sterownia/swiatlo.py rbmk` (także `zachodnia`, `nowa`, `mala`, `okret`). Po każdej zmianie bryły trzeba to powtórzyć, bo mapa pasuje tylko do tej samej sali. Bez tego konsola pokaże ostrzeżenie, a sala dostanie płaskie światło.
@@ -189,7 +194,7 @@ Moduł to `web/vr/sterownia.js`, a jego umowa ze stroną jest opisana na począt
 |---|---|
 | wszystkie lądowe z turbiną | hala turbin z galerią, zapasowym wirnikiem na stojakach i poziomem skraplacza, korytarz, nastawnia, teren i dach |
 | RBMK | hala z płytą z ruchomych klocków, maszyna do wymiany paliwa, basen |
-| PWR | kopuła: basen nad reaktorem, pompy, wytwornice, most nad paliwem, śluza |
+| PWR | kopuła: zamknięty reaktor (pokrywa ze śrubami, osłona napędów, kanały powietrza i płyta nad nimi) w suchym basenie, pompy, wytwornice, stabilizator, suwnica, poziom rur pod posadzką, śluza |
 | BWR | piętro wymiany paliwa z basenem i osuszaczem na odkładni |
 | CANDU | czoło reaktora z 380 kanałami i maszyną do wymiany paliwa |
 | HTR | pokrywa reaktora, dmuchawa i gablota z kulami paliwa |
@@ -217,15 +222,38 @@ Drzwi otwierają się same. Ściany, maszyny i barierki zatrzymują, schody dzia
 
 **Nastawnia steruje grą.** W samej grze przycisk z pulpitu naciska ten sam przycisk, który jest w panelu obok rysunku (`src/app/reach.rs`), więc lekcje, zlecenia i dyżury blokują go tak samo.
 
-**Awarie od środka.** Syrena i bursztynowe koguty (jeden błysk na 1,4 s), para albo woda z pękniętej rury po tej stronie, po której pękła, mgła, która opada przez minutę, skaczące klocki na płycie RBMK, lustro basenu szkolnego opadające razem z wodą. Gdy sala przestaje istnieć, stoisz na zewnątrz i patrzysz na wybuch.
+**Awarie od środka.** Syrena i bursztynowe koguty (jeden błysk na 1,4 s), para albo woda z pękniętej rury po tej stronie, po której pękła, mgła, która opada przez minutę, skaczące klocki na płycie RBMK, lustro basenu szkolnego opadające razem z wodą. Do tego:
+
+| Co się stało | Co widać i słychać w środku |
+|---|---|
+| Rozerwana turbina | dziura w kadłubie i w dachu, łopatki na posadzce, pożar oleju albo wodoru, dym pod dachem, zraszacze; w innych salach drżenie i kurz z sufitu |
+| Praca na własne potrzeby | za oknami hali turbin burza i ciemne miasto, które zapala się po kawałku; po szybach spływa woda |
+| Woda w obudowie PWR | deszcz ze zraszaczy, woda w misie pod reaktorem, rekombinatory; włącza je „Wyposażenie obudowy” |
+| Wybuch RBMK, wodór w BWR | z każdej sali: światło gaśnie i wraca słabsze, kurz, spadające płyty sufitu, dźwięk zza muru, dawkomierz i karta „Reaktor wybuchł” z przyciskiem **Zobacz z zewnątrz** |
+| To samo, gdy stoisz w hali reaktora | skaczące klocki, wyrwany dach i niebo nad głową, szyb z pokrywą postawioną prawie pionowo, żarzący się grafit; po ok. 17 s spacer sam wyprowadza cię na zewnątrz |
+
+Na ekranie obraz drży krótko i lekko, a przy ustawieniu „mniej ruchu” wcale. W goglach kamera stoi: drżą tylko lampy, wskazówki i to, co leży. Nie ma błysków ani ludzi. Dawkomierz pokazuje przed wybuchem wartości z modelu, a po wybuchu RBMK wartości dla danego miejsca, wzorowane na pomiarach z Czarnobyla.
 
 ### Jak są zrobione sale
 
 - `web/vr/walk.js` prowadzi gracza, a `web/vr/wnetrza/` ma sale, napisy, dźwięk i gogle (`rece.js`). Pobiera się to dopiero przy pierwszym wejściu: do 7 MB razem z nastawniami, a jedna elektrownia potrzebuje tylko swoich sal.
 - Sala to zwykle jedna siatka zbudowana w kodzie (`forma.js`), podzielona na kawałki, z których każdy ma wersję bliską i daleką. Naraz rysuje się sala, w której stoisz, i ta za otwartymi drzwiami.
 - Światło jest wypieczone w Blenderze, osobno dla lamp zwykłych, awaryjnych i dnia: `python tools/blender/wnetrza/wypiek.py --probki 512 rbmk` (bez nazw: wszystkie sale). Mapa pasuje tylko do tej samej bryły, więc po zmianie sali trzeba ją wypiec od nowa. Bez tego konsola pokaże ostrzeżenie, a sala dostanie płaskie światło.
+- Wypiek przyciemnia też styk: tam, gdzie słup, maszyna albo szafa stoi na posadzce, a rura leży przy ścianie. Bierze to z osobnego przebiegu w `piecz.py`. Napisy i kraty światła nie zasłaniają, inaczej szablon na kadłubie turbiny robił czarny prostokąt. Zmiana samego koloru nie zmienia bryły, więc nowego wypieku nie wymaga.
+- Nic nie wisi w powietrzu. `osprzet.js` ma wsporniki, stopy i zawiesia rur, stojaki przed słupami, półki pod koryta, a do tego kanały, bramę, odboje, rusztowanie, kładkę i stół warsztatowy, które dają skalę. Sala włącza na początku `f.mocno = true`: wtedy części wspólne z `czesci.js` (lampa awaryjna, gaśnica, hydrant, silnik, suwnica, wózek) same dostają podkładki, haki i koła na szynie. Bez tego zostają takie jak dawniej, więc sala, która jeszcze tego nie włączyła, nie wymaga nowego wypieku.
+- Pilnuje tego `python tools/film/wisi.py [sala ...]`. Buduje salę tą samą funkcją co gra, bez wypieku, i szuka części, których nic nie łączy z posadzką, ścianą ani stropem, oraz przęseł dłuższych niż 6 m. Podaje miejsce w sali i miejsce w kodzie. `--zdjecia` maluje winowajców na czerwono (`target/wisi`), `--przenika` szuka rur przebijających cudze bryły, a `--zdaleka --tol 0.04` sprawdza kształt uproszczony na daleki widok, bo z niego znikają drobne części, a z nimi czasem liny i koła. Kończy się błędem, gdy coś wisi.
 - Faktury składa `tools/blender/wnetrza/faktury.py`. Osobny arkusz `detal.webp` (kafel 0,5 m) daje farbie i betonowi ostrą strukturę z bliska. Źródła są w `web/vr/wnetrza/ZRODLA.txt`.
-- Sprawdza to `python tools/spacer.py`: wchodzi do RBMK, chodzi, odwiedza wszystkie miejsca i wyłącza reaktor na pulpicie. Z numerami robi to w innych: `python tools/spacer.py zrzuty 1 9`.
+- `skutki.js`, `zniszczenia.js`, `wybuch.js` i `wyrwa.js` pokazują skutki awarii w sali: dziury wycina się w gotowej siatce, więc wypiek zostaje ten sam. `wstrzas.js` prowadzi wybuch w pozostałych salach: światło, drżenie, gruz, karta. `efekty.js` ma ogień, dym i kurz.
+- `okno.js` fotografuje świat zza muru we wszystkie strony, a okna hali i drzwi na teren pokazują to zdjęcie. Odświeża się przy zmianie pory, burzy i świateł miasta, więc na co dzień kosztuje tyle co jedna tekstura. `wglad.js` to kabina operatora za szybą hali RBMK, `trasa.js` szuka drogi dookoła mebli.
+- Sprawdza to `python tools/spacer.py`: wchodzi do RBMK, chodzi, odwiedza wszystkie miejsca, podchodzi do dalekiego przyrządu, wyłącza reaktor na pulpicie, a potem wywołuje burzę i wybuch. Z numerami robi to w innych: `python tools/spacer.py zrzuty 1 9`.
+
+### Film ze spaceru
+
+`python tools/film/kreci.py podglad` przechodzi trasę po PWR i zapisuje klatkę co 3 s, a `kreci.py film` robi 1920 × 1080 w 60 klatkach razem z dźwiękiem gry. Wynik leży w `target/film`: `obraz.h264` i `dzwiek.f32` (48 kHz, stereo), do złożenia programem ffmpeg. Czas w filmie idzie klatka po klatce, więc obraz jest płynny na każdym komputerze.
+
+- `trasa.js` to scenariusz: skoki do sal, dojścia, na co patrzy kamera i napisy. Kamera omija przeszkody tak jak gracz, więc podgląd od razu pokazuje, czy nowy sprzęt nie zastawił drogi: pisze wtedy `BRAK DROGI` albo `NIE DOSZEDL`.
+- `spacer_film.js` prowadzi kamerę, składa dźwięk i koduje obraz, `baza.py` stawia serwer i Chrome, a `arkusz.py` skleja klatki podglądu w jeden obraz.
+- Chrome rusza tu z `--use-angle=vulkan`. Z domyślnym D3D11 najwyższa jakość na karcie NVIDIA gubi czasem obraz przy wczytywaniu.
 
 ### Wydajność spaceru
 
@@ -233,14 +261,25 @@ Karta zintegrowana AMD, Chrome, obraz 1280 × 720, czas całej klatki razem z cz
 
 | Miejsce | Czas | Wywołania | Trójkąty |
 |---|---|---|---|
-| hale turbin | 5–8 ms | 7–8 | 100–160 tys. |
-| hale reaktorów | 5–9 ms | 5–7 | 7–165 tys. |
-| nastawnie | 5–12 ms | 19–23 | 60–230 tys. |
-| teren | 6–12 ms | 18–39 | 120–450 tys. |
+| hale turbin | 6–10 ms | 7–8 | 110–230 tys. |
+| hale reaktorów | 4–9 ms | 3–8 | 8–190 tys. |
+| nastawnie | 2–6 ms | 15–26 | 20–130 tys. |
+| teren | 5–11 ms | 21–25 | 100–350 tys. |
 
-Gogle w emulatorze, dwoje oczu, 1600 × 800 na tej samej karcie: 10–13 ms w halach (24–28 wywołań, do 320 tys. trójkątów) i 16–20 ms w nastawni RBMK (58 wywołań, 433 tys.). Prawdziwego Questa nikt z tym nie sprawdził. Wejście trwa 2–4,5 s.
+Gogle w emulatorze, dwoje oczu, 1600 × 800 na tej samej karcie, sam czas karty, poprzednia i obecna wersja mierzone na przemian:
 
-Na telefonie sale mają małe faktury i mniejszy obraz. Start strony 3D się nie zmienił: przed wejściem do środka pobiera te same pliki co wcześniej, w tym samym czasie. Telefon, który zgłasza mniej niż 6 GB pamięci, i komputer w najlżejszym trybie nie mają spaceru, a przycisk mówi dlaczego.
+| Miejsce | RBMK | PWR | BWR |
+|---|---|---|---|
+| nastawnia | 14,6 → 9,4 ms | 14,7 → 7,8 ms | 14,0 → 8,0 ms |
+| hala turbin | 8,4 → 7,2 ms | 8,4 → 7,3 ms | 7,6 → 6,6 ms |
+| hala reaktora | 7,2 → 5,9 ms | 9,2 → 7,5 ms | 5,9 → 5,0 ms |
+
+Najdłuższa klatka procesora w spokoju spadła z ok. 4 do ok. 1 ms. Burza dokłada 0,1–0,2 ms. Prawdziwego Questa nikt z tym nie sprawdził. Wejście trwa 2–5 s.
+
+- **Skutki awarii mają osobną odmianę materiału.** Mokra posadzka, dym, para i ogień kosztowały ponad milisekundę także wtedy, gdy ich nie było. Teraz karta dostaje je dopiero w awarii (`odmiany` w `wyglad.js`).
+- **Awaria nie zatrzymuje obrazu.** Shadery kompilują się w tle po wejściu do sali (`zawczasu`), a dziury i gruz powstają po 3 ms na klatkę, gdy wał przyspiesza, rośnie moc albo zbiera się wodór (`szykuj` w `wyrwa.js`). Najdłuższa klatka w goglach: wybuch RBMK 637 → 86 ms, Fukushima 599 → 72 ms, rozerwana turbina 388 → 56 ms.
+
+Na telefonie sale mają małe faktury i mniejszy obraz. Start strony 3D się nie zmienił: przed wejściem do środka pobiera o 12 KB więcej (`shelter.js`) i rusza w tym samym czasie. Telefon, który zgłasza mniej niż 6 GB pamięci, i komputer w najlżejszym trybie nie mają spaceru, a przycisk mówi dlaczego.
 
 ## Gogle
 
@@ -295,6 +334,7 @@ Strona nie potrzebuje node ani kroku pakowania. three.js r180 leży w `web/vr/li
 | `stage.js` | scena wspólna dla strony i gry: elektrownia, świat, kamera, klatka |
 | `sterownia.js`, `sterownia/` | nastawnie do chodzenia: bryły, przyrządy, okienka alarmowe, ekrany i policzone światło |
 | `walk.js`, `wnetrza/` | spacer: sale, chodzenie, drzwi, skutki awarii od środka, gogle w środku |
+| `town.js`, `storm.js`, `shelter.js` | miasto za rzeką z prądem albo bez, burza (wczytywana dopiero, gdy nadchodzi), wyposażenie obudowy |
 | `main.js`, `words.js` | strona do oglądania, angielskie napisy |
 | `web/bryla.js`, `live.js` | świat 3D w samej grze: wczytanie przy pierwszym wejściu, stan z gry, kamera, zwalnianie karty |
 | `desk.js` | tablet z grą w goglach |
@@ -305,6 +345,7 @@ Strona nie potrzebuje node ani kroku pakowania. three.js r180 leży w `web/vr/li
 
 - **Z rysunku w bryłę.** Projekt jest przekrojem. Naczynia obracają się wokół osi, budynki dostają głębokość, a rury biegną w płaszczyźnie rysunku. Nie ma gotowych modeli, więc działa każdy projekt gracza, także z rozgałęzieniami rur.
 - **Jedna symulacja.** W grze nie ma drugiego modelu. Co klatkę gra podaje stronie ten sam stan (`View` z `src/vr.rs`), a strona oddaje rzut kamery, więc plakietki i podpisy z gry leżą na elementach w 3D. Płótno gry jest wtedy przezroczyste, a świat rysuje się pod nim, w tej samej klatce.
+- **Pola stanu.** Kolejność liczb w stanie opisuje początek `src/vr.rs`; nowe dochodzą tylko na końcu. Od 77 są to: deszcz w obudowie, woda w misie, woda z dachu, przyczyna i chwila rozerwania turbiny, drgania wału, praca na wyspie, część miasta z prądem, dawka w obudowie i na zewnątrz, wodór z generatora i siła burzy (88).
 - **Dwa widoki, jedna karta.** Ukryty widok niczego nie rysuje. Świat czeka gotowy 5 minut i potem oddaje pamięć. Na telefonie z `?razem` czeka 20 s, a gdy gra włącza widok realistyczny, oddaje ją od razu; przy wejściu w 3D robi to widok realistyczny. Każdy widok ma własne płótno i sam wraca po utracie obrazu. Na telefonie świat w grze wstaje stopniami, tak jak na osobnej stronie, a gdy gracz jest w 2D, stopnie czekają.
 - **Dwie karty przeglądarki na telefonie.** Strona, która wchodzi na ekran, mówi o tym drugiej (`BroadcastChannel`), a schowana zwalnia swój kontekst: gra całe urządzenie WebGPU albo płótno WebGL, a świat 3D wszystko. To zwykłe oddanie, nie awaria, więc nie liczy się do blokady.
 - **Słaby zasięg.** Gdy przy pierwszym wejściu w 3D zgubi się plik z kodem, gra próbuje jeszcze dwa razy, a potem zostaje w 2D i mówi dlaczego.
@@ -462,7 +503,12 @@ W Chrome udającym telefon (360×780 ×3, zintegrowana karta AMD), z włączoną
 - Spacer: rysunek projektu jest przekrojem i nie ma wymiarów wnętrz. Hale mają więc typowe wymiary dla danego reaktora i jego mocy, a nie wymiary z rysunku. Korytarz między nimi jest umowny.
 - Turbina w środku ma obudowę, jak prawdziwa. Obraca się wał między jej częściami, a łopatki widać na zapasowym wirniku, który stoi obok.
 - W kopule pracującego PWR i przy czole CANDU człowiek nie może stać. W grze może.
-- Zniszczone wnętrza nie są odtworzone. Po wybuchu gracz trafia na zewnątrz.
+- Zniszczone wnętrza są uproszczone. Dziury, pożar i gruz widać w hali turbin i, przez pierwsze sekundy, w hali reaktora. Potem hala jest zamknięta, a ruinę ogląda się z terenu.
+- Miasto stoi na wzgórzu za rzeką, żeby było je widać z okien hali. Zdjęcie za oknem nie ma paralaksy: ustawione jest dla oczu w środku hali.
+- W widoku na stronie „Praca na własne potrzeby” zawsze przychodzi z burzą i nocą. W grze burza jest tylko na dyżurze, na którym zapowiada ją meldunek.
+- „Wyposażenie obudowy” jest na stronie wyłączone, bo gotowe projekty z gry go nie mają. Własny projekt pokazuje to, co gracz wybrał.
+- Misę pod reaktorem PWR widać przez okno z kratą. Prawdziwy blok takiego okna nie ma.
+- Na stronie otwartej z dyżuru jest ta sama pora dnia, ale osobna symulacja. Mówi o tym napis pod listą elektrowni.
 - Układy sal są wzorowane na zdjęciach z sieci, ale żadne zdjęcie, model ani znak firmy nie trafił do gry.
 - Osuszacz leży w poprzek wału, żeby jego przekrój zgadzał się z rysunkiem. Prawdziwe stoją zwykle wzdłuż turbiny.
 - Ciśnienie między turbinami to 15% ciśnienia przed pierwszą, jak w modelu, i spada razem z przepływem pary.
@@ -475,7 +521,7 @@ Droga z gry: na komputerze i na telefonie (stojącym i leżącym) usunięto turb
 
 Przełącznik w grze, w Chrome: 20 razy tam i z powrotem na komputerze i w emulacji telefonu bez przyrostu pamięci karty i strony i bez utraty stanu, noc w Czarnobylu zaczęta w 2D i oglądana w 3D, dyżur ze SCRAM, lekcje, utrata obrazu jednego i obu widoków, prawdziwe zabicie procesu grafiki raz i dwa razy, w grze i na stronie obok, a w emulatorze gogli tablet, SCRAM na nim, przekroje i powrót.
 
-Spacer: w Chrome bez okna wejście, chodzenie, ściany, drzwi i każde miejsce z listy we wszystkich gotowych elektrowniach, awarie oglądane od środka, AZ-5 dwoma kliknięciami, przeciąganie i stuknięcie w emulacji telefonu, a w emulatorze gogli teleport, płynny ruch, obrót, winieta, skok z tablicy, AZ-5 palcem i tablet z grą obok. Światło, faktury i napisy oceniono na zrzutach.
+Spacer: w Chrome bez okna wejście, chodzenie, ściany, drzwi i każde miejsce z listy we wszystkich gotowych elektrowniach, awarie oglądane od środka, AZ-5 dwoma kliknięciami, przeciąganie i stuknięcie w emulacji telefonu, a w emulatorze gogli teleport, płynny ruch, obrót, winieta, skok z tablicy, AZ-5 palcem i tablet z grą obok. Wybuch z nastawni, z korytarza i z obu hal, burza z terenu i z hali turbin, oba pulpity i podejście do przyrządu w każdym rodzaju nastawni. W goglach kamera stoi podczas wybuchu, a jasność obrazu w burzy zmienia się najwyżej o 0,6% na klatkę. Światło, faktury i napisy oceniono na zrzutach.
 
 **Nie sprawdzono w działaniu:** samego kliknięcia w oknie programu na PC, macOS i Linuksa, przeglądarek Safari i Firefox ani prawdziwego telefonu.
 

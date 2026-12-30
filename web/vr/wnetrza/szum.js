@@ -14,10 +14,12 @@ export class Szum {
   /** Syrena w dwoch tonach: glosniejsza na poczatku, potem ciszej, zeby dalo sie przy niej myslec. Para syczy tam, gdzie peka rura. */
   alarm(dt, k) {
     const s = this.zrodlo; if (!s) return; this.alarmu = k.dzwoni ? (this.alarmu ?? 0) + dt : 0; const t = this._ton('syrena', 440), g = this.sp.tu === 'teren' ? 0.25 : this.sp.tu === 'sterownia' ? 0.35 : 1, faza = (s.ctx.currentTime / 1.4) % 1; t.n.frequency.setTargetAtTime(faza < 0.5 ? 440 : 554, s.ctx.currentTime, 0.02); this._daj(t, k.dzwoni ? g * (this.alarmu < 12 ? 0.05 : 0.012) : 0);
-    const p = this._tor('syk', 'highpass', 1800, 0.3), r = this._tor('ryk', 'bandpass', 700, 0.6), d = this._tor('drzy', 'lowpass', 110, 0.5); this._daj(p, 0.55 * (k.syczy ?? 0)); this._daj(r, 0.5 * (k.syczy ?? 0)); this._daj(d, 1.6 * (k.strach ?? 0));
+    const p = this._tor('syk', 'highpass', 1800, 0.3), r = this._tor('ryk', 'bandpass', 700, 0.6), d = this._tor('drzy', 'lowpass', 110, 0.5); this._daj(p, 0.55 * (k.syczy ?? 0)); this._daj(r, 0.5 * (k.syczy ?? 0)); this._daj(d, 1.6 * (k.strach ?? 0)); const w = this._tor('deszcz', 'bandpass', 2400, 0.35); this._daj(w, 0.5 * (k.deszczu ?? 0)); const o = this._tor('plomien', 'lowpass', 420, 0.3); this._daj(o, 0.55 * (k.pozar ?? 0) * (0.8 + 0.2 * Math.sin(s.ctx.currentTime * 5.1) * Math.sin(s.ctx.currentTime * 3.3)));
   }
   cisza() { if (this.tory) for (const t of Object.values(this.tory)) { try { t.g.gain.value = 0; t.n.stop(); } catch {} } this.tory = {}; }
   _stuk(f, q, gain, ile, typ = 'bandpass', rate = 1) { const s = this.zrodlo; if (!s) return; const x = s.ctx, n = x.createBufferSource(), b = x.createBiquadFilter(), g = x.createGain(), t = x.currentTime; n.buffer = s.noise; n.playbackRate.value = rate; b.type = typ; b.frequency.value = f; b.Q.value = q; g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(1e-4, t + ile); n.connect(b).connect(g).connect(s.out); n.start(t, Math.random() * 2, ile + 0.02); }
+  /** Licznik promieniowania: suche trzaski, tym gestsze, im wieksza dawka [uSv/h]. */
+  licznik(dt, v) { if (!(v > 0) || !this.zrodlo) return; const ile = Math.min(38, 1.5 * Math.log10(v / 10) ** 2.2); if (Math.random() < ile * dt) this._stuk(3200 + 900 * Math.random(), 6, 0.35, 0.012, 'bandpass', 2); }
   /** Krok co 75 cm. */
   krok(d) { this.droga += d; if (this.droga < 0.75) return; this.droga = 0; const krata = this.sp.p.y > 1 && this.sp.tu !== 'teren'; this._stuk(krata ? 900 : 180 + 60 * Math.random(), krata ? 4 : 1, krata ? 0.5 : 0.8, krata ? 0.14 : 0.09); }
   drzwi() { this._stuk(300, 0.8, 0.8, 0.5); } pstryk() { this._stuk(1800, 3, 0.9, 0.03); }

@@ -8,12 +8,18 @@ import { build } from './build.js';
 import { GROUP } from './solid.js';
 import { Chunks, LIMIT, many } from './chunks.js';
 import { partTable, Havoc } from './havoc.js';
+import { makeShelter } from './shelter.js';
 import { makeRibbons, makeWater, makeCore, makePlume, makeDrops, makeLeds, makeFlame } from './fluid.js';
 
 export const CUTS = ['walls', 'containment', 'vessel', 'gear', 'pipes'];
 /** Telefon liczy swiatlo na procesorze. */
 const lamp = renderer => new (tier.phone ? Soft : Light)(renderer);
 const ease = t => t * t * (3 - 2 * t);
+/** Karta czyta stan po cztery liczby naraz, wiec miejsca elementow i rur w tablicy musza dzielic sie przez cztery. Gdy wspolnych liczb na jej poczatku jest inaczej (od burzy 89), reszta przesuwa sie o `gap` w ukladzie i w stanie. */
+function align(L) {
+  const gap = -L.head & 3; if (!gap) return 0; const walk = o => { for (const k in o) { const v = o[k]; if (v && typeof v === 'object') walk(v); else if (k === 'at' && v >= L.head) o[k] = v + gap; } };
+  walk(L); L.len += gap; return gap;
+}
 
 export class Plant {
   constructor(renderer) {
@@ -38,7 +44,7 @@ export class Plant {
     this.body.children.slice().forEach(m => { this.body.remove(m); m.geometry.dispose(); (this.worn ??= []).push(m.material); });
     this.model?.free();
     this.model = model;
-    const L = this.layout = JSON.parse(model.layout()), c = this.c = build(L);
+    const L = this.layout = JSON.parse(model.layout()); this.gap = align(L); const c = this.c = build(L);
     const { index, list } = c.s.chunks(tier.cell); this.chunks = new Chunks(list);
     this.still = many(new THREE.Mesh(c.s.geometry(index), solidMaterial()), 2 * list.length);
     this.moving = new THREE.Mesh(c.m.geometry(c.s.parts.length - 1), solidMaterial(0, true));
@@ -54,7 +60,7 @@ export class Plant {
     this.S = new Float32Array(rows * 256);
     shared.uState.value?.dispose();
     this.texture = shared.uState.value = new THREE.DataTexture(this.S, 64, rows, THREE.RGBAFormat, THREE.FloatType);
-    this.kinds = [makeCore(c), makeRibbons(c), makeWater(c), makeLeds(c), makeDrops(c), makeFlame(c), makePlume(c)];
+    this.kinds = [makeCore(c), makeRibbons(c), makeWater(c), makeLeds(c), makeDrops(c), makeFlame(c), makePlume(c), ...makeShelter(c)];
     const meshes = [this.still, this.moving, ...this.extra.map(e => e?.mesh), ...this.kinds, ...(this.havoc = new Havoc(c, this.open)).meshes].filter(Boolean);
     for (const m of meshes) { m.frustumCulled = false; m.matrixAutoUpdate = false; this.body.add(m); }
     const b = c.box, s = b.getSize(new THREE.Vector3());
@@ -110,21 +116,22 @@ export class Plant {
     if (pace > 1 && dt > 0) { this.load += ((performance.now() - t) / (done * dt) - this.load) * 0.1; this.most = Math.max(2, Math.min(600, this.spare / Math.max(1e-4, this.load * dt))); }
     this._take(this.pace > 0 ? dt : 0);
   }
+  _read() { const { S, gap, model, layout: { head, len } } = this; model.read(S, len - gap); if (gap) S.copyWithin(head + gap, head, len - gap).fill(0, head, head + gap); }
   /** Przepisuje stan z modelu na karte graficzna. `live` to czas, ktory minal na ekranie; zero w pauzie. */
   _take(live) {
-    const c = this.c, S = this.S; this.model.read(S, this.layout.len);
+    const c = this.c, S = this.S; this._read();
     // Niektore awarie zaczynaja od poczatku same: poznaje sie to po zegarze.
     if (S[0] < (this.clock ?? 0) - 1e-3) this._fresh(); this.clock = S[0];
     c.drives.forEach((f, k) => { const o = c.free + k; S[o] = f(S, live, S[o]); });
     for (const f of this.links) f(S);
     for (const r of c.ribbons) { const v = S[r.at]; S[r.phase] = (S[r.phase] + Math.sign(v) * Math.min(Math.abs(v), 240) * live) % 22800; }
     this.texture.needsUpdate = true;
-    shared.uTime.value += live; this.slow = Math.max(0, this.slow - live, this.havoc.step(S, live)); if (this.havoc.scorch) this.world.u.uScorch.value.set(...this.havoc.scorch);
+    this.world.people(live, S[84]); this.world.weather(live, Math.max(S[88], this.gale ?? 0), S[28] > 0.5, (...a) => this.havoc.say(...a)); shared.uTime.value += live; this.slow = Math.max(0, this.slow - live, this.havoc.step(S, live)); if (this.havoc.scorch) this.world.u.uScorch.value.set(...this.havoc.scorch);
     const b = Math.min(1.6, S[26]), hot = Math.min(1, Math.max(0, (S[11] - 1200) / 1500));
     shared.uGlow.value.setRGB(0.05 * b + 0.8 * hot, 0.32 * b + 0.17 * hot, 1.5 * b + 0.02 * hot);
   }
   /** Gra pokazuje te elektrownie dopiero teraz albo po przerwie: ruiny i dym maja wygladac tak, jakby strona patrzyla od poczatku. */
-  join() { this.model.read(this.S, this.layout.len); if (this.havoc.join(this.S)) this.flew = true; this.clock = this.S[0]; }
+  join() { this._read(); if (this.havoc.join(this.S)) this.flew = true; this.clock = this.S[0]; }
   /** Ta sama elektrownia od poczatku: ruiny znikaja. */
   again() { this.model.again(); this.pace = 1; this.step(0); }
   _fresh() { if (this.havoc.clear()) this.flew = true; this.slow = 0; }

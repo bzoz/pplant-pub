@@ -7,7 +7,7 @@ use crate::scene::{burst_at, casing, victim};
 /// Ile sekund na ekranie mija od rozpadu turbiny do zaplonu wodoru w generatorze.
 const SPARK: f32 = 1.4;
 /// Tyle sekund modelu plonie wodor, zanim go zabraknie.
-const BURNS: f64 = 1500.0;
+pub const BURNS: f64 = 1500.0;
 
 impl Run {
     pub(super) fn soggy(&mut self, plan: &Plan, dt: f32) {

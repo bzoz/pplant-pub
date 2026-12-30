@@ -16,6 +16,7 @@ mod wet;
 #[path = "run_wreck.rs"]
 mod wreck;
 pub use wreck::Wake;
+pub use wet::BURNS;
 
 /// Punkt historii: moc, prad, cisnienie, poziom, proznia [kPa], woda chlodzaca [C], ksenon [pcm], stabilizator [%], bor [ppm].
 /// Magiczne zrodlo ma na koncu wlasna temperature, temperature wody i pare [g/s].
@@ -85,6 +86,8 @@ fn gale(p: &Plant) -> f32 {
 const BEAT: usize = 100;
 /// Od trzesienia ziemi do utraty pradu w bloku 1 minelo 51 minut.
 const WAVE: f64 = 51.0 * 60.0;
+/// Zapis w dzienniku, od ktorego zaczyna sie "Noc w Czarnobylu".
+const NIGHT: &str = "Mała moc, pręty wyciągnięte, pompy zwalniają";
 
 impl Run {
     /// Gracz wybiera tempo; zero to pauza.
@@ -227,6 +230,9 @@ impl Run {
         self.steps = Some([false; 5]);
     }
 
+    /// Czy trwa jedna z awarii, ktore zaczely sie przed switem: Czarnobyl o 1:23, Three Mile Island o 4:00.
+    pub fn before_dawn(&self) -> bool { self.tmi.is_some() || self.plant.events.iter().any(|e| e.1 == NIGHT) }
+
     /// Noc 26 kwietnia 1986: mala moc, prety wyciagniete, pompy zwalniaja.
     pub fn night(&mut self) {
         let p = &mut self.plant;
@@ -235,7 +241,7 @@ impl Run {
         p.history(&[(0.5, 23.0), (0.01, 1.5)]);
         p.hold(0.0625, 0.0, 900.0);
         p.recirc_on = false;
-        p.events.push((p.time, "Mała moc, pręty wyciągnięte, pompy zwalniają"));
+        p.events.push((p.time, NIGHT));
         self.rods_goal = 0.0;
         self.speed = 1.0;
     }

@@ -8,13 +8,14 @@ export const TOP = { lamp: 4, room: 16 };
 
 const COMMON = /* glsl */`
 uniform sampler2D uLm, uLs; uniform vec3 uMain, uSpare, uDim; uniform float uGain;
-vec3 lamps(vec2 l) { vec3 a = texture2D(uLm, l).rgb, b = texture2D(uLs, l).rgb; return a * a * 4. * uMain + b * b * 4. * uSpare + uDim; }
+// Zgaszone lampy nie kosztuja: warunek na liczbie wspolnej dla calego obrazu karta rozstrzyga raz.
+vec3 lamps(vec2 l) { vec3 o = uDim; if (uMain.x > 0.) { vec3 a = textureLod(uLm, l, 0.).rgb; o += a * a * 4. * uMain; } if (uSpare.x > 0.) { vec3 b = textureLod(uLs, l, 0.).rgb; o += b * b * 4. * uSpare; } return o; }
 #ifndef LITE
 uniform samplerCube uEnvA, uEnvB; uniform vec3 uBoxA, uBoxB, uEye;
 /** Odbicie: promien trafia w sciane pudla, a obraz jest zrobiony ze srodka sali. */
 vec3 room(vec3 P, vec3 R, float rough) {
   vec3 a = (uBoxA - P) / R, b = (uBoxB - P) / R, m = max(a, b); vec3 d = P + R * max(min(min(m.x, m.y), m.z), 0.) - uEye; float l = 6. * sqrt(rough);
-  vec3 u = textureLod(uEnvA, d, l).rgb, v = textureLod(uEnvB, d, l).rgb; return u * u * 16. * uMain + v * v * 16. * uSpare + uDim * .5;
+  vec3 o = uDim * .5; if (uMain.x > 0.) { vec3 u = textureLod(uEnvA, d, l).rgb; o += u * u * 16. * uMain; } if (uSpare.x > 0.) { vec3 v = textureLod(uEnvB, d, l).rgb; o += v * v * 16. * uSpare; } return o;
 }
 #endif
 vec3 gloss(vec3 P, vec3 V, vec3 N, vec3 F0, float rough, vec3 L) {
@@ -24,7 +25,7 @@ vec3 gloss(vec3 P, vec3 V, vec3 N, vec3 F0, float rough, vec3 L) {
   float nv = max(dot(N, V), .02); vec4 e = rough * vec4(-1., -.0275, -.572, .022) + vec4(1., .0425, 1.04, -.04); vec2 ab = vec2(-1.04, 1.04) * (min(e.x * e.x, exp2(-9.28 * nv)) * e.x + e.y) + e.zw;
   // Tam, gdzie nie dochodzi swiatlo, nie ma tez czego odbijac.
   float open = clamp(dot(L, vec3(.9)) / max(dot(uMain + uSpare, vec3(.06)), .02), 0., 1.); // Matowa farba odbija juz tylko ogolna jasnosc miejsca; obraz sali jest na to za drobny.
-  return mix(room(P, reflect(-V, N), rough), L * .55, smoothstep(.40, .62, rough)) * (F0 * ab.x + ab.y) * mix(.12, 1., open);
+  float mat = smoothstep(.40, .62, rough); vec3 S = L * .55; if (mat < 1.) S = mix(room(P, reflect(-V, N), rough), S, mat); return S * (F0 * ab.x + ab.y) * mix(.12, 1., open);
 #endif
 }
 /** Waska krawedz albo cienka rura miesci w jednym punkcie wiele kierunkow, wiec odbija jak matowa i nie iskrzy. */
@@ -159,6 +160,11 @@ void main() {
 /** Ramka wokol tego, na co wskazuje promien. */
 const HALO = { vertex: /* glsl */`uniform vec2 uSize; varying vec2 vQ; ${EYE} void main() { vQ = position.xy * (uSize + .012); look(vec3(0.)); gl_Position = projectionMatrix * modelViewMatrix * vec4(vQ, 0., 1.); }`, fragment: /* glsl */`
 uniform vec2 uSize; uniform vec3 uTone; uniform float uBeat; varying vec2 vQ; varying vec3 vP, vV; void main() { vec2 q = abs(vQ) - uSize * .5 - .001; float d = length(max(q, 0.)) + min(max(q.x, q.y), 0.); float w = max(fwidth(d), .0004), a = smoothstep(.0016 + w, .0016, abs(d - .0016)) + .30 * exp(-max(d, 0.) * 500.) * step(0., d); if (a < .01) discard; gl_FragColor = vec4(uTone, a * uBeat);${FINISH} }` };
+/** Obwodki wokol wszystkiego, co dziala: jedna siatka, a z daleka kreska ma zawsze choc dwa punkty obrazu. */
+const WORKS = { vertex: /* glsl */`attribute vec4 iTurn; attribute vec3 iAt; attribute vec2 iSize; varying vec2 vQ; flat varying vec2 vS; ${EYE}
+vec3 spin(vec3 v, vec4 q) { return v + 2. * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+void main() { float far = distance((uInv * vec4(cameraPosition, 1.)).xyz, iAt); vS = iSize * .5 + .004; vQ = position.xy * 2. * (vS + .010 + far * .008); look(iAt + spin(vec3(vQ, 0.), iTurn)); }`, fragment: /* glsl */`
+uniform float uShow; varying vec2 vQ; flat varying vec2 vS; varying vec3 vP, vV; void main() { vec2 q = abs(vQ) - vS + .003; float d = length(max(q, 0.)) + min(max(q.x, q.y), 0.) - .003, w = max(fwidth(d), .0003), a = smoothstep(max(.0016, w) + w, max(.0016, w), abs(d)) + .22 * exp(-max(d, 0.) * 260.) * step(0., d); a *= uShow; if (a < .01) discard; gl_FragColor = vec4(1., .66, .10, a);${FINISH} }` };
 const NOTE = { vertex: /* glsl */`varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`, fragment: /* glsl */`uniform sampler2D uMap; varying vec2 vUv; void main() { gl_FragColor = texture2D(uMap, vUv); gl_FragColor.rgb /= max(gl_FragColor.a, .01); if (gl_FragColor.a < .01) discard; }` };
 
 export class Paints {
@@ -181,5 +187,6 @@ export class Paints {
   card(cells, core) { return this.make(CARD, { uCells: { value: cells }, uCore: { value: new this.THREE.Vector4(...core) } }); }
   screen(pages, tube) { return this.make(SCREEN, { uPages: { value: pages }, uTube: { value: tube ? 1 : 0 } }); }
   halo() { return this.make(HALO, { uSize: { value: new this.THREE.Vector2(0.1, 0.1) }, uTone: { value: new this.THREE.Color(1, 0.75, 0.12) }, uBeat: { value: 1 } }, { transparent: true, depthWrite: false, depthTest: false }); }
+  works() { return this.make(WORKS, { uShow: { value: 0 } }, { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -6 }); }
   note(map) { return this.make(NOTE, { uMap: { value: map } }, { transparent: true, depthTest: false, depthWrite: false }); }
 }

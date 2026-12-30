@@ -115,6 +115,8 @@ pub struct Deep {
     pane: Vec<R>,
     /// Ile bylo komunikatow i jaki byl ostatni: w goglach kontroler drga przy kazdym nowym.
     news: u32,
+    /// Pokrywa reaktora juz zerwana i gracz o tym wie.
+    torn: bool,
     told: String,
     /// Czy gracz wlasnie wybiera rure, ktora ma peknac.
     aiming: bool,
@@ -244,13 +246,19 @@ impl App {
         if let Some(v) = self.deep_view() { v.fill(&mut out) }
         self.deep.state = out;
     }
+    /// Pora dnia na dyzurze: 0 dzien, 1 zmierzch, 2 noc.
+    pub(super) fn duty_hour(&self) -> Option<usize> {
+        let r = self.run.as_ref()?;
+        let b = Day::of(r.shift.as_ref()?, r.plant.time).bright();
+        Some(if b > 0.6 { 0 } else if b > 0.12 { 1 } else { 2 })
+    }
     /// Reszta tego, co strona musi wiedziec: sposob patrzenia, gestosc ekranu, pole rysunku i jego czesc wolna od kart, czy mysz jest nad swiatem,
-    /// ile czasu minelo, ktore to uruchomienie, pora dnia z dyzuru (-1, gdy wybiera gracz), czy swiat jest teraz zasloniety, jezyk i ile bylo komunikatow.
+    /// ile czasu minelo, ktore to uruchomienie, pora dnia z dyzuru (-1, gdy wybiera gracz), czy swiat jest teraz zasloniety, jezyk, ile bylo komunikatow i czy trwa awaria, ktora zdarzyla sie w nocy.
     pub fn deep_meta(&self, w: f32, h: f32, dt: f32) -> [f32; META] {
         let (f, mut c) = (self.field(w, h), self.clear(w, h));
         // Elektrownia ma stac nad paskiem dyzuru i osia czasu, a nie za nimi.
         c[3] = (self.deep_foot(w, h) - c[1]).max(0.35 * f[3]).min(c[3]);
-        let hour = self.run.as_ref().and_then(|r| r.shift.as_ref().map(|d| Day::of(d, r.plant.time).bright())).map_or(-1.0, |b| if b > 0.6 { 0.0 } else if b > 0.12 { 1.0 } else { 2.0 });
+        let hour = self.duty_hour().map_or(-1.0, |h| h as f32);
         let still = self.run.as_ref().map_or(self.menu, |r| r.paused || self.menu || self.waiting());
         let mut m = [0.0; META];
         m[0] = self.deep.eye as u8 as f32;
@@ -264,6 +272,8 @@ impl App {
         m[14] = (self.menu || self.rules) as u8 as f32;
         m[15] = english() as u8 as f32;
         m[16] = self.deep.news as f32;
+        // Czarnobyl i Three Mile Island zaczely sie przed switem.
+        m[17] = self.run.as_ref().is_some_and(|r| r.before_dawn()) as u8 as f32;
         m
     }
     /// Zegary zdarzen ida takze w 2D, zeby swiat otwarty w trakcie wybuchu pokazal te sama jego chwile.
@@ -282,6 +292,12 @@ impl App {
             }
             d.since[n][4] = r.motion.struck;
         }
+        // Po zerwaniu pokrywy nikt juz nie ma czego naciskac: zamiast polecenia gra mowi, co sie stalo.
+        let torn = self.deep.since[self.block][2] > 0.0;
+        if torn && !std::mem::replace(&mut self.deep.torn, torn) && self.lesson.is_none() && self.run.as_ref().is_some_and(|r| r.plant.spec.tips > 0.0) {
+            self.message = Some((tr("Moc wymknęła się spod kontroli i para zerwała pokrywę reaktora. Chwilę później drugi wybuch rozrzucił rdzeń.").into(), 14.0));
+        }
+        self.deep.torn = torn;
         let text = self.news().map_or(String::new(), |m| m.0);
         if text != self.deep.told {
             self.deep.news += !text.is_empty() as u32;
@@ -616,6 +632,28 @@ mod tests {
     fn go(a: &mut App, i: &mut Input) {
         a.frame(i, 1600.0, 900.0, 0.016);
         i.settle();
+    }
+
+    /// "Noc w Czarnobylu" jest noca takze w swiecie 3D w grze, a po zerwaniu pokrywy polecenie "Nacisnij SCRAM" znika.
+    #[test]
+    fn noc_w_czarnobylu_jest_noca() {
+        let mut a = solid(Fuel::Rbmk);
+        let mut i = Input::default();
+        a.start();
+        go(&mut a, &mut i);
+        assert_eq!(a.deep_meta(1600.0, 900.0, 0.016)[17], 0.0);
+        a.run.as_mut().unwrap().night();
+        a.message = Some((tr("Tak wyglądał reaktor chwilę przed katastrofą. Naciśnij SCRAM.").into(), 9.0));
+        go(&mut a, &mut i);
+        assert_eq!(a.deep_meta(1600.0, 900.0, 0.016)[17], 1.0);
+        assert!(a.message.as_ref().unwrap().0.contains("SCRAM"));
+        a.run.as_mut().unwrap().plant.lid[0] = 0.5;
+        go(&mut a, &mut i);
+        let said = a.message.clone().unwrap().0;
+        assert!(said.contains("pokrywę") && !said.contains("SCRAM"), "{said}");
+        a.message = None;
+        go(&mut a, &mut i);
+        assert!(a.message.is_none(), "mowi sie to raz");
     }
 
     /// W waskim oknie przyciski widoku nie leza na przelaczniku Projekt / Praca, a po lewej zostaje miejsce na nazwe.

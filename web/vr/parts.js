@@ -4,6 +4,7 @@ import { GROUP as G, TEX, TAU, paint, w, half, vessel, ring, path, vec } from '.
 import { dome } from './havoc.js';
 import { block, elena, isBlock } from './rbmk.js';
 import { chair, block as stone, plinth, footing, exhaust, canopy } from './lwr.js';
+import { equip } from './shelter.js';
 import { tier } from './tier.js';
 
 export const C = {
@@ -215,7 +216,7 @@ export const PARTS = {
     const yk = i.y0 + H * 0.5, rk = R - T;
     s.revolve(ring(rk - 26, rk, yk - 3, yk), w(C.frame, g), { o: [i.cx, 0, 0], n: 80 });
     const pts = []; for (let k = 0; k <= 28; k++) { const q = Math.PI * (1 + k / 28); pts.push([i.cx + (rk - 25) * Math.cos(q), (rk - 25) * Math.sin(q)]); }
-    rail(c, yk, pts, w(C.rail, g));
+    rail(c, yk, pts, w(C.rail, g)); equip(c, i);
   },
   pressurizer(c, i) {
     const s = c.s, g = G.gear, R = i.hw, T = 9, H = i.y1 - i.y0, o = [i.cx, i.y0, 0];

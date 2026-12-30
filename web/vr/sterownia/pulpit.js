@@ -31,24 +31,26 @@ const pct = v => `${Math.round(v)}%`;
 
 /** Potwierdzenie, cisza i proba lampek. */
 export function alarmKeys(H, face, x, y, { w = 0.062, h = 0.034, gap = 0.012, column = false } = {}) {
-  [['Potwierdź', 0xf0e6c8, 'al.any', 'accept', 'Potwierdź alarmy'], ['Cisza', 0xd8d8d2, '0', 'mute', 'Wycisz brzęczyk'], ['Próba lamp', 0xd8d8d2, '0', 'test', 'Zapal na próbę wszystkie okienka']].forEach(([s, tint, sig, id, name], k) => { const d = (k - 1) * ((column ? h : w) + gap); H.key(face, x + (column ? 0 : d), y - (column ? d : 0), w, h, tint, sig, { id, label: s, name, text: 0.0066, act: { id } }); });
+  [['Potwierdź', 0xf0e6c8, 'al.any', 'accept', 'Potwierdź alarmy'], ['Cisza', 0xd8d8d2, '0', 'mute', 'Wycisz brzęczyk'], ['Próba lamp', 0xd8d8d2, '0', 'test', 'Zapal na próbę wszystkie okienka']].forEach(([s, tint, sig, id, name], k) => { const d = (k - 1) * ((column ? h : w) + gap); H.key(face, x + (column ? 0 : d), y - (column ? d : 0), w, h, tint, sig, { id, label: s, name, text: Math.min(0.0125, h * 0.30), act: { id } }); });
 }
 /** Moc zadana: liczba i klawisze co 5 procent. */
 export function powerSet(H, face, x, y, { tint = 0x7dffb0, big = 0.034, title = true } = {}) {
-  H.number(face, x, y + big * 1.1, big, 3, { sig: 'target', unit: '%', name: 'Moc zadana', title: title ? 'Moc zadana' : undefined, tint }); const s = 0.036;
-  [[-10, -1.62], [-5, -0.54], [5, 0.54], [10, 1.62]].forEach(([d, k]) => H.key(face, x + k * (s + 0.008), y - s * 0.78, s, s, d < 0 ? 0xcfd6dc : 0xf2e2b0, '0', { id: `moc${d}`, label: d < 0 ? `−${-d}` : `+${d}`, text: 0.011, name: d < 0 ? 'Zmniejsz moc zadaną' : 'Zwiększ moc zadaną', show: () => pct(H.sig.get('target')), act: { id: 'power', by: d } }));
+  H.number(face, x, y + big * 1.1, big, 3, { sig: 'target', unit: '%', name: 'Moc zadana', title: title ? 'Moc zadana' : undefined, titleSize: 0.012, tint }); const s = 0.036;
+  [[-10, -1.62], [-5, -0.54], [5, 0.54], [10, 1.62]].forEach(([d, k]) => H.key(face, x + k * (s + 0.008), y - s * 0.78, s, s, d < 0 ? 0xcfd6dc : 0xf2e2b0, '0', { id: `moc${d}`, label: d < 0 ? `−${-d}` : `+${d}`, text: 0.0165, name: d < 0 ? 'Zmniejsz moc zadaną' : 'Zwiększ moc zadaną', show: () => pct(H.sig.get('target')), act: { id: 'power', by: d } }));
 }
 /** Czerwony grzybek SCRAM; z klapka trzeba ja najpierw odchylic. */
 export function scramButton(H, face, x, y, { name = 'SCRAM', cover = true, text = 'SCRAM', plate = 0.13 } = {}) {
   const m = H.mold, p = face.place.move(x, y, 0); const lid = m.box(p.move(0, 0, 0.002), plate, plate * 1.4, 0.004, paint(0xe6c21f, { rough: 0.5 }), { r: 0.001, centre: true, skip: 'z', k: 1.4 }); const f = face.over(lid.Z, 0.004); for (let k = 0; k < 9; k++) { const t = -plate / 2 + (k + 0.5) * plate / 9; for (const s of [-1, 1]) H.ink.line(f, x + t - 0.005, y + s * plate * 0.70 - s * 0.010 - 0.005, x + t + 0.005, y + s * plate * 0.70 - s * 0.010 + 0.005, 0.0052, 0x17181a); }
-  H.put('mushroom', f, x, y, { tint: C.red, press: 'pr.scram', shade: [0.075, 0.075, 0.037, 0.010] }); H.label(f, text, x, y - plate * 0.485, 0.0125, { room: plate * 0.8 }); H.lamp(f, x + plate * 0.38, y + plate * 0.38, C.red, 'scram');
+  H.put('mushroom', f, x, y, { tint: C.red, press: 'pr.scram', shade: [0.075, 0.075, 0.037, 0.010] }); H.label(f, text, x, y - plate * 0.46, 0.0215, { room: plate * 0.82 }); H.lamp(f, x + plate * 0.38, y + plate * 0.38, C.red, 'scram');
   if (cover) { const s = 0.086, q = f.place.move(x + s / 2, y + s / 2, 0.004); H.put('flap', face, x, y, { place: new Place(q.o, q.z, q.y.map(v => v), q.x.map(v => -v)).move(0.0, 0, s / 2).turn('y', 0), sig: 'cover' }); }
-  return H.hit(f, x, y, 0.09, 0.09, { d: 0.05, name, cover, press: 'pr.scram', show: () => H.tr(H.sig.get('scram') > 0.5 ? 'Pręty w rdzeniu' : cover && H.sig.get('cover') < 0.5 ? 'Najpierw odchyl klapkę' : 'gotowy'), act: { id: 'scram' } });
+  return H.hit(f, x, y, 0.09, 0.09, { d: 0.05, ring: [plate, plate * 1.4], name, cover, press: 'pr.scram', show: () => H.tr(H.sig.get('scram') > 0.5 ? 'Pręty w rdzeniu' : cover && H.sig.get('cover') < 0.5 ? 'Najpierw odchyl klapkę' : 'gotowy'), act: { id: 'scram' } });
 }
+/** Najwieksze pismo, przy ktorym napis miesci sie na klawiszu w najwyzej dwoch wierszach: [napis, wielkosc]. */
+const fit = (ink, s, w, h) => { for (let size = 0.0135; ; size -= 0.0005) { const t = ink.wrap(s, size, w, 2), l = t.split('\n'); if (size < 0.006 || Math.max(...l.map(q => ink.width(q, size))) <= w && size * (1 + 1.4 * (l.length - 1)) <= h) return [t, size]; } };
 /** Stanowisko instruktora: awarie z listy tej elektrowni, tempo czasu i „Od nowa”. `H.faults` zmienia sala, gdy pozna elektrownie. */
 export function instructor(H, face, x, y, w) {
-  const n = 4, gap = 0.008, kw = (w - gap * (n - 1)) / n, h = 0.040; H.label(face, 'Stanowisko instruktora: awarie i czas', x + w / 2, y + 0.225, 0.0075, { room: w });
-  for (let k = 0; k < 8; k++) { const cx = x + kw / 2 + (k % n) * (kw + gap), cy = y + 0.180 - Math.floor(k / n) * (h + gap); H.key(face, cx, cy, kw, h, 0xf1d9b0, `f.${k}`, { id: `awaria${k}`, name: () => H.faults[k]?.name ?? '', show: () => { const f = H.faults[k]; return f?.on ? H.tr('trwa') : f?.off ? H.tr('niedostępna') : ''; }, live: () => !!H.faults[k] && !H.faults[k].off, act: { id: 'fault', slot: k } }); H.later.push(ink => { const f = H.faults[k]; ink.text(face, f ? ink.wrap(f.name, 0.0056, kw * 0.82, 3) : '—', cx, cy, 0.0056, { room: kw * 0.84, z: 0.0096 }); }); }
-  const pw = (w - gap * 4) / 5; PACES.forEach((v, k) => H.key(face, x + pw / 2 + k * (pw + gap), y + 0.072, pw, 0.034, 0xbfe0c4, `pace.${k}`, { id: `tempo${v}`, label: v ? `${v}×` : 'Pauza', text: 0.0078, name: 'Tempo czasu', show: () => v ? `${v}×` : H.tr('Pauza'), act: { id: 'pace', value: v } }));
-  H.key(face, x + w / 2, y + 0.026, w, 0.036, 0xd8d8d2, 'spent', { id: 'nowa', label: 'Od nowa', text: 0.0082, name: 'Od nowa', act: { id: 'again' } });
+  const n = 4, gap = 0.008, kw = (w - gap * (n - 1)) / n, h = 0.040; H.label(face, 'Stanowisko instruktora: awarie i czas', x + w / 2, y + 0.2245, 0.0125, { room: w });
+  for (let k = 0; k < 8; k++) { const cx = x + kw / 2 + (k % n) * (kw + gap), cy = y + 0.180 - Math.floor(k / n) * (h + gap); H.key(face, cx, cy, kw, h, 0xf1d9b0, `f.${k}`, { id: `awaria${k}`, name: () => H.faults[k]?.name ?? '', show: () => { const f = H.faults[k]; return f?.on ? H.tr('trwa') : f?.off ? H.tr('niedostępna') : ''; }, live: () => !!H.faults[k] && !H.faults[k].off, act: { id: 'fault', slot: k } }); H.later.push(ink => { const f = H.faults[k]; const [name, size] = f ? fit(ink, f.name, kw * 0.84, h * 0.70) : ['—', 0.0056]; ink.text(face, name, cx, cy, size, { room: kw * 0.9, z: 0.0096, lead: 1.4 }); }); }
+  const pw = (w - gap * 5) / 6; PACES.forEach((v, k) => H.key(face, x + pw / 2 + k * (pw + gap), y + 0.072, pw, 0.034, 0xbfe0c4, `pace.${k}`, { id: `tempo${v}`, label: v ? `${v}×` : 'Pauza', text: 0.0145, name: 'Tempo czasu', show: () => v ? `${v}×` : H.tr('Pauza'), act: { id: 'pace', value: v } }));
+  H.key(face, x + w - pw / 2, y + 0.072, pw, 0.034, 0xd8d8d2, 'spent', { id: 'nowa', label: 'Od nowa', text: 0.0125, name: 'Od nowa', act: { id: 'again' } });
 }

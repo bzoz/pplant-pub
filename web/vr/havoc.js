@@ -6,9 +6,10 @@ import { Solid, GROUP as G, TAU, TEX, paint, w, vec } from './solid.js';
 import { random } from './site.js';
 import { HEAD, own } from './fluid.js';
 import { bang, wreckage, inside } from './lwr.js';
+import { sheltered, whirled, burning, tray } from './shelter.js';
 
-/** Co rozrywa ktory wybuch: lekka hale nad reaktorem, obudowe, szyb reaktora RBMK albo dach, w ktory uderza jego pokrywa. */
-export const WRECK = { hall: 1, dome: 2, core: 3, roof: 4 };
+/** Co rozrywa ktory wybuch: lekka hale nad reaktorem, obudowe, szyb reaktora RBMK, dach, w ktory uderza jego pokrywa, albo turbine. */
+export const WRECK = { hall: 1, dome: 2, core: 3, roof: 4, turbine: 5 };
 /** Dodane do numeru wybuchu: kawalek, ktorego przed nim nie widac. */
 const HIDDEN = 8;
 
@@ -215,7 +216,7 @@ void main() {
 
 // ---- Stopiony rdzen --------------------------------------------------------------------------------------------
 
-const EMBER = /* glsl */`
+export const EMBER = /* glsl */`
 vec3 ember(float t) { float k = clamp((t - 650.) / 2100., 0., 1.); return vec3(.95, .075, .006) * smoothstep(0., .36, k) + vec3(.45, .30, .03) * smoothstep(.28, .85, k) + vec3(.10, .22, .10) * smoothstep(.7, 1.1, k); }`;
 
 /** Stop na dnie zbiornika, struga przez przepalone dno i kopiec na betonie: jedna siatka, ktora cala uklada shader z liczb modelu. */
@@ -338,7 +339,7 @@ export class Havoc {
     if (M.hull) cages.push({ x0: M.hull.x0, x1: M.hull.x1, D: (M.hull.y1 - M.hull.y0) / 2 - 16, y0: M.hull.y0 + 16, y1: M.hull.y1 - 16, group: G.walls });
     // Stop w RBMK lezy na dolnej plycie, a potem splywa przez strop do basenu.
     const tub = this.tub = con ? null : c.body?.tub, pit = this.pit = c.body?.pit ?? this.home;
-    this.floor = tub ? tub.floor : con ? con.y0 + T : this.home ? c.under(this.home.cx, this.home.y0) : 0;
+    this.dish = tray(M); this.floor = tub ? tub.floor : con ? con.y0 + T + (this.dish ? 7 : 0) : this.home ? c.under(this.home.cx, this.home.y0) : 0;
     this.melt = this.home && M.fuel !== 'magic' ? makeMelt(c, pit, this.floor) : null; this.crack = makeCrack(); this.wave = !M.hull && !M.engine ? makeWave(c) : null;
     this.wall = M.fuel === 'rbmk' ? makeShock() : null;
     this.meshes = [this.melt, this.crack, this.wave, this.wall, this.puffs.mesh].filter(Boolean);
@@ -348,7 +349,7 @@ export class Havoc {
   }
   /** Kiedy ktory kawalek uderza w ziemie: wtedy wzbija kurz. Na dworze (`open`) lot trwa dluzej niz na stole. */
   settle(open) {
-    this.open = open; this.rest = [0, 0, 0, 0]; this.falls = []; this.wave?.spread(open);
+    this.open = open; this.rest = [0, 0, 0, 0, 0]; this.falls = []; this.wave?.spread(open);
     for (const q of this.c.s.parts) if (q?.wreck && q.T) { const f = open && q.far ? { ...q, ...q.far } : q, k = q.wreck - 1, t = (f.wait ?? 0) + f.T, size = Math.max(...q.lo.map((v, i) => q.hi[i] - v)); this.rest[k] = Math.max(this.rest[k], 0.3 + (f.wait ?? 0) + 1.2 * f.T); if (size > 16) this.falls.push({ k, t, at: f.land, size }); }
     if (this.c.body) this.rest[2] = Math.max(this.rest[2], this.c.body.calm);
     this.falls.sort((a, b) => a.t - b.t);
@@ -365,7 +366,7 @@ export class Havoc {
     for (let i = n - 1; i >= 0; i--) {
       const t = i * dt; keep.forEach(([k, v], j) => { Q[k] = far[late[j]] > t ? k === 19 ? Math.max(0.05, v) : v : 0; }); for (const k of [55, 44, 58]) Q[k] = S[k] > 0 ? Math.max(1e-4, S[k] - t) : 0; if (S[55] > 0 && S[55] <= t) Q[55] = 0; this.step(Q, dt);
     }
-    const W = shared.uWreck.value, old = Math.max(0, all - T); for (let k = 0; k < 4; k++) if (W[k] >= 0 && W[k] > T - 2 * dt) W[k] = Math.min(60, W[k] + old);
+    const W = shared.uWreck.value, old = Math.max(0, all - T); for (let k = 0; k < 5; k++) if (W[k] >= 0 && W[k] > T - 2 * dt) W[k] = Math.min(60, W[k] + old);
     this.heard = [['stop']]; this.shake = Math.min(this.shake, 0.3); this.flash = 0; if (T > 1) this.shock = -1; return true;
   }
   /** Pokazuje wszystko, co zwykle jest ukryte; oddaje funkcje, ktora to znowu chowa. */
@@ -392,12 +393,13 @@ export class Havoc {
       p.puff(BLAZE, 46 * q, { at, wide: wide * 1.2, high: 40, v: [0, 420, 0], spread: 460, size: 58, life: 1.5, heat: 1 }); p.puff(SMOKE, 50 * q, { at, wide: wide * 1.2, high: 50, v: [20, 420, 0], spread: 360, size: 74, life: 8, heat: 0.5, grow: 2, lift: 2 }); p.puff(DUST, 90 * q, { at, wide: wide * 1.6, high: 40, v: [0, 220, 0], spread: 460, size: 62, life: 6, grow: 1.6, alpha: 0.9 });
     };
     // Wybuchy: kawalki rusza `uWreck`, a czas od zdarzenia liczy sie tu.
-    for (let k = 0; k < 4; k++) if (W[k] >= 0) { const t = W[k]; W[k] = Math.min(60, t + dt); for (const f of this.falls) if (f.k === k && f.t > t && f.t <= W[k]) p.puff(DUST, 2.4, { at: f.at, wide: f.size * 0.4, high: 2, v: [0, 9, 0], spread: 30, size: f.size * 0.26, life: 1.5 }); }
+    for (let k = 0; k < 5; k++) if (W[k] >= 0) { const t = W[k]; W[k] = Math.min(60, t + dt); for (const f of this.falls) if (f.k === k && f.t > t && f.t <= W[k]) p.puff(DUST, 2.4, { at: f.at, wide: f.size * 0.4, high: 2, v: [0, 9, 0], spread: 30, size: f.size * 0.26, life: 1.5 }); }
     // Pod golym niebem wodor zrywa gore budynku tak, jak w Fukushimie (`bang`), a na stole wystarczy klab ognia.
     const gas = this.open && con && !rbmk, storm = (y, w, ...o) => gas ? bang(this, [con.cx, y, 0], w, con.hw * 0.55) : burst([(con ?? home).cx, y, 0], w, ...o);
     if (on('blew', blew)) { slow(gas ? 16 : 10); if (c.boxed) W[0] = Math.max(W[0], 0); W[1] = 0; this._open(); const b = con ?? home; storm(b.y1 + (c.boxed ? 40 : 10), b.hw * 0.7, 1); }
     if (on('popped', popped && !blew)) { slow(gas ? 15 : 9); W[0] = 0; for (const g of p.cages) if (g.big) g.open = true; if (con) storm(con.y1 + (c.boxed ? 80 : con.hw * 0.5 + 50), con.hw * 0.7, 0.9, { shake: 0.8 }); }
-    if (con) inside(this, S, dt, on, slow);
+    if (con) { inside(this, S, dt, on, slow); sheltered(this, S, dt); }
+    whirled(this, S, dt, on, slow);
     const wild = rbmk && this.open && home; if (wild) this._blast(S, dt, on, slow, lid, ruin);
     else {
     if (on('lid', lid)) { slow(10); const n = rbmk ? 1 : 0.3; if (rbmk) for (const g of p.cages) if (g.big) g.open = true; p.puff(STEAM, 90 * n, { at: top, wide: home.hw * 0.7, high: 8, v: [0, 330, 0], spread: 150, size: 17, life: 2.2 }); p.puff(WATER, 60 * n, { at: top, wide: home.hw * 0.6, high: 4, v: [0, 330, 0], spread: 160, size: 2, life: 1.8 }); if (rbmk) p.puff(SPARK, 60, { at: top, wide: home.hw * 0.6, high: 4, v: [0, 300, 0], spread: 220, size: 1.5, life: 1.4, heat: 1 }); this.shake = Math.max(this.shake, rbmk ? 0.9 : 0.4); }
@@ -523,6 +525,8 @@ export class Havoc {
     melt.visible = slag > 0.004; if (!melt.visible) return;
     const left = fallen ? Math.max(0, 1 - t / POUR) ** 1.5 : 1, k = fallen && t < POUR ? Math.sqrt(Math.min(1, 1.15 - t / POUR)) : 0, grown = Math.sqrt(Math.min(1, Math.max(0.12, t / POUR)));
     U.uMelt.value.set(T, slag ** 0.6 * Math.min(rc, 60) * 0.85 * left, k, Math.min(1, t / 0.35)); U.uHeap.value.set(fallen ? home.hw * 0.84 * (0.5 + 0.5 * slag) * grown : 0, (9 + 15 * slag) * grown, 0, 0);
+    // W misie stop rozlewa sie cienka warstwa po calym dnie.
+    if (fallen && this.dish) U.uHeap.value.set((this.dish.R - 13) * (0.25 + 0.75 * S[78]) * grown, (9 + 7 * slag) * grown, 0, 0);
     if (fallen && !was.fallen) { slow(9); p.puff(SPARK, 40, { at: [home.cx, home.y0 - 6, -2], wide: 8, v: [0, -60, 10], spread: 120, size: 1.4, life: 0.9, heat: 1, cage: this.con ? 0 : -1 }); }
     was.fallen = fallen; const cage = this.con || tub ? 0 : -1, z = Math.min(0, shared.uCut.value[tub ? G.vessel : G.containment]) - 2;
     if (!fallen) { this.fell = 0; return; }
@@ -550,6 +554,7 @@ export class Havoc {
     else if (blast > 0.02 && con) { F.set(con.cx, con.y1 + 50, 20, 480); goal = 2.4 * blast; } else if (ruin || this.was.lid && S[34] > 0.5) { F.set(home.cx, ruin ? home.cy - 10 : home.y1 + 6, 10, ruin ? 330 : 380); goal = (0.8 + 1.2 * blast) * flick; }
     else if (S[33] > 0.5) { const hot = Math.max(0, (S[42] - 800) / 1700); F.set(home.cx, this.floor + 34, 8, 210); goal = S[44] < POUR ? 2.2 * flick : 1.3 * hot; box = con ? con.hw : 0; }
     else if (S[41] > 0.02) { F.set(home.cx, home.y0 + 40, 6, 130); goal = 1.1 * Math.min(1, S[41] * 3) * Math.max(0, (S[42] - 800) / 1700); box = home.hw; }
+    else { const q = burning(this, S); if (q) { F.set(...q.at, q.far); goal = q.k; } }
     this.heat += (goal - this.heat) * Math.min(1, dt * fast); if (this.heat < 0.004) F.w = 0; C.setRGB(1.0, 0.36, 0.09).multiplyScalar(this.heat); shared.uFireIn.value.set(home?.cx ?? 0, box || 1e5);
   }
   /** Przesuniecie samej makiety przy wstrzasie: najwyzej kilka jednostek rysunku, czyli pare milimetrow stolu. */

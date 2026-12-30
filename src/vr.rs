@@ -10,14 +10,14 @@ use crate::fluid::{Fill, Flow, DRY, SHUT};
 use crate::fx::Fx;
 use crate::order::ORDERS;
 use crate::plan::{Check, Fuel, Item, Kind, Pipe, Plan, Role, V2};
-use crate::plant::{Break, Circle, Plant, Source, Trip};
+use crate::plant::{Break, Circle, Extra, Plant, Ruin, Source, Trip, Wires, STREETS};
 use crate::run::Run;
 use crate::scene::{bends, bore, casing, curve, drip, ducts, mouth, reach, separator, sump, warmth, width, SKIN};
 use crate::tr::tr;
 use serde_json::{json, Value};
 use Kind::*;
 
-pub const HEAD: usize = 80;
+pub const HEAD: usize = 89;
 pub const PART: usize = 8;
 pub const TUBE: usize = 12;
 /// Numer goracego kolektora CANDU w makiecie; zimny ma o jeden mniejszy.
@@ -104,6 +104,15 @@ impl Vr {
     pub fn ready(n: usize, hall: bool) -> Result<Vr, String> {
         Vr::new(pick(n, hall).ok_or("numer projektu")?)
     }
+    /// Stawia obudowe z calym wyposazeniem, ktore do niej pasuje, albo z pusta. Zaczyna prace od nowa.
+    pub fn equip(&mut self, on: bool) {
+        let k = self.run.plant.spec;
+        for i in self.plan.items.iter_mut().filter(|i| i.kind == Containment) {
+            for e in Extra::ALL { if i.extra.has(e) != (on && e.fits(&k)) { i.extra.flip(e) } }
+        }
+        self.check = self.plan.check();
+        self.again();
+    }
     /// Zapis gracza.
     pub fn load(text: &str) -> Result<Vr, String> {
         Vr::new(read(text).ok_or_else(|| tr("Jest uszkodzony albo to nie jest zapis elektrowni z tej gry."))?)
@@ -135,6 +144,7 @@ impl Vr {
         if k.primary.is_none() && c(Role::Relief) { v.push(("relief", "Zawór bezpieczeństwa")) }
         v.push(("blackout", "Brak prądu"));
         if k.zirc > 0.0 && !k.open && !k.ship && k.tips == 0.0 && k.rated > 200.0 { v.push(("melt", "Topi się rdzeń")) }
+        if self.plan.first(Generator).is_some() && c(Role::Main) && !k.ship { v.extend([("turbine", "Rozbiegana turbina"), ("island", "Praca na własne potrzeby")]) }
         if k.gas.is_some() { v.push(("alone", "Wyłącz wszystko")) } else { v.push(("eject", "Wyrwany pręt")) }
         if k.name == "BWR" && c(Role::Relief) && c(Role::Injection) || k.name == "PWR" && c(Role::Relief) { v.push(("fukushima", "Fukushima")) }
         v
@@ -144,6 +154,8 @@ impl Vr {
         let Some((what, _)) = self.faults().into_iter().find(|f| f.0 == what) else { return 1.0 };
         let zero = |v: &mut Vr| if v.run.plant.time > 0.0 { v.again() };
         if ["tmi", "alone", "fukushima", "night"].contains(&what) { zero(self) }
+        // Blok na wyspie budzi miasto po dzielnicy: ten sam przycisk daje prad nastepnej.
+        if what == "island" && self.run.plant.alone.is_some() { self.run.plant.sync(); return 1.0 }
         let back = what == "blackout" && self.run.plant.lost;
         self.cause = if back { "" } else { what };
         match what {
@@ -169,6 +181,18 @@ impl Vr {
                 let p = &mut self.run.plant;
                 p.eject(match p.spec.name { "PWR" => 0.0070, "BWR" => 0.0085, "RBMK" => 0.010, "SUB" | "CANDU" => 0.005, "Reaktor basenowy" => 0.013, _ => 0.020 });
             }
+            // Zawory szybkie stoja, siec znika i para rozpedza wal, az wirnik sie rozerwie.
+            "turbine" => {
+                let p = &mut self.run.plant;
+                p.hung = true;
+                p.blackout();
+            }
+            // Siec gasnie razem z miastem, a blok zasila sam siebie.
+            "island" => {
+                let p = &mut self.run.plant;
+                p.house = true;
+                p.sever(Wires::Dead);
+            }
             "alone" => { self.run.leave_alone(); return 600.0 }
             "fukushima" => { self.run.fukushima(); return 600.0 }
             // Noc w Czarnobylu zaczyna sie od malej mocy; reszte robi przycisk SCRAM.
@@ -188,7 +212,8 @@ impl Vr {
             "relief" => p.blow,
             "blackout" => p.lost && self.cause == what,
             // Wyrwany pret to chwila, a nie stan.
-            "melt" | "tmi" | "alone" | "fukushima" | "night" => self.cause == what,
+            "melt" | "tmi" | "alone" | "fukushima" | "night" | "turbine" => self.cause == what,
+            "island" => p.alone.is_some(),
             _ => false,
         }
     }
@@ -217,10 +242,12 @@ impl Vr {
         // Po wybuchu albo przetopieniu nie ma juz czego psuc: ruiny czekaja na "Od nowa". Druga dziura w rurze tez sie nie zmiesci.
         // Po przetopieniu dna gracz ma jeszcze zobaczyc, co zrobi wodor, wiec podpowiedz czeka kwadrans.
         let broken = p.exploded || p.popped || p.shattered || p.fallen;
-        let spent = broken && (!p.fallen || p.exploded || p.popped || self.fell.is_some_and(|t| p.time - t > 900.0));
+        let spent = p.wet.ruin.is_some() || broken && (!p.fallen || p.exploded || p.popped || self.fell.is_some_and(|t| p.time - t > 900.0));
         let faults: Vec<Value> = self.faults().iter().map(|(k, n)| {
             let on = self.ongoing(k);
-            json!({ "key": k, "name": tr(n), "on": on, "off": !on && (broken || self.run.hole.is_some() && ["main", "loop", "pool", "melt"].contains(k)) })
+            let idle = ["turbine", "island"].contains(k) && (!p.grid || p.wet.ruin.is_some());
+            let n = if on && *k == "island" { "Obudź dzielnicę" } else { n };
+            json!({ "key": k, "name": tr(n), "on": on, "off": !on && (broken || idle || self.run.hole.is_some() && ["main", "loop", "pool", "melt"].contains(k)) })
         }).collect();
         let clock = |t: f64| format!("{}:{:02}:{:02}", t as u64 / 3600, t as u64 / 60 % 60, t as u64 % 60);
         let told: Vec<Value> = p.events.iter().rev().take(4).map(|e| json!([clock(e.0), tr(e.1)])).collect();
@@ -232,7 +259,7 @@ impl Vr {
     /// Nic sie jeszcze nie popsulo, wiec przycisk "Od nowa" nie jest potrzebny.
     fn calm(&self) -> bool {
         let p = &self.run.plant;
-        p.scram.is_none() && !p.lost && self.run.hole.is_none() && p.auto && !p.stuck && !p.blow && p.melted() == 0.0 && !p.exploded
+        p.scram.is_none() && !p.lost && p.alone.is_none() && p.wet.ruin.is_none() && self.run.hole.is_none() && p.auto && !p.stuck && !p.blow && p.melted() == 0.0 && !p.exploded
     }
     pub fn state(&self) -> &[f32] {
         &self.out
@@ -255,6 +282,11 @@ impl Vr {
         self.view().fill(&mut out);
         self.out = out;
     }
+}
+
+/// Jak mocno szaleje burza o chwili `t`: chmury nadciagaja od zapowiedzi, najgorzej jest, gdy zrywa linie, a po godzinie niebo sie przeciera.
+fn gale(told: f64, at: f64, t: f64) -> f32 {
+    if t < at { 0.8 * ((t - told) / (at - told).max(1.0)).clamp(0.0, 1.0) as f32 } else { 1.0 - ((t - at - 3600.0) / 1800.0).clamp(0.0, 1.0) as f32 }
 }
 
 /// Tyle zegarow zdarzen idzie w stanie: patrz `View::since`.
@@ -422,6 +454,16 @@ impl View<'_> {
         // 77: deszcz w obudowie, jak szeroko rozlal sie stop w misie i ile ciepla zabiera woda z dachu; 1 to najwiecej.
         let h = &p.shelter;
         out.extend([(h.rain > 0.0) as u8 as f32, h.spread as f32, ((h.film + h.coil) / (0.02 * p.spec.rated)).min(1.0) as f32]);
+        // 80: co zniszczylo turbine (1 woda, 2 lopatka, 3 obroty), ile sekund temu na ekranie i jak mocno drzy wal.
+        let ruin = p.wet.ruin.map_or(0.0, |r| match r.0 { Ruin::Water => 1.0, Ruin::Blade => 2.0, Ruin::Speed => 3.0 });
+        out.extend([ruin, if ruin > 0.0 { m.struck.max(0.001) } else { 0.0 }, ((p.tremor() - 3.0) / 15.0).clamp(0.0, 1.0) as f32]);
+        // 83: blok na wyspie, jaka czesc miasta ma prad, dawka w obudowie i na zewnatrz [uSv/h] i ile wodoru z generatora jeszcze plonie.
+        let woken = p.streets.len() as f32 / STREETS as f32;
+        let city = if p.wires != Wires::Live { woken } else if p.lost { 0.0 } else { 1.0 };
+        out.extend([p.alone.is_some() as u8 as f32, city, p.dose.inside as f32, p.dose.outside as f32]);
+        out.push(p.wet.ruin.map_or(0.0, |(how, at)| if how == Ruin::Water { 0.0 } else { (1.0 - (p.time - at) / crate::run::BURNS).clamp(0.0, 1.0) as f32 }));
+        // 88: burza z dyzuru, 0..1.
+        out.push(self.run.shift.as_ref().and_then(|s| s.storm.as_ref()).map_or(0.0, |s| gale(s.told, s.at, p.time)));
         out.resize(HEAD, 0.0);
         for i in &self.plan.items { out.extend(self.part(&s, i)) }
         for q in &self.plan.pipes { out.extend(self.tube(&s, q)) }
@@ -1027,5 +1069,44 @@ mod tests {
         assert!(feed[0] > 10.0 && feed[10] == 1.0 && (feed[6] >= len - 0.1 || feed[8] >= len - 0.1), "{feed:?} {len}");
         let (main, _) = state("main");
         assert!(main[0] > 10.0 && main[3] > 0.5 && main[6] == 0.0 && main[8] == 0.0, "{main:?}");
+    }
+
+    /// Pole 88: burza nadciaga od zapowiedzi, a po godzinie od zerwania linii mija.
+    #[test]
+    fn burza_nadciaga_i_mija() {
+        let g = |t| gale(1000.0, 3000.0, t);
+        assert_eq!((g(0.0), g(1000.0), g(3000.0), g(6600.0), g(9000.0)), (0.0, 0.0, 1.0, 1.0, 0.0));
+        assert!(g(1500.0) < g(2900.0) && g(2900.0) < 0.81);
+    }
+
+    /// Pola 77-87: rozerwana turbina, miasto budzone po dzielnicy i wyposazenie obudowy, ktore naprawde pracuje.
+    #[test]
+    fn turbina_miasto_i_wyposazenie() {
+        let mut v = Vr::ready(0, false).unwrap();
+        v.act("turbine");
+        for _ in 0..400 { v.step(0.05) }
+        let s = v.state();
+        assert!(s[80] == 3.0 && s[81] > 1.0 && s[87] > 0.0 && s[5] < 1.0, "{:?}", &s[80..88]);
+        let mut v = Vr::ready(0, false).unwrap();
+        assert!(v.state()[83] == 0.0 && v.state()[84] == 1.0, "{:?}", &v.state()[80..88]);
+        v.act("island");
+        for _ in 0..40 { v.step(0.05) }
+        let dark = v.state()[84];
+        assert!(v.state()[83] == 1.0 && dark < 0.5, "{dark}");
+        for _ in 0..200 { v.step(0.1) }
+        v.act("island");
+        for _ in 0..40 { v.step(0.05) }
+        assert!(v.state()[84] > dark && v.state()[84] < 1.0, "{dark} {}", v.state()[84]);
+        let mut v = Vr::ready(1, false).unwrap();
+        let kit = |v: &Vr| v.layout()["items"].as_array().unwrap().iter().find(|i| i["kind"] == "containment").unwrap()["kit"].clone();
+        assert!(kit(&v)["spray"] == false, "{}", kit(&v));
+        v.equip(true);
+        assert!(["spray", "plates", "dish"].iter().all(|k| kit(&v)[k] == true), "{}", kit(&v));
+        v.act("loop");
+        v.run.speed = 10.0;
+        let mut rain = 0.0f32;
+        for _ in 0..1500 { v.step(0.1); rain = rain.max(v.state()[77]) }
+        assert_eq!(rain, 1.0);
+        sound(&v, "equip");
     }
 }

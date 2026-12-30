@@ -124,7 +124,7 @@ export function grounds(world) {
     if (hill) for (let n = 0; n < 60; n++) { const a = r(), q = 0.25 + r() * 0.5, z = (r() < 0.5 ? -1 : 1) * (hill.z1 + hill.sl * q), x = hill.x0 + 20 + a * (hill.x1 - hill.x0 - 30); if (z > 0 && z > zr - 14) continue; tree(s, x, hill.top * (1 - q) - 1, z, z > 0 ? 16 + r() * 12 : 34 + r() * 30, r, z < 0 && r() < 0.7); }
     for (let n = 0; n < 90; n++) { const x = x0 + 14 + r() * (x1 - x0 - 28), z = -front + r() * (zr - 14 + front); if (busy(x, z, 5) || inHill(x, z, 4)) continue; s.ball([x, 2, z], 4 + r() * 4, GREENS[n % 5], { n: 7, m: 4 }); }
   };
-  const tops = [...M.items.map(i => i.y1), ...c.houses.map(h => h.top + 24), !c.boxed && M.find('containment') ? M.find('containment').y1 + M.find('containment').hw * 0.5 + 10 : 0];
+  const tops = [...M.items.map(i => i.y1), ...c.houses.map(h => h.top + 24), !c.boxed && M.find('containment') ? M.find('containment').y1 + M.find('containment').hw * 0.5 + 10 + (M.find('containment').kit?.roof ? 110 : 0) : 0];
   world.box = new THREE.Box3(new THREE.Vector3(x0 - 25, frame - 8, z0 - 25), new THREE.Vector3(x1 + 25, Math.max(...tops, c.boxed && M.fuel !== 'pool' ? Math.max(...c.houses.map(h => h.top)) + 130 : 0) + 10, z1 + 25));
 }
 const strip2 = (s, x0, x1, z0, z1, y, f) => s.box([x0, y - 2, z0], [x1, y + 1.2, z1], f, { step: 40 });

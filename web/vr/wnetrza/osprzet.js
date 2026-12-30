@@ -1,0 +1,70 @@
+// Osprzet, ktory trzyma reszte: wsporniki, stopy i zawiesia rur, ramy, a do tego kanaly, brama, odboje i rusztowanie, czyli rzeczy dajace skale.
+// Kazda rura i kazde koryto w sali ma sie na czyms opierac; sprawdza to `python tools/film/wisi.py`.
+import { farba, F, vec } from './forma.js';
+import { B } from './czesci.js';
+const { add, sub, unit, cross, len } = vec, PI = Math.PI, GORA = [0, 1, 0];
+
+/** Wspornik ze sciany albo slupa: ramie od `a` (przy scianie) do `b`, zastrzal pod spodem i plyta. Wierzch ramienia lezy na wysokosci `a`. */
+export function wspornik(f, a, b, { h = 0.14, w = 0.1, m = B.szary, zastrzal = 0.75, plyta = true } = {}) {
+  const d = sub(b, a), L = len(d), e = unit(d), o = add(a, GORA, -h / 2), k = add(b, GORA, -h / 2); f.rzadko(0.3, () => {
+    f.belka(o, k, w, h, m, { up: GORA }); if (zastrzal) f.belka(add(a, GORA, -h - L * zastrzal), add(add(o, e, L * 0.86), GORA, -h * 0.3), w * 0.7, w * 0.7, m, { up: GORA, kon: false });
+    if (plyta) { const y = zastrzal ? L * zastrzal + h + 0.08 : h + 0.1; f.belka(add(add(a, GORA, 0.05 - y / 2 - 0.02), e, -0.01), add(add(a, GORA, 0.05 - y / 2 - 0.02), e, 0.016), w + 0.12, y + 0.04, m, { up: GORA }); } });
+}
+/** Obejma na rurze w `p` wzdluz `os`. */
+export function obejma(f, p, os, r, { m = B.ocynk, s = 0.035 } = {}) { const e = unit(os); f.rzadko(0.4, () => f.walec(add(p, e, -s), add(p, e, s), r + 0.012, m, { n: r > 0.2 ? 26 : 14, kon: [0, 1] })); }
+/** Stopa: rura w `p` (promien `r`, os pozioma `os`) stoi na belce, ktorej wierzch jest na wysokosci `y`. */
+export function stopa(f, p, os, r, y, { m = B.szary } = {}) {
+  const e = unit([os[0], 0, os[2]]); obejma(f, p, os, r); f.rzadko(0.3, () => f.at([p[0], y, p[2]], () => { const g = Math.max(0.05, r * 0.5), H = p[1] - y; f.box([-0.10, 0, -g], [0.10, 0.02, g], m, { bez: '-y' }); f.box([-0.012, 0, -g * 0.9], [0.012, H - r * 0.55, g * 0.9], m, { bez: '-y+y' }); f.box([-0.10, 0, -0.012], [0.10, H - r * 0.92, 0.012], m, { bez: '-y+y' }); }, { yaw: Math.atan2(-e[2], e[0]) }));
+}
+/** Zawiesie rury: prety od stropu na wysokosci `strop` do obejmy, a pod gruba rura belka na dwoch pretach. */
+export function zawiesie(f, p, os, r, strop, { dwa = r > 0.19, m = B.ocynk } = {}) {
+  const u = unit(cross(GORA, unit(os))), gora = q => { f.walec(q, [q[0], strop, q[2]], 0.012, B.sruba, { n: 6, kon: [] }); f.box([q[0] - 0.06, strop - 0.012, q[2] - 0.06], [q[0] + 0.06, strop, q[2] + 0.06], m, { bez: '+y' }); };
+  f.rzadko(0.3, () => { if (dwa) { const w = r + 0.09; for (const s of [-1, 1]) gora(add(add(p, u, s * w), GORA, -r - 0.10)); f.belka(add(add(p, u, -w - 0.06), GORA, -r - 0.045), add(add(p, u, w + 0.06), GORA, -r - 0.045), 0.09, 0.09, m, { up: GORA }); } else { obejma(f, p, os, r); gora(add(p, GORA, r)); } });
+}
+/** Zawiesie koryta o szerokosci `w`: dwa prety od stropu i poprzeczka pod dnem. */
+export function trapez(f, p, os, w, strop, { m = B.ocynk } = {}) { const u = unit(cross(GORA, unit(os))), k = w / 2 + 0.05; f.rzadko(0.3, () => { for (const s of [-1, 1]) { const q = add(add(p, u, s * k), GORA, -0.09); f.walec(q, [q[0], strop, q[2]], 0.011, B.sruba, { n: 6, kon: [] }); f.box([q[0] - 0.05, strop - 0.01, q[2] - 0.05], [q[0] + 0.05, strop, q[2] + 0.05], m, { bez: '+y' }); } f.belka(add(add(p, u, -k - 0.04), GORA, -0.065), add(add(p, u, k + 0.04), GORA, -0.065), 0.05, 0.045, m, { up: GORA }); }); }
+/** Koryto na scianie: wsporniki co `co` metrow; `n` to kierunek od sciany, `od` odleglosc sciany od srodka koryta. */
+export function polki(f, a, b, n, od, w, { co = 2, m = B.ocynk } = {}) { const d = sub(b, a), L = len(d), k = Math.max(1, Math.round(L / co)); for (let i = 0; i < k; i++) { const p = add(add(a, d, (i + 0.5) / k), GORA, -0.043); wspornik(f, add(p, n, -od), add(p, n, w / 2 + 0.02), { h: 0.05, w: 0.05, m, zastrzal: od > 0.45 ? 0.5 : 0 }); } }
+/** Stojak na narzedzia do basenu: `n` drag stoi na polce i trzyma sie dwoch listew na scianie; plecami do z = 0. */
+export function narzedzia(f, n) {
+  const w = n * 0.35 / 2 + 0.025, st = B.stal; f.box([-w, 0, 0], [w, 0.12, 0.4], B.szary, { bez: '-y-z', faza: 0.01 }); for (const y of [0.9, 2.3]) f.box([-w, y, 0], [w, y + 0.1, 0.17], B.szary, { bez: '-z', faza: 0.006 }); f.mur([-w, 0, 0], [w, 2, 0.4]);
+  for (let i = 0; i < n; i++) { const x = (i - (n - 1) / 2) * 0.35, h = 3.6 + (i % 3) * 0.5; f.walec([x, 0.12, 0.2], [x, h, 0.2], 0.022, i % 2 ? B.ocynk : B.zolty, { n: 10 }); f.rzadko(0.4, () => { f.walec([x, 0.12, 0.2], [x, 0.4 + 0.08 * (i % 2), 0.2], 0.045 + 0.012 * (i % 3), st, { n: 14 }); for (const y of [0.95, 2.35]) f.box([x - 0.035, y - 0.02, 0.17], [x + 0.035, y + 0.02, 0.232], B.czarny, { bez: '-z' }); }); }
+}
+/** Rury i koryta wzdluz sciany `z` ida przed slupami: w kazdym miejscu `[x, a]` stoi pion, a na nim ramiona pod kolejne rzeczy. `a` to glebokosc slupa w tym miejscu (0: gola sciana), `c` odleglosc osi rur od sciany, `pod` wysokosci ich spodow, `s` kierunek do sali. */
+export function stojaki(f, z, s, miejsca, c, pod, { m = B.szary, sz = 0.3 } = {}) {
+  const y0 = Math.min(...pod) - 0.14, y1 = Math.max(...pod); for (const [x, a] of miejsca) f.rzadko(0.3, () => { if (a < c - sz + 0.03) f.belka([x, y0, z + s * (c - sz)], [x, y1, z + s * (c - sz)], 0.06, 0.06, m, { up: [0, 0, 1] }); for (const y of pod) f.belka([x, y - 0.035, z + s * a], [x, y - 0.035, z + s * (c + sz - 0.02)], 0.06, 0.07, m); if (!a) f.box([x - 0.06, y0 - 0.06, Math.min(z, z + s * 0.03)], [x + 0.06, y1 + 0.05, Math.max(z, z + s * 0.03)], m, { bez: s > 0 ? '-z' : '+z' }); });
+}
+/** Miejsca na stojaki: `n` slupow glebokich na `a` od `x0` co `kx` i jedno miejsce w polowie kazdego przesla. Skrajne slupy odsuniete o `kraj`. */
+export const coSlup = (x0, kx, n, a, { kraj = 0.3 } = {}) => Array.from({ length: 2 * n - 1 }, (_, i) => [x0 + kx * i / 2 + (i === 0 ? kraj : i === 2 * n - 2 ? -kraj : 0), i % 2 ? 0 : a]);
+/** Slup stalowy z blacha podstawy i srubami, od `y0` do `y1`. */
+export function slup(f, x, z, y0, y1, { h = 0.24, m = B.szary, mur = true, os = [1, 0, 0] } = {}) { f.rzadko(0.4, () => { f.dwuteownik([x, y0, z], [x, y1, z], h, h, m, { t: 0.02, up: os }); f.box([x - h * 0.85, y0, z - h * 0.85], [x + h * 0.85, y0 + 0.025, z + h * 0.85], m, { bez: '-y' }); }); f.drobne(() => { for (const a of [-1, 1]) for (const b of [-1, 1]) f.walec([x + a * h * 0.66, y0 + 0.025, z + b * h * 0.66], [x + a * h * 0.66, y0 + 0.07, z + b * h * 0.66], 0.02, B.sruba, { n: 6, kon: [1] }); }); if (mur) f.slupek([x, y0, z], h * 0.75, y1 - y0); }
+/** Kolnierz w posadzce albo w scianie tam, gdzie rura przez nia przechodzi: `d` patrzy do sali. */
+export function przejscie(f, p, d, r, { m = B.ocynk } = {}) { const e = unit(d); f.rzadko(0.5, () => { const c = f.walec(add(p, e, -0.005), add(p, e, 0.018), r + 0.12, m, { n: 26, kon: [1] }); f.walec(p, add(p, e, 0.07), r + 0.03, m, { n: 24, kon: [1] }); }); }
+/** Kanal wentylacyjny miedzy punktami: `w` wszerz, `h` w gore, z ramkami co `co` metrow. */
+export function kanal(f, a, b, w, h, { co = 1.5, m = B.kanal, kon = true } = {}) { const d = sub(b, a), L = len(d), e = unit(d), n = Math.max(1, Math.round(L / co)); f.belka(a, b, w, h, m, { up: GORA, kon, d: 0.6 }); f.rzadko(0.2, () => { for (let i = 0; i <= n; i++) { const p = add(a, d, i / n); f.belka(add(p, e, -0.02), add(p, e, 0.02), w + 0.06, h + 0.06, B.ocynk, { up: GORA }); } }); }
+/** Odboj: zolty slupek z czarnymi pasami. */
+export function odboj(f, p, { h = 1.05, r = 0.085 } = {}) { f.at(p, () => { f.jak('odboj', () => f.obrot([[r * 1.7, 0], [r * 1.7, 0.02], [r, 0.02], [r, h - 0.04], [r * 0.75, h], [0, h]], B.zolty, { n: 18, na: -1 })); f.rzadko(0.3, () => { for (const y of [0.32, 0.62]) f.walec([0, y, 0], [0, y + 0.15, 0], r + 0.002, B.czarny, { n: 18, kon: [] }); }); f.slupek([0, 0, 0], r, h); }); }
+/** Brama segmentowa na scianie z = 0, otwiera sie w gore: rama w zolto-czarne pasy, segmenty, furtka z klamka i odboje. Srodek progu w zerze. */
+export function brama(f, w, h, { m = farba(0x9fb0b6, { tex: F.gladki, rough: 0.45, brud: 0.3 }), nr = null, segment = 0.62 } = {}) {
+  const n = Math.round(h / segment), s = h / n; f.box([-w / 2, 0, 0], [w / 2, 0.09, 0.075], B.guma, { bez: '-z-y' }); for (let i = 0; i < n; i++) f.box([-w / 2, Math.max(0.09, i * s + 0.012), 0], [w / 2, (i + 1) * s - 0.012, 0.07], m, { bez: '-z', faza: 0.012, d: 0.8 }); f.box([-w / 2, 0.05, 0], [w / 2, h, 0.045], B.ciemny, { bez: '-z-y' });
+  f.rzadko(0.5, () => { for (const q of [-1, 1]) { f.box([q * w / 2, 0, 0], [q * (w / 2 + 0.24), h + 0.45, 0.16], B.szary, { bez: '-z-y', faza: 0.01 }); for (let y = 0.05; y < 2.2; y += 0.44) { f.box([q * (w / 2 + 0.01), y, 0.16], [q * (w / 2 + 0.23), y + 0.21, 0.163], B.zolty, { bez: '-z' }); f.box([q * (w / 2 + 0.01), y + 0.22, 0.16], [q * (w / 2 + 0.23), y + 0.43, 0.163], B.czarny, { bez: '-z' }); } } f.box([-w / 2 - 0.24, h, 0], [w / 2 + 0.24, h + 0.5, 0.42], B.szary, { bez: '-z', faza: 0.02 }); });
+  // Rzad malych okien na wysokosci oczu i furtka.
+  for (let i = 0; i < 4; i++) { const x = -w / 2 + w * (i + 0.5) / 4; f.box([x - 0.34, 2 * s + 0.6, 0.07], [x + 0.34, 2 * s + 0.6 + s * 0.42, 0.074], B.ciemny, { bez: '-z' }); } f.rzadko(0.5, () => { const x = w * 0.2; f.box([x, 0.1, 0.07], [x + 0.95, 2.1, 0.088], m, { bez: '-z', faza: 0.006 }); f.box([x + 0.08, 1.02, 0.088], [x + 0.2, 1.05, 0.14], B.chrom); f.box([x + 0.07, 0.96, 0.088], [x + 0.12, 1.16, 0.094], B.stal, { bez: '-z' }); });
+  if (nr) f.napis(nr, [-w * 0.27, h * 0.62, 0.0725], [0, 0, 1], h * 0.26, h * 0.26, 'szablon'); f.box([w / 2 + 0.5, 1.15, 0], [w / 2 + 0.72, 1.5, 0.1], B.szafa, { faza: 0.008 }); for (const [y, q] of [[1.42, B.zielony], [1.33, B.czarny], [1.23, B.czerwony]]) f.walec([w / 2 + 0.61, y, 0.1], [w / 2 + 0.61, y, 0.125], 0.03, q, { n: 12, kon: [1] });
+}
+/** Rusztowanie na kolkach: `w` na `d` metrow, pomost na wysokosci `h`. Stoi srodkiem w zerze. */
+export function rusztowanie(f, w, d, h, { m = B.ocynk } = {}) {
+  const r = 0.024, H = h + 1.1; f.rzadko(0.4, () => { for (const x of [-w / 2, w / 2]) for (const z of [-d / 2, d / 2]) { f.walec([x, 0.2, z], [x, H, z], r, m, { n: 8, kon: [1] }); f.walec([x, 0.08, z - 0.03], [x, 0.08, z + 0.03], 0.08, B.guma, { n: 14 }); f.box([x - 0.035, 0.08, z - 0.045], [x + 0.035, 0.22, z + 0.045], B.szary); }
+    for (const x of [-w / 2 + 0.03, 0, w / 2 - 0.03]) f.walec([x, h, -d / 2], [x, h, d / 2], r * 0.85, m, { n: 8, kon: [] }); for (const x of [-w / 2, w / 2]) for (let y = 0.35; y <= H; y += 0.42) f.walec([x, y, -d / 2], [x, y, d / 2], r * 0.8, m, { n: 6, kon: [] }); for (const z of [-d / 2, d / 2]) { for (const y of [0.35, h, h + 0.55, H - 0.04]) f.walec([-w / 2, y, z], [w / 2, y, z], r * 0.8, m, { n: 6, kon: [] }); f.walec([-w / 2, 0.35, z], [w / 2, h, z], r * 0.7, m, { n: 6, kon: [] }); f.walec([w / 2, 0.35, z], [-w / 2, h, z], r * 0.7, m, { n: 6, kon: [] }); }
+    for (let i = 0; i < 4; i++) f.box([-w / 2, h + 0.02, -d / 2 + 0.03 + i * (d - 0.06) / 4], [w / 2, h + 0.06, -d / 2 + 0.01 + (i + 1) * (d - 0.06) / 4], B.drewno); }); f.mur([-w / 2 - 0.05, 0, -d / 2 - 0.05], [w / 2 + 0.05, H, d / 2 + 0.05]);
+}
+/** Pokrywa wlazu w posadzce: rama, blacha ryflowana i ucha. */
+export function klapa(f, x0, z0, x1, z1, { y = 0 } = {}) { f.rzadko(0.6, () => { f.box([x0, y, z0], [x1, y + 0.004, z1], B.szary, { bez: '-y' }); f.box([x0 + 0.06, y, z0 + 0.06], [(x0 + x1) / 2 - 0.006, y + 0.008, z1 - 0.06], B.ryfel, { bez: '-y' }); f.box([(x0 + x1) / 2 + 0.006, y, z0 + 0.06], [x1 - 0.06, y + 0.008, z1 - 0.06], B.ryfel, { bez: '-y' }); }); f.drobne(() => { for (const x of [x0 + 0.35, x1 - 0.35]) for (const z of [z0 + 0.35, z1 - 0.35]) f.box([x - 0.07, y + 0.008, z - 0.012], [x + 0.07, y + 0.03, z + 0.012], B.sruba, { bez: '-y' }); }); }
+/** Stol warsztatowy z imadlem i tablica z narzedziami; plecami do z = 0. */
+export function warsztat(f, w = 2.4) {
+  f.box([-w / 2, 0.84, 0.02], [w / 2, 0.9, 0.78], B.drewno, { faza: 0.006 }); f.rzadko(0.5, () => { for (const x of [-w / 2 + 0.04, w / 2 - 0.1]) for (const z of [0.05, 0.68]) f.box([x, 0, z], [x + 0.06, 0.84, z + 0.06], B.niebieski, { bez: '-y+y' }); f.box([-w / 2 + 0.06, 0.16, 0.06], [w / 2 - 0.06, 0.19, 0.72], B.niebieski); f.box([w / 2 - 0.75, 0.3, 0.1], [w / 2 - 0.1, 0.84, 0.74], B.niebieski, { faza: 0.006 }); for (let i = 0; i < 3; i++) f.box([w / 2 - 0.72, 0.33 + i * 0.17, 0.74], [w / 2 - 0.13, 0.48 + i * 0.17, 0.75], B.szary, { bez: '-z' }); });
+  f.box([-w / 2, 1.05, 0], [w / 2, 1.85, 0.03], B.szary, { bez: '-z', faza: 0.004 }); f.drobne(() => { for (let i = 0; i < 9; i++) { const x = -w / 2 + 0.2 + i * (w - 0.4) / 8, L = 0.18 + 0.03 * i; f.box([x - 0.012, 1.7 - L, 0.03], [x + 0.012, 1.7, 0.042], i % 3 ? B.stal : B.czerwony, { bez: '-z' }); f.box([x - 0.03, 1.7 - L - 0.05, 0.03], [x + 0.03, 1.7 - L, 0.045], B.stal, { bez: '-z' }); } });
+  f.at([-w / 2 + 0.35, 0.9, 0.6], () => { f.box([-0.08, 0, -0.12], [0.08, 0.06, 0.12], B.niebieski); f.box([-0.06, 0.06, -0.1], [0.06, 0.19, 0.0], B.niebieski, { faza: 0.01 }); f.box([-0.07, 0.1, 0.05], [0.07, 0.19, 0.12], B.niebieski, { faza: 0.008 }); f.walec([0, 0.12, -0.02], [0, 0.12, 0.22], 0.016, B.stal, { n: 8 }); f.walec([-0.09, 0.12, 0.21], [0.09, 0.12, 0.21], 0.008, B.stal, { n: 6 }); }); f.box([0.05, 0.9, 0.2], [0.45, 1.06, 0.42], B.czerwony, { faza: 0.01 }); f.mur([-w / 2, 0, 0], [w / 2, 0.95, 0.8]);
+}
+/** Pion z zaworem i zwinietym wezem: woda techniczna albo sprezone powietrze. Wisi na slupie, z rury na wysokosci `y`. */
+export function pobor(f, y, m, { r = 0.022 } = {}) { f.rura([[0, y, 0], [0, 1.25, 0]], r, m, { n: 8, kon: [1] }); f.rzadko(0.4, () => { f.box([-0.04, 1.32, -0.12], [0.04, 1.4, 0.0], B.szary); f.box([-0.04, 2.2, -0.12], [0.04, 2.24, 0.0], B.szary); }); f.drobne(() => { f.walec([-0.05, 1.5, 0.0], [0.05, 1.5, 0.0], 0.034, B.miedz, { n: 10 }); f.box([-0.008, 1.5, 0.0], [0.008, 1.52, 0.11], B.czerwony); }); f.obrot(Array.from({ length: 9 }, (_, i) => [0.21 + 0.055 * Math.cos(-2 * PI * i / 8), 0.055 * Math.sin(-2 * PI * i / 8)]), B.guma, { os: 'z', o: [0, 1.02, -0.045], n: 20, na: -1, d: 0.5 }); f.box([-0.05, 0.98, -0.12], [0.05, 1.27, 0.0], B.szary); }

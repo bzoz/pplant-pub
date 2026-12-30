@@ -68,8 +68,11 @@ export class Live extends Stage {
     await this.wake(p => { this.keeper.pause(); this.part = 0.62 + 0.38 * p; }); stats.times.shadery = performance.now() - t - stats.times.budowa; this.ready = this.late = true; return this;
   }
   _build() { const first = !this.plant.layout; this._set(new Feed(this.post.json, this.post)); this.post.json = null; this.wait = undefined; if (first) this.world.when(this._hour() ?? 'day', true); this.late = true; }
-  /** Pore dnia wybiera dyzur, a poza nim gracz. */
-  _hour() { const h = this.post.meta[13]; return h >= 0 ? HOURS[h] : this.hour; }
+  /** Pore dnia wybiera dyzur, a poza nim gracz. Awaria, ktora zdarzyla sie w nocy, sama wlacza noc, a po niej wraca to, co bylo. */
+  _hour() {
+    const m = this.post.meta, night = m[17] > 0.5; if (night !== !!this.dim) { this.dim = night; if (night) { this.lit = this.hour ?? this.world.key ?? 'day'; this.hour = 'night'; } else if (this.hour === 'night') this.hour = this.lit; }
+    return m[13] >= 0 ? HOURS[m[13]] : this.hour;
+  }
   /** Gdzie na stronie lezy swiat: pod polem rysunku. */
   _place() {
     const m = this.post.meta, k = this.dpi = m[1], [x, y, w, h] = m.subarray(2, 6), c = m.subarray(6, 10); this.wide = { x, y, w, h };
@@ -78,9 +81,9 @@ export class Live extends Stage {
   }
   /** Probki tych samych dzwiekow gra juz sama gra; swiat doklada tylko pomruk i trzask ognia. */
   _hear() {
-    const s = this.sound; for (const [k, ...a] of this.plant.havoc.heard.splice(0)) if (k === 'stop') s.hold('ogien', 0); else if (k === 'rumble') s.rumble(...a); else if (k === 'ogien') s.hold(k, ...a); else if (k === 'para' && !this.xr.mode && !matchMedia('(prefers-reduced-motion: reduce)').matches) this.view.recede();
+    const s = this.sound; for (const [k, ...a] of this.plant.havoc.heard.splice(0)) if (k === 'stop') s.hold('ogien', 0); else if (k === 'rumble') s.rumble(...a); else if (k === 'ogien' || k === 'deszcz') s.hold(k, ...a); else if (k === 'para' && !this.xr.mode && !matchMedia('(prefers-reduced-motion: reduce)').matches) this.view.recede();
   }
-  _hush() { this.sound.hold('ogien', 0); this.sound.sleep(!this.on); }
+  _hush() { this.sound.hold('ogien', 0); this.sound.hold('deszcz', 0); this.sound.sleep(!this.on); }
   /** Kamera rusza sie przed klatka gry, zeby podpisy lezaly dokladnie na elementach. */
   look() {}
   _pass(free) {

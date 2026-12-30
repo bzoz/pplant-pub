@@ -29,12 +29,26 @@ KIND = dict(P=np.float32, L=np.float32, T=np.uint8, S=np.uint8, Q=np.uint8, Z=np
 busy = pathlib.Path(r'C:\Users\grzyb\projects\gpu_in_use') / f'elektrownia_{os.getpid()}.txt'
 def wypal(naz, q):
     a = {k: np.frombuffer(base64.b64decode(q[k]), t) for k, t in KIND.items()}
-    np.savez(TMP / f'{naz}.npz', W=q['W'], H=q['H'], lampy=np.array(q['lampy'], np.float32).reshape(-1, 15), zestawy=np.array(q['zestawy']), P=a['P'], L=a['L'], T=a['T'], S=a['S'], N=a['N'], I=a['I'], Q=a['Q'], Z=a['Z'], krata=a['M'] == 1)
+    np.savez(TMP / f'{naz}.npz', W=q['W'], H=q['H'], lampy=np.array(q['lampy'], np.float32).reshape(-1, 15), zestawy=np.array(q['zestawy']), P=a['P'], L=a['L'], T=a['T'], S=a['S'], N=a['N'], I=a['I'], Q=a['Q'], Z=a['Z'], krata=a['M'] >= 1)
     r = subprocess.run([BLENDER, '--background', '--factory-startup', '--python', str(HERE / 'piecz.py'), '--', str(TMP / f'{naz}.npz'), str(TMP / f'{naz}-w.npz'), str(N)], capture_output=True, text=True, errors='replace'); print('\n'.join(l for l in r.stdout.splitlines() if 'WYPIEK' in l or 'Error' in l or 'Traceback' in l)); assert (TMP / f'{naz}-w.npz').exists(), r.stdout[-3000:] + r.stderr[-3000:]
 def iskry(a): # pojedyncze punkty jasniejsze od wszystkich sasiadow to szum wypieku, a nie swiatlo
     for _ in range(2):
         l = a @ np.array([.3, .5, .2]); m = np.max([np.roll(l, (i, j), (0, 1)) for i in (-1, 0, 1) for j in (-1, 0, 1) if i or j], 0); s = np.sum([np.roll(l, (i, j), (0, 1)) for i in (-1, 0, 1) for j in (-1, 0, 1) if i or j], 0) / 8; z = (l > 1.25 * m) | (l > 3 * s) & (s > 1e-7); a = np.where(z[..., None], a * (np.maximum(s, 1e-9) / np.maximum(l, 1e-9))[..., None], a)
     return a
+def lataj(naz, q): # maly plat rzadko trafia w srodki tekseli: puste dostaja srednia sasiadow z tego samego platu, inaczej brzegi listew i poreczy sa czarne. Tak samo zakryta czesc drobnego platu
+    p = TMP / f'{naz}-w.npz'; w = dict(np.load(p)); jest = kryte = w.pop('_pokrycie') > 0; H_, W_ = jest.shape; nr = np.zeros((H_ + 2, W_ + 2), np.int32); drobne = np.zeros(nr.shape, bool); ciemne = sum(v.reshape(H_, W_, -1).max(2) for v in w.values()) <= 0
+    for i, (x, y, a, b) in enumerate(np.frombuffer(base64.b64decode(q['platy']), np.uint16).reshape(-1, 4).tolist()): o = (slice(max(y, 1), y + b + 2), slice(max(x, 1), x + a + 2)); nr[o] = i + 1; drobne[o] = a * b <= 64
+    nr[[0, -1]] = 0; nr[:, [0, -1]] = 0; kryte = np.pad(kryte, 1); jest = kryte & (nr > 0) & ~(np.pad(ciemne, 1) & drobne); w = {k: np.pad(v.reshape(H_, W_, -1), ((1, 1), (1, 1), (0, 0))) for k, v in w.items()}; y, x = np.nonzero((nr > 0) & ~jest)
+    while len(y):
+        s = {k: 0 for k in w}; ile = np.zeros(len(y), np.float32)
+        for i, j in ((-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1)): c = (y + i, x + j); m = (jest[c] & (nr[c] == nr[y, x])).astype(np.float32); ile += m; s = {k: s[k] + w[k][c] * m[:, None] for k in w}
+        ok = ile > 0
+        if not ok.any(): break
+        for k in w: w[k][y[ok], x[ok]] = s[k][ok] / ile[ok, None]
+        jest[y[ok], x[ok]] = True; y, x = y[~ok], x[~ok]
+    z = ~np.isin(nr[y, x], np.unique(nr[kryte])); y, x = y[z], x[z]
+    for k in w: w[k][y, x] = w[k][jest].mean(0) # plat cienszy niz teksel: srednie swiatlo sali
+    np.savez(p, **{k: v[1:-1, 1:-1].squeeze() for k, v in w.items()})
 def gladz(a, q): # reszta szumu znika w obrebie platu: sasiedzi o podobnej jasnosci sie usredniaja, a krawedzie cieni zostaja
     H_, W_ = a.shape[:2]; nr = np.zeros((H_, W_), np.int32)
     for i, (x, y, w, h) in enumerate(np.frombuffer(base64.b64decode(q['platy']), np.uint16).reshape(-1, 4)): nr[max(y - 1, 0):y + h + 1, max(x - 1, 0):x + w + 1] = i + 1
@@ -47,9 +61,13 @@ def gladz(a, q): # reszta szumu znika w obrebie platu: sasiedzi o podobnej jasno
             for j in range(-r, r + 1): c = (slice(r + i, r + i + H_), slice(r + j, r + j + W_)); w = np.exp(-((mp[c] - m) / (prog * (m + 1e-4))) ** 2 - (i * i + j * j) / (r * r)) * (n[c] == nr); s += g[c] * w[..., None]; W2 += w[..., None]
         a = np.where(W2 > 0, s / np.maximum(W2, 1e-9), a)
     return a
+STYK = .55 # jak mocno ciemnieje mape styk z posadzka i katy: 0 wcale
 def pakuj(naz, q):
     w = np.load(TMP / f'{naz}-w.npz'); cele = {'lampy': .42, 'awaryjne': .035, 'dzien': .16, 'basen': .5, **q['cele']}; lum = lambda a: a @ np.array([.3, .5, .2]); H_, W_ = q['H'], q['W']; res = {}
-    for k in w.files: a = gladz(iskry(w[k]), q); l = lum(a); on = l > 1e-7; m = np.clip(l[on], 0, np.percentile(l[on], 97) if on.any() else 1).mean() if on.any() else 1; res[k] = a * (cele.get(k, .3) / max(m, 1e-9))
+    styk = w['_styk'] if '_styk' in w.files else None; styk = 1 if styk is None else (1 - STYK * np.clip(1 - gladz(np.repeat(styk[..., None], 3, 2), q)[..., :1], 0, 1))
+    for k in w.files:
+        if k == '_styk': continue
+        a = gladz(iskry(w[k]), q) * (styk if k != 'basen' else 1); l = lum(a); on = l > 1e-7; m = np.clip(l[on], 0, np.percentile(l[on], 97) if on.any() else 1).mean() if on.any() else 1; res[k] = a * (cele.get(k, .3) / max(m, 1e-9))
     A = res.get('lampy', np.zeros((H_, W_, 3), np.float32)); za = float(max(1.0, np.percentile(A, 99.9))); enc = lambda a, z: (np.sqrt(np.clip(a / z, 0, 1)) * 255 + .5).astype(np.uint8)
     Image.fromarray(enc(A, za)[::-1]).save(OUT / f'{naz}-a.webp', quality=88, method=6)
     # Druga mapa: trzy osobne swiatla jedno pod drugim, w polowie rozdzielczosci. Sklada je karta.
@@ -60,5 +78,5 @@ if __name__ == '__main__':
     D = wez(arg)
     try:
         if busy.parent.exists(): busy.write_text('wypiek swiatla wnetrz elektrowni, kilka minut, okolo 3 GB VRAM\n')
-        for n, q in D.items(): t = time.time(); print(n, q['W'], 'x', q['H'], len(base64.b64decode(q['I'])) // 12, 'trojkatow,', len(q['lampy']), 'lamp'); wypal(n, q); pakuj(n, q); print('  razem', round(time.time() - t), 's')
+        for n, q in D.items(): t = time.time(); print(n, q['W'], 'x', q['H'], len(base64.b64decode(q['I'])) // 12, 'trojkatow,', len(q['lampy']), 'lamp'); wypal(n, q); lataj(n, q); pakuj(n, q); print('  razem', round(time.time() - t), 's')
     finally: busy.unlink(missing_ok=True)

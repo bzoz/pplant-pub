@@ -42,7 +42,8 @@ impl App {
         if self.plan.items.is_empty() { return self.say(tr("Na rysunku nic jeszcze nie ma.")) }
         if self.dimmed() { return }
         match store::write(&self.folder.join(DRAWN), &self.plan.save()) {
-            Ok(()) => self.visit = Some(address(DRAWN)),
+            // W trakcie dyzuru druga strona pokazuje te sama pore dnia i mowi, ze sam dyzur zostal w grze.
+            Ok(()) => self.visit = Some(address(DRAWN) + self.duty_hour().map_or("", |h| ["&dyzur&pora=dzien", "&dyzur&pora=zmierzch", "&dyzur&pora=noc"][h])),
             Err(e) => self.say(format!("{} {e}", tr("Nie udało się zapisać:"))),
         }
     }

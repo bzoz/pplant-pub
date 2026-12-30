@@ -5,6 +5,8 @@ import { Shader, tier } from '../tier.js';
 import { FINISH, shared } from '../look.js';
 import { stan } from './wyglad.js';
 import { G } from './forma.js';
+import { Zniszczenia } from './zniszczenia.js';
+import './wybuch.js';
 
 const jest = v => Math.max(0, Math.min(1, v)), N = tier.light ? 34 : 90;
 /** Gdzie trzeba uciekac wzrokiem: co i jak mocno dzieje sie w sali `k`. Liczby sa z symulacji. */
@@ -15,7 +17,7 @@ function zdarzenia(S, kind, k, wHali) {
 export const alarm = S => S[16] > 0.5 || S[37] > 0.5 || S[18] > 0.5 || S[38] > 0.5 || S[1] > 1.3 || S[10] > 0.02;
 
 export class Skutki {
-  constructor(spacer) { this.sp = spacer; this.puls = 0; this.syrena = 0; this.kogut = null; }
+  constructor(spacer) { this.sp = spacer; this.puls = 0; this.syrena = 0; this.kogut = null; this.zn = new Zniszczenia(spacer); }
   /** Klab pary: polozenie kazdego klebka liczy karta, wiec caly strumien to jedno wywolanie. */
   _para() {
     if (this.para) return this.para; const g = new THREE.InstancedBufferGeometry(), q = new THREE.PlaneGeometry(2, 2); g.index = q.index; g.setAttribute('position', q.attributes.position); const l = new Float32Array(4 * N); for (let i = 0; i < l.length; i++) l[i] = Math.random(); g.setAttribute('aLos', new THREE.InstancedBufferAttribute(l, 4)); g.instanceCount = N;
@@ -45,8 +47,9 @@ void main() { float r = dot(vK, vK); if (r > 1. || vA < .004) discard; float n =
     // Basen reaktora szkolnego: gdy woda ucieka przez peknieta rure, lustro opada razem z nia.
     if (kind === 'pool' && p.d.basen?.dno !== undefined) { const m = c.M, i = m.find('pool') ?? m.find('vessel'), l = i ? m.floor - S[i.at] : 0; if (i && this.pelny?.c !== c) this.pelny = { c, l: Math.max(l, i.y0 + 1) }; if (i) p.lustro(p.d.basen.dno + (p.d.basen.y - p.d.basen.dno) * jest((l - i.y0) / (this.pelny.l - i.y0))); }
     // Od sprawdzania dzwieku jest `szum.js`: tu tylko mowi sie mu, co slychac.
-    this.syczy = z.struga; this.strach = z.strach; this.dzwoni = alarm(S);
+    this.zn.tick(dt, S, p); const pali = this.zn.swieci; if (pali > 0.02) { const t = stan.uCzas.value, f = pali * (0.93 + 0.07 * Math.sin(t * 2.3) * Math.sin(t * 1.4 + 1)); stan.uOgien.value.set(...this.zn.gdzie, this.zn.zasieg ?? 26); stan.uOgienC.value.setRGB(...(this.zn.barwa ?? [1.25, 0.52, 0.16])).multiplyScalar(this.zn.barwa ? pali : f); }
+    this.syczy = Math.max(z.struga, S[80] > 0 && k === 'maszynownia' ? Math.exp(-S[81] / 7) : 0); this.pozar = pali; this.deszczu = this.zn.deszczu; this.strach = Math.max(z.strach, 0.6 * this.zn.drzy); this.dzwoni = alarm(S);
   }
-  poza() { if (this.para) this.para.visible = false; this.syczy = this.strach = 0; this.dzwoni = alarm(this.sp.app.plant.S); }
-  dispose() { this.para?.geometry.dispose(); this.para?.material.dispose(); this.para = null; this.sala = null; }
+  poza() { if (this.para) this.para.visible = false; this.syczy = this.strach = this.pozar = this.deszczu = 0; this.dzwoni = alarm(this.sp.app.plant.S); }
+  dispose() { this.para?.geometry.dispose(); this.para?.material.dispose(); this.para = null; this.sala = null; this.zn.dispose(); }
 }

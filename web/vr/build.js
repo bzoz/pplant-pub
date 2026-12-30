@@ -6,6 +6,7 @@ import { grounds, random } from './site.js';
 import { WRECK, thrower, rubble } from './havoc.js';
 import { body, isBlock } from './rbmk.js';
 import { wetwell, spare, furnish, dodge, dip, tees } from './lwr.js';
+import { torn, tray } from './shelter.js';
 
 /** Ruchome czesci: kazdy wierzcholek wie, wokol czego sie kreci i skad bierze polozenie. */
 class Mover extends Solid {
@@ -101,7 +102,7 @@ export function build(L) {
   pipes(c);
   s.with({ host: G.floor }, () => fittings(c));
   life(c);
-  ruins(c);
+  ruins(c); torn(c);
   c.box = c.box ?? new THREE.Box3(new THREE.Vector3(M.span[0] - 100, -60, -300), new THREE.Vector3(M.span[1] + 100, 800, 300));
   return c;
 }
@@ -404,6 +405,8 @@ function pedestals(c) {
     const inside = con && v.cx > con.x0 && v.cx < con.x1, base = inside ? con.y0 + 14 : c.under(v.cx, v.y0);
     if (v.y0 - base < 4 || (v.kind === 'vessel' && M.heavy) || isBlock(v)) continue;
     if (v.kind === 'pool') { for (const x of [v.x0 + 22, v.cx, v.x1 - 22]) for (const z of [-70, 0, 70]) s.box([x - 14, base, z - 14], [x + 14, v.y0, z + 14], w(C.concrete, g), { step: 40 }); continue; }
+    // Misa pod rdzen ma byc widoczna i musi miec dokad splynac stop, wiec zbiornik stoi nad nia na slupach.
+    if (inside && tray(M)) { for (let k = 0; k < 8; k++) { const a = TAU * (k + 0.5) / 8, q = v.hw * 0.84, up = v.y0 + v.r - Math.sqrt(Math.max(0, v.r * v.r - Math.max(0, q - (v.hw - v.r)) ** 2)); s.cyl([v.cx + q * Math.cos(a), base, q * Math.sin(a)], [v.cx + q * Math.cos(a), up - 1, q * Math.sin(a)], 7.5, w(C.concrete, g), { n: 12 }); } continue; }
     // Gora pierscienia idzie po dnie zbiornika: beton nie wchodzi w stal.
     const under = x => v.y0 - base - 1.2 + v.r - Math.sqrt(Math.max(0, v.r * v.r - Math.max(0, x - (v.hw - v.r)) ** 2)), a = v.hw * 0.7, b = v.hw * 0.97;
     s.revolve([[a, 0], [b, 0], ...Array.from({ length: 9 }, (_, k) => { const x = b - (b - a) * k / 8; return [x, under(x)]; })], w(C.concrete, g), { o: [v.cx, base, 0], n: 56, step: 34 });

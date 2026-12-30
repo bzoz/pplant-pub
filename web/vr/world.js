@@ -55,12 +55,16 @@ export const sheets = () => ({ 1: files.beton, 2: files.blacha, 3: files.stal, 5
 
 // ---- Uksztaltowanie terenu --------------------------------------------------------------------------------------
 
+/** Srodek miasta za rzeka (`town.js`) w metrach od elektrowni: stoi na stoku, zwrocone do niej. */
+export const TOWN = [200, -1230];
 /** Os drogi publicznej i rzeki; tak samo licza je `tools/swiat/mapa.py` i shader terenu. */
 const roadZ = x => 96 + step(170, 900, Math.abs(x)) * (110 * Math.sin(x / 720) + 40 * Math.sin(x / 310));
 class Ground {
   constructor() {
     const i = files['mapa-d'].image, c = document.createElement('canvas'); c.width = this.n = i.width; c.height = i.height; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(i, 0, 0); this.d = g.getImageData(0, 0, c.width, c.height).data; this.knoll = null;
   }
+  /** Jaka czesc drzew rosnie w tym miejscu: miasto stoi na polanie, a las przed nim jest przerzedzony i widac je z elektrowni. */
+  wild(x, z) { if (Math.hypot((x - TOWN[0]) / 640, (z - TOWN[1]) / 400) < 1) return 0.05; return z < -150 && z > TOWN[1] && Math.abs(x - TOWN[0] * z / TOWN[1]) < 70 + 0.5 * -z ? 0.10 : 1; }
   /** Kanal `k` mapy w punkcie: 0 wysokosc, 1 las, 2 woda. Poza mapa teren odbija sie jak w lustrze. */
   read(x, z, k) {
     const n = this.n, fold = v => { let t = (v / REACH + 1) / 2; t = Math.abs(((t % 2) + 2) % 2); return (t > 1 ? 2 - t : t) * n - 0.5; }, u = fold(x), v = fold(z), i = Math.floor(u), j = Math.floor(v), p = (a, b) => this.d[4 * (Math.min(n - 1, Math.max(0, b)) * n + Math.min(n - 1, Math.max(0, a))) + k];
@@ -69,20 +73,20 @@ class Ground {
   height(x, z) {
     const r = Math.hypot(x, z); let h = 0;
     if (r > 150) { const e = 7; h = (this.read(x, z, 0) * 2 + this.read(x + e, z, 0) + this.read(x - e, z, 0) + this.read(x, z + e, 0) + this.read(x, z - e, 0)) / 6 * 100 - 10; h *= step(150, 240, r); h += step(3000, 6500, r) * 70 * (0.6 + 0.4 * Math.sin(x / 900) * Math.cos(z / 1300)); }
-    const k = this.knoll; if (k) h += k.h * (1 - step(k.top, k.top + k.h * 3.1, Math.hypot(x - k.x, (z - k.z) * 1.15)));
+    h += 20 * step(1.25, 0.35, Math.hypot((x - TOWN[0]) / 760, (z - TOWN[1]) / 520)); const k = this.knoll; if (k) h += k.h * (1 - step(k.top, k.top + k.h * 3.1, Math.hypot(x - k.x, (z - k.z) * 1.15)));
     return h;
   }
 }
 
 /** Wspolne dla shaderow swiata: miejsce w metrach, oko w metrach, cien, mgla przy horyzoncie. */
-const HEAD = /* glsl */`
+export const HEAD = /* glsl */`
 precision highp sampler2DArray; uniform sampler2DArray uDetail; uniform float uUnit, uNight; uniform vec4 uFire, uPostA; uniform highp sampler2D uPosts; uniform vec3 uFireC; uniform vec3 uFlash;
 ${LIGHT}
-uniform vec3 uHaze;
+uniform vec3 uHaze; uniform float uThick;
 // Barwa powietrza tuz nad horyzontem w te strone.
 vec3 brim(vec3 to) { return mix(heaven(normalize(vec3(to.x, .06 * length(to.xz), to.z)), 5.5), uHaze, .6); }
 vec3 mist(vec3 c, vec3 to, float d) {
-  float f = exp(-d / 3800.) ; if (f > .995) return c;
+  float f = exp(-d / uThick); if (f > .995) return c;
   return mix(brim(to), c, f);
 }
 vec3 local(vec3 P, vec3 N) {
@@ -91,8 +95,8 @@ vec3 local(vec3 P, vec3 N) {
   if (uFire.w > 0.) { vec3 d = uFire.xyz / uUnit - P; float r = length(d) + .01, w = uFire.w / uUnit * 1.6, k = max(1. - r / w, 0.); o += uFireC * k * k * (.35 + .65 * max(dot(N, d / r), 0.)); }
   if (uFlash.r > .002) { vec3 d = uFire.xyz / uUnit - P; o += uFlash * (.4 + .6 * max(N.y, 0.)) / (1. + dot(d, d) / 7000.); } return o;
 }`;
-const own = o => ({ uDetail: shared.uDetail, uUnit: shared.uUnit, uFire: shared.uFire, uFireC: shared.uFireC, uFlash: shared.uFlash, uNight: posts.night, uPosts: posts.map, uPostA: posts.at, uHaze: posts.haze, uSun: shared.uSun, uSunC: shared.uSunC, uFill: shared.uFill, uShade: shared.uShade, uShadeM: shared.uShadeM, uTexel: shared.uTexel, uSkyA: shared.uSkyA, uSkyB: shared.uSkyB, uEnv: shared.uEnv, uSkyT: shared.uSkyT, uGround: shared.uGround, uVeil: shared.uVeil, uInv: shared.uInv, ...o });
-const posts = { night: { value: 0 }, haze: { value: new THREE.Color(0, 0, 0) }, at: { value: new THREE.Vector4(0, 0, 0, 0) }, map: { value: null } };
+export const own = o => ({ uDetail: shared.uDetail, uUnit: shared.uUnit, uFire: shared.uFire, uFireC: shared.uFireC, uFlash: shared.uFlash, uNight: posts.night, uPosts: posts.map, uPostA: posts.at, uHaze: posts.haze, uThick: posts.thick, uSun: shared.uSun, uSunC: shared.uSunC, uFill: shared.uFill, uShade: shared.uShade, uShadeM: shared.uShadeM, uTexel: shared.uTexel, uSkyA: shared.uSkyA, uSkyB: shared.uSkyB, uEnv: shared.uEnv, uSkyT: shared.uSkyT, uGround: shared.uGround, uVeil: shared.uVeil, uInv: shared.uInv, ...o });
+const posts = { night: { value: 0 }, haze: { value: new THREE.Color(0, 0, 0) }, thick: { value: 3800 }, at: { value: new THREE.Vector4(0, 0, 0, 0) }, map: { value: null } };
 /** Swiatlo latarni policzone raz na mapie placu: czerwony kanal to grunt, zielony to rzeczy, ktore stoja (drzewa, plot). */
 function lampMap(list) {
   const old = posts.map.value; posts.at.value.set(1e6, 1e6, 0, 0); const n = 192, d = new Uint16Array(4 * n * n), H = THREE.DataUtils.toHalfFloat;
@@ -102,7 +106,7 @@ function lampMap(list) {
   }
   const t = posts.map.value = new THREE.DataTexture(d, n, n, THREE.RGBAFormat, THREE.HalfFloatType); t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; old?.dispose();
 }
-const EYE = 'uniform mat4 uInv; uniform float uUnit; varying vec3 vP, vEye;\nvec3 eye() { return (uInv * vec4(cameraPosition, 1.)).xyz / uUnit; }';
+export const EYE = 'uniform mat4 uInv; uniform float uUnit; varying vec3 vP, vEye;\nvec3 eye() { return (uInv * vec4(cameraPosition, 1.)).xyz / uUnit; }';
 
 // ---- Niebo ------------------------------------------------------------------------------------------------------
 
@@ -302,7 +306,7 @@ function cottage(s, x, y, z, turn, r) {
   s.quad(at(-a - e, h - e * 0.85, d + e), at(a + e, h - e * 0.85, d + e), at(a + e, t, 0), at(-a - e, t, 0), tile); s.quad(at(a + e, h - e * 0.85, -d - e), at(-a - e, h - e * 0.85, -d - e), at(-a - e, t, 0), at(a + e, t, 0), tile);
   for (const k of [-1, 1]) for (const q of [-0.5, 0.1, 0.6]) { const w = 0.55, g = r() < 0.45 ? 3 : 2, y0 = h * 0.35; s.quad(...[[-w, 0], [w, 0], [w, 1.3], [-w, 1.3]].map(([i, j]) => at(k * (q * a + i), y0 + j, k * (d + 0.03))), [g, 0, 0]); }
 }
-function random(seed) { let a = seed >>> 0; return () => { a = a + 0x6d2b79f5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+export function random(seed) { let a = seed >>> 0; return () => { a = a + 0x6d2b79f5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
 export class World {
   constructor(renderer) {
@@ -390,10 +394,10 @@ void main() { vec3 V = vEye - vP; float d = length(V); vec2 q = vP.xz; vec4 s = 
   _forest(c, s, U) {
     const G = this.ground, r = random(23), T = [], f = s.fence, road = (x, z) => Math.abs(z - roadZ(x)) < 9, path = (x, z) => Math.abs(x - s.gate) < 8 && z > f[3] - 2 && z < roadZ(s.gate);
     const put = (x, z, k, inside, big = 1) => { const t = TREES[k], h = t[1] * (0.72 + 0.5 * r()) * big; T.push({ d: Math.hypot(x, z), a: [x, G.height(x, z), z, h], k: [k, r() < 0.5 ? 1 : 0, inside, r() * 2 - 1] }); };
-    for (let ring = 0; ring < 3; ring++) { const e = [7.2, 11.5, 21][ring] * tier.wood, [lo, hi] = [[0, 330], [330, 900], [900, 2300]][ring], n = Math.ceil(hi / e); for (let j = -n; j <= n; j++) for (let i = -n; i <= n; i++) { const x = (i + r() - 0.5) * e, z = (j + r() - 0.5) * e, d = Math.hypot(x, z); if (d < lo || d >= hi || Math.abs(x) < 60 && z > 190 && z < 260 && ring < 1) continue; const m = G.read(x, z, 1); if (m < 0.35 + 0.4 * r() || road(x, z) || path(x, z) || x > f[0] - 5 && x < f[2] + 5 && z > f[1] - 5 && z < f[3] + 5 || G.read(x, z, 2) > 0.1) continue;
+    for (let ring = 0; ring < 3; ring++) { const e = [7.2, 11.5, 21][ring] * tier.wood, [lo, hi] = [[0, 330], [330, 900], [900, 2300]][ring], n = Math.ceil(hi / e); for (let j = -n; j <= n; j++) for (let i = -n; i <= n; i++) { const x = (i + r() - 0.5) * e, z = (j + r() - 0.5) * e, d = Math.hypot(x, z); if (d < lo || d >= hi || Math.abs(x) < 60 && z > 190 && z < 260 && ring < 1) continue; const m = G.read(x, z, 1); if (m < 0.35 + 0.4 * r() || r() > G.wild(x, z) || road(x, z) || path(x, z) || x > f[0] - 5 && x < f[2] + 5 && z > f[1] - 5 && z < f[3] + 5 || G.read(x, z, 2) > 0.1) continue;
       const mix = 0.5 + 0.5 * Math.sin(x / 83 + 1.3) * Math.cos(z / 97), q = r(), kind = q < 0.5 * mix + 0.1 ? Math.floor(r() * 2) : q < 0.62 ? 2 + Math.floor(r() * 2) : 4 + Math.floor(r() * 3); put(x, z, kind, m > 0.75 ? 1 : 0.35, [1, 1.12, 1.35][ring] * (0.7 + 0.3 * tier.wood)); } }
     // Pojedyncze drzewa i krzaki na lakach, przy plocie i na skarpie.
-    for (let i = 0; i < 420; i++) { const a = r() * 6.283, d = 70 + 420 * r() ** 1.4, x = Math.cos(a) * d, z = Math.sin(a) * d, open = z > 40 && Math.abs(x) < 95; if (road(x, z) || path(x, z) || G.read(x, z, 1) > 0.3 || G.read(x, z, 2) > 0.05 || x > f[0] - 3 && x < f[2] + 3 && z > f[1] - 3 && z < f[3] + 3 || s.knoll && Math.hypot(x - s.knoll.x, z - s.knoll.z) < 22) continue; put(x, z, open || r() < 0.72 ? 7 : 4 + Math.floor(r() * 3), 0); }
+    for (let i = 0; i < 420; i++) { const a = r() * 6.283, d = 70 + 420 * r() ** 1.4, x = Math.cos(a) * d, z = Math.sin(a) * d, open = z > 40 && Math.abs(x) < 95; if (r() > G.wild(x, z) || road(x, z) || path(x, z) || G.read(x, z, 1) > 0.3 || G.read(x, z, 2) > 0.05 || x > f[0] - 3 && x < f[2] + 3 && z > f[1] - 3 && z < f[3] + 3 || s.knoll && Math.hypot(x - s.knoll.x, z - s.knoll.z) < 22) continue; put(x, z, open || r() < 0.72 ? 7 : 4 + Math.floor(r() * 3), 0); }
     for (const [x, z, k, q] of s.trees) { put(x, z, k, 0, q); }
     T.sort((a, b) => a.d - b.d); const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]);
     g.setAttribute('aTree', new THREE.InstancedBufferAttribute(new Float32Array(T.flatMap(t => t.a)), 4)); g.setAttribute('aKind', new THREE.InstancedBufferAttribute(new Float32Array(T.flatMap(t => t.k)), 4)); g.instanceCount = T.length;
@@ -403,7 +407,7 @@ void main() { vec3 V = vEye - vP; float d = length(V); vec2 q = vP.xz; vec4 s = 
   /** To, co widac z daleka: linia wysokiego napiecia, dom przy domu za lasem i siatka plotu. */
   _far(c, s, U) {
     const G = this.ground, q = new Shapes(), W = [], r = random(77), [x0, z0] = s.line, dx = 0.5, dz = -0.866; let last = c.yard?.map(p => p.map(v => v / U)) ?? null;
-    for (let k = 0; k < 13; k++) { const t = k * 270, x = x0 + dx * t, z = z0 + dz * t, h = pylon(q, x, G.height(x, z), z, Math.atan2(dz, dx) + Math.PI / 2, k ? 35 : 27); if (last) last.forEach((a, i) => { const b = h[last.length === 3 ? [2, 0, 4][i] : i]; wire(W, a, b, k ? 9 : 1.2); }); last = h; }
+    for (let k = 0; k < 13; k++) { const t = k * 270, x = x0 + dx * t, z = z0 + dz * t, h = pylon(q, x, G.height(x, z), z, Math.atan2(dz, dx) + Math.PI / 2, k ? 35 : 27); if (k === 2) this.mast = [x, G.height(x, z) + 27, z]; if (last) last.forEach((a, i) => { const b = h[last.length === 3 ? [2, 0, 4][i] : i]; wire(W, a, b, k ? 9 : 1.2); }); last = h; }
     for (let k = 0; k < 90; k++) { const x = (r() < 0.6 ? 1 : -1) * (380 + r() * 1700), z = roadZ(x) + (r() < 0.5 ? -1 : 1) * (15 + r() * 26); if (G.read(x, z, 1) > 0.25 || G.read(x, z, 2) > 0) continue; cottage(q, x, G.height(x, z), z, (r() < 0.5 ? 0 : Math.PI / 2) + r() * 0.3, r); }
     // Slupki przy drodze i barierki sa drobne, wiec starczy kilka kresek.
     this.plain.geometry.dispose(); this.plain.geometry = q.geometry(); this.lines.geometry.dispose(); this.lines.geometry = new THREE.BufferGeometry(); this.lines.geometry.setAttribute('position', new THREE.Float32BufferAttribute(W, 3));
@@ -418,16 +422,28 @@ void main() { vec3 V = vEye - vP; float d = length(V); vec2 q = vP.xz; vec4 s = 
   when(key, now) { this.key = key; this.to = !this.shown ? null : TIMES[this.kind === 'land' ? key : this.kind]; if (now) this.now = null; this.moving = true; }
   /** Plynne przejscie miedzy porami; zwraca, czy slonce przesunelo sie na tyle, ze trzeba policzyc cienie. */
   tick(dt) {
-    const t = this.to; if (!this.moving) return false; this.moving = false;
-    if (!t) { // Pokoj z lampa nad stolem.
+    const clear = this.to; if (!this.moving) return false; this.moving = false;
+    if (!clear) { // Pokoj z lampa nad stolem.
       Object.assign(base, { sun: [2.75, 2.4, 1.95], fill: [0.30, 0.38, 0.52], amb: [1, 1, 1], lamps: 1, table: true }); shared.uSun.value.set(-0.5, 0.82, 0.62).normalize(); shared.uEnv.value.set(0, 0, 1, 0); shared.uVeil.value.set(0, 0, 0, 0); posts.night.value = 0; this.renderer.toneMappingExposure = 1; this.now = null; return true;
     }
-    const fresh = !this.now, k = fresh ? 1 : 1 - Math.exp(-dt * 2.2), n = this.now ??= { sun: t.sun.clone(), v: {} }, mix = (name, to) => { const a = n.v[name]; if (fresh || !a) return n.v[name] = [...to]; let far = 0; to.forEach((b, i) => { a[i] += (b - a[i]) * k; far = Math.max(far, Math.abs(b - a[i])); }); if (far > 1e-3) this.moving = true; return a; };
+    const { storm } = this, t = this.gale && storm && this.kind === 'land' ? storm.dull(clear, this.gale) : clear, fresh = !this.now, k = fresh ? 1 : 1 - Math.exp(-dt * 2.2), n = this.now ??= { sun: t.sun.clone(), v: {} }, mix = (name, to) => { const a = n.v[name]; if (fresh || !a) return n.v[name] = [...to]; let far = 0; to.forEach((b, i) => { a[i] += (b - a[i]) * k; far = Math.max(far, Math.abs(b - a[i])); }); if (far > 1e-3) this.moving = true; return a; };
     const was = shared.uSun.value.clone(); n.sun.lerp(t.sun, k).normalize(); if (n.sun.distanceTo(t.sun) > 2e-3) this.moving = true; else n.sun.copy(t.sun);
     Object.assign(base, { sun: mix('light', t.light), fill: mix('fill', t.fill), amb: mix('amb', t.amb), lamps: mix('lamps', [t.lamps])[0], table: false }); shared.uSun.value.copy(n.sun); const e = mix('env', [t.mix, t.gain, t.stars, t.posts, t.show]);
     shared.uEnv.value.set(e[0], 0.2369, e[1], 1); shared.uSkyT.value.setRGB(...mix('tint', t.tint)); shared.uGround.value.setRGB(...mix('ground', t.ground)); posts.haze.value.setRGB(...mix('haze', t.haze ?? [0, 0, 0])); this.sky.material.uniforms.uStars.value = e[2]; posts.night.value = e[3]; this.renderer.toneMappingExposure = e[4];
+    posts.thick.value = 3800 - 2750 * (storm?.v ?? 0);
+    if (storm?.flash > 0.002) { const f = storm.flash * (0.35 + Math.min(1, 2 * base.fill[1])); base.fill = base.fill.map((v, i) => v + f * [0.62, 0.72, 0.95][i]); posts.haze.value.r += 0.10 * f; posts.haze.value.g += 0.12 * f; posts.haze.value.b += 0.17 * f; this.moving = true; } // Blyskawica rozjasnia cala okolice.
     if (this.kind === 'sea') shared.uVeil.value.set(0.010, 0.062, 0.078, 1 / (58 * this.unit)); else shared.uVeil.value.set(0, 0, 0, 0);
     shared.uSea.value = this.kind === 'sea' ? 1 : 0; return fresh || was.distanceTo(shared.uSun.value) > 1e-4;
+  }
+  /** Miasto na horyzoncie: `on` mowi, jaka jego czesc ma prad. Wczytuje sie chwile po elektrowni. */
+  people(dt, on) {
+    if (this.kind !== 'land') return; if (this.town) { if (this.town.tick(dt, on)) this.stirred = (this.stirred ?? 0) + 1; return; } this.idle = (this.idle ?? 0) + dt; if (this.idle < 1.2 || this.asked) return; this.asked = true;
+    import('./town.js').then(({ Town }) => { const t = this.town = new Town(this); t.root.visible = this.kind === 'land'; this.dry.push(t.root); this.root.add(t.root); this.stirred = (this.stirred ?? 0) + 1; }).catch(e => console.error(e));
+  }
+  /** Pogoda: `v` to sila burzy 0..1, `grid` mowi, czy siec stoi, a `say` oddaje dzwieki. */
+  weather(dt, v, grid, say) {
+    if (this.kind !== 'land') v = 0; const q = Math.round(v * 20) / 20, s = this.storm; if (q !== (this.gale ?? 0)) { this.gale = q; this.moving = true; } if (s) { s.step(dt, v, grid, say); if (s.flash > 0.002) this.moving = true; return; } if (!(v > 0) || this.sent) return; this.sent = true;
+    import('./storm.js').then(({ Storm, dull }) => { const s = this.storm = new Storm(this); s.dull = dull; s.grid = true; this.root.add(s.root); this.moving = true; }).catch(e => console.error(e));
   }
   /** W goglach dwoje oczu rysuje las osobno, wiec stoi w nim tylko blizsza czesc drzew; dal ma barwe lasu z mapy. */
   few(v) { this.sparse = v; this.wood.geometry.instanceCount = v ? Math.min(this.trees, 5200) : this.trees; }

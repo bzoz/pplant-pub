@@ -9,24 +9,29 @@ export const C = { black: 0x1d1e20, soot: 0x2b2c2e, chrome: 0xc9ccd0, alu: 0xb4b
 const black = paint(C.black, { rough: 0.38 }), chrome = paint(C.chrome, { rough: 0.22, metal: 1 }), alu = paint(C.alu, { rough: 0.38, metal: 1 });
 const as = (coat, role, more) => ({ ...coat, role, ...more }), TINT = { glow: 1 }, LENS = paint(0xffffff, { rough: 0.16, role: ROLE.lens });
 
-/** Ksztalty: rozmiar w metrach, przod ku z. `move`: poczatek i koniec ruchu wskazowki albo suwaka, glebokosc klawisza, najnizsze polozenie. */
+/** Ksztalty: rozmiar w metrach, przod ku z. `move`: poczatek i koniec ruchu wskazowki albo suwaka, glebokosc klawisza, najnizsze polozenie. `far` to ten sam przyrzad widziany z kilku metrow: bez zaokraglen, ktore bylyby mniejsze od punktu obrazu. */
 const SHAPE = {
   // Pokretlo przelacznika: krazek i skrzydelko z biala kreska.
-  knob: { move: [130 * RAD, -130 * RAD, 0, 0], build(m) { m.lathe(FRONT, [[0.021, 0], [0.021, 0.0045], [0.019, 0.006], [0.0125, 0.0066]], 14, black); m.box(O.move(0, 0, 0.0145), 0.0105, 0.037, 0.014, as(black, ROLE.turn), { r: 0.0024, centre: true, skip: 'z' }); m.quad(O.move(0, 0, 0.02165), -0.0009, 0.004, 0.0009, 0.0172, paint(C.white, { role: ROLE.turn })); } },
+  knob: { move: [130 * RAD, -130 * RAD, 0, 0], build(m) { m.lathe(FRONT, [[0.021, 0], [0.021, 0.0045], [0.019, 0.006], [0.0125, 0.0066]], 14, black); m.box(O.move(0, 0, 0.0145), 0.0105, 0.037, 0.014, as(black, ROLE.turn), { r: 0.0024, centre: true, skip: 'z' }); m.quad(O.move(0, 0, 0.02165), -0.0009, 0.004, 0.0009, 0.0172, paint(C.white, { role: ROLE.turn })); },
+    far(m) { m.lathe(FRONT, [[0.021, 0], [0.0205, 0.0052], [0.0125, 0.0066]], 9, black); m.box(O.move(0, 0, 0.0145), 0.0105, 0.037, 0.014, as(black, ROLE.turn), { centre: true, skip: 'z' }); m.quad(O.move(0, 0, 0.0218), -0.0009, 0.004, 0.0009, 0.0172, paint(C.white, { role: ROLE.turn })); } },
   // Stacyjka zachodnia: pistoletowy uchwyt na kwadratowej podstawie.
-  grip: { move: [45 * RAD, -45 * RAD, 0, 0], build(m) { m.box(O.move(0, 0, 0.004), 0.048, 0.048, 0.008, as(black, 0), { r: 0.002, centre: true, skip: 'z' }); m.lathe(FRONT, [[0.013, 0.008], [0.013, 0.016], [0.0105, 0.018], [0.0085, 0.026]], 16, black); m.box(O.move(0, 0.006, 0.031), 0.0125, 0.044, 0.013, as(black, ROLE.turn), { r: 0.0045, centre: true }); m.quad(O.move(0, 0, 0.0377), -0.001, 0.012, 0.001, 0.026, paint(C.white, { role: ROLE.turn })); } },
-  lamp: { build(m) { m.lathe(FRONT, [[0.0092, 0], [0.0090, 0.0040], [0.0062, 0.0046]], 12, chrome); m.lathe(FRONT, [[0.0062, 0.0038], [0.0056, 0.0070], [0.0032, 0.0092], [0, 0.0099]], 10, LENS); } },
+  grip: { move: [45 * RAD, -45 * RAD, 0, 0], build(m) { m.box(O.move(0, 0, 0.004), 0.048, 0.048, 0.008, as(black, 0), { r: 0.002, centre: true, skip: 'z' }); m.lathe(FRONT, [[0.013, 0.008], [0.013, 0.016], [0.0105, 0.018], [0.0085, 0.026]], 16, black); m.box(O.move(0, 0.006, 0.031), 0.0125, 0.044, 0.013, as(black, ROLE.turn), { r: 0.0045, centre: true }); m.quad(O.move(0, 0, 0.0377), -0.001, 0.012, 0.001, 0.026, paint(C.white, { role: ROLE.turn })); },
+    far(m) { m.box(O.move(0, 0, 0.004), 0.048, 0.048, 0.008, as(black, 0), { centre: true, skip: 'z' }); m.lathe(FRONT, [[0.013, 0.008], [0.0095, 0.026]], 8, black); m.box(O.move(0, 0.006, 0.031), 0.0125, 0.044, 0.013, as(black, ROLE.turn), { centre: true, skip: 'z' }); m.quad(O.move(0, 0, 0.0378), -0.001, 0.012, 0.001, 0.026, paint(C.white, { role: ROLE.turn })); } },
+  lamp: { build(m) { m.lathe(FRONT, [[0.0092, 0], [0.0090, 0.0040], [0.0062, 0.0046]], 12, chrome); m.lathe(FRONT, [[0.0062, 0.0038], [0.0056, 0.0070], [0.0032, 0.0092], [0, 0.0099]], 10, LENS); },
+    far(m) { m.lathe(FRONT, [[0.0091, 0], [0.0062, 0.0046]], 8, chrome); m.lathe(FRONT, [[0.0062, 0.0038], [0.0046, 0.0082], [0, 0.0099]], 7, LENS); } },
   // Klawisz i okienko: jednostkowe, rozciagane do rozmiaru sztuki.
   key: { move: [0, 0, 0.0032, 0], unit: [0.03, 0.03], build(m) { m.box(O.move(0, 0, 0.0022), 0.03, 0.03, 0.0044, black, { r: 0.0008, centre: true, skip: 'z' }); m.box(O.move(0, 0, 0.0055), 0.0256, 0.0256, 0.007, paint(0xffffff, { rough: 0.3, role: ROLE.pressLens }), { r: 0.0013, centre: true, skip: 'z' }); } },
-  window: { unit: [0.08, 0.04], build(m) { m.box(O.move(0, 0, 0.0018), 0.08, 0.04, 0.0036, black, { r: 0, centre: true, skip: 'z' }); m.box(O.move(0, 0, 0.0036), 0.0765, 0.0365, 0.0024, paint(0xffffff, { rough: 0.34, role: ROLE.lens }), { r: 0.0008, centre: true, skip: 'z' }); } },
+  window: { unit: [0.08, 0.04], build(m) { m.box(O.move(0, 0, 0.0018), 0.08, 0.04, 0.0036, black, { r: 0, centre: true, skip: 'z' }); m.box(O.move(0, 0, 0.0036), 0.0765, 0.0365, 0.0024, paint(0xffffff, { rough: 0.34, role: ROLE.lens }), { r: 0.0008, centre: true, skip: 'z' }); },
+    far(m) { m.box(O.move(0, 0, 0.0018), 0.08, 0.04, 0.0036, black, { centre: true, skip: 'zZ' }); m.quad(O.move(0, 0, 0.0036), -0.04, -0.02, 0.04, 0.02, black); m.quad(O.move(0, 0, 0.0047), -0.03825, -0.01825, 0.03825, 0.01825, paint(0xffffff, { rough: 0.34, role: ROLE.lens })); } },
   // Plytka wyboru preta: mala, zaokraglona.
-  tile: { move: [0, 0, 0.002, 0], build(m) { m.box(O.move(0, 0, 0.003), 0.0186, 0.0186, 0.006, paint(0xffffff, { rough: 0.32, role: ROLE.pressLens }), { r: 0.0016, centre: true, skip: 'z' }); } },
+  tile: { move: [0, 0, 0.002, 0], build(m) { m.box(O.move(0, 0, 0.003), 0.0186, 0.0186, 0.006, paint(0xffffff, { rough: 0.32, role: ROLE.pressLens }), { r: 0.0016, centre: true, skip: 'z' }); },
+    far(m) { m.box(O.move(0, 0, 0.003), 0.0186, 0.0186, 0.006, paint(0xffffff, { rough: 0.32, role: ROLE.pressLens }), { centre: true, skip: 'z' }); } },
   // Selsyn: polozenie jednego preta na tarczy od 0 do 7 metrow.
-  selsyn: { move: [140 * RAD, -140 * RAD, 0, 0], build(m) {
-    m.lathe(FRONT, [[0.0445, 0], [0.0445, 0.012], [0.0415, 0.0162], [0.0365, 0.0140], [0.0362, 0.0105]], 18, paint(0xffffff, { rough: 0.34, metal: 0.55, glow: 1 }));
-    const c = m.chart(0.07, 0.07), n = m.count, face = paint(0xffffff, { role: ROLE.dial, bump: 1 }); face.layer = [0, 1]; for (let k = 0; k < 18; k++) { const a = k / 18 * TAU, x = Math.cos(a), y = Math.sin(a); m.vert([x * 0.0364, y * 0.0364, 0.0106], [0, 0, 1], [0.5 + x * 0.49, 0.5 + y * 0.49], face, c); } for (let k = 1; k < 17; k++) m.i.push(n, n + k, n + k + 1);
+  selsyn: { move: [140 * RAD, -140 * RAD, 0, 0], far(m) { this.build(m, 11); }, build(m, N = 18) {
+    m.lathe(FRONT, N < 18 ? [[0.0445, 0], [0.0440, 0.0145], [0.0362, 0.0135]] : [[0.0445, 0], [0.0445, 0.012], [0.0415, 0.0162], [0.0365, 0.0140], [0.0362, 0.0105]], N, paint(0xffffff, { rough: 0.34, metal: 0.55, glow: 1 }));
+    const c = m.chart(0.07, 0.07), n = m.count, face = paint(0xffffff, { role: ROLE.dial, bump: 1 }); face.layer = [0, 1]; for (let k = 0; k < N; k++) { const a = k / N * TAU, x = Math.cos(a), y = Math.sin(a); m.vert([x * 0.0364, y * 0.0364, 0.0106], [0, 0, 1], [0.5 + x * 0.49, 0.5 + y * 0.49], face, c); } for (let k = 1; k < N - 1; k++) m.i.push(n, n + k, n + k + 1);
     const hand = paint(0x16171a, { rough: 0.6, role: ROLE.turn, bump: 1 }), h = m.chart(0.01, 0.03), q = m.count; for (const [x, y] of [[-0.0021, -0.009], [0.0021, -0.009], [0.0021, 0.006], [0.0003, 0.0315], [-0.0003, 0.0315], [-0.0021, 0.006]]) m.vert([x, y, 0.0122], [0, 0, 1], [0, 0], hand, h); for (let k = 1; k < 5; k++) m.i.push(q, q + k, q + k + 1);
-    m.lathe(FRONT.move(0, 0.0122, 0), [[0.0042, 0.0004], [0, 0.0016]], 8, black);
+    if (N === 18) m.lathe(FRONT.move(0, 0.0122, 0), [[0.0042, 0.0004], [0, 0.0016]], 8, black);
   } },
   // Wskaznik listwowy: biala skala i suwajacy sie wskaznik.
   strip: { move: [-0.0665, 0.0665, 0, 0], build(m) { m.box(O.move(0, 0, 0.007), 0.160, 0.034, 0.014, black, { r: 0.0018, centre: true, skip: 'z' }); m.quad(O.move(0, 0, 0.01425), -0.0745, -0.0115, 0.0745, 0.0115, paint(0xe9e7dc, { rough: 0.6, bump: 1 })); const p = paint(0xffffff, { rough: 0.5, role: ROLE.slide, glow: 1, bump: 1 }), z = O.move(0, 0, 0.0150); m.quad(z, -0.0009, -0.0115, 0.0009, 0.0105, p); const t = m.chart(0.006, 0.006), n = m.count; for (const [x, y] of [[-0.0034, -0.0115], [0.0034, -0.0115], [0, -0.0042]]) m.vert([x, y, 0.0151], [0, 0, 1], [0, 0], p, t); m.i.push(n, n + 1, n + 2); } },
@@ -38,12 +43,14 @@ const SHAPE = {
   mushroom: { move: [0, 0, 0.007, 0], build(m) { m.lathe(FRONT, [[0.034, 0], [0.034, 0.005], [0.031, 0.007], [0.0245, 0.007], [0.0245, 0.004]], 28, alu); const p = paint(0xffffff, { rough: 0.26, role: ROLE.press, glow: 1 }); m.lathe(FRONT, [[0.0165, 0.003], [0.0165, 0.017], [0.0235, 0.0185], [0.0245, 0.022], [0.0225, 0.0255], [0.014, 0.0278], [0, 0.0285]], 28, p); } },
   // Klapka nad AZ-5: zawias na gornej krawedzi, os obrotu to z ukladu.
   flap: { glass: true, move: [0, -115 * RAD, 0, 0], build(m) { const p = paint(0xd6392c, { rough: 0.1, role: ROLE.turn }), s = 0.086, d = 0.042; m.box(O.move(-d / 2, -s / 2, 0), d, s, 0.092, p, { r: 0.003, centre: true }); } },
-  bolt: { build(m) { m.lathe(FRONT, [[0.0042, 0], [0.0034, 0.0017], [0, 0.0020]], 7, alu); m.quad(O.move(0, 0, 0.0021), -0.0030, -0.0004, 0.0030, 0.0004, paint(0x3a3b3d)); } },
+  bolt: { far(m) { m.lathe(FRONT, [[0.0042, 0], [0, 0.0020]], 5, alu); }, build(m) { m.lathe(FRONT, [[0.0042, 0], [0.0034, 0.0017], [0, 0.0020]], 7, alu); m.quad(O.move(0, 0, 0.0021), -0.0030, -0.0004, 0.0030, 0.0004, paint(0x3a3b3d)); } },
   // Wskazowka zegara: jednostkowa, w gore, pelny obrot w prawo.
   hand: { move: [0, -TAU, 0, 0], build(m) { m.quad(O, -0.5, -0.16, 0.5, 1, paint(0x17181a, { rough: 0.5, role: ROLE.turn, bump: 0 })); } },
   toggle: { move: [0, 0, 0, 0], build(m) { m.lathe(FRONT, [[0.0075, 0], [0.0075, 0.0025], [0.0052, 0.0028], [0.0052, 0.006]], 6, chrome); m.lathe(new Place([0, 0, 0.005], [1, 0, 0], [0, 0.34, 0.94], [0, -0.94, 0.34]), [[0.0022, 0], [0.0030, 0.014], [0.0026, 0.0165], [0, 0.0175]], 10, chrome); } },
 };
 
+/** Bok kostki z przyrzadami i odleglosc, do ktorej maja pelny ksztalt. */
+const CELL = 1.5, NEAR = 2.3;
 const seat = (face, x, y, up) => { const p = face.place.move(x, y, 0); return up ? p.turn('z', Math.PI / 2) : p; };
 
 export class Hall {
@@ -100,10 +107,10 @@ export class Hall {
     this.hit(face, x, y, s, s, { d: 0.016, passive: true, name: name ?? title, show: show ?? (sig ? () => `${reading(this.sig.get(sig), digits)} ${unit ?? ''}` : null), idle: !sig });
   }
   /** Liczba na wyswietlaczu: `n` cyfr, w tym `dec` po przecinku. */
-  number(face, x, y, h, n, { sig, dec = 0, unit, name, title, tint = 0x7dffb0, show, frame = true, z = 0 }) {
+  number(face, x, y, h, n, { sig, dec = 0, unit, name, title, tint = 0x7dffb0, show, frame = true, z = 0, titleSize = 0.0056 }) {
     const w = h * 0.60, W = n * w + (unit ? h * 1.2 : h * 0.35), id = this.sig.id(sig, 0.15), X0 = x - W / 2 + w * 0.62; if (frame) this.mold.box(face.place.move(x, y, 0.004), W, h * 1.55, 0.008, paint(0x0c0f0e, { rough: 0.32, bump: 0 }), { r: 0.0015, centre: true, skip: 'z', k: 0.5 }); const lift = z || (frame ? 0.0085 : 0.001);
     for (let k = 0; k < n; k++) { const e = n - 1 - k - dec; this.digits.push({ place: face.place.move(X0 + k * w, y, lift), h, sig: id, div: 10 ** e, blank: e > 0 ? 1 : 0, dot: dec && e === 0 ? 1 : 0, tint }); }
-    if (unit) this.ink.text(face, unit, X0 + n * w - w * 0.2, y - h * 0.18, h * 0.42, { align: 'left', color: tint, glow: 130, z: lift + 0.0004, room: h * 0.88 }); if (title) this.label(face, title, x, y + h * 0.78 + 0.0095, 0.0056, { room: W * 1.2 });
+    if (unit) this.ink.text(face, unit, X0 + n * w - w * 0.2, y - h * 0.18, h * 0.42, { align: 'left', color: tint, glow: 130, z: lift + 0.0004, room: h * 0.88 }); if (title) this.label(face, title, x, y + h * 0.78 + (titleSize > 0.008 ? 0.012 : 0.0067) + titleSize / 2, titleSize, { room: W * 1.2 });
     if (name || title) this.hit(face, x, y, W, h * 1.5, { d: 0.012, passive: true, name: name ?? title, show: show ?? (() => `${fmt(this.sig.get(sig), dec)} ${unit ?? ''}`) });
   }
   /** Rejestrator z papierem: do dwoch pisakow, kazdy z wlasna skala. */
@@ -124,11 +131,14 @@ export class Hall {
     const { THREE, mold, paints } = this, add = (name, mesh, order = 0) => { mesh.frustumCulled = false; mesh.matrixAutoUpdate = false; mesh.renderOrder = order; mesh.name = name; this.group.add(mesh); this.meshes[name] = mesh; return mesh; };
     mold.pack(size); this.stamp = mold.print(); add('sala', new THREE.Mesh(mold.geometry(THREE), paints.room())); paints.u.uSheet.value = letterMap(THREE, this.sheet);
     // Pismo na plytach zna swoje miejsce na mapie swiatla dopiero teraz.
+    // Przyrzady stoja w kostkach po poltora metra: `view` rysuje tylko te, ktore widac, a z daleka prostszy ksztalt.
+    const cells = new Map(), cell = q => { const k = q.place.o.map(v => Math.floor(v / CELL)).join(); let c = cells.get(k); if (!c) cells.set(k, c = { k, box: new THREE.Box3(), state: 1 }); c.box.expandByPoint(new THREE.Vector3(...q.place.o)); return c; };
     this.kits = {}; for (const [type, list] of Object.entries(this.fleets)) {
-      const s = SHAPE[type], m = new Mold(); s.build(m); const g = this._instances(m.geometry(THREE, false), list.length), put = (k, n, f, T = Float32Array) => { const a = new T(n * list.length); list.forEach((q, i) => a.set(f(q), n * i)); const b = new THREE.InstancedBufferAttribute(a, n, T === Uint8Array); g.setAttribute(k, b); return b; };
+      for (const q of list) q.cell = cell(q); list.sort((a, b) => a.cell.k < b.cell.k ? -1 : a.cell.k > b.cell.k ? 1 : 0); const ranges = []; list.forEach((q, i) => { const r = ranges.at(-1); if (r?.c === q.cell) r.b = i + 1; else ranges.push({ c: q.cell, a: i, b: i + 1 }); });
+      const s = SHAPE[type], m = new Mold(), w = s.far ? new Mold() : null, src = []; s.build(m); if (w) s.far(w); const g = [m, w].map(q => q && this._instances(q.geometry(THREE, false), list.length)), put = (k, n, f, T = Float32Array) => { const a = new T(n * list.length); list.forEach((q, i) => a.set(f(q), n * i)); const to = g.map(q => { if (!q) return null; const b = new THREE.InstancedBufferAttribute(a.slice(), n, T === Uint8Array); b.setUsage(THREE.DynamicDrawUsage); q.setAttribute(k, b); return b; }), o = { array: a, n, to }; src.push(o); return o; };
       put('iAt', 3, q => q.place.o); put('iTurn', 4, q => q.place.quat()); put('iSize', 3, q => q.size); put('iTint', 4, q => [q.tint >> 16 & 255, q.tint >> 8 & 255, q.tint & 255, 255], Uint8Array); put('iLm', 2, q => q.face ? q.face.light(q.x, q.y) : [0, 0]); const spans = put('iSig', 4, q => [q.sig, 0, 1, q.press]);
-      this.kits[type] = { g, m, list, spans }; add(type, new THREE.Mesh(g, paints.fleet(s.move ?? [0, 0, 0, 0], s.glass)), s.glass ? 6 : 0);
-    }
+      const coat = paints.fleet(s.move ?? [0, 0, 0, 0], s.glass); this.kits[type] = { g, m, list, spans, src, ranges, meshes: g.map((q, k) => q && add(k ? `${type}.far` : type, new THREE.Mesh(q, coat), s.glass ? 6 : 0)) }; if (g[1]) this.kits[type].meshes[1].visible = false;
+    } this.cells = [...cells.values()]; for (const c of this.cells) c.box.expandByScalar(0.15);
     const flat = new THREE.PlaneGeometry(1, 1), quads = (list, put) => { const g = this._instances(flat, list.length); for (const [k, n, f] of put) { const a = new Float32Array(n * list.length); list.forEach((q, i) => a.set(f(q), n * i)); g.setAttribute(k, new THREE.InstancedBufferAttribute(a, n)); } return g; }, at = ['iAt', 3, q => q.place.o], turn = ['iTurn', 4, q => q.place.quat()], tint = ['iTint', 4, q => [(q.tint >> 16 & 255) / 255, (q.tint >> 8 & 255) / 255, (q.tint & 255) / 255, 1]];
     if (this.shades.length) { const g = quads(this.shades.map(s => ({ ...s, place: s.place.move(0, 0, 0.00015) })), [at, turn, ['iBox', 4, q => [q.w, q.h, q.r, q.soft]]]); g.setAttribute('position', new THREE.Float32BufferAttribute([-1, 1, 0, 1, 1, 0, -1, -1, 0, 1, -1, 0], 3)); add('cienie', new THREE.Mesh(g, paints.shade()), 1); }
     if (this.digits.length) add('cyfry', new THREE.Mesh(quads(this.digits, [at, turn, tint, ['iSize', 2, q => [q.h, q.h]], ['iSig', 4, q => [q.sig, q.div, q.blank, q.dot]]]), paints.digit()), 3);
@@ -136,10 +146,19 @@ export class Hall {
     if (this.pages.length) { const p = [], u = [], l = [], i = []; this.pages.forEach((q, k) => { for (const [x, y] of [[0, 0], [1, 0], [1, 1], [0, 1]]) { p.push(...q.place.at((x - 0.5) * q.w, (y - 0.5) * q.h)); u.push(x, 1 - y); l.push(q.page); } i.push(4 * k, 4 * k + 1, 4 * k + 2, 4 * k, 4 * k + 2, 4 * k + 3); }); const g = this.pageGeometry = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(u, 2)); g.setAttribute('aPage', new THREE.Float32BufferAttribute(l, 1)); g.setIndex(i); }
     this.inked = add('pismo', new THREE.Mesh(this.ink.geometry(THREE), paints.ink()), 2); this.group.matrixAutoUpdate = true; this.add = add;
   }
+  /** Ktore kostki widac z oka `eye` w bryle widzenia `f` (uklad sali): zmienia cos tylko wtedy, gdy ktoras kostka zmieni stan. */
+  view(eye, f) {
+    let moved = false; for (const c of this.cells) { const s = !f.intersectsBox(c.box) ? 0 : c.box.distanceToPoint(eye) < (c.state === 1 ? NEAR + 0.35 : NEAR) ? 1 : 2; if (s !== c.state) { c.state = s; moved = true; } } if (moved) this._sow();
+  }
+  /** Przepisuje widoczne sztuki do dwoch siatek: dokladnej i prostej. */
+  _sow() {
+    for (const { g, src, ranges, meshes } of Object.values(this.kits)) { const n = [0, 0]; for (const { c, a, b } of ranges) { if (!c.state) continue; const k = c.state === 2 && g[1] ? 1 : 0; for (const { array, n: w, to } of src) to[k].array.set(array.subarray(a * w, b * w), n[k] * w); n[k] += b - a; }
+      for (const k of [0, 1]) if (g[k]) { g[k].instanceCount = n[k]; meshes[k].visible = n[k] > 0; if (n[k]) for (const { n: w, to } of src) { to[k].clearUpdateRanges(); to[k].addUpdateRange(0, n[k] * w); to[k].needsUpdate = true; } } }
+  }
   _instances(from, n) { const g = new this.THREE.InstancedBufferGeometry(); g.index = from.index; for (const k in from.attributes) g.setAttribute(k, from.attributes[k]); g.instanceCount = n; return g; }
   /** Skale zaleza od wielkosci elektrowni: konce wskaznikow i liczby na nich powstaja, gdy sala pozna jej moc. */
   scale(n) {
-    const { THREE } = this; for (const { list, spans } of Object.values(this.kits)) { list.forEach((q, i) => { const s = typeof q.span === 'function' ? q.span(n) : q.span; spans.array[4 * i + 1] = s[0]; spans.array[4 * i + 2] = s[1]; }); spans.needsUpdate = true; }
+    const { THREE } = this; for (const { list, spans } of Object.values(this.kits)) { list.forEach((q, i) => { const s = typeof q.span === 'function' ? q.span(n) : q.span; spans.array[4 * i + 1] = s[0]; spans.array[4 * i + 2] = s[1]; }); } this._sow();
     if (this.paperSpan) { this.papers.forEach((q, i) => { const s = typeof q.span === 'function' ? q.span(n) : q.span; this.paperSpan.array[3 * i + 1] = s[0]; this.paperSpan.array[3 * i + 2] = s[1]; }); this.paperSpan.needsUpdate = true; }
     const ink = new Ink(this.sheet); for (const f of this.later) f(ink, n); const g = ink.geometry(THREE); if (this.meshes.skale) { this.meshes.skale.geometry.dispose(); this.meshes.skale.geometry = g; } else this.add('skale', new THREE.Mesh(g, this.inked.material), 2);
   }

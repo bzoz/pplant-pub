@@ -28,7 +28,7 @@ class App extends Stage {
   room() { const box = $('#bok').getBoundingClientRect(), w = innerWidth, h = innerHeight, wide = box.width < w * 0.6, side = wide && box.height > h * 0.4 ? box.right + 14 : 0, low = wide ? 0 : h - box.top; return { x: 0, y: 0, w, h, free: [side, 0, w - side, h - low] }; }
   /** Do wyboru sa gotowe elektrownie, a za nimi te, ktore gracz zbudowal w grze albo wczytal z pliku. */
   shelf() { return [...plants().map((name, n) => ({ name, n })), ...this.mine]; }
-  show(at, hall = this.hall) { if (at !== this.at) this.view.now ??= 'whole'; const s = this.shelf()[at], m = s.text ? Model.load(s.text) : Model.ready(s.n, hall); this.name = s.name; this._set(m); this.at = at; this.hall = hall; this.own = !!s.text; this._page(); }
+  show(at, hall = this.hall, kit = this.kit) { if (at !== this.at) this.view.now ??= 'whole'; const s = this.shelf()[at], m = s.text ? Model.load(s.text) : Model.ready(s.n, hall); if (!s.text && kit) m.equip(true); this.name = s.name; this._set(m); this.at = at; this.hall = hall; this.kit = kit; this.own = !!s.text; this._page(); }
   open(text, file = '') { Model.load(text).free(); this.found([[file, text]]); this.show(plants().length + this.mine.findIndex(s => s.text === text)); }
   /** Zapis o tej nazwie w pamieci przegladarki albo w katalogu projekty. */
   where(file) { return this.mine.findIndex(s => s.file === `projekty/${file}` || s.file === file); }
@@ -66,11 +66,11 @@ function page(app) {
     const cuts = app.cuts(); if (box.dataset.k !== cuts.join() + isEnglish() + app.cutName('walls')) { box.dataset.k = cuts.join() + isEnglish() + app.cutName('walls'); box.replaceChildren(...cuts.map(c => { const b = document.createElement('button'); b.className = 'przelacznik'; b.role = 'switch'; b.dataset.c = c; b.append(tr(app.cutName(c)), document.createElement('i')); b.onclick = () => app.toggle(c); return b; })); }
     for (const b of box.children) b.setAttribute('aria-checked', app.plant.on[b.dataset.c]);
     if (document.activeElement !== slide || !slide.matches(':active')) slide.value = app.slide(); for (const b of document.querySelectorAll('#tempo button')) b.classList.toggle('tak', +b.dataset.v === app.pace);
-    const still = app.plant.layout.still; $('#stoi').textContent = still ?? ''; $('#stoi').hidden = !still; $('#tempo').hidden = $('#czas').hidden = !!still;
+    const still = app.plant.layout.still, duty = query.has('dyzur') && app.mine[app.at - plants().length]?.file.endsWith(DRAWN) ? tr('To jest twoja elektrownia do zwiedzania. Dyżur czeka w grze.') : ''; $('#stoi').textContent = [duty, still].filter(Boolean).join(' '); $('#stoi').hidden = !still && !duty; $('#tempo').hidden = $('#czas').hidden = !!still;
     const views = app.view.shots(), id = views.join() + isEnglish(); if (shots.dataset.k !== id) { shots.dataset.k = id; shots.replaceChildren(...views.map(([k, t]) => { const b = make('button', { textContent: tr(t), onclick: () => app.view.go(k) }); b.dataset.v = k; return b; })); } for (const b of shots.children) b.classList.toggle('tak', b.dataset.v === app.view.now);
     const tabs = app.tabs(); $('#zakladki').hidden = tabs.length < 2; for (const b of $('#zakladki').children) b.setAttribute('aria-selected', b.dataset.k === app.tab); $('#widok').hidden = app.tab !== 'cuts'; $('#sterowanie').hidden = app.tab !== 'control';
     $('#pora').hidden = app.world.kind !== 'land'; for (const b of $('#pora').children) b.classList.toggle('tak', b.dataset.v === app.world.key);
-    $('#hala').setAttribute('aria-checked', app.hall); $('#hala').hidden = app.own; app.news();
+    $('#hala').setAttribute('aria-checked', app.hall); $('#hala').hidden = app.own; const M = app.plant.c.M; $('#oslona').setAttribute('aria-checked', !!app.kit); $('#oslona').hidden = app.own || !M.find('containment') || !!(M.hull || M.gas); app.news();
   };
   app.news = () => {
     const sum = JSON.parse(app.plant.model.summary()); $('#liczby').replaceChildren(...sum.map(([a, b]) => { const d = document.createElement('div'); d.append(Object.assign(document.createElement('span'), { textContent: a }), Object.assign(document.createElement('b'), { textContent: b })); return d; }));
@@ -89,7 +89,7 @@ function page(app) {
   app.note = note; app.guard = guard;
   // Na telefonie nowa elektrownia buduje sie sekunde albo dwie: najpierw widac napis, a dopiero potem rusza praca.
   const soon = f => { if (!tier.light) return f(); curtain(tr('Buduję elektrownię…')); requestAnimationFrame(() => setTimeout(() => { f(); requestAnimationFrame(() => curtain('')); }, 30)); };
-  list.onchange = () => soon(() => { guard(() => app.show(+list.value)); app.page(); }); $('#hala').onclick = () => soon(() => guard(() => app.show(app.at, !app.hall)));
+  list.onchange = () => soon(() => { guard(() => app.show(+list.value)); app.page(); }); $('#hala').onclick = () => soon(() => guard(() => app.show(app.at, !app.hall))); $('#oslona').onclick = () => soon(() => guard(() => app.show(app.at, app.hall, !app.kit)));
   $('#plik').onchange = async e => { const f = e.target.files[0]; if (f) { const s = await f.text(); guard(() => app.open(s, f.name)); } e.target.value = ''; }; $('#wczytaj').onclick = () => $('#plik').click();
   for (const b of $('#zakladki').children) b.onclick = () => app.setTab(b.dataset.k); $('#scram').onclick = () => app.scram(); $('#nowa').onclick = () => app.again(); power.oninput = () => app.setPower(+power.value);
   $('#cale').onclick = () => app.all(false); $('#przekroj').onclick = () => app.all(true); slide.oninput = () => app.setSlide(+slide.value); slide.ondblclick = () => app.setPlane(0); for (const b of document.querySelectorAll('#tempo button')) b.onclick = () => app.setPace(+b.dataset.v);

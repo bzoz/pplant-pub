@@ -19,8 +19,8 @@ export const granica = (co, a, b) => ({ obroty: [3300, b], moc: [b * 0.92, b], c
 export class Lampy {
   constructor() { this.k = 1; this.a = 0; this.b = 0; }
   /** Zwraca, czy swiatlo zmienilo sie na tyle, ze trzeba na nowo zrobic odbicia. */
-  licz(S, dt, dzien) {
-    const jasno = prad(S), cel = jasno ? S[40] > 0.5 ? 0.42 : 1 : 0; this.k += (cel - this.k) * (1 - Math.exp(-dt * (cel < this.k ? 14 : 0.9))); if (Math.abs(cel - this.k) < 0.004) this.k = cel; const aw = cel < 1 ? 1 : 0; this.a += (aw - this.a) * (1 - Math.exp(-dt * 6));
+  licz(S, dt, dzien, najwyzej = 1) {
+    const jasno = prad(S), cel = Math.min(najwyzej, jasno ? S[40] > 0.5 ? 0.42 : 1 : 0); this.k += (cel - this.k) * (1 - Math.exp(-dt * (cel < this.k ? 14 : 0.9))); if (Math.abs(cel - this.k) < 0.004) this.k = cel; const aw = cel < 1 ? 1 : 0; this.a += (aw - this.a) * (1 - Math.exp(-dt * 6));
     stan.uLampy.value.setRGB(1, 0.985, 0.96).multiplyScalar(this.k); stan.uAwaria.value.setRGB(1, 0.78, 0.46).multiplyScalar(this.a * 0.9); const d = dzien; stan.uDzien.value.setRGB(...d); const b = S[26]; stan.uBasen.value.setRGB(0.10, 0.38, 1).multiplyScalar(b);
     const M = stan.uMoc.value; M[G.lampy].setScalar(this.k); M[G.awaryjne].setScalar(this.a); M[G.dzien].set(...d); M[G.stale].setScalar(1); M[G.basen].setScalar(b); stan.uCzas.value = shared.uTime.value; const j = this.k + 0.2 * this.a + 0.3 * d[1], z = Math.abs(j - this.b) > 0.06; if (z) this.b = j; return z;
   }

@@ -1,11 +1,13 @@
 // Napisy po polsku sa kluczami, tak jak w grze; tu jest ich angielskie tlumaczenie.
 const EN = {
   'Elektrownia': 'Power plant', 'Elektrownia: widok 3D': 'Power plant: 3D view', 'Widok 3D': '3D view',
-  'Całość': 'Whole plant', 'Z drona': 'Drone', 'Z ziemi': 'From the ground', 'Z góry': 'From above', 'Z dna': 'From the seabed', 'Z boku': 'From the side', 'Reaktor': 'Reactor', 'Maszynownia': 'Turbine hall', 'Więcej': 'More', 'Mniej': 'Less', 'Rysunek z gry': 'Drawing from the game', 'Wczytuję…': 'Loading…',
+  'Wyposażenie obudowy': 'Containment safety kit', 'Całość': 'Whole plant', 'Z drona': 'Drone', 'Z ziemi': 'From the ground', 'Z góry': 'From above', 'Z dna': 'From the seabed', 'Z boku': 'From the side', 'Reaktor': 'Reactor', 'Maszynownia': 'Turbine hall', 'Więcej': 'More', 'Mniej': 'Less', 'Rysunek z gry': 'Drawing from the game', 'Wczytuję…': 'Loading…',
   'Przekroje': 'Cutaways', 'Ściany budynków': 'Building walls', 'Obudowa bezpieczeństwa': 'Containment', 'Zbiornik reaktora': 'Reactor vessel', 'Blok reaktora': 'Reactor block', 'Urządzenia': 'Machines', 'Rury': 'Pipes',
   'Kadłub': 'Hull', 'Silnik i zbiornik': 'Engine and tank',
   'Wszystko całe': 'All whole', 'Wszystko w przekroju': 'All cut open', 'Miejsce cięcia': 'Cut position', 'Środek': 'Centre',
   'Sterowanie': 'Controls', 'SCRAM': 'SCRAM', 'Pręty w rdzeniu': 'Rods are in the core', 'Moc zadana': 'Power setting', 'jest': 'now', 'teraz': 'now', 'Wywołaj awarię': 'Cause an accident', 'Od nowa': 'Start over',
+  'Moc wymknęła się spod kontroli i para zerwała pokrywę reaktora. „Od nowa” stawia elektrownię od początku.': 'Power ran out of control and steam tore off the reactor lid. “Start over” rebuilds the plant.',
+  'To jest twoja elektrownia do zwiedzania. Dyżur czeka w grze.': 'This is your plant to look around. Your shift is waiting in the game.',
   'Mała moc i zatruty rdzeń. Teraz naciśnij SCRAM.': 'Low power and a poisoned core. Now press SCRAM.', 'Z tego nie da się już wyjść. „Od nowa” stawia elektrownię od początku.': 'There is no way back from this. “Start over” rebuilds the plant.',
   'Dzień': 'Day', 'Zmierzch': 'Dusk', 'Noc': 'Night', 'Dźwięk: tak': 'Sound: on', 'Dźwięk: nie': 'Sound: off',
   'Czas': 'Time', 'Pauza': 'Pause', 'kl/s': 'fps', 'Przywróć położenie': 'Reset position', 'Postaw na stole': 'Place on a table', 'Twoje projekty': 'Your projects', 'Zaliczone zlecenia': 'Completed orders', 'niezapisany': 'unsaved', 'Wczytaj plik z gry': 'Load a file from the game', 'Hala paliwa': 'Fuel hall',
