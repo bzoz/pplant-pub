@@ -8,7 +8,7 @@ import { shared } from './look.js';
 import { faktury, stan, material, ukos, odmiany, zawczasu } from './wnetrza/wyglad.js';
 import { Pokoj } from './wnetrza/pokoj.js';
 import { Lampy } from './wnetrza/zywe.js';
-import { plan, start, miejsca as spisMiejsc } from './wnetrza/plan.js';
+import { plan, start, strona, miejsca as spisMiejsc } from './wnetrza/plan.js';
 import { Forma } from './wnetrza/forma.js';
 import { B } from './wnetrza/czesci.js';
 import { Obcy } from './wnetrza/obcy.js';
@@ -25,6 +25,10 @@ import './wnetrza/slowa.js';
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), UP = V(0, 1, 0), PI = Math.PI, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const OKO = 1.68, R = 0.27, KROK = 0.42, GRUBOSC = 0.3, REKA = 1.7, IDZ = 1.9, BIEG = 4.4;
 const dzien = { day: [1, 1, 1], dusk: [0.42, 0.26, 0.2], night: [0.012, 0.016, 0.03] };
+// Oko w sali przywyka do jej lamp, a nie do ciemnosci za oknem: jasnosc obrazu jest tu stala, a rosnie dopiero wtedy, gdy noca zgasna lampy.
+const OBRAZ = 0.86;
+// Noca w halach reaktora i basenu pali sie mniej wiecej co druga lampa, a tam, gdzie ludzie pracuja cala dobe (nastawnia, maszynownia), swiatlo tylko lekko przygasa.
+const HALE = new Set(['reaktor', 'basen']), LAMPY = { day: [1, 1], dusk: [0.8, 0.95], night: [0.54, 0.8] };
 
 export class Spacer {
   constructor(app) {
@@ -37,7 +41,7 @@ export class Spacer {
   /** Dane elektrowni, od ktorych zaleza sale i skale zegarow. */
   _dane() {
     const { S, layout } = this.app.plant, k = layout.fuel, load = S[1], znam = { rbmk: 1000, pwr: 1000, bwr: 1200, heavy: 690, pebble: 92, sub: 45, test: 1, pool: 0 }[k] ?? 500, moc = load > 0.3 && S[3] > 0.5 ? S[3] / Math.min(1.05, load) : znam;
-    return { kind: k, moc, turbina: layout.items.some(i => i.kind === 'turbine'), cisnienie: Math.max(S[4], { rbmk: 68, bwr: 70, pwr: 153, heavy: 98, pebble: 70, pool: 1.5, test: 1.5 }[k] ?? 70), tablica: () => [`P ${Math.round(moc)} MW   cos φ ${tr('0,9')}`, `U ${moc > 600 ? 24 : 11} kV   f 50 Hz`, `n 3000 ${tr('obr/min')}`, tr('chłodzenie wodorem i wodą')] };
+    return { kind: k, moc, turbina: layout.items.some(i => i.kind === 'turbine'), strona: strona(layout), cisnienie: Math.max(S[4], { rbmk: 68, bwr: 70, pwr: 153, heavy: 98, pebble: 70, pool: 1.5, test: 1.5 }[k] ?? 70), tablica: () => [`P ${Math.round(moc)} MW   cos φ ${tr('0,9')}`, `U ${moc > 600 ? 24 : 11} kV   f 50 Hz`, `n 3000 ${tr('obr/min')}`, tr('chłodzenie wodorem i wodą')] };
   }
   // ---- Wejscie i wyjscie -----------------------------------------------------------------------------------------
   /** Wchodzi do sali `cel` ([sala, miejsce]); pierwsze wejscie wczytuje wnetrza. `postep` dostaje 0..1. */
@@ -45,7 +49,7 @@ export class Spacer {
     if (this.wchodzi) return; const p = powod(this.app); if (p) { this.hud.uwaga(tr(p)); return false; } this.wchodzi = true;
     try {
       this.hud.zaslona(tr('Otwieram elektrownię…'), 0); const id = `${this.app.plant.layout.name}|${this.app.plant.layout.fuel}`; if (this.id !== id || this.dla !== this.renderer) { this._wyrzuc(); this.id = id; this.dla = this.renderer; }
-      this.dane ??= this._dane(); this.jezyk ??= isEnglish(); this.plan ??= plan(this.dane.kind, this.dane.moc, this.dane.turbina); cel ??= start(this.plan); if (!this.plan[cel[0]] && cel[0] !== 'teren') cel = [Object.keys(this.plan)[0], 'wejscie'];
+      this.dane ??= this._dane(); this.jezyk ??= isEnglish(); this.plan ??= plan(this.dane.kind, this.dane.moc, this.dane.turbina, this.dane.strona); cel ??= start(this.plan); if (!this.plan[cel[0]] && cel[0] !== 'teren') cel = [Object.keys(this.plan)[0], 'wejscie'];
       await this._czcionki(); await faktury(this.renderer, q => this.hud.zaslona(null, 0.4 * q)); if (this.wrak()) cel = ['teren', 'brama']; if (cel[0] !== 'teren') await this.sala(cel[0]); this.hud.zaslona(null, 0.7);
       if (!tier.light) { const l = Object.keys(this.plan); let k = 0; for (const s of l) { await this.sala(s).catch(e => console.error(s, e)); this.hud.zaslona(null, 0.7 + 0.3 * ++k / l.length); } }
       if (!this.on) this._wlacz(); this._stan(0); this.skocz(cel[0], cel[1], true); this.hud.zaslona(''); return true;
@@ -68,7 +72,7 @@ export class Spacer {
   /** Sala o tym kluczu, wczytana. */
   async sala(k) {
     const s = this.sale.get(k); if (s) return s.obietnica; const q = this.plan[k]; if (!q) throw new Error(`nie ma sali ${k}`);
-    const o = { obietnica: (async () => { const p = q.obcy ? await Obcy.wczytaj(this, q, this.dane.kind) : await new Pokoj(this.renderer, k, (await import(`./wnetrza/${q.plik}.js`))[q.fn], q.o, { mapa: q.mapa, dane: this.dane }).wczytaj(); p.klucz = k; this.sale.set(k, p); p.obietnica = Promise.resolve(p); this.swiat.add(p.root); p.root.visible = false; if (p.odbij) { this._stan(10); p.odbij(); } return p; })() }; this.sale.set(k, o);
+    const o = { obietnica: (async () => { const p = q.obcy ? await Obcy.wczytaj(this, q, this.dane.kind) : await new Pokoj(this.renderer, k, (await import(`./wnetrza/${q.plik}.js`))[q.fn], q.o, { mapa: q.mapa, dane: this.dane, odbita: q.odbita }).wczytaj(); p.klucz = k; this.sale.set(k, p); p.obietnica = Promise.resolve(p); this.swiat.add(p.root); p.root.visible = false; if (p.odbij) { this._stan(10); p.odbij(); } return p; })() }; this.sale.set(k, o);
     try { return await o.obietnica; } catch (e) { this.sale.delete(k); throw e; }
   }
   get pokoj() { return this.sale.get(this.tu); }
@@ -89,16 +93,16 @@ export class Spacer {
   tick(dt, frame, whole) {
     const a = this.app, r = this.renderer; a.plant.step(dt); this._slychac(); this.klatka++; this.czas = (this.czas ?? 0) + dt;
     if (this.vr) { a.xr.update(dt, frame); this.rece.licz(dt); } else this._patrz(dt); this._ruch(dt); this.wstrzas.tick(dt, a.plant.S, this.dane.kind);
-    a.fresh = (a.fresh ?? 0) - dt; if (a.fresh <= 0) { a.fresh = 0.35; a.ctl = null; a.news?.(); if (this.vr && this.rece.widzi(a.panel.mesh)) a.panel.draw(); }
+    a.fresh = (a.fresh ?? 0) - dt; if (a.fresh <= 0) { a.fresh = 0.35; a.ctl = null; a.news?.(); this.hud.pasek(); if (this.vr && this.rece.widzi(a.panel.mesh)) a.panel.draw(); }
     if (this.tu === 'teren') { this.teren.tick(dt, frame); return; }
     const p = this.pokoj; if (!p?.ready) return; const l = this._stan(dt); this._otwieraj(dt); for (const s of this.sale.values()) if (s.ready) s.root.visible = false; p.ustaw(this._m0 ??= new THREE.Matrix4()); p.root.visible = true; const widac = [p]; for (const q of this._sasiedzi()) { q.s.ustaw(q.m); q.s.root.visible = true; widac.push(q.s); }
     if (this.vr) this.rece.swiat(this.swiat); else { this.swiat.position.set(0, 0, 0); this.swiat.rotation.set(0, 0, 0); const { kat, krok } = this.wstrzas; this._pochyl(dt); this.kamera.position.set(this.p.x, this.p.y + OKO, this.p.z).add(krok).add(this.pochyl); this.kamera.rotation.set(this.pitch + kat[0], this.yaw + kat[1], kat[2]); this._kadr(); } this.swiat.updateMatrix(); this.swiat.updateMatrixWorld(true);
     if (!this.vr && p.celuj) this.hud.celuje(p.celuj(...this.promien(...(document.pointerLockElement || !this.mysz ? [] : this.mysz)))); else this.hud.celuje(false);
     if (this.jezyk !== isEnglish() && !this.wchodzi) { this.jezyk = isEnglish(); this.odnow(); return; }
-    for (const s of widac) { s.drzy = this.wstrzas.drzy; s.zyj(a.plant.S, dt, a.plant, this.wstrzas); s.licz(this.klatka); } if (l) p.odbij?.(); this._skrzydla(p); ukos(r, this.vr); this.okno.tick(dt, widac); this.skutki.tick(dt, p); this.wstrzas.sale(dt, widac, p); this.szum.tick(dt); this.szum.alarm(dt, this.skutki); this.hud.tick(dt); odmiany(); if (!this.wchodzi) zawczasu(r, [p, ...this.sale.values()], this.scena, this.kamera, dt); r.render(this.scena, this.kamera); a.load = { calls: r.info.render.calls, triangles: r.info.render.triangles };
+    for (const s of widac) { s.drzy = this.wstrzas.drzy; s.zyj(a.plant.S, dt, a.plant, this.wstrzas); s.licz(this.klatka); } if (l) p.odbij?.(); this._skrzydla(p); ukos(r, this.vr); this.okno.tick(dt, widac); this.skutki.tick(dt, p); this.wstrzas.sale(dt, widac, p); this.szum.tick(dt); this.szum.alarm(dt, this.skutki); this.hud.tick(dt); odmiany(); if (!this.wchodzi) zawczasu(r, [p, ...this.sale.values()], this.scena, this.kamera, dt); const jak = r.toneMappingExposure; r.toneMappingExposure = OBRAZ + 0.5 * (1 - this.lampy.k) * (1 - stan.uDzien.value.g); r.render(this.scena, this.kamera); r.toneMappingExposure = jak; a.load = { calls: r.info.render.calls, triangles: r.info.render.triangles };
   }
   _kadr() { const f = this.app.field; if (!f) return; const c = this.kamera, w = f.w / f.h, fov = w < 1 ? 78 : 66; if (Math.abs(c.aspect - w) > 1e-3 || c.fov !== fov) { c.aspect = w; c.fov = fov; c.updateProjectionMatrix(); } }
-  _stan(dt) { const w = this.app.world, b = w.storm; stan.uBurza.value.set(b?.v ?? 0, b?.flash ?? 0); return this.lampy.licz(this.app.plant.S, dt, (dzien[w.kind === 'land' ? w.key : 'night'] ?? dzien.day).map(v => v * (1 - 0.6 * (b?.v ?? 0))), this.wstrzas.lampa); }
+  _stan(dt) { const w = this.app.world, b = w.storm; stan.uBurza.value.set(b?.v ?? 0, b?.flash ?? 0); return this.lampy.licz(this.app.plant.S, dt, (dzien[w.kind === 'land' ? w.key : 'night'] ?? dzien.day).map(v => v * (1 - 0.6 * (b?.v ?? 0))), this.wstrzas.lampa, (LAMPY[w.kind === 'land' ? w.key : 'day'] ?? LAMPY.day)[HALE.has(this.tu) ? 0 : 1]); }
   /** Dzwieki awarii, takie jak na zewnatrz, tylko stlumione murem. */
   _slychac() { const s = this.app.sound, k = this.tu === 'teren' ? 1 : 0.7; for (const [n, ...a] of this.app.plant.havoc.heard.splice(0)) if (n === 'stop') { for (const q in s.loops) s.hold(q, 0); } else if (n === 'rumble') s.rumble(a[0] * k, ...a.slice(1)); else if (n === 'ogien') s.hold(n, a[0] * k, ...a.slice(1)); else if (n === 'deszcz') s.hold(n, a[0] * (k < 1 ? 0.3 : 1)); else s.play(n, (a[0] ?? 1) * k, a[1], a[2]); }
 
@@ -116,7 +120,7 @@ export class Spacer {
   _skrzydla(p) {
     if (!this.skrzydla) { const f = new Forma(), m = B.szary; f.box([0, 0, -0.03], [1, 1, 0.03], { ...m, brud: 0.3 }, { faza: 0.004 }); this.skrzydlo = f.gotowe(f.uloz()).stale.g; this.skrzydla = Array.from({ length: 12 }, () => { const o = new THREE.Group(), a = [0, 1].map(() => new THREE.Mesh(this.skrzydlo)); a.forEach(q => { q.frustumCulled = false; o.add(q); }); this.swiat.add(o); return o; }); }
     let i = 0; const u = p.u ?? [...this.sale.values()].find(s => s.u)?.u; if (!u) return; p.farbaDrzwi ??= material('ruchome', u); for (const [k, d] of Object.entries(p.d.drzwi)) { const o = this.skrzydla[i++]; if (!o) break; const w = this._wrota(k).otwarte, e = w * w * (3 - 2 * w), n = V(...d.n); o.visible = true; o.position.set(...d.pos).addScaledVector(n, -GRUBOSC / 2); o.rotation.set(0, Math.atan2(n.x, n.z), 0); o.children.forEach((q, j) => { q.material = p.farbaDrzwi; q.position.set((j ? 0 : -d.w / 2) + (j ? 1 : -1) * e * (d.w / 2 + 0.02), 0, 0); q.scale.set(d.w / 2 - 0.003, d.h, 1); }); o.updateMatrixWorld(true); }
-    const T = p.d.drzwi.teren; if (T && !this.zaProgiem) this.swiat.add(this.zaProgiem = swiat(T.w + 0.3, T.h + 0.2)); if (this.zaProgiem) { const m = this.zaProgiem; m.visible = !!T && this._wrota('teren').otwarte > 0.01; if (m.visible) { m.position.set(...T.pos).addScaledVector(V(...T.n), -GRUBOSC - 0.03); m.position.y += T.h / 2; m.rotation.set(0, Math.atan2(T.n[0], T.n[2]), 0); } }
+    const T = p.d.drzwi.teren; if (T && !this.zaProgiem) this.swiat.add(this.zaProgiem = swiat(T.w + 0.3, T.h + 0.2)); if (this.zaProgiem) { const m = this.zaProgiem; m.visible = !!T && this._wrota('teren').otwarte > 0.01; if (m.visible) { m.material.uniforms.uStrona.value = this.tu === 'korytarz' ? 1 : -1;  m.position.set(...T.pos).addScaledVector(V(...T.n), -GRUBOSC - 0.03); m.position.y += T.h / 2; m.rotation.set(0, Math.atan2(T.n[0], T.n[2]), 0); } }
     for (; i < this.skrzydla.length; i++) this.skrzydla[i].visible = false;
   }
 
@@ -149,7 +153,7 @@ export class Spacer {
   }
   /** Za polowa muru gracz jest juz w sasiedniej sali. */
   _przejdz() {
-    const p = this.pokoj; if (!p?.ready) return; for (const [k, d] of Object.entries(p.d.drzwi)) { const [n, l] = this._wzgl(d, this.p.x, this.p.z); if (n > -GRUBOSC / 2 || Math.abs(l) > d.w / 2 + 0.1 || Math.abs(d.pos[1] - this.p.y) > 1) continue; if (k === 'teren') { this.skocz('teren', 'prog'); return; } const s = this.sale.get(k), e = s?.d?.drzwi?.[this.tu]; if (!e) return;
+    const p = this.pokoj; if (!p?.ready) return; for (const [k, d] of Object.entries(p.d.drzwi)) { const [n, l] = this._wzgl(d, this.p.x, this.p.z); if (n > -GRUBOSC / 2 || Math.abs(l) > d.w / 2 + 0.1 || Math.abs(d.pos[1] - this.p.y) > 1) continue; if (k === 'teren') { this.skocz('teren', this.tu === 'korytarz' ? 'tyl' : 'prog'); return; } const s = this.sale.get(k), e = s?.d?.drzwi?.[this.tu]; if (!e) return;
       const m = this._za(d, e).invert(); this.p.applyMatrix4(m); const kat = Math.atan2(m.elements[8], m.elements[10]); this.yaw += kat; this.v.applyAxisAngle(UP, kat); this.rece.obroc(kat); if (this.idzie) this.idzie.p.applyMatrix4(m); this.tu = k; this.rece.stoi(true); this._porzadek(); this.hud.miejsce(); s.odbij?.(); return; }
   }
   /** Gdzie na podloge trafia promien: `{p, dal}` albo `null`. Mury zaslaniaja. */

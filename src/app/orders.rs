@@ -74,7 +74,29 @@ impl App {
         Some(format!("{}: {}. {}", tr("Trzymasz"), tr(name), tr(how)))
     }
     pub fn strip_words(&self) -> Option<String> {
-        self.grip().or_else(|| self.snag())
+        self.grip().or_else(|| self.snag()).or_else(|| self.hurdle())
+    }
+    /// Telefon: przy zaznaczonym elemencie zamiast Sprawdz sa Wlasciwosci, wiec powod szarego Uruchom stoi na rysunku takze poza zleceniem.
+    fn hurdle(&self) -> Option<String> {
+        self.chosen.filter(|_| !self.check.ready())?;
+        Some(tr(self.check.notes.iter().find(|n| n.0 == Level::Bad).map_or("Projekt jest niepełny", |n| &n.1)).into())
+    }
+    /// Czy przez te uwage nie da sie uruchomic elektrowni.
+    pub(super) fn obstacle(&self, t: &str) -> bool {
+        self.check.notes.iter().any(|n| n.0 == Level::Bad && t.starts_with(n.1.as_str()))
+    }
+    /// Wszystko, przez co Uruchom jest szare, tuz pod wlasciwosciami zaznaczonego elementu. Zwraca, gdzie sie skonczylo.
+    pub(super) fn obstacles(&self, k: &mut Ink, x: f32, mut y: f32, wide: f32) -> f32 {
+        let (s, l) = (self.scale, k.l);
+        k.text(x, y, tr("Czemu nie można uruchomić"), 21.0, Bold, l.text);
+        y += 34.0 * s;
+        let all: Vec<&str> = self.check.notes.iter().filter(|n| n.0 == Level::Bad).map(|n| n.1.as_str()).collect();
+        for t in if all.is_empty() { vec!["Projekt jest niepełny"] } else { all } {
+            let t = if self.magic() && t == "Brak rdzenia" { "Brak źródła ciepła" } else { t };
+            k.p.disc(x + 7.0 * s, y - 6.0 * s, 6.0 * s, RED);
+            y = k.p.wrap(x + 26.0 * s, y, wide - 26.0 * s, tr(t), 17.5 * s, l.text) + 9.0 * s;
+        }
+        y + 18.0 * s
     }
     /// Telefon: pasek pod liczbami zlecenia. Panel z reszta uwag jest schowany, a powod ma byc widoczny od razu.
     pub(super) fn why_strip(&self, k: &mut Ink, w: f32, h: f32) {
@@ -407,5 +429,47 @@ impl App {
         k.p.rect(q[0], q[1], q[2], q[3], 11.0 * s, hex(0x0E2C66));
         k.p.frame(q[0], q[1], q[2], q[3], 11.0 * s, 1.5 * s, hex(0x4A78C8));
         k.p.center(q[0] + q[2] / 2.0, q[1] + 16.0 * s, t, 15.0 * s, Medium, hex(0xC5D4F0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Przy zaznaczonym elemencie widac kazdy powod, dla ktorego Uruchom jest szare: na monitorze mieszcza sie nad przyciskiem,
+    /// a na telefonie pierwszy stoi na rysunku.
+    #[test]
+    fn zaznaczony_element_nie_zaslania_powodow() {
+        for (w, h, small) in [(1600.0, 900.0, false), (1920.0, 1080.0, false), (1080.0, 1848.0, true)] {
+            for fuel in [Fuel::Bwr, Fuel::Pwr, Fuel::Rbmk, Fuel::Heavy, Fuel::Pebble, Fuel::Sub] {
+                for order in [None, ORDERS.iter().position(|o| o.fuel == fuel && o.blocks == 1)] {
+                    let mut a = App::new();
+                    a.folder = std::env::temp_dir().join(format!("elektrownia-powody-{}", std::process::id()));
+                    let mut p = Plan::ready(fuel);
+                    // Bez rury za turbina i bez rury z woda do reaktora projekt nie ruszy.
+                    let c = p.check();
+                    p.pipes.retain(|q| !matches!(c.role(q.id).0, Role::Exhaust | Role::Feed));
+                    a.open(p);
+                    (a.menu, a.order, a.touched) = (false, order, small);
+                    if small { a.dpi = 2.8125 }
+                    let i = Input { mouse: [-1.0e6; 2], touch: small, ..Default::default() };
+                    let bad = a.check.notes.iter().filter(|n| n.0 == Level::Bad).count();
+                    assert!(bad > 0 && !a.check.ready(), "{fuel:?}");
+                    for id in a.plan.items.iter().map(|i| i.id).chain(a.plan.pipes.iter().map(|q| q.id)).collect::<Vec<_>>() {
+                        a.chosen = Some(id);
+                        for _ in 0..2 { a.frame(&i, w, h, 0.016); }
+                        assert_eq!(a.small, small);
+                        let s = a.scale;
+                        let dots: Vec<f32> = a.paint().shapes.iter().filter(|q| q.geo[0] == 7.0 && q.geo[1] == if small { 5.0 } else { 6.0 } * s && q.geo[2] == 0.0 && q.col == RED && (small || q.ab[0] > w - 350.0 * s)).map(|q| q.ab[1]).collect();
+                        let what = format!("{fuel:?} {order:?} {w} {:?}", a.plan.item(id).map(|i| i.kind));
+                        if small { assert!(dots.len() == 1 && a.strip_words().is_some(), "{what}: {dots:?}") } else {
+                            assert!(dots.len() >= bad, "{what}: {} z {bad}", dots.len());
+                            // Kazdy powod ma co najwyzej trzy wiersze.
+                            for y in &dots[..bad] { assert!(*y < h - 125.0 * s, "{what}: powod wchodzi na Uruchom") }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

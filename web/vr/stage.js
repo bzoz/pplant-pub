@@ -125,7 +125,11 @@ export class Stage {
   follow(eye, dt) { const m = this.panel.mesh; if (this.carried || !m.visible) return; if (m.position.distanceTo(eye) > 1.9) this.summon(eye, null); }
 
   // ---- Spacer po wnetrzu (`walk.js`): wczytuje sie dopiero przy wejsciu ------------------------------------------
-  async inside(to) { const { Spacer } = await import('./walk.js'); return (this.walk ??= new Spacer(this)).wejdz(to); }
+  async inside(to) {
+    // W przyspieszonym czasie pol dyzuru minelaby, zanim gracz obejdzie jedna hale. Zwalnia od razu, bo samo wczytywanie tez trwa.
+    const pedzi = !this.walk?.on && (this.control().pace ?? this.pace) > 1 && !powod(this); if (pedzi) this.setPace(1); const { Spacer } = await import('./walk.js'), ok = await (this.walk ??= new Spacer(this)).wejdz(to);
+    if (ok && pedzi) this.walk.hud.uwaga(tr('Czas zwolnił do 1×, żeby nic cię tu nie ominęło. Tempo zmienisz na pulpicie w nastawni.'), true); return ok;
+  }
 
   // ---- Noz przekroju i ramka zaznaczenia -------------------------------------------------------------------------
   _blade() {

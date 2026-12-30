@@ -104,7 +104,11 @@ void main() {
 #ifdef RUCHOME
   vec3 E = textureLod(uOdbicie, N, 6.).rgb * 1.15;
 #else
-  vec3 a = textureLod(uMapa, vMapa, 0.).rgb; a *= a * uZakres.x; vec3 E = a * uLampy; if (uDruga > 0.) { vec3 b2 = textureLod(uMapb, vMapa, 0.).rgb; b2 *= b2 * uZakres.y; E += b2.r * uAwaria + b2.g * uDzien + b2.b * uBasen; }
+  vec3 a = textureLod(uMapa, vMapa, 0.).rgb; a *= a * uZakres.x; vec3 E = a * uLampy; if (uDruga > 0.) { vec3 b2 = textureLod(uMapb, vMapa, 0.).rgb; b2 *= b2 * uZakres.y;
+#ifdef BASEN
+    vec2 od = max(uBrzegi.xy - vP.xz, vP.xz - uBrzegi.zw); b2.b *= smoothstep(16., 5., length(max(od, 0.))); // Blask wody nie siega na drugi koniec hali: male platy mapy lapalyby go od sasiadow.
+#endif
+    E += b2.r * uAwaria + b2.g * uDzien + b2.b * uBasen; }
   // Swiatlo z mapy nie zna nachylenia faktury: przyjmuje sie, ze idzie glownie z gory i troche z boku.
   vec3 dn = N - Ng; E *= clamp(1. + dn.y * .75 + dot(dn, vec3(.38, 0., .55)), .35, 1.7);
 #endif

@@ -1,16 +1,21 @@
 // Ktore sale ma jaka elektrownia i jak lacza sie drzwiami. Mapy swiatla zaleza tylko od bryly, wiec kilka typow moze miec te sama.
+// Korytarz biegnie za elektrownia, wzdluz osi rysunku: x rosnie w prawo na schemacie, a +z to przod, skad oglada sie rysunek. Hale sa z przodu, w kolejnosci ze schematu, nastawnia z tylu.
 /** Drzwi korytarza; `do` to klucz sali albo 'teren'. */
 const W = {
-  teren: { do: 'teren', koniec: -1, w: 1.7, h: 2.3, napis: 'WYJŚCIE NA TEREN', styl: 'wyjscie' }, maszynownia: { do: 'maszynownia', x: 5, z: 1, w: 1.9, h: 2.4, napis: 'HALA TURBIN' }, sterownia: { do: 'sterownia', x: 10.5, z: -1, w: 1.4, h: 2.1, napis: 'NASTAWNIA' },
-  reaktor: { do: 'reaktor', x: 24, z: -1, w: 1.7, h: 2.3, napis: 'HALA REAKTORA', styl: 'radio' }, sluza: { do: 'sluza', x: 24, z: -1, w: 1.3, h: 2.15, napis: 'POD KOPUŁĘ', styl: 'radio' }, basen: { do: 'basen', x: 17, z: -1, w: 1.7, h: 2.3, napis: 'BASEN PALIWOWY', styl: 'radio' },
+  teren: { do: 'teren', koniec: 1, w: 1.7, h: 2.3, napis: 'WYJŚCIE NA TEREN', styl: 'wyjscie' }, maszynownia: { do: 'maszynownia', x: 24, z: 1, w: 1.9, h: 2.4, napis: 'HALA TURBIN' }, sterownia: { do: 'sterownia', x: 18.5, z: -1, w: 1.4, h: 2.1, napis: 'NASTAWNIA' },
+  reaktor: { do: 'reaktor', x: 9, z: 1, w: 1.7, h: 2.3, napis: 'HALA REAKTORA', styl: 'radio' }, sluza: { do: 'sluza', x: 13.5, z: 1, w: 1.3, h: 2.15, napis: 'POD KOPUŁĘ', styl: 'radio' }, basen: { do: 'basen', x: 5, z: 1, w: 1.7, h: 2.3, napis: 'BASEN PALIWOWY', styl: 'radio' },
 };
 const KORYTARZE = { a: ['teren', 'maszynownia', 'sterownia', 'reaktor'], b: ['teren', 'maszynownia', 'sterownia', 'basen', 'sluza'], c: ['teren', 'sterownia', 'reaktor'] };
 /** Hala reaktora kazdego typu: plik, funkcja, dane i mapa. */
 const HALE = {
   rbmk: ['rbmk', 'halaRbmk', {}, 'rbmk'], bwr: ['bwr', 'halaBwr', {}, 'bwr'], heavy: ['ciezka', 'halaCandu', {}, 'candu'], pebble: ['kule', 'halaKul', {}, 'kule'], pool: ['otwarty', 'halaBasenowa', {}, 'otwarty'], test: ['otwarty', 'halaMala', {}, 'maly'],
 };
-/** `turbina`: czy ta elektrownia w ogole ja ma. */
-export function plan(kind, moc, turbina = true) {
+/** Po ktorej stronie reaktora stoi turbina na rysunku: 1 na prawo, -1 na lewo. */
+export const strona = L => { const x = k => { const i = L.items.find(q => q.kind === k); return i && (i.b[0] + i.b[2]) / 2; }, r = x('vessel') ?? x('core'), t = x('turbine'); return r !== undefined && t < r ? -1 : 1; };
+/** W tych brylach para wychodzi w strone przeciwna niz na rysunku, wiec stoja odbite. */
+const ODWROTNE = new Set(['pebble', 'test']);
+/** `turbina`: czy ta elektrownia w ogole ja ma; `strona`: 1, gdy na rysunku stoi na prawo od reaktora, -1, gdy na lewo. Wtedy odbity jest caly uklad (`Pokoj`). */
+export function plan(kind, moc, turbina = true, strona = 1) {
   // Okret to przedzial maszynowy i centrala: nie ma korytarza, budynkow ani terenu. Miedzy nimi przechodzi sie przez grodz, ze sciemnieniem.
   if (kind === 'sub') return { reaktor: { plik: 'okret', fn: 'przedzial', o: {}, mapa: 'okret' }, sterownia: { plik: 'zaslepka', fn: 'zaslepka', o: { siatka: { gest: 14 } }, mapa: 'zaslepka', obcy: true, wyjscie: ['reaktor', 'grodz'] } };
   const out = {}, k = kind === 'pwr' ? 'b' : turbina ? 'a' : 'c', N = moc < 260 ? 1 : Math.min(4, Math.max(2, Math.round(moc / 350)));
@@ -19,6 +24,7 @@ export function plan(kind, moc, turbina = true) {
   out.sterownia = { plik: 'zaslepka', fn: 'zaslepka', o: { siatka: { gest: 14 } }, mapa: 'zaslepka', obcy: true };
   if (kind === 'pwr') { const petle = moc > 1200 ? 4 : 3; out.basen = { plik: 'basen', fn: 'halaPaliwa', o: {}, mapa: 'basen' }; out.sluza = { plik: 'kopula', fn: 'sluza', o: { siatka: { gest: 24, bok: 1024 } }, mapa: 'sluza' }; out.reaktor = { plik: 'kopula', fn: 'kopula', o: { petle, siatka: { gest: 8 } }, mapa: `kopula-${petle}` }; }
   else { const [plik, fn, o, mapa] = HALE[kind] ?? HALE.rbmk; out.reaktor = { plik, fn, o, mapa }; }
+  for (const [s, q] of Object.entries(out)) q.odbita = !q.obcy && strona < 0 !== (s === 'reaktor' && ODWROTNE.has(kind));
   return out;
 }
 /** Wszystkie mapy do wypieczenia: nazwa -> z czego powstaje. */

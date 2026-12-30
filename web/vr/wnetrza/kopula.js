@@ -32,7 +32,7 @@ const wspornik = (f, L, { h = 0.3, m = M.wsp, g = 0.05 } = {}) => { f.box([-0.09
 /** Drabina z koszem: obrecze kosza trzymaja sie bocznych listew. */
 const drab = (f, H) => { drabina(f, H, { m: M.konstr }); f.drobne(() => { for (let y = 2.3; y <= H + 0.9; y += 0.8) for (const s of [-1, 1]) f.box([s * 0.285 - 0.05, y, 0.17], [s * 0.285 + 0.05, y + 0.04, 0.2], M.konstr); }); };
 /** Napis malowany prosto na blasze: nie rzuca cienia na to, na czym jest. Na walcu o osi pionowej kazda litera przylega osobno. */
-const malowany = (f, ...a) => f.poza(() => f.napis(...a)), naWalcu = (f, s, r, y, a, h) => { const l = [...s].map(c => h * ({ W: 0.92, '-': 0.5 }[c] ?? 0.66)); let x = -l.reduce((p, q) => p + q) / 2; [...s].forEach((c, i) => { x += l[i] / 2; f.at([0, 0, 0], () => malowany(f, c, [0, y, r + 0.015], [0, 0, 1], h, h, 'szablon'), { yaw: a + x / r }); x += l[i] / 2; }); };
+const malowany = (f, ...a) => f.poza(() => f.napis(...a)), naWalcu = (f, s, r, y, a, h) => { if (f.odbita) s = [...s].reverse().join(''); const l = [...s].map(c => h * ({ W: 0.92, '-': 0.5 }[c] ?? 0.66)); let x = -l.reduce((p, q) => p + q) / 2; [...s].forEach((c, i) => { x += l[i] / 2; f.at([0, 0, 0], () => malowany(f, c, [0, y, r + 0.015], [0, 0, 1], h, h, 'szablon'), { yaw: a + x / r }); x += l[i] / 2; }); };
 /** Bieg schodow: kazdy stopien lezy na katownikach przykreconych do policzkow. */
 const bieg = (f, H, w, o) => { schody(f, H, w, o); const n = Math.max(2, Math.round(H / 0.19)), s = H / n; f.rzadko(0.5, () => f.jak('katowniki' + n, () => { for (let i = 1; i <= n; i++) for (const q of [-1, 1]) f.box([0.26 * (i - 1) + 0.03, s * i - 0.07, q * (w / 2 - 0.05)], [0.26 * i - 0.03, s * i - 0.03, q * w / 2], B.szary, { bez: '+y' }); })); };
 /** Gasnica na uchwycie. */

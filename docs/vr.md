@@ -97,7 +97,7 @@ Zakładka **Sterowanie** jest taka sama na ekranie i w goglach: SCRAM, moc zadan
 |---|---|---|
 | SCRAM | wszędzie poza rakietą | pręty wchodzą, rdzeń gaśnie do ciepła powyłączeniowego |
 | Pęka rura przy reaktorze | PWR, CANDU, okręt | strumień pary i wody, mgła w obudowie, woda na dnie |
-| Pęka rura parowa | z turbiną | strumień pary w hali albo w obudowie |
+| Pęka rura parowa | z turbiną | strumień pary, kłęby pod dachem hali albo w obudowie i słupy z wentylatorów na dachu; im większy wyciek, tym więcej |
 | Pęka rura basenu | basen | woda ucieka z basenu |
 | Zawór bezpieczeństwa | BWR | bąble w wodzie na dnie obudowy |
 | Three Mile Island | PWR | zawór stabilizatora się zacina, woda ucieka, rdzeń się odsłania |
@@ -193,7 +193,7 @@ Moduł to `web/vr/sterownia.js`, a jego umowa ze stroną jest opisana na począt
 | Elektrownia | Co jest w środku |
 |---|---|
 | wszystkie lądowe z turbiną | hala turbin z galerią, zapasowym wirnikiem na stojakach i poziomem skraplacza, korytarz, nastawnia, teren i dach |
-| RBMK | hala z płytą z ruchomych klocków, maszyna do wymiany paliwa, basen |
+| RBMK | hala z płytą z ruchomych klocków, maszyna do wymiany paliwa, basen z kasetami wiszącymi pod wodą na belkach |
 | PWR | kopuła: zamknięty reaktor (pokrywa ze śrubami, osłona napędów, kanały powietrza i płyta nad nimi) w suchym basenie, pompy, wytwornice, stabilizator, suwnica, poziom rur pod posadzką, śluza |
 | BWR | piętro wymiany paliwa z basenem i osuszaczem na odkładni |
 | CANDU | czoło reaktora z 380 kanałami i maszyną do wymiany paliwa |
@@ -218,6 +218,8 @@ Własny projekt gracza dostaje sale według rodzaju reaktora, a ich wielkość w
 | gogle: palec albo koniec kontrolera | naciska przyrządy w nastawni |
 | gogle: B albo Y | tablica z miejscami i ustawieniami |
 
+**Na dachu** stoisz na niskim dachu obok elektrowni, tam, skąd w jednym kadrze mieszczą się budynki i chłodnia (`_taras` w `teren.js`). Z dachu samej hali chłodni nie widać, bo zasłania ją krawędź.
+
 Drzwi otwierają się same. Ściany, maszyny i barierki zatrzymują, schody działają. W goglach przy płynnym ruchu boki obrazu ciemnieją (można to wyłączyć), a kamera nigdy nie drga. Makieta z chwytaniem i powiększaniem zostaje jako drugi tryb: wraca do niej **Wróć do makiety**.
 
 **Nastawnia steruje grą.** W samej grze przycisk z pulpitu naciska ten sam przycisk, który jest w panelu obok rysunku (`src/app/reach.rs`), więc lekcje, zlecenia i dyżury blokują go tak samo.
@@ -234,11 +236,36 @@ Drzwi otwierają się same. Ściany, maszyny i barierki zatrzymują, schody dzia
 
 Na ekranie obraz drży krótko i lekko, a przy ustawieniu „mniej ruchu” wcale. W goglach kamera stoi: drżą tylko lampy, wskazówki i to, co leży. Nie ma błysków ani ludzi. Dawkomierz pokazuje przed wybuchem wartości z modelu, a po wybuchu RBMK wartości dla danego miejsca, wzorowane na pomiarach z Czarnobyla.
 
+### Układ jak na schemacie
+
+Kto zna rysunek 2D, ma od razu wiedzieć, gdzie jest. Korytarz biegnie więc z tyłu elektrowni, wzdłuż osi rysunku, a drzwi do hal są w tej samej kolejności co na schemacie. Nastawnia jest po drugiej stronie korytarza. Rzuty z góry: na górze tył, na dole przód, czyli strona, z której ogląda się rysunek.
+
+```
+PWR                    [ nastawnia ]
+  ═════════════════════════╧═══════════════════ wyjście na tyły
+  korytarz   ╤             ╤                ╤
+         [ basen ]─ ─( kopuła, śluza )─ ─[ hala turbin:  turbina → generator ]
+                                                              ╧ wejście od frontu
+
+RBMK, BWR, CANDU, HTR  [ nastawnia ]
+  ═════════════════════════╧═══════════════════ wyjście na tyły
+  korytarz        ╤                         ╤
+         [ basen, reaktor ]─ ─ ─ ─ ─ ─ ─ [ hala turbin:  turbina → generator ]
+                                                              ╧ wejście od frontu
+```
+
+- **Kto wychodzi z korytarza do hali, patrzy na rysunek od tyłu.** Reaktor ma po prawej, turbinę po lewej, a para płynie od reaktora do turbiny. W samych halach strony też się zgadzają: basen BWR i RBMK leży dalej od turbiny, w kopule PWR rury idą w stronę turbiny, a czoło CANDU jest z boku, bo kanały na rysunku są poziome.
+- **Projekt z turbiną po lewej** (`strona` w `plan.js`) dostaje cały układ odbity. Odbija się gotowa sala, a nie jej bryła (`odbita` w `pokoj.js`), więc światło zostaje to samo, a napisy i tarcze zegarów są czytelne. Tak samo, na stałe, odbite są hala HTR i mały reaktor, bo w ich bryłach para wychodziła w złą stronę.
+- **Na teren wychodzi się dwiema drogami.** Brama w ścianie z oknami hali turbin to brama z przodu makiety. Koniec korytarza to drzwi z tyłu, przy podjeździe za halą.
+- **Mapka „tu jesteś”** (`mapka.js`) ma te same budynki i maszyny co rysunek, a nad nimi, czyli z tyłu, korytarz i nastawnię. Strzałka pokazuje, gdzie stoisz i w którą stronę patrzysz. Dotknięcie części mapki przenosi do tej sali. Na dużym ekranie mapka leży w rogu i można ją schować, na telefonie jest w oknie **Miejsca**.
+
 ### Jak są zrobione sale
 
 - `web/vr/walk.js` prowadzi gracza, a `web/vr/wnetrza/` ma sale, napisy, dźwięk i gogle (`rece.js`). Pobiera się to dopiero przy pierwszym wejściu: do 7 MB razem z nastawniami, a jedna elektrownia potrzebuje tylko swoich sal.
 - Sala to zwykle jedna siatka zbudowana w kodzie (`forma.js`), podzielona na kawałki, z których każdy ma wersję bliską i daleką. Naraz rysuje się sala, w której stoisz, i ta za otwartymi drzwiami.
 - Światło jest wypieczone w Blenderze, osobno dla lamp zwykłych, awaryjnych i dnia: `python tools/blender/wnetrza/wypiek.py --probki 512 rbmk` (bez nazw: wszystkie sale). Mapa pasuje tylko do tej samej bryły, więc po zmianie sali trzeba ją wypiec od nowa. Bez tego konsola pokaże ostrzeżenie, a sala dostanie płaskie światło.
+- Każda mapa jest wyrównana do zadanej średniej jasności całej sali. Mały, mocno oświetlony basen w wielkiej hali wychodzi wtedy biały, więc sala podaje własną średnią: `cele: { basen: 0.075 }`. Po zmianie samych `cele` wystarczy spakować wypiek jeszcze raz, bez Blendera, jeśli jest `target/wypiek/<sala>-w.npz`.
+- Nocą w salach świecą tylko lampy: w halach reaktora mniej więcej połowa, w nastawni i maszynowni prawie wszystkie (`LAMPY` w `walk.js`). Jasność obrazu jest w salach stała, a nie taka jak na zewnątrz, gdzie nocą rośnie; podnosi się dopiero wtedy, gdy nocą zabraknie prądu.
 - Wypiek przyciemnia też styk: tam, gdzie słup, maszyna albo szafa stoi na posadzce, a rura leży przy ścianie. Bierze to z osobnego przebiegu w `piecz.py`. Napisy i kraty światła nie zasłaniają, inaczej szablon na kadłubie turbiny robił czarny prostokąt. Zmiana samego koloru nie zmienia bryły, więc nowego wypieku nie wymaga.
 - Nic nie wisi w powietrzu. `osprzet.js` ma wsporniki, stopy i zawiesia rur, stojaki przed słupami, półki pod koryta, a do tego kanały, bramę, odboje, rusztowanie, kładkę i stół warsztatowy, które dają skalę. Sala włącza na początku `f.mocno = true`: wtedy części wspólne z `czesci.js` (lampa awaryjna, gaśnica, hydrant, silnik, suwnica, wózek) same dostają podkładki, haki i koła na szynie. Bez tego zostają takie jak dawniej, więc sala, która jeszcze tego nie włączyła, nie wymaga nowego wypieku.
 - Pilnuje tego `python tools/film/wisi.py [sala ...]`. Buduje salę tą samą funkcją co gra, bez wypieku, i szuka części, których nic nie łączy z posadzką, ścianą ani stropem, oraz przęseł dłuższych niż 6 m. Podaje miejsce w sali i miejsce w kodzie. `--zdjecia` maluje winowajców na czerwono (`target/wisi`), `--przenika` szuka rur przebijających cudze bryły, a `--zdaleka --tol 0.04` sprawdza kształt uproszczony na daleki widok, bo z niego znikają drobne części, a z nimi czasem liny i koła. Kończy się błędem, gdy coś wisi.
@@ -500,7 +527,7 @@ W Chrome udającym telefon (360×780 ×3, zintegrowana karta AMD), z włączoną
 - Przy braku prądu gasną okna i lampy w halach. W AR przygasa też światło nad elektrownią.
 - Na telefonach nie ma przycisków VR i AR, bo obsługa zakłada gogle.
 - Okręt i statek są prostsze od elektrowni lądowych.
-- Spacer: rysunek projektu jest przekrojem i nie ma wymiarów wnętrz. Hale mają więc typowe wymiary dla danego reaktora i jego mocy, a nie wymiary z rysunku. Korytarz między nimi jest umowny.
+- Spacer: rysunek projektu jest przekrojem i nie ma wymiarów wnętrz. Hale mają więc typowe wymiary dla danego reaktora i jego mocy, a nie wymiary z rysunku. Korytarz między nimi jest umowny, ale kolejność i strony są z rysunku.
 - Turbina w środku ma obudowę, jak prawdziwa. Obraca się wał między jej częściami, a łopatki widać na zapasowym wirniku, który stoi obok.
 - W kopule pracującego PWR i przy czole CANDU człowiek nie może stać. W grze może.
 - Zniszczone wnętrza są uproszczone. Dziury, pożar i gruz widać w hali turbin i, przez pierwsze sekundy, w hali reaktora. Potem hala jest zamknięta, a ruinę ogląda się z terenu.

@@ -3,7 +3,7 @@
 Otwiera w Chrome bez okna strone 3D z target/web/vr (tools/web.sh vr), wchodzi do srodka prawdziwym kliknieciem, idzie
 klawiszami, wpada na sciane, przechodzi przez drzwi, odwiedza kazde miejsce z listy, mierzy klatke i liczbe wywolan,
 w nastawni sprawdza obwodki, podejscie do dalekiego przyrzadu i wylacza reaktor dwoma kliknieciami, a na koniec wywoluje burze
-i (w RBMK) wybuch, gdy gracz jest w srodku. Jedna elektrownia trwa ok. minuty. Konczy sie bledem przy pierwszej uwadze konsoli
+i (w RBMK) wybuch, gdy gracz jest w srodku. Jedna elektrownia trwa ok. minuty, a statek (8) jest pomijany, bo nie ma pomieszczen. Konczy sie bledem przy pierwszej uwadze konsoli
 albo gdy cos nie dziala. `zrzuty` to katalog na obrazy.
 Zmienna ANGLE=vulkan omija D3D11, ktory na karcie NVIDIA gubi czasem obraz przy wczytywaniu najwyzszej jakosci.
 Potrzebuje Chrome i biblioteki playwright (pip install playwright).
@@ -66,6 +66,10 @@ def visit(browser, port, n):
     page.goto(f"http://127.0.0.1:{port}/vr/?n={n}&pl")
     page.wait_for_function("window.diorama?.app?.plant?.layout && document.querySelector('#stan').hidden", timeout=60000)
     kind = page.evaluate("diorama.app.plant.layout.fuel")
+    if kind == "rocket":
+        print("pominiete: statek nie ma pomieszczen, wiec nie ma tam spaceru")
+        page.close()
+        return
     start = time.time()
     page.click("#wejdz")
     page.wait_for_function(f"{WALK}?.on && !{WALK}.wchodzi", timeout=60000)
@@ -83,7 +87,7 @@ def visit(browser, port, n):
     gone = ((a[1] - b[1]) ** 2 + (a[3] - b[3]) ** 2) ** 0.5
     check("klawisz W idzie", 0.8 < gone < 3.5, f"{gone:.2f} m")
     rooms = {q[0] for q in page.evaluate(f"{WALK}.lista()")}
-    corridor = "korytarz" if "korytarz" in rooms else at()[0]  # okret i statek maja same sale
+    corridor = "korytarz" if "korytarz" in rooms else at()[0]  # okret ma same sale
     # Do sciany: po czterech sekundach biegu gracz stoi w miejscu i nadal jest na podlodze.
     page.evaluate(f"{WALK}.skocz('{corridor}')")
     time.sleep(0.6)
@@ -95,18 +99,19 @@ def visit(browser, port, n):
     page.keyboard.up("ShiftLeft")
     b = at()
     check("sciana zatrzymuje", b[0] != corridor or abs(a[1] - b[1]) + abs(a[3] - b[3]) < 6, f"{b[0]}")
-    worst = [0, 0, 0]
+    worst, slow = [0, 0, 0], ""
     for room, spot, *_ in page.evaluate(f"{WALK}.lista()"):
         page.evaluate(f"{WALK}.skocz('{room}', '{spot}')")
         time.sleep(0.55)
         cost = page.evaluate(COST)
+        slow = f"{room}/{spot}" if cost[0] > worst[0] else slow
         worst = [max(x, y) for x, y in zip(worst, cost)]
         if at()[0] != room:
             check(f"miejsce {room}/{spot}", False)
         if OUT:
             print(f"      {room}/{spot}: {cost[0]:.1f} ms, {cost[1]} wywolan, {cost[2] // 1000} tys. trojkatow")
             page.screenshot(path=str(OUT / f"{kind}-{room}-{spot}.jpg"), type="jpeg", quality=88)
-    check("wszystkie miejsca z listy", worst[1] < 150, f"najgorzej {worst[0]:.1f} ms, {worst[1]} wywolan, {worst[2] // 1000} tys. trojkatow")
+    check("wszystkie miejsca z listy", worst[1] < 150, f"najgorzej {worst[0]:.1f} ms ({slow}), {worst[1]} wywolan, {worst[2] // 1000} tys. trojkatow")
     page.evaluate(f"{WALK}.skocz('sterownia')")
     time.sleep(0.8)
     marks = lambda: page.evaluate(f"{WALK}.pokoj.s.hall.meshes.dziala.visible && {WALK}.pokoj.s.hall.meshes.dziala.geometry.instanceCount")

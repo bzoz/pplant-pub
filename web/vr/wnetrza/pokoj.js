@@ -9,30 +9,38 @@ import { many } from '../chunks.js';
 import { offscreen } from '../look.js';
 import { tier } from '../tier.js';
 
-const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), OBROT = new THREE.Matrix4();
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), OBROT = new THREE.Matrix4(), LUSTRO = new THREE.Matrix4().makeScale(-1, 1, 1);
 let puste = null; const biel = () => puste ??= (() => { const t = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1); t.needsUpdate = true; return t; })();
 /** Mapy swiatla lezace obok kodu: nazwa -> {h, suma, zakres, sred}. Wczytuje je pierwsza sala. */
 let spis = null; export const mapy = async () => spis ??= await fetch(new URL('./swiatlo/spis.json', import.meta.url)).then(r => r.ok ? r.json() : {}).catch(() => ({}));
 
 /** Buduje bryle sali. To samo wywoluje skrypt, ktory wysyla ja do Blendera. */
-export function bryla(buduj, o, { gest = 9, bok = 2048 } = {}) { const f = new Forma({ gest, bok }), d = buduj(f, o); f.uloz(); return { f, d }; }
+export function bryla(buduj, o, { gest = 9, bok = 2048, odbita = false } = {}) { const f = new Forma({ gest, bok }); f.odbita = odbita; const d = buduj(f, o); f.uloz(); return { f, d }; }
 
 export class Pokoj {
-  constructor(renderer, klucz, buduj, o, { mapa = klucz, dane }) { Object.assign(this, { renderer, klucz, buduj, o, mapa, dane, root: new THREE.Group(), ruchome: [], ready: false }); this.root.matrixAutoUpdate = false; this.f = new THREE.Frustum(); this.m = new THREE.Matrix4(); this.oko = V(); }
+  constructor(renderer, klucz, buduj, o, { mapa = klucz, dane, odbita = false }) { Object.assign(this, { renderer, klucz, buduj, o, mapa, dane, odbita, root: new THREE.Group(), ruchome: [], ready: false }); this.root.matrixAutoUpdate = false; this.f = new THREE.Frustum(); this.m = new THREE.Matrix4(); this.oko = V(); }
   async wczytaj() {
-    const { f, d } = bryla(this.buduj, this.o, this.o.siatka); this.d = d; this.mury = f.mury; this.podlogi = f.podlogi; this.koguty = f.koguty ?? []; const s = (await mapy())[this.mapa], dobra = s && s.suma === suma(f);
+    const { f, d } = bryla(this.buduj, this.o, { ...this.o.siatka, odbita: this.odbita }); this.d = d; this.mury = f.mury; this.podlogi = f.podlogi; this.koguty = f.koguty ?? []; const s = (await mapy())[this.mapa], dobra = s && s.suma === suma(f);
     if (s && !dobra) console.warn(`Mapa swiatla ${this.mapa} jest od innej bryly: ${s.suma} zamiast ${suma(f)}. Wypiecz ja od nowa (tools/blender/wnetrza).`);
     const adres = k => new URL(`./swiatlo/${this.mapa}-${k}.webp`, import.meta.url), [a, b] = dobra ? await Promise.all([tekstura(adres('a'), { max: tier.phone ? 1024 : undefined }), zloz(this.renderer, adres('b'), { max: tier.phone ? 512 : undefined })]) : [biel(), biel()];
     this.u = sala({ a, b, zakres: dobra ? s.zakres : [4, 0], pud: d.pud, srodek: d.srodek, sred: dobra ? s.sred : 0.5, basen: d.basen }); this.u.uOko = { value: new THREE.Matrix4() }; Object.assign(this.u, d.uniforms); this.wlasne = dobra ? [a, b] : [];
-    const ark = arkusz(f.napisy, { max: (co, v) => v || zakres(co, this.dane), zone: (co, p, q) => granica(co, p, q), tablica: () => this.dane.tablica() }), N = f.kosze.napisy; f.napisy.forEach((q, i) => { const [u0, v0, u1, v1] = ark.miejsca[i]; N.U.set([u0, v0, u1, v0, u1, v1, u0, v1], 8 * i); }); this.ark = ark.t;
+    const ark = arkusz(f.napisy, { max: (co, v) => v || zakres(co, this.dane), zone: (co, p, q) => granica(co, p, q), tablica: () => this.dane.tablica() }), N = f.kosze.napisy; f.napisy.forEach((q, i) => { let [u0, v0, u1, v1] = ark.miejsca[i]; if (this.odbita) [u0, u1] = [u1, u0]; N.U.set([u0, v0, u1, v0, u1, v1, u0, v1], 8 * i); }); this.ark = ark.t;
     this.swieci = new Set(f.lampy.map(l => G[l.zestaw])); for (const k of Object.values(f.kosze)) for (let i = 0; i < k.n; i++) this.swieci.add(k.S[4 * i] >> 4);
     const g = f.gotowe(f.wys); this.siatki = []; for (const [k, q] of Object.entries(g)) {
       if (k === 'ruchome') { const m = new THREE.Mesh(q.g, material('ruchome', this.u)); m.frustumCulled = false; this.root.add(m); this.ruchome.push(m); continue; }
       const m = many(new THREE.Mesh(q.g, material(k, this.u, k === 'napisy' ? { uniforms: { uNapisy: { value: ark.t } } } : { defines: d.defines })), 2 * q.list.length); m.frustumCulled = false; m.renderOrder = { stale: 0, krata: 1, napisy: 2, szklo: 3 }[k] ?? 0; m.userData.list = q.list.map(c => ({ ...c, box: new THREE.Box3(V(...c.lo), V(...c.hi)) })); m.onBeforeRender = (r, s, c) => this._wybierz(m, c); this.root.add(m); this.siatki.push(m); this.trojkaty = (this.trojkaty ?? 0) + q.trojkaty;
     }
     if (d.basen) { const [x0, z0, x1, z1] = d.basen.brzegi, m = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0).rotateX(-Math.PI / 2).translate((x0 + x1) / 2, d.basen.y, (z0 + z1) / 2), woda(this.u)); m.renderOrder = 2; this.tafla = m; this.root.add(m); }
-    this._zegary(f.zywe); d.gotowe?.(this); this.ready = true; f.kosze = null; return this;
+    this._zegary(f.zywe); d.gotowe?.(this); if (this.odbita) this._odbij(d); this.ready = true; f.kosze = null; return this;
   }
+  /** Odbita sala (lewo za prawo) rysuje sie z ta sama bryla i mapa swiatla, tylko z macierza odbicia, a napisy i tarcze wracaja na swoja strone. To, czego dotyka gracz, jest tu odbite naprawde. */
+  _odbij(d) {
+    const x = q => [-q[0], q[1], q[2]]; d.drzwi = Object.fromEntries(Object.entries(d.drzwi).map(([k, q]) => [k, { ...q, pos: x(q.pos), n: x(q.n) }])); d.miejsca = Object.fromEntries(Object.entries(d.miejsca).map(([k, q]) => [k, { ...q, pos: x(q.pos), yaw: -q.yaw, ...q.nad && { nad: x(q.nad) } }]));
+    d.pud = [[-d.pud[1][0], d.pud[0][1], d.pud[0][2]], [-d.pud[0][0], d.pud[1][1], d.pud[1][2]]]; if (d.para) d.para = d.para.map(l => l.map(x)); for (const m of this.mury) { m.x = -m.x; if (!m.r) m.s = -m.s; }
+    for (const q of this.podlogi) { q.x = -q.x; if (q.r) q.bez = q.bez?.map(b => [-b[2], b[1], -b[0], b[3]]); else if (q.os === 'z') q.s = -q.s; else q.c = -q.c; }
+  }
+  /** Punkt z ukladu gracza w ukladzie bryly: tak licza skutki awarii, ktore znaja polozenia maszyn. */
+  tam(p) { return this.odbita ? V(-p.x, p.y, p.z) : p; }
   /** Zakresy trojkatow dla kamery: z bliska wszystkie, dalej bez drobiazgow, a daleko uproszczone. W goglach raz na klatke dla obu oczu. */
   _wybierz(mesh, camera) {
     const { f, m, oko } = this, xr = this.renderer.xr; if (xr.isPresenting && !this.zdjecie) { if (mesh.userData.klatka === this.klatka) return; mesh.userData.klatka = this.klatka; camera = xr.getCamera(); }
@@ -47,12 +55,12 @@ export class Pokoj {
   }
   /** Rzeczy zywe: `S` to stan z symulacji. Zegary maja bezwladnosc. */
   zyj(S, dt) {
-    if (!this.ready) return; const drzy = Math.max(S[82], 3 * (this.drzy ?? 0)); if (this.wsk) { let rusza = false; this.zegary.forEach((z, i) => { const w = Math.min(1.06, Math.max(-0.02, (liczba(z.co, S, this.dane) - z.min) / (z.max - z.min))) + (drzy > 0.02 ? 0.035 * drzy * Math.sin(stan.uCzas.value * 29 + 1.7 * i) : 0); z.v = z.v === null ? w : z.v + (w - z.v) * (1 - Math.exp(-dt * 4)); if (Math.abs(z.v - (z.juz ?? 9)) < 4e-4) return; z.juz = z.v; rusza = true; this.wsk.setMatrixAt(i, this.m.multiplyMatrices(z.m, OBROT.makeRotationZ(-Math.PI * (0.75 + 1.5 * z.v)))); }); if (rusza) this.wsk.instanceMatrix.needsUpdate = true; }
+    if (!this.ready) return; const drzy = Math.max(S[82], 3 * (this.drzy ?? 0)); if (this.wsk) { let rusza = false; this.zegary.forEach((z, i) => { const w = Math.min(1.06, Math.max(-0.02, (liczba(z.co, S, this.dane) - z.min) / (z.max - z.min))) + (drzy > 0.02 ? 0.035 * drzy * Math.sin(stan.uCzas.value * 29 + 1.7 * i) : 0); z.v = z.v === null ? w : z.v + (w - z.v) * (1 - Math.exp(-dt * 4)); if (Math.abs(z.v - (z.juz ?? 9)) < 4e-4) return; z.juz = z.v; rusza = true; this.wsk.setMatrixAt(i, this.m.multiplyMatrices(z.m, OBROT.makeRotationZ((this.odbita ? 1 : -1) * Math.PI * (0.75 + 1.5 * z.v)))); }); if (rusza) this.wsk.instanceMatrix.needsUpdate = true; }
     if (this.d.wal) for (const m of this.ruchome) { m.position.set(...this.d.wal); if (S[82] > 0.02) m.position.y += 0.02 * S[82] * Math.sin(S[6]); m.rotation.x = S[6] % (2 * Math.PI); } this.d.zyj?.(S, dt, this);
   }
   /** Wysokosc lustra wody w basenie. */
   lustro(y) { if (Math.abs(this.u.uLustro.value.x - y) < 0.002) return; this.u.uLustro.value.x = y; if (this.tafla) this.tafla.position.y = y - this.d.basen.y; }
-  ustaw(macierz) { this.root.matrix.copy(macierz); this.root.matrixWorldNeedsUpdate = true; }
+  ustaw(macierz) { this.root.matrix.copy(macierz); if (this.odbita) this.root.matrix.multiply(LUSTRO); this.root.matrixWorldNeedsUpdate = true; }
   /** Raz na klatke, zanim cokolwiek sie narysuje. */
   licz(klatka) { this.klatka = klatka; this.u.uDruga.value = druga(this.swieci); this.root.updateWorldMatrix(true, false); this.u.uOko.value.copy(this.root.matrixWorld).invert(); }
   /** Zdjecie sali we wszystkie strony: to, co odbija sie w posadzce i blasze. Robi sie je na nowo, gdy zmieni sie swiatlo. */

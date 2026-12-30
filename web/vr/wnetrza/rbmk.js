@@ -2,6 +2,7 @@
 import { kabina } from './wglad.js';
 import { farba, F, G, USE, TAU, vec, owal, okrag, random } from './forma.js';
 import { stojaki, coSlup, wspornik, przejscie } from './osprzet.js';
+import { wanna, NIERDZ, KASETA } from './paliwo.js';
 import { B, rurociag, kolnierz, zawor, barierka, sciana, pomost, schody, drabina, tabliczka, zegar, lampka, silnik, szafy, koryto, dzwon, swietlowka, awaryjna, kogut, wyjscie, gasnica, hydrant, telefon, beczka, skrzynia, wozek, kratownica, suwnica, futryna, sruby, hak } from './czesci.js';
 const PI = Math.PI;
 
@@ -9,7 +10,7 @@ export function halaRbmk(f, { klocki = true } = {}) {
   f.mocno = true;
   const X0 = -17, X1 = 29, Z = 12, H = 24, R = 7.4, dol = farba(0x7fa3b4, { tex: F.tynk, rough: 0.5, brud: 0.18 }), gora = farba(0xd8d8cc, { tex: F.tynk, rough: 0.65, brud: 0.24 }), ko = farba(0x8da1a8, { tex: F.gladki, rough: 0.5, brud: 0.4 }), plast = farba(0xa79f86, { tex: F.zywica, rough: 0.27, brud: 0.16 }), szara = farba(0x8f9697, { tex: F.gladki, rough: 0.42, metal: 0.35, brud: 0.5 }), maszyna = farba(0xb8bfc0, { tex: F.gladki, rough: 0.4, brud: 0.3 }), nieb = farba(0x3f7296, { tex: F.gladki, rough: 0.42, brud: 0.35 }), po = B.czerwony;
   // ---- Podloga z okragla plyta reaktora i basenem ----------------------------------------------------------------
-  const bas = { x0: 14.5, x1: 24.5, z0: -9.5, z1: -3.5, y: -1.0, D: -7 }, q = [[X0, -Z], [X1, -Z], [X1, Z], [X0, Z]]; f.at([0, 0, 0], () => f.slup(q.map(([x, z]) => [x, -z]), -0.5, 0, plast, { dziury: [okrag(0, 0, R + 0.35, 72), [[bas.x0, -bas.z0], [bas.x1, -bas.z0], [bas.x1, -bas.z1], [bas.x0, -bas.z1]]], bok: B.beton, d: 1.3, bez: '-z' }), { pitch: -PI / 2 });
+  const bas = { x0: 14.5, x1: 24.5, z0: -9.5, z1: -3.5, y: -0.6, D: -12.4 }, luz = 0.02, q = [[X0, -Z], [X1, -Z], [X1, Z], [X0, Z]]; f.at([0, 0, 0], () => f.slup(q.map(([x, z]) => [x, -z]), -0.5, 0, plast, { dziury: [okrag(0, 0, R + 0.35, 72), [[bas.x0 - luz, luz - bas.z0], [bas.x1 + luz, luz - bas.z0], [bas.x1 + luz, -luz - bas.z1], [bas.x0 - luz, -luz - bas.z1]]], bok: B.beton, d: 1.3, bez: '-z' }), { pitch: -PI / 2 });
   f.podloga(X0, -Z, bas.x0, Z, 0); f.podloga(bas.x1, -Z, X1, Z, 0); f.podloga(bas.x0, -Z, bas.x1, bas.z0, 0); f.podloga(bas.x0, bas.z1, bas.x1, Z, 0);
   f.obrot([[R + 0.02, -0.05], [R + 0.02, 0.004], [R + 0.36, 0.004], [R + 0.36, -0.05]], B.stal, { n: 96, na: -1, d: 0.6 }); f.drobne(() => { for (let i = 0; i < 96; i++) { const a = TAU * (i + 0.5) / 96; f.walec([(R + 0.19) * Math.cos(a), 0.004, (R + 0.19) * Math.sin(a)], [(R + 0.19) * Math.cos(a), 0.018, (R + 0.19) * Math.sin(a)], 0.022, B.sruba, { n: 6, d: 0.2 }); } });
   if (klocki) piatak(f, R);
@@ -19,9 +20,7 @@ export function halaRbmk(f, { klocki = true } = {}) {
   f.rzadko(0.3, () => { for (const z of [9.0, 10.2]) f.box([X0 + 1, 0, z], [X1 - 1, 0.002, z + 0.08], B.zolty, { bez: '-y' }); for (const z of [-10.9, -10.0]) f.box([X0 + 0.6, 0, z], [X1 - 0.6, 0.012, z + 0.07], B.stal, { bez: '-y' }); for (let k = 0; k < 6; k++) f.box([X0 + 2 + k * 1.02, 0, 4], [X0 + 2.98 + k * 1.02, 0.008, 6], B.ryfel, { bez: '-y' }); });
 
   // ---- Basen na zuzyte kasety -------------------------------------------------------------------------------------
-  { const { x0, x1, z0, z1, D } = bas, nb = farba(0xaab4b4, { tex: F.glazura, rough: 0.35, brud: 0.2 }), L = x1 - x0, S = z1 - z0; f.plyta([x0, D, z0], [L, 0, 0], [0, 0, S], [0, 1, 0], nb); for (const [z, n] of [[z0, 1], [z1, -1]]) f.plyta([x0, D, z], [L, 0, 0], [0, -D - 0.5, 0], [0, 0, n], nb); for (const [x, n] of [[x0, 1], [x1, -1]]) f.plyta([x, D, z0], [0, 0, S], [0, -D - 0.5, 0], [n, 0, 0], nb);
-    f.rzadko(0.5, () => { for (let i = 0; i < 17; i++) f.dwuteownik([x0 + 0.5 + i * 0.56, -0.32, z0], [x0 + 0.5 + i * 0.56, -0.32, z1], 0.16, 0.09, B.stal, { t: 0.012 }); }); f.poza(() => { const c = f.plat(L, S, 0.2); for (let i = 0; i < 17; i++) for (let j = 0; j < 9; j++) if ((i * 7 + j * 5) % 4) f.na(c, (i + 0.5) / 17, (j + 0.5) / 9, () => f.walec([x0 + 0.5 + i * 0.56, D + 0.3, z0 + 0.45 + j * 0.62], [x0 + 0.5 + i * 0.56, -0.4, z0 + 0.45 + j * 0.62], 0.05, B.stal, { n: 10, kon: [] })); });
-    barierka(f, [[x0 - 0.3, 0, z0 - 0.3], [x1 + 0.3, 0, z0 - 0.3], [x1 + 0.3, 0, z1 + 0.3], [x0 - 0.3, 0, z1 + 0.3], [x0 - 0.3, 0, z0 - 0.3]], { m: po }); for (const [x, z, n] of [[x0 - 0.33, (z0 + z1) / 2, [-1, 0, 0]], [(x0 + x1) / 2, z1 + 0.33, [0, 0, 1]]]) tabliczka(f, 'ZUŻYTE PALIWO', [x, 0.8, z], n, 0.55, 0.55, 'radio'); f.lampa([(x0 + x1) / 2, D + 0.5, (z0 + z1) / 2], [0, 1, 0], L - 1, S - 1, 2, [1, 1, 1], 'basen'); }
+  basenWiszacy(f, bas, po);
 
   // ---- Sciany, slupy, dach ------------------------------------------------------------------------------------------
   const drz = { x: -13, w: 1.7, h: 2.3 }, H1 = 4.2, okna = [15.2, 18.4], KX = 6.5714; const sz = (z, n, dr) => { const c = (x, y, w, h, m, o) => f.plyta([x, y, z], [w, 0, 0], [0, h, 0], [0, 0, n], m, { uv: [x, y], ...o }); if (dr) { const a = drz.x - drz.w / 2, b = drz.x + drz.w / 2; c(X0, 0, a - X0, H1, dol); c(b, 0, X1 - b, H1, dol); c(a, drz.h, drz.w, H1 - drz.h, dol); } else c(X0, 0, X1 - X0, H1, dol); c(X0, H1, X1 - X0, okna[0] - H1, gora); c(X0, okna[1], X1 - X0, H - okna[1], gora);
@@ -47,9 +46,39 @@ export function halaRbmk(f, { klocki = true } = {}) {
   for (const x of [X0 + 7, X0 + 27]) kogut(f, [x, 3.5, -Z + 0.02], [0, 0, 1]);
   // Wentylacja pod sufitem.
   f.rzadko(0.4, () => { f.box([X0 + 0.5, 13.75, Z - 1.6], [X1 - 0.5, 14.85, Z - 0.5], B.oslona, { faza: 0.02 }); for (let i = 0; i <= 7; i++) wspornik(f, [X0 + KX * i, 13.75, Z - 0.55], [X0 + KX * i, 13.75, Z - 1.58], { h: 0.18, w: 0.12, m: ko }); for (let x = X0 + 3; x < X1 - 2; x += 4) f.box([x, 14.0, Z - 1.63], [x + 1.4, 14.55, Z - 1.6], B.ciemny, { bez: '+z' }); });
-  return { drzwi: { korytarz: { pos: [drz.x, 0, Z], n: [0, 0, -1], w: drz.w, h: drz.h } }, miejsca: { wejscie: { pos: [drz.x, 0, Z - 1.6], yaw: -0.5 }, plyta: { pos: [-5.5, 0, 6], yaw: -0.75 }, basen: { pos: [13.4, 0, -6.5], yaw: -PI / 2 } }, pud: [[X0, 0, -Z], [X1, H, Z]], srodek: [2, 6, 4], gotowe: p => { const m = kabina(4.1, 1.3); m.position.set(X0 + 0.3335, 2.1, 0); m.rotation.y = PI / 2; p.root.add(m); }, basen: { brzegi: [bas.x0, bas.z0, bas.x1, bas.z1], y: bas.y }, defines: { SKOK: 1 }, reaktor: true };
+  return { drzwi: { korytarz: { pos: [drz.x, 0, Z], n: [0, 0, -1], w: drz.w, h: drz.h } }, miejsca: { wejscie: { pos: [drz.x, 0, Z - 1.6], yaw: -0.5 }, plyta: { pos: [-5.5, 0, 6], yaw: -0.75 }, basen: { pos: [13.74, 0, -5.0], yaw: -1.3, pitch: -0.42 } }, pud: [[X0, 0, -Z], [X1, H, Z]], srodek: [2, 6, 4], cele: { basen: 0.075 }, gotowe: p => { const m = kabina(4.1, 1.3); m.position.set(X0 + 0.3335, 2.1, 0); m.rotation.y = PI / 2; p.root.add(m); }, basen: { brzegi: [bas.x0, bas.z0, bas.x1, bas.z1], y: bas.y, zar: ZARY }, defines: { SKOK: 1 }, reaktor: true };
 }
 
+/** Od tej glebokosci w dol kasety w basenie swieca: tu zaczyna sie paliwo. */
+const ZARY = -5.2;
+/**
+ * Basen przy reaktorze: w RBMK zuzyte kasety nie stoja na dnie, tylko wisza w wodzie. Kazda ma wlasna stalowa oslone na dlugim ciegle, a ciegla
+ * trzymaja belki, ktore leza na polkach wzdluz obu scian basenu. Swieci dolna czesc, tam gdzie jest paliwo.
+ */
+function basenWiszacy(f, b, po) {
+  const { x0, x1, z0, z1, D } = b, S = z1 - z0, stal = farba(0x8f999d, { tex: F.gladki, rough: 0.42, metal: 0.5, brud: 0.3 }), belka = farba(0xb9a24a, { tex: F.gladki, rough: 0.5, brud: 0.45 }), zar = farba(0x3f9bff, { tex: F.gladki, rough: 0.5, glow: 0.2, grupa: G.basen, brud: 0 }), blask = farba(0x2f8fff, { glow: 0.42, grupa: G.basen, brud: 0 }), Y = -0.3;
+  wanna(f, b);
+  // Polka z katownika na wspornikach: na niej leza konce belek.
+  f.rzadko(0.4, () => { for (const [z, s] of [[z0, 1], [z1, -1]]) { f.box([x0, Y - 0.02, z], [x1, Y, z + s * 0.16], stal, { bez: s > 0 ? '-z' : '+z' }); f.box([x0, Y - 0.16, z], [x1, Y - 0.02, z + s * 0.02], stal, { bez: s > 0 ? '-z+y' : '+z+y' }); f.drobne(() => { for (let i = 0; i <= 18; i++) f.at([x0 + 0.23 + i * 0.53, Y - 0.02, z + s * 0.02], () => f.slup([[0, 0], [0.13, 0], [0, -0.13]], -0.006, 0.006, stal, { d: 0.5 }), { yaw: s > 0 ? -PI / 2 : PI / 2 }); }); } });
+  const N = 9, nz = 17, x = i => x0 + 0.7 + i * (x1 - x0 - 1.4) / (N - 1), z = j => z0 + 0.52 + j * (S - 1.04) / (nz - 1), jest = random(11);
+  for (let i = 0; i < N; i++) {
+    f.rzadko(0.6, () => { f.dwuteownik([x(i), Y + 0.11, z0 + 0.004], [x(i), Y + 0.11, z1 - 0.004], 0.22, 0.13, belka, { t: 0.016 }); for (const q of [z0 + 0.08, z1 - 0.08]) f.box([x(i) - 0.11, Y, q - 0.05], [x(i) + 0.11, Y + 0.022, q + 0.05], stal, { bez: '-y' }); });
+    for (let j = 0; j < nz; j++) { const para = [-1, 1].filter(() => jest() < 0.88 || i === 4 && j === 8); if (!para.length) continue; f.at([x(i), Y, z(j)], () => {
+      f.jak('poprzeczka', () => f.box([-0.27, -0.035, -0.022], [0.27, 0, 0.022], stal), i === 4 && j === 8);
+      for (const s of para) f.at([s * 0.22, 0, 0], () => f.jak('wisi', () => {
+        f.walec([0, -1.62, 0], [0, -0.035, 0], 0.011, NIERDZ, { n: 6, kon: [] }); // cieglo
+        f.obrot([[0.03, -1.72], [0.03, -1.6], [0, -1.58]], KASETA, { n: 10 }); f.obrot([[0.07, -1.78], [0.07, -1.72], [0.03, -1.72]], KASETA, { n: 14 });
+        f.walec([0, ZARY, 0], [0, -1.78, 0], 0.062, KASETA, { n: 12, kon: [], d: 0.5 }); f.walec([0, D + 0.45, 0], [0, ZARY, 0], 0.062, zar, { n: 12, kon: [0], d: 0.3 });
+        f.drobne(() => { for (const h of [-2.9, -4.1]) f.walec([0, h - 0.03, 0], [0, h + 0.03, 0], 0.068, NIERDZ, { n: 12, d: 0.5 }); });
+      }, i === 4 && j === 8 && s < 0)); }); }
+  }
+  // Na dnie krata, ktora trzyma dolne konce w rowkach; miedzy nimi swieci woda.
+  f.rzadko(0.12, () => f.plyta([x0 + 0.3, D + 0.02, z0 + 0.3], [x1 - x0 - 0.6, 0, 0], [0, 0, S - 0.6], [0, 1, 0], blask));
+  const g = 0.42; barierka(f, [[x0 - g, 0, z0 - g], [x1 + g, 0, z0 - g], [x1 + g, 0, z1 + g], [x0 - g, 0, z1 + g], [x0 - g, 0, z0 - g]], { m: po });
+  // Znak wisi na dwoch hakach na poreczy i ma napis z obu stron.
+  for (const [p, n] of [[[x0 - g, 0, (z0 + z1) / 2], [-1, 0, 0]], [[(x0 + x1) / 2, 0, z1 + g], [0, 0, 1]]]) f.at(p, () => { tabliczka(f, 'ZUŻYTE PALIWO', [0, 0.78, 0.05], [0, 0, 1], 0.55, 0.55, 'radio', { tlo: B.szary }); f.napis('ZUŻYTE PALIWO', [0, 0.78, 0.036], [0, 0, -1], 0.54, 0.53, 'radio'); f.rzadko(0.5, () => { for (const q of [-0.18, 0.18]) f.box([q - 0.015, 1.04, 0.0], [q + 0.015, 1.1, 0.062], B.szary); }); }, { yaw: Math.atan2(n[0], n[2]) });
+  for (const [y, moc] of [[ZARY, 2], [D + 0.4, 1.5]]) f.lampa([(x0 + x1) / 2, y, (z0 + z1) / 2], [0, 1, 0], x1 - x0 - 1, S - 1, moc, [1, 1, 1], 'basen');
+}
 /** Plyta nad reaktorem: klocki 25 cm, kazdy przykrywa jeden kanal. Kolory mowia, co jest pod spodem. */
 function piatak(f, R) {
   const s = 0.25, n = Math.floor(R / s), c0 = farba(0x8d9294, { tex: F.gladki, rough: 0.44, metal: 0.55, brud: 0.6, grupa: 7 }), base = [0x8d9294, 0x868b8c, 0x959a9a, 0x7f8586, 0x9a9b95].map(q => farba(q, { tex: F.gladki, rough: 0.46, metal: 0.5, brud: 0.65, grupa: 7 })), kol = { r: farba(0xa93226, { tex: F.gladki, rough: 0.42, brud: 0.5, grupa: 7 }), g: farba(0x3c8a55, { tex: F.gladki, rough: 0.42, brud: 0.5, grupa: 7 }), y: farba(0xd0a52a, { tex: F.gladki, rough: 0.42, brud: 0.5, grupa: 7 }), b: farba(0x35699a, { tex: F.gladki, rough: 0.42, brud: 0.5, grupa: 7 }), w: farba(0xc9c8bd, { tex: F.gladki, rough: 0.5, brud: 0.5, grupa: 7 }) }, r = random(5);

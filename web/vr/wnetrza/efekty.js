@@ -1,4 +1,5 @@
 // Dym, para, pyl, plomienie, iskry i deszcz we wnetrzach. Kazdy strumien to jedno wywolanie rysowania, a tor kazdej czastki liczy karta.
+// Obustronne, bo w sali odbitej (lewo za prawo) karta widzi kazda plaszczyzne od drugiej strony.
 // Nic tu nie blyska: plomienie faluja lagodnie, a jasnosc zmienia sie najwyzej o kilka procent na sekunde.
 import * as THREE from 'three';
 import { Shader, tier } from '../tier.js';
@@ -18,7 +19,7 @@ export const jasno = p => Math.min(1.1, (p.u?.uSred.value ?? 0.5) * 1.5) * (0.06
 export class Kleby {
   constructor(n, w) {
     this.n = n = ile(n); const u = this.u = { uCzas: stan.uCzas, uSkad: { value: new THREE.Vector4() }, uV: { value: new THREE.Vector4() }, uR: { value: new THREE.Vector4() }, uT: { value: new THREE.Vector4() }, uBarwa: { value: new THREE.Color(1, 1, 1) }, uZar: { value: new THREE.Color(0, 0, 0) }, uAlfa: { value: 0 }, uIle: { value: 1 }, uTar: { value: new THREE.Vector4() }, uTarS: { value: new THREE.Vector4() } };
-    this.mesh = siatka(kwadraty(n), new Shader({ uniforms: u, transparent: true, depthWrite: false, vertexShader: /* glsl */`
+    this.mesh = siatka(kwadraty(n), new Shader({ uniforms: u, transparent: true, depthWrite: false, side: THREE.DoubleSide, vertexShader: /* glsl */`
 attribute vec4 aLos; uniform vec4 uSkad, uV, uR, uT; uniform float uCzas, uAlfa, uIle; varying vec3 vL; varying vec2 vK; varying float vA, vC, vT, vG;
 void main() { // uT: czas zycia, chwila startu (-1: bez konca), na jak dlugo rozklada sie start, sufit; uR: promien od, do, unoszenie, opor
   float T = uT.x * (.75 + .5 * aLos.w), s = uT.y < 0. ? fract(uCzas / T + aLos.x) * T : uCzas - uT.y - aLos.x * uT.z, t = s / T, a = aLos.y * 6.283, b = aLos.z * 6.283; vec3 kier = vec3(cos(a) * cos(b * .5), abs(sin(b)) * .7, sin(a) * cos(b * .5));
@@ -45,7 +46,7 @@ void main() { float r = dot(vK, vK); if (r > 1.) discard; float n = sz(vK * 2.1 
 export class Plomienie {
   constructor(l, { barwa = [1, 0.42, 0.10] } = {}) {
     const n = l.length, a = new Float32Array(4 * n), b = new Float32Array(n); l.forEach((q, i) => { a.set([q[0], q[1], q[2], q[3]], 4 * i); b[i] = q[4]; }); this.u = { uCzas: stan.uCzas, uSila: { value: 0 }, uBarwa: { value: new THREE.Color(...barwa) } };
-    this.mesh = siatka(kwadraty(n, { aGdzie: [a, 4], aWys: [b, 1] }), new Shader({ uniforms: this.u, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, vertexShader: /* glsl */`
+    this.mesh = siatka(kwadraty(n, { aGdzie: [a, 4], aWys: [b, 1] }), new Shader({ uniforms: this.u, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, vertexShader: /* glsl */`
 attribute vec4 aLos, aGdzie; attribute float aWys; uniform float uSila, uCzas; varying vec2 vQ; varying float vC, vA;
 void main() { vec3 p = aGdzie.xyz; vec4 e = modelViewMatrix * vec4(p, 1.); vec3 up = normalize((modelViewMatrix * vec4(0., 1., 0., 0.)).xyz), bok = normalize(cross(up, normalize(-e.xyz))); float k = .55 + .45 * uSila, h = aWys * k * (.9 + .1 * sin(uCzas * 1.9 + aLos.x * 6.)); vQ = vec2(position.x, position.y * .5 + .5); vC = aLos.x * 30.; vA = smoothstep(.5, 2.2, -e.z) * smoothstep(0., .12, uSila); e.xyz += bok * position.x * aGdzie.w * k + up * (vQ.y - .06) * h; gl_Position = vA < .004 ? vec4(2., 2., 2., 1.) : projectionMatrix * e; }`, fragmentShader: /* glsl */`
 uniform float uCzas; uniform vec3 uBarwa; varying vec2 vQ; varying float vC, vA; ${SZUM}
@@ -64,7 +65,7 @@ void main() {
 export class Iskry {
   constructor(n, w) {
     this.u = { uCzas: stan.uCzas, uSkad: { value: V() }, uV: { value: new THREE.Vector4() }, uT: { value: new THREE.Vector4(1.6, -1, 0.4, 0) }, uSila: { value: 0 } };
-    this.mesh = siatka(kwadraty(ile(n)), new Shader({ uniforms: this.u, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, vertexShader: /* glsl */`
+    this.mesh = siatka(kwadraty(ile(n)), new Shader({ uniforms: this.u, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, vertexShader: /* glsl */`
 attribute vec4 aLos; uniform vec3 uSkad; uniform vec4 uV, uT; uniform float uCzas, uSila; varying float vA, vT; varying vec2 vK;
 void main() { float T = uT.x * (.5 + aLos.w), s = uT.y < 0. ? fract(uCzas / T + aLos.x) * T : uCzas - uT.y - aLos.x * uT.z, a = aLos.y * 6.283, b = acos(1. - 2. * aLos.z); vec3 v = uV.xyz + vec3(sin(b) * cos(a), cos(b), sin(b) * sin(a)) * uV.w * (.4 + .6 * aLos.w); float o = (1. - exp(-s * .9)) / .9; vec3 p = uSkad + v * o - vec3(0., 4.4 * s * s, 0.), w = v * exp(-s * .9) - vec3(0., 8.8 * s, 0.);
   if (p.y < uT.w) { p.y = uT.w + .01; w = vec3(w.x, 0., w.z) * .1; } vec4 e = modelViewMatrix * vec4(p, 1.); vec3 d = (modelViewMatrix * vec4(w, 0.)).xyz; vec2 k = normalize(d.xy + 1e-4); float l = .012 + .018 * length(d.xy); vK = position.xy; vT = s / T; vA = uSila * step(0., s) * (1. - smoothstep(.5, 1., vT)) * smoothstep(.4, 1.2, -e.z); e.xy += k * position.x * l + vec2(-k.y, k.x) * position.y * max(.007, -e.z * .0009); gl_Position = vA < .01 || vT > 1. ? vec4(2., 2., 2., 1.) : projectionMatrix * e; }`, fragmentShader: `varying float vA, vT; varying vec2 vK; void main() { float f = (1. - vK.x * vK.x) * (1. - vK.y * vK.y) * vA; gl_FragColor = vec4(mix(vec3(2.6, 1.7, .7), vec3(1.5, .35, .05), vT) * f, 0.); ${FINISH} }` }), 8); this.ustaw(w);
@@ -79,7 +80,7 @@ export class Deszcz {
   constructor(kregi, { n = 1400, dno = 0, wiatr = 0.35, stozek = 2.6 } = {}) {
     n = ile(n); const suma = kregi.reduce((a, k) => a + k[4], 0), a = new Float32Array(4 * n); for (let i = 0; i < n; i++) { let q = Math.random() * suma, k = kregi[0]; for (const e of kregi) { if (q < e[4]) { k = e; break; } q -= e[4]; } const m = Math.max(1, Math.round(k[4])), t = Math.floor(Math.random() * m) / m * 2 * Math.PI; a.set([k[0] + Math.cos(t) * k[3], k[1], k[2] + Math.sin(t) * k[3], t], 4 * i); }
     this.u = { uCzas: stan.uCzas, uSila: { value: 0 }, uBarwa: { value: new THREE.Color(1, 1, 1) }, uDno: { value: new THREE.Vector2(dno, wiatr) }, uStoz: { value: stozek } };
-    this.mesh = siatka(kwadraty(n, { aGdzie: [a, 4] }), new Shader({ uniforms: this.u, transparent: true, depthWrite: false, vertexShader: /* glsl */`
+    this.mesh = siatka(kwadraty(n, { aGdzie: [a, 4] }), new Shader({ uniforms: this.u, transparent: true, depthWrite: false, side: THREE.DoubleSide, vertexShader: /* glsl */`
 attribute vec4 aLos, aGdzie; uniform float uCzas, uSila, uStoz; uniform vec2 uDno; varying vec2 vK; varying float vA, vJ;
 void main() { // Z dyszy woda leci stozkiem na boki, a po dwoch metrach spada juz pionowo z predkoscia graniczna.
   float H = aGdzie.y - uDno.x, T = H / 7.5, s = fract(uCzas / T * (.92 + .16 * aLos.y) + aLos.x) * T, b = aLos.z * 6.283, w = (1. - exp(-s * 1.6)) * uStoz * sqrt(aLos.w), y = 7.5 * s - 1.4 * (1. - exp(-s * 3.)); vec3 p = vec3(aGdzie.x + cos(b) * w, aGdzie.y - y, aGdzie.z + sin(b) * w), v = vec3(cos(b) * 4.2 * sqrt(aLos.w) * exp(-s * 1.6), -7.5, sin(b) * 4.2 * sqrt(aLos.w) * exp(-s * 1.6));
@@ -103,7 +104,7 @@ void main() { float bl = smoothstep(.0025, .0008, fwidth(vQ.x)), s = mix(.35, sm
 
 /** Osmalenie: ciemna plama o miekkim, poszarpanym brzegu w punkcie `p`, o normalnej `n` i polosiach `a`, `b`. */
 export function sadza(p, n, a, b, moc = 0.85, up = [0, 0, 1]) {
-  const m = siatka(new THREE.PlaneGeometry(2, 2), new Shader({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, uniforms: { uMoc: { value: moc }, uK: { value: new THREE.Vector3(p[0] * 3.1, a, b) } }, vertexShader: 'varying vec2 vQ; void main() { vQ = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }', fragmentShader: `uniform float uMoc; uniform vec3 uK; varying vec2 vQ; ${SZUM} mat2 ob(float a) { return mat2(cos(a), sin(a), -sin(a), cos(a)); } void main() { vec2 q = vQ * uK.yz; q += .35 * vec2(sz(ob(.9) * q * 1.1 + 3.), sz(ob(2.1) * q * 1.1 + 9.)); float n = sz(ob(.6) * q * .8 + uK.x) * .46 + sz(ob(1.9) * q * 1.7 - uK.x) * .28 + sz(ob(2.8) * q * 3.7) * .16 + sz(ob(4.) * q * 8.3) * .10, r = length(vQ), f = smoothstep(1.05, .2, r + (n - .5) * .85) * smoothstep(1., .7, r); /* Kazda skala szumu jest obrocona, zeby nie bylo widac jego kratki. */ gl_FragColor = vec4(vec3(.012, .010, .008), f * uMoc * (.75 + .25 * n)); }` }), 1);
+  const m = siatka(new THREE.PlaneGeometry(2, 2), new Shader({ transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, uniforms: { uMoc: { value: moc }, uK: { value: new THREE.Vector3(p[0] * 3.1, a, b) } }, vertexShader: 'varying vec2 vQ; void main() { vQ = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }', fragmentShader: `uniform float uMoc; uniform vec3 uK; varying vec2 vQ; ${SZUM} mat2 ob(float a) { return mat2(cos(a), sin(a), -sin(a), cos(a)); } void main() { vec2 q = vQ * uK.yz; q += .35 * vec2(sz(ob(.9) * q * 1.1 + 3.), sz(ob(2.1) * q * 1.1 + 9.)); float n = sz(ob(.6) * q * .8 + uK.x) * .46 + sz(ob(1.9) * q * 1.7 - uK.x) * .28 + sz(ob(2.8) * q * 3.7) * .16 + sz(ob(4.) * q * 8.3) * .10, r = length(vQ), f = smoothstep(1.05, .2, r + (n - .5) * .85) * smoothstep(1., .7, r); /* Kazda skala szumu jest obrocona, zeby nie bylo widac jego kratki. */ gl_FragColor = vec4(vec3(.012, .010, .008), f * uMoc * (.75 + .25 * n)); }` }), 1);
   const N = V(...n), u = V(...up).cross(N).normalize(); m.matrixAutoUpdate = false; m.matrix.makeBasis(u.clone().multiplyScalar(a), N.clone().cross(u).multiplyScalar(b), N).setPosition(...p); m.visible = true; return m;
 }
 

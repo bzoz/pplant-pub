@@ -165,7 +165,7 @@ export class Live extends Stage {
   again() { this.wish('again'); }
   fault(key) { this.wish(`fault ${key}`); }
   /** Gra mowi, co te guziki maja teraz pokazac. */
-  heard() { this.ctl = null; const { pace, news } = JSON.parse(this.post.desk); if (pace !== undefined) this.pace = this.plant.pace = pace; if (news !== this.said) { this.said = news; if (news && this.walk?.on) this.walk.hud.uwaga(news); } }
+  heard() { this.ctl = null; const { pace, news } = JSON.parse(this.post.desk); if (pace !== undefined) this.pace = this.plant.pace = pace; if (news !== this.said) { this.said = news; if (news && this.walk?.on) this.walk.hud.uwaga(news, true); } }
 
   // ---- Gogle -----------------------------------------------------------------------------------------------------
   /** Przegladarka nie rysuje strony, gdy gracz ma gogle, wiec to one daja klatki takze grze. */

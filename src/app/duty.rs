@@ -227,6 +227,26 @@ impl App {
         }
         if let Some(at) = go { d.send(at, p.time) }
     }
+    /// Czy prad zgadza sie z tym, czego chce miasto, albo ile zostalo do pomocy. I czy to dobrze (0), czy trzeba uwazac (1), czy jest zle (2).
+    pub(super) fn balance(d: &Shift, p: &Plant) -> (String, u8) {
+        // Po naglej awarii miasto ma prad skads indziej, a tu liczy sie czas do pomocy.
+        if let Some(c) = d.raging() { return (format!("{} {} min", tr("Pomoc za"), num((c.at + CRISIS - p.time).max(0.0) / 60.0, 0)), 1) }
+        if d.excused() { return (tr("Blok wyłączony").into(), 1) }
+        let gap = (d.given(p) - d.demand(p.time)) / d.full;
+        let far = gap.abs() > crate::shift::SLACK;
+        (tr(if !far { "W sam raz" } else if gap < 0.0 { "Za mało prądu" } else { "Za dużo prądu" }).into(), if far { 2 } else { 0 })
+    }
+    /// Pasek spaceru po elektrowni w 3D. Gdy nie liczy sie prad dla miasta, nie ma czego porownywac, a tablica burzy zostaje w grze.
+    pub(super) fn abroad(&self) -> Option<serde_json::Value> {
+        let r = self.run.as_ref()?;
+        let (d, p) = (r.shift.as_ref()?, &r.plant);
+        let (say, tone) = match d.storm.as_ref().filter(|q| q.board()) {
+            Some(q) if q.phase == crate::storm::Phase::Told => (format!("{} {} min", tr("Burza za"), num(((q.at - p.time) / 60.0).max(0.0).ceil(), 0)), 1),
+            Some(_) => (tr("Burza zerwała linie").to_string(), 1),
+            None => Self::balance(d, p),
+        };
+        Some(serde_json::json!({ "want": (!d.excused()).then(|| d.demand(p.time).round()), "given": d.given(p).round(), "both": d.pair.is_some(), "say": say, "tone": tone, "done": d.done }))
+    }
     fn chart(&self, k: &mut Ink, w: f32, h: f32, helm: Option<R>) {
         let s = self.scale;
         let Some(r) = &self.run else { return };
@@ -245,18 +265,14 @@ impl App {
         let (first, gap_y) = if flat { (28.0, 24.0) } else { (72.0, 28.0) };
         let want = d.demand(p.time);
         let given = d.given(p);
-        let gap = (given - want) / d.full;
-        // Po naglej awarii miasto ma prad skads indziej, a tu liczy sie czas do pomocy.
-        let help = d.raging().map(|c| (c.at + crate::shift::CRISIS - p.time).max(0.0) / 60.0);
-        let far = !d.excused() && gap.abs() > crate::shift::SLACK;
+        let (state, tone) = Self::balance(d, p);
+        let far = tone == 2;
         for (n, (name, v, c)) in [("Miasto chce", want, WANT), (if d.pair.is_some() { "Oba bloki" } else { "Dajesz" }, given, if far { RED } else { LINE })].into_iter().enumerate() {
             let y = y0 + (first + gap_y * n as f32) * s;
             k.text(x, y, tr(name), 17.0, Medium, WORK.sub);
             k.p.right(x + side - 14.0 * s, y, &format!("{} MW", num(v, 0)), 18.0 * s, Bold, c);
         }
-        let state = if !far { "W sam raz" } else if gap < 0.0 { "Za mało prądu" } else { "Za dużo prądu" };
-        let (state, c) = help.map_or((tr(state).to_string(), if far { RED } else { GREEN }), |m| (format!("{} {} min", tr("Pomoc za"), num(m, 0)), ACCENT));
-        let (state, c) = if help.is_none() && d.excused() { (tr("Blok wyłączony").to_string(), ACCENT) } else { (state, c) };
+        let c = [GREEN, ACCENT, RED][tone as usize];
         k.text(x, y0 + (first + 2.0 * gap_y + if flat { 4.0 } else { 0.0 }) * s, &state, 17.0, Bold, c);
         if d.heat.is_some() { k.p.right(x + side - 14.0 * s, y0 + (first + 2.0 * gap_y + if flat { 4.0 } else { 0.0 }) * s, &format!("{} °C", num(p.outdoor, 0)), 17.0 * s, Bold, if p.outdoor > 28.0 { ACCENT } else { WORK.sub }) }
         // --- wykres calej doby ---

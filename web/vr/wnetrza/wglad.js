@@ -6,8 +6,8 @@ import { FINISH } from '../look.js';
 import { stan } from './wyglad.js';
 
 const VERT = 'varying vec3 vQ, vE; uniform mat4 uTam; void main() { vQ = position; vE = (uTam * vec4(cameraPosition, 1.)).xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }';
-/** Swiat za progiem: to samo zdjecie okolicy, ktore widac przez okna hali turbin, obrocone tak, zeby na wprost bylo miasto. */
-const SWIAT = /* glsl */`uniform samplerCube uWidok; uniform float uWid; varying vec3 vQ, vE; void main() { vec3 d = normalize(vQ - vE), c = uWid > 0. ? textureLod(uWidok, vec3(d.x, d.y + .06, d.z), 0.).rgb : vec3(.10, .12, .15); gl_FragColor = vec4(c, 1.); ${FINISH} }`;
+/** Swiat za progiem: to samo zdjecie okolicy, ktore widac przez okna hali turbin, obrocone tak, zeby z tylu elektrowni (`uStrona` 1) na wprost bylo miasto, a z przodu (-1) to, co przed nia. */
+const SWIAT = /* glsl */`uniform samplerCube uWidok; uniform float uWid, uStrona; varying vec3 vQ, vE; void main() { vec3 d = normalize(vQ - vE), c = uWid > 0. ? textureLod(uWidok, vec3(d.x * uStrona, d.y + .06, d.z * uStrona), 0.).rgb : vec3(.10, .12, .15); gl_FragColor = vec4(c, 1.); ${FINISH} }`;
 /** Kabina: skrzynia 4,1 na 1,3 na 2,4 m za szyba. Sufit ze swietlowkami, sciana z szafami i zegarami, pulpit z lampkami. */
 const KABINA = /* glsl */`uniform vec3 uLampy, uAwaria; varying vec3 vQ, vE;
 float pud(vec2 p, vec2 a, vec2 b) { vec2 q = step(a, p) * step(p, b); return q.x * q.y; }
@@ -26,5 +26,5 @@ void main() {
 }`;
 
 const plansza = (w, h, frag) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new Shader({ vertexShader: VERT, fragmentShader: frag, uniforms: { ...stan, uTam: { value: new THREE.Matrix4() } } })); m.frustumCulled = false; m.onBeforeRender = () => m.material.uniforms.uTam.value.copy(m.matrixWorld).invert(); return m; };
-export const swiat = (w, h) => plansza(w, h, SWIAT);
+export const swiat = (w, h) => { const m = plansza(w, h, SWIAT); m.material.uniforms.uStrona = { value: 1 }; return m; };
 export const kabina = (w, h) => plansza(w, h, KABINA);

@@ -19,7 +19,7 @@ function niebo(R, y) {
 void main() { vec3 d = normalize(vD), k = floor(d * 90.), g = fract(d * 90.) - .5; float s = step(.985, h(k)) * smoothstep(.28, .02, length(g)); vec3 c = mix(vec3(.010, .015, .030), vec3(.36, .50, .72), uDzien.g * uDzien.g) * (.6 + .6 * max(d.y, 0.)) + s * vec3(.5, .55, .65) * (1. - uDzien.g); c += vec3(.55, .20, .06) * uZar * (.35 + .65 * exp(-abs(d.y) * 2.)); gl_FragColor = vec4(c, 1.); ${FINISH} }` })); m.position.y = y; m.frustumCulled = false; m.renderOrder = -1; m.userData.u = u; return m;
 }
 /** Wolne miejsca na posadzce, na ktore moze cos spasc. */
-const wolne = (sp, p, r, x0, x1, z0, z1, poza) => { for (let k = 0; k < 40; k++) { const X = mix(x0, x1, r()), Z = mix(z0, z1, r()); if (poza(X, Z)) continue; if (p.mury.some(m => { if (m.y0 > 1.5 || m.y1 < 0.1) return false; const u = X - m.x, v = Z - m.z; return m.r ? Math.hypot(u, v) < m.r + 0.4 : Math.abs(u * m.c + v * m.s) < m.hx + 0.4 && Math.abs(v * m.c - u * m.s) < m.hz + 0.4; })) continue; if (Math.abs(sp.podloga(X, Z, 0.1, p) ?? 9) > 0.03) continue; return [X, Z]; } return null; };
+const wolne = (sp, p, r, x0, x1, z0, z1, poza) => { for (let k = 0; k < 40; k++) { const X = mix(x0, x1, r()), Z = mix(z0, z1, r()); if (poza(X, Z)) continue; if (p.mury.some(m => { if (m.y0 > 1.5 || m.y1 < 0.1) return false; const u = (p.odbita ? -X : X) - m.x, v = Z - m.z; return m.r ? Math.hypot(u, v) < m.r + 0.4 : Math.abs(u * m.c + v * m.s) < m.hx + 0.4 && Math.abs(v * m.c - u * m.s) < m.hz + 0.4; })) continue; if (Math.abs(sp.podloga(p.odbita ? -X : X, Z, 0.1, p) ?? 9) > 0.03) continue; return [X, Z]; } return null; };
 /** Dach rozdarty nad punktem: poszarpany owal o polosiach `a`, `b`, z blacha odgieta do gory. */
 const dziuraDachu = ([x, y, z], a, b, dol) => ({ f: p => { const n = (szum3(p.x * 0.45 + 3, p.y * 0.4, p.z * 0.45) - 0.5) * 3.4 + (szum3(p.x * 1.7, p.y, p.z * 1.7) - 0.5) * 1.1; return Math.max((Math.hypot((p.x - x) / a, (p.z - z) / b) - 1) * Math.min(a, b) + n, dol - p.y); },
   gnij: (p, f) => { const k = Math.exp(-f / 0.9), g = szum3(p.x * 0.8 + 5, 1, p.z * 0.8); return p.add(V((p.x - x) * 0.05 * k, (g - 0.42) * 3.4 * k, (p.z - z) * 0.05 * k)); }, lo: [x - a - 3.4, dol, z - b - 3.4], hi: [x + a + 3.4, y + 0.3, z + b + 3.4], drobno: tier.light ? 0.62 : 0.46, pas: 2.6, grubo: 1.6, kopec: [0.25, 3] });
@@ -39,7 +39,7 @@ class Hala {
   }
   /** Dziury, a potem gruz i dym. Po kawalku, jeszcze zanim cokolwiek wybuchnie, zeby w najwazniejszej chwili obraz nie stanal. */
   *_praca() { this.wyrwy = []; for (const o of this._dziury()) { const w = new Wyrwa(this.p, o, false); this.wyrwy.push(w); while (!w.krok(0)) yield; } yield* this._buduj(); }
-  _otworz(v) { if (v && this.sp.tu === this.p.klucz) for (const o of this.lataja) o.omin(this.sp.p); if (this.g) this.g.visible = v; for (const w of this.wyrwy ?? []) v ? w.pokaz() : w.cofnij(); }
+  _otworz(v) { if (v && this.sp.tu === this.p.klucz) for (const o of this.lataja) o.omin(this.p.tam(this.sp.p)); if (this.g) this.g.visible = v; for (const w of this.wyrwy ?? []) v ? w.pokaz() : w.cofnij(); }
   dispose() { for (const w of this.wyrwy ?? []) w.dispose(); this.wyrwy = null; }
 }
 

@@ -255,3 +255,43 @@ fn rure_mozna_przeciagnac() {
     assert_eq!(a.tool, Tool::Pipe);
     let _ = std::fs::remove_dir_all(&a.folder);
 }
+
+/// Lekcja kaze nacisnac Uruchom: pulsuje tylko ten przycisk, a nie Sprawdz obok.
+#[test]
+fn obwodka_uruchom_nie_obejmuje_sprawdz() {
+    let green = elektrownia::paint::hex(0x5FD6A0);
+    let n = elektrownia::lesson::COURSES.iter().position(|c| c.name == "Brak prądu: RBMK i okręt").unwrap();
+    let mut a = phone("obwodka");
+    a.learn(n);
+    idle(&mut a, 3);
+    let s = a.scale;
+    let all: Vec<_> = a.paint().shapes.iter().filter(|q| q.geo[0] == 0.0 && q.geo[2] == 3.0 * s && q.col[..3] == green[..3] && q.ab[1] > TALL[1] - 100.0 * s).map(|q| q.ab).collect();
+    assert_eq!(all.len(), 1, "{all:?}");
+    let r = a.spot.expect("Uruchom");
+    assert!(all[0][0] < r[0] && all[0][2] > r[0] + r[2] && r[0] > 0.6 * TALL[0], "{r:?} {all:?}");
+    std::fs::remove_dir_all(&a.folder).unwrap();
+}
+
+/// Szuflada zaslania karte lekcji: pasek na dole wraca do niej jednym stuknieciem i sam nie robi tego, o co prosi krok.
+#[test]
+fn pasek_pod_szuflada_wraca_do_lekcji() {
+    let n = elektrownia::lesson::COURSES.iter().position(|c| c.name == "Brak prądu: RBMK i okręt").unwrap();
+    for english in [false, true] {
+        set_english(english);
+        let mut a = phone("powrot");
+        a.learn(n);
+        idle(&mut a, 2);
+        a.start();
+        a.message = None;
+        idle(&mut a, 5);
+        a.message = None;
+        drawer(&mut a, false);
+        let (b, at, auto) = (a.bubble.expect("pasek"), a.lesson.as_ref().unwrap().at, a.run.as_ref().unwrap().plant.auto);
+        assert!(b[1] + b[3] <= TALL[1] - 72.0 * a.scale && b[2] > 0.9 * TALL[0], "{b:?}");
+        finger(&mut a, [b[0] + b[2] / 2.0, b[1] + b[3] / 2.0], &[]);
+        idle(&mut a, 2);
+        assert!(!a.drawn() && a.lesson.as_ref().unwrap().at == at && a.run.as_ref().unwrap().plant.auto == auto);
+        std::fs::remove_dir_all(&a.folder).unwrap();
+    }
+    set_english(false);
+}

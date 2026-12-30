@@ -134,16 +134,16 @@ class Puffs {
     g.instanceCount = 0;
     const m = new Shader({ transparent: true, depthWrite: false, premultipliedAlpha: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, uniforms: own(), vertexShader: /* glsl */`
 attribute vec4 aP, aQ, aV; ${HEAD}
-varying vec2 vQ; varying vec4 vK; varying float vS; varying vec3 vC;
+varying vec2 vQ; varying vec4 vK; varying float vS; varying vec2 vL; varying vec3 vC;
 void main() {
   vec3 eye = (uInv * vec4(cameraPosition, 1.)).xyz, C = aP.xyz, f = normalize(eye - C), x, y; float L = aV.w;
   if (L > 0.) { y = aV.xyz - f * dot(aV.xyz, f); float l = length(y); y = l > .01 ? y / l : vec3(0., 1., 0.); x = cross(y, f); }
   else { x = normalize(cross(vec3(0., 1., 0.), f)); y = cross(f, x); float c = cos(aQ.z), s = sin(aQ.z); vec3 u = x * c + y * s; y = y * c - x * s; x = u; }
   vec3 P = C + x * position.x * aP.w + y * position.y * (aP.w + L);
   // Klab tuz przy oku nie zaslania calego widoku.
-  vQ = position.xy; vC = C + (x * position.x + y * position.y) * aP.w; vK = aQ; vK.y *= smoothstep(1.1, 3.2, distance(eye, C) / max(aP.w, 1.)); vS = fract(aQ.z * .37); gl_Position = projectionMatrix * modelViewMatrix * vec4(P, 1.);
+  vQ = position.xy; vC = C + (x * position.x + y * position.y) * aP.w; vK = aQ; vK.y *= smoothstep(1.1, 3.2, distance(eye, C) / max(aP.w, 1.)); vS = fract(aQ.z * .37); vL = L > 0. ? vec2(0., 1.) : aV.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(P, 1.);
 }`, fragmentShader: /* glsl */`
-${HEAD}${LIGHT} uniform vec3 uAir, uFireC; uniform vec4 uFire; varying vec2 vQ; varying vec4 vK; varying float vS; varying vec3 vC;
+${HEAD}${LIGHT} uniform vec3 uAir, uFireC; uniform vec4 uFire; uniform float uLamps; varying vec2 vQ; varying vec4 vK; varying float vS; varying vec2 vL; varying vec3 vC;
 void main() {
   int k = int(vK.x + .5); float d = length(vQ), a = vK.y, h = vK.w; vec4 o;
   if (k == ${WATER}) { float q = (1. - vQ.x * vQ.x) * (1. - vQ.y * vQ.y) * a; o = vec4(vec3(.50, .70, .92) * q, q * .8); }
@@ -162,7 +162,7 @@ void main() {
     if (e * a < .004) discard;
     float l = clamp(.55 + .32 * vQ.y - .2 * vQ.x + (n - .5) * .9, 0., 1.);
     if (k == ${FIRE}) { float q = e * a; vec3 c = mix(mix(vec3(.55, .05, .01), vec3(1., .30, .04), smoothstep(0., .5, h)), vec3(1., .74, .34), smoothstep(.45, 1., h * (.6 + .8 * n))); o = vec4(c * q * 1.05, q * .44); }
-    else { vec3 c = uAir * (k == ${STEAM} ? mix(vec3(.24, .29, .37), vec3(.90, .90, .89), l) : k == ${DUST} ? mix(vec3(.16, .14, .12), vec3(.52, .47, .40), l) : mix(vec3(.028, .026, .028), vec3(.27, .26, .26), l * l));
+    else { vec3 c = (uAir + vec3(.62, .54, .42) * uLamps * vL.x) * vL.y * (k == ${STEAM} ? mix(vec3(.24, .29, .37), vec3(.90, .90, .89), l) : k == ${DUST} ? mix(vec3(.16, .14, .12), vec3(.52, .47, .40), l) : mix(vec3(.028, .026, .028), vec3(.27, .26, .26), l * l));
       c += vec3(1., .26, .04) * h * (.35 + 1.1 * max(n - .35, 0.));
       // Dym nad pozarem swieci od dolu.
       if (uFire.w > 0.) { float f = max(1. - distance(uFire.xyz, vC) / (uFire.w > 1000. ? uFire.w - 700. : uFire.w * 1.1), 0.); c += uFireC * f * f * (.02 + .10 * (.5 - .5 * vQ.y) * (.4 + n)) * (k == ${STEAM} ? 1.6 : 1.); } float q = e * a; o = vec4(c * q, q); }
@@ -189,11 +189,11 @@ void main() {
       if (d[i + 6] >= d[i + 7]) { this.n--; if (k < this.n) d.copyWithin(i, WIDTH * this.n, WIDTH * (this.n + 1)); k--; continue; }
       const f = Math.exp(-q[1] * dt); for (let a = 3; a < 6; a++) d[i + a] *= f; d[i + 4] += (q[2] * d[i + 17] * q[1] - q[0]) * dt; if (d[i + 17] > 1) d[i + 3] += WIND * q[1] * dt * Math.min(1, Math.max(0, d[i + 1] - 500) / 900); d[i] += d[i + 3] * dt; d[i + 1] += d[i + 4] * dt; d[i + 2] += d[i + 5] * dt; d[i + 10] += d[i + 14] * dt;
       if (d[i + 1] > d[i + 15]) d[i + 6] = d[i + 7];
-      const c = this.cages[d[i + 11]], s = d[i + 8]; let low = 1;
+      const c = this.cages[d[i + 11]], soft = d[i + 9] <= SMOKE, s = d[i + 8] * (soft ? 1.1 + q[3] * d[i + 16] * d[i + 6] / d[i + 7] : 1); let low = 1;
       if (c) {
-        low = c.y0; const x = d[i] - c.x, z = d[i + 2], half = s * 0.5;
+        low = c.y0; const x = d[i] - c.x, z = d[i + 2], half = Math.min(s * (soft ? 0.64 : 0.5), (c.R ?? Math.min(c.D, (c.x1 - c.x0) / 2)) * 0.8), up = Math.min(s * (soft ? 0.6 : 0.5), (c.y1 - low) * 0.45);
         if (c.R) { const l = Math.hypot(x, z), m = c.R - half; if (l > m && d[i + 1] < c.y1) { const e = Math.max(m, 0) / l; d[i] = c.x + x * e; d[i + 2] = z * e; } } else if (d[i + 1] < c.y1) { d[i] = Math.min(c.x1 - half, Math.max(c.x0 + half, d[i])); d[i + 2] = Math.min(c.D - half, Math.max(half - c.D, z)); }
-        if (!c.open && d[i + 1] > c.y1 - half) { d[i + 1] = c.y1 - half; d[i + 4] *= 0.4; }
+        if (!c.open && d[i + 1] > c.y1 - up) { d[i + 1] = c.y1 - up; const v = d[i + 4]; if (soft && v > 30) { d[i + 3] += 0.7 * v * Math.cos(d[i + 10]); d[i + 5] += 0.7 * v * Math.sin(d[i + 10]); } d[i + 4] *= 0.4; }
       }
       if (d[i + 1] < low) { d[i + 1] = low; if (q[0]) { d[i + 3] *= 0.4; d[i + 5] *= 0.4; d[i + 4] = Math.abs(d[i + 4]) * 0.25; d[i + 6] += dt * 3; } }
     }
@@ -205,9 +205,9 @@ void main() {
     order.sort((a, b) => key[b] - key[a]);
     order.forEach((k, n) => {
       const i = WIDTH * k, t = d[i + 6] / d[i + 7], kind = d[i + 9], q = NATURE[kind], c = this.cages[d[i + 11]], cut = c ? shared.uCut.value[c.group] : 1e6;
-      const fade = kind === GLOW ? Math.sin(Math.PI * t) : kind === BLAZE ? Math.min(1, t * 14) * (1 - t ** 3) : kind === FIRE || kind === SPARK ? 1 - t * t : kind === WATER || kind === CHIP || kind === BUBBLE ? Math.min(1, 6 * (1 - t)) : Math.min(1, t * 9) * (1 - t) ** 1.2, size = d[i + 8] * (1 + q[3] * t * d[i + 16]);
+      const fade = kind === GLOW ? Math.sin(Math.PI * t) : kind === BLAZE ? Math.min(1, t * 14) * (1 - t ** 3) : kind === FIRE || kind === SPARK ? 1 - t * t : kind === WATER || kind === CHIP || kind === BUBBLE ? Math.min(1, 6 * (1 - t)) : Math.min(1, Math.max(t * 9, kind === STEAM ? 11 * d[i + 6] : 0)) * (1 - t) ** 1.2, size = d[i + 8] * (1 + q[3] * t * d[i + 16]);
       P.array.set([d[i], d[i + 1], Math.min(d[i + 2], cut + 1), size], 4 * n); Q.array.set([kind, fade * d[i + 13] * (cut < -c?.R ? 0 : 1), d[i + 10], d[i + 12] * (kind === GLOW ? 1 : kind === FIRE || kind === SPARK || kind === BLAZE ? 1 - t : Math.max(0, 1 - 2.2 * Math.max(t, d[i + 6] / 5)))], 4 * n);
-      V.array.set([d[i + 3], d[i + 4], d[i + 5], kind === WATER ? 2 + Math.hypot(d[i + 3], d[i + 4], d[i + 5]) * 0.022 : kind === SPARK ? 1 + Math.hypot(d[i + 3], d[i + 4], d[i + 5]) * 0.03 : 0], 4 * n);
+      const L = kind === WATER || kind === SPARK; V.array.set([L ? d[i + 3] : c ? 0.85 : 0.06, L ? d[i + 4] : kind === STEAM ? 0.76 + 0.34 * (Math.abs(d[i + 14]) * 91 % 1) : 1, d[i + 5], kind === WATER ? 2 + Math.hypot(d[i + 3], d[i + 4], d[i + 5]) * 0.022 : kind === SPARK ? 1 + Math.hypot(d[i + 3], d[i + 4], d[i + 5]) * 0.03 : 0], 4 * n);
     });
     for (const a of [P, Q, V]) { a.clearUpdateRanges(); a.addUpdateRange(0, 4 * this.n); a.needsUpdate = true; }
     this.g.instanceCount = this.n;
@@ -335,7 +335,7 @@ export class Havoc {
     const T = 16, con = this.con, cages = this.puffs.cages;
     if (con) cages.push({ x: con.cx, R: con.hw - T - 2, y0: con.y0 + T + 1, y1: con.y1 + (c.domeRise(con) + 40) * 0.62 - 40, group: G.containment });
     cages.push(...c.body?.cages ?? []);
-    for (const h of c.houses) cages.push({ x0: h.x0 + 11, x1: h.x1 - 11, D: h.D - 11, y0: 1.7, y1: h.top - 14, group: G.walls, big: h.kind === 'reactor' });
+    for (const h of c.houses) cages.push({ x0: h.x0 + 11, x1: h.x1 - 11, D: h.D - 11, y0: 1.7, y1: h.top - 14, group: G.walls, big: h.kind === 'reactor', fans: h.fans });
     if (M.hull) cages.push({ x0: M.hull.x0, x1: M.hull.x1, D: (M.hull.y1 - M.hull.y0) / 2 - 16, y0: M.hull.y0 + 16, y1: M.hull.y1 - 16, group: G.walls });
     // Stop w RBMK lezy na dolnej plycie, a potem splywa przez strop do basenu.
     const tub = this.tub = con ? null : c.body?.tub, pit = this.pit = c.body?.pit ?? this.home;
@@ -355,7 +355,7 @@ export class Havoc {
     this.falls.sort((a, b) => a.t - b.t);
   }
   /** Zwraca, czy cos sie rozlecialo i trzeba od nowa policzyc swiatlo. */
-  clear() { const flew = shared.uWreck.value.some(t => t >= 0); shared.uWreck.value.fill(-1); this.puffs.clear(); for (const g of this.puffs.cages) g.open = false; this.was = {}; this.shake = 0; this.bombs = []; this.fires = []; this.heard = [['stop']]; this.flash = 0; this.shock = -1; this.fear = 0; this.lamps = 1; this.gas = null; this.flare = 0; this.pour = 0; this.fell = 0; this.heat = 0; shared.uLamps.value = 1; shared.uRuin.value = 0; shared.uFire.value.set(0, 0, 0, 0); this.crack.visible = false; if (this.melt) this.melt.visible = false; if (this.wave) this.wave.visible = false; if (this.wall) this.wall.visible = false; return flew; }
+  clear() { const flew = shared.uWreck.value.some(t => t >= 0); shared.uWreck.value.fill(-1); this.puffs.clear(); for (const g of this.puffs.cages) g.open = false; this.was = {}; this.shake = 0; this.bombs = []; this.fires = []; this.heard = [['stop']]; this.flash = 0; this.shock = -1; this.fear = 0; this.lamps = 1; this.gas = null; this.flare = 0; this.pour = 0; this.fell = 0; this.heat = 0; this.mist = 0; shared.uLamps.value = 1; shared.uRuin.value = 0; shared.uFire.value.set(0, 0, 0, 0); this.crack.visible = false; if (this.melt) this.melt.visible = false; if (this.wave) this.wave.visible = false; if (this.wall) this.wall.visible = false; return flew; }
   /**
    * Od nowa, ale z tym, co juz sie stalo: stan niesie wiek kazdego zdarzenia (`View::since`), wiec ostatnie sekundy licza sie tu jeszcze raz, na sucho.
    * Zwraca, czy trzeba policzyc swiatlo.
@@ -415,11 +415,11 @@ export class Havoc {
       if (on('hole', true)) { slow(4); const w0 = group === G.vessel ? 26 : 0, q = M.pipes.map(q => ({ w: q.w, d: near(q.pts, X0) })).sort((a, b) => a.d - b.d)[0], r = (q?.w ?? 20) / 2; this.lip = w0 ? 4 : r + 2; this.crack.tear([X0[0] + d[0] * this.lip, X0[1] + d[1] * this.lip, 0], d, w0 || Math.min(11, r * 0.75), group); this.hall = this.cage(X0[0], X0[1]); if (torn) { this.shake = Math.max(this.shake, 0.7); p.puff(STEAM, 70, { at: X0, wide: 20, v: [d[0] * 420, 40, 60], spread: 120, size: 16, life: 2.2, cage: this.hall }); } }
       const k = S[52], z = Math.min(0, shared.uCut.value[group]) - 1, at = [X0[0] + d[0] * (this.lip + 3), X0[1] + d[1] * (this.lip + 3), z], big = torn ? 1.6 : 1;
       if (k > 0.004 && z > -(torn ? home.hw : 14)) {
-        if (S[53] > 0) p.puff(STEAM, rate(75 * k ** 0.6 * big), { at, wide: 3 * big, v: [d[0] * (150 + 250 * k), d[1] * (150 + 250 * k), 8], spread: 36 + 40 * k, size: 7 + 7 * k, grow: 2.6, life: 1.6 + 0.8 * k, cage: this.hall, alpha: 1.15 });
+        if (S[53] > 0) this._steam(S, dt, at, d, k, big);
         if (S[54] > 0) p.puff(WATER, rate(70 * k ** 0.6 * big), { at, wide: 2 * big, v: [d[0] * (90 + 190 * k), d[1] * (90 + 190 * k), 6], spread: 40, size: 1.7, life: 1.7, cage: this.hall });
       }
     }
-    this._melt(S, dt, slow);
+    if (!hole) this.mist = 0; this._melt(S, dt, slow);
     // Woda w obudowie: babelki z rury zaworu bezpieczenstwa i para znad lustra, gdy wrze nad stopem.
     if (con) {
       const line = Math.min(con.y1, M.floor - S[con.at]), wet = S[con.at] < 1e5 && line > con.y0 + 20, k = S[59], m = this.mouth;
@@ -449,6 +449,19 @@ export class Havoc {
     set(shared.uSunC, base.sun, base.table ? 0.30 + 0.70 * l : 1); set(shared.uFill, base.fill, base.table ? 0.55 + 0.45 * l : 1); set(shared.uAmb, base.amb, base.table ? 0.45 + 0.55 * l : 1); shared.uAir.value.setRGB(...(base.table ? [1, 1, 1] : base.sun.map((v, i) => 0.17 * v + 0.9 * base.fill[i])));
     this.shake *= Math.exp(-dt * 1.7); this._glow(S, W, ruin, dt); this._after(W, dt);
     p.step(dt); return hold;
+  }
+  /**
+   * Para z dziury, tym wiecej, im wiekszy wydatek `S[22]` (kg/s). Przy samej rurze jest gesty strumien, dalej klebi sie i rozchodzi pod dachem,
+   * a z kazda sekunda siega nizej i dalej. Gdy jest jej duzo, wentylatory na dachu wyrzucaja ja na dwor i stoi nad hala jak nad kotlem.
+   */
+  _steam(S, dt, at, d, k, big) {
+    const p = this.puffs, c = p.cages[this.hall], [many, size, most] = air(), n = q => q * many * dt * Math.min(1, Math.max(0, 1.7 - 2.3 * p.n / most)), q = Math.min(1.2, S[22] > 1 ? (S[22] / 700) ** 0.5 : 0.35 * k), r = p.r, v = 170 + 330 * k; this.mist += (Math.min(1, q) - this.mist) * (1 - Math.exp(-dt * (0.05 + 0.17 * q))); const m = this.mist;
+    p.puff(STEAM, n(60 * k ** 0.6 * big + 90 * q), { at, wide: (2 + 4 * q) * big, v: [d[0] * v, d[1] * v, 8], spread: 26 + 44 * q, size: (6 + 8 * q) * size, grow: 2, life: 0.6 + 0.5 * q, cage: this.hall, alpha: 2.2 });
+    const f = 36 + 50 * q, A = [at[0] + d[0] * f, at[1] + d[1] * f, at[2] - 10]; p.puff(STEAM, n(14 + 62 * q), { at: A, wide: 10 + 30 * q, v: [d[0] * v * 0.6, d[1] * v * 0.6, 0], spread: 40 + 190 * q, size: (12 + 20 * q) * size, grow: 1.4 + 0.5 * q, life: 1.8 + 2.6 * q, cage: this.hall, alpha: 1.9 });
+    if (!c) { p.puff(STEAM, n(34 * q), { at: A, wide: 14 + 20 * q, v: [d[0] * 60, 60, 0], spread: 40, size: (16 + 18 * q) * size, grow: 2.4, life: 4 + 4 * q, lift: 2.4, alpha: 1.6 }); return; }
+    if (c.open || q < 0.12) return; const H = c.y1 - c.y0, x0 = c.R ? c.x - c.R * 0.8 : c.x0 + 30, x1 = c.R ? c.x + c.R * 0.8 : c.x1 - 30, D = (c.R ?? c.D) * 0.75, far = 90 + 760 * m, lo = Math.max(x0, at[0] - far), hi = Math.max(lo + 1, Math.min(x1, at[0] + far));
+    for (let i = Math.floor(n(18 + 60 * m) * Math.min(1, 4 * m) + r()); i > 0; i--) { const x = lo + (hi - lo) * r(), e = x - at[0], near = Math.max(0, 1 - Math.abs(e) / far); p.puff(STEAM, 1, { at: [x, c.y1 - 30 - (0.1 + 0.62 * m) * H * r() ** 1.7 * (0.4 + 0.6 * near), (r() * 2 - 1) * D], v: [Math.sign(e) * 46, 4, 0], spread: 30, size: (36 + 30 * m) * size, grow: 0.6, lift: 0.2, life: 5.5, cage: this.hall, alpha: 1.6 + 0.5 * near }); }
+    const out = Math.max(0, m - 0.1) / 0.9; if (out > 0) for (const o of c.fans ?? []) { const near = Math.max(0, 1 - Math.abs(o[0] - at[0]) / (160 + 900 * out)); if (near > 0) p.puff(STEAM, n(15 * near ** 0.7 * (0.4 + out)), { at: o, wide: 5, high: 2, v: [8, 100 + 130 * out * near, 0], spread: 22, size: (14 + 16 * out * near) * size, grow: 2.3, lift: 1.6 + 1.6 * out, life: 4 + 5 * out, alpha: 1.9 }); }
   }
   /**
    * Czarnobyl pod golym niebem. Najpierw para zrywa pokrywe i dach nad nia, po ponad dwoch sekundach drugi wybuch rozrywa hale:

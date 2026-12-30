@@ -102,7 +102,7 @@ impl App {
                 json!({
                     "target": p.target, "power": p.power() / p.spec.rated, "scram": p.scram.is_some(), "auto": p.auto, "calm": p.scram.is_none() && p.hole.is_none() && !p.lost,
                     "spent": p.exploded || p.popped || p.shattered || p.fallen, "clock": time(p.time), "drives": p.spec.engine.is_none() && !p.spec.magic,
-                    "faults": faults, "events": events, "pace": if r.paused { 0.0 } else { r.speed }, "news": news,
+                    "faults": faults, "events": events, "pace": if r.paused { 0.0 } else { r.speed }, "news": news, "duty": self.abroad(),
                 })
             }
         }.to_string();
@@ -197,6 +197,23 @@ mod tests {
             (p.time, p.power(), p.rods, p.dry, p.scram, p.lost, p.dark, p.grid)
         });
         assert_eq!(runs[0], runs[1]);
+    }
+    /// Na dyzurze spacer dostaje to, czego chce miasto i ile daje blok, a poza nim nie ma czego porownywac.
+    #[test]
+    fn spacer_zna_dyzur() {
+        let mut a = plant(Fuel::Bwr);
+        assert!(desk(&mut a)["duty"].is_null());
+        a.duty(1);
+        go(&mut a, 3);
+        let d = desk(&mut a);
+        let (want, given) = (d["duty"]["want"].as_f64().unwrap(), d["duty"]["given"].as_f64().unwrap());
+        assert!(want > 400.0 && given > 400.0 && d["pace"] == 60.0 && d["clock"] == "18:00", "{d}");
+        a.run.as_mut().unwrap().plant.target = 0.4;
+        a.run.as_mut().unwrap().plant.run(1800.0);
+        go(&mut a, 1);
+        let d = desk(&mut a);
+        assert!(d["duty"]["tone"] == 2 && d["duty"]["say"] == "Za mało prądu", "{d}");
+        assert!(d["duty"]["given"].as_f64().unwrap() < want);
     }
     /// Pekniecie rury wybiera miejsce samo, bo z nastawni nie widac rysunku.
     #[test]

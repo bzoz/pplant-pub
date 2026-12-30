@@ -31,6 +31,7 @@ pub mod growth;
 mod hall;
 mod keep;
 mod note;
+mod onward;
 mod program;
 pub mod reach;
 mod refuel;
@@ -1203,9 +1204,12 @@ impl App {
         let was = std::mem::take(&mut self.tray);
         self.bubble = None;
         let page = self.small && (self.menu || self.drawer.is_some());
-        // Otwarta szuflada zaslania karte lekcji, wiec na jej dole stoi samo polecenie.
-        let task = || Some((tr(self.lesson.as_ref().filter(|_| page && !self.menu)?.step()?.title).to_string(), 1.0));
-        let Some((t, left)) = self.news().or_else(task) else { return };
+        let Some((t, left)) = self.news() else {
+            // Otwarta szuflada zaslania karte lekcji, wiec na jej dole stoi droga powrotna i tytul kroku.
+            let task = self.lesson.as_ref().filter(|_| page && !self.menu).and_then(|l| l.step()).map(|q| tr(q.title));
+            if let Some(t) = task { self.way_back(k, t, was, w, h) }
+            return;
+        };
         let (s, fade) = (self.scale, left.min(1.0));
         // W hali u gory jezdzi suwnica.
         let hall = self.in_hall() && !self.menu;
@@ -1250,6 +1254,25 @@ impl App {
         k.p.rect(x, y, wide, tall, 8.0 * s, alpha(INK, 0.95 * fade));
         if low { k.p.frame(x, y, wide, tall, 8.0 * s, 1.5 * s, alpha(k.l.edge, fade)) }
         if one <= wide { k.p.center(x + wide / 2.0, y + 29.0 * s, &t, 19.0 * s, Medium, alpha(LINE, fade)) } else { k.p.wrap(x + 18.0 * s, y + 30.0 * s, wide - 36.0 * s, &t, 19.0 * s, alpha(LINE, fade)); }
+    }
+    /// Pasek nad dolnym rzedem przyciskow, gdy szuflada zaslania karte lekcji: strzalka i „Wróć do lekcji”, a pod spodem tytul kroku,
+    /// zeby nikt nie wzial go za przycisk, ktory ten krok zrobi.
+    fn way_back(&mut self, k: &mut Ink, title: &str, was: f32, w: f32, h: f32) {
+        let s = self.scale;
+        let f = self.field(w, h);
+        let r = [f[0] + 10.0 * s, f[1] + f[3] - 74.0 * s, f[2] - 20.0 * s, 62.0 * s];
+        self.tray = 86.0 * s;
+        // Pasek mogl zaslonic kontrolke, o ktora prosi lekcja: szuflada przewinie sie do niej jeszcze raz.
+        if self.tray > was { self.led = "" }
+        k.p.rect(f[0], r[1] - 12.0 * s, f[2], self.tray + 2.0, 0.0, INK);
+        k.p.rect(r[0], r[1], r[2], r[3], 8.0 * s, WORK.deep);
+        k.p.frame(r[0], r[1], r[2], r[3], 8.0 * s, 1.5 * s, alpha(GREEN, 0.7));
+        let (x, y) = (r[0] + 24.0 * s, r[1] + r[3] / 2.0);
+        for d in [-1.0, 1.0] { k.p.line([x - 6.0 * s, y], [x + 4.0 * s, y + d * 10.0 * s], 3.0 * s, GREEN) }
+        k.text(r[0] + 46.0 * s, r[1] + 26.0 * s, tr("Wróć do lekcji"), 19.0, Bold, GREEN);
+        k.squeezed(r[0] + 46.0 * s, r[1] + 48.0 * s, &format!("{} {title}", tr("Krok:")), 16.0, Regular, r[2] - 60.0 * s, WORK.sub);
+        self.bubble = Some(r);
+        if k.hit(r) && !self.menu { self.drawer = None }
     }
     /// Co zostaje obok wynikow i suwakow warsztatu, gdy sa na rysunku.
     fn beside(&self, f: R, w: f32, h: f32) -> R {
@@ -3461,9 +3484,14 @@ impl App {
             if k.button([x, y, wide, 42.0 * s], tr("Usuń"), false) { self.delete() }
             y += 78.0 * s;
         }
+        // Wlasciwosci zepchnelyby uwagi pod krawedz panelu, a gracz ma widziec, czemu Uruchom jest szare.
+        let blocked = !self.check.ready() && self.chosen.is_some();
+        if blocked { y = self.obstacles(k, x, y, wide) }
+        // Na monitorze pod przeszkodami moze juz nie byc miejsca na reszte.
+        let rest = !blocked || self.small || y + 150.0 * s < h - 110.0 * s;
         // --- zlecenie: moc i cena sa zawsze na wierzchu, a lista prob stoi tuz nad Odbiorem ---
         let exams = self.order.map_or(0.0, |n| (ORDERS[n].cases.len() as f32 * orders::EXAM + 30.0) * s);
-        if let Some(n) = self.order {
+        if let Some(n) = self.order.filter(|_| rest) {
             let (paid, limit) = self.bill();
             k.text(x, y, tr("Zamówiona moc"), 17.5, Medium, l.sub);
             k.p.right(x + wide, y, &format!("{} MW", num(ORDERS[n].mw, 0)), 18.5 * s, Bold, l.text);
@@ -3497,15 +3525,16 @@ impl App {
             y += 34.0 * s;
         }
         // --- sprawdzenie projektu ---
-        k.text(x, y, tr("Sprawdzenie projektu"), 21.0, Bold, l.text);
+        let rest = rest && (!blocked || self.small || y + 80.0 * s < h - 110.0 * s);
+        if rest { k.text(x, y, tr("Sprawdzenie projektu"), 21.0, Bold, l.text); } else { y = h }
         y += 36.0 * s;
-        if let Some(q) = self.check.spec {
+        if let Some(q) = self.check.spec.filter(|_| rest) {
             let (v, u) = watts(q.rated);
             k.text(x, y, &format!("{} {v} {u}", tr(if self.magic() { "Moc źródła:" } else { "Moc cieplna rdzenia:" })), 17.5, Regular, l.sub);
             y += 34.0 * s;
         }
         // W zleceniu nad Odbiorem moze zabraknac miejsca: najpierw znika tabela tego, co wystarcza, potem koniec listy uwag.
-        let floor = if self.order.is_some() && !self.small { h - 160.0 * s } else { f32::MAX };
+        let floor = if self.order.is_some() && !self.small { h - 160.0 * s } else if blocked && !self.small { h - 110.0 * s } else { f32::MAX };
         let rows = self.check.room.iter().chain(self.check.ring.iter().flatten()).count() as f32;
         let full = y + (28.0 * rows + 12.0) * s > floor;
         if self.check.room.iter().chain(self.check.ring.iter().flatten()).any(|v| if full { *v < 0.95 } else { (v - 1.0).abs() > 0.05 }) && y + 40.0 * s < floor {
@@ -3530,12 +3559,12 @@ impl App {
         // Tak samo stabilizator: jest pytaniem, dopoki lekcja sama nie kaze go powiekszyc.
         let later = self.lesson.as_ref().is_some_and(|l| l.course().steps.iter().skip(l.at + 1).any(|s| matches!(s.goal, Goal::Tune(Kind::Pressurizer, ..))));
         // Przycisk pod uwagami o basenie musi sie zmiescic zawsze.
-        let fitted = self.fitted();
+        let fitted = self.fitted().filter(|_| !blocked || self.small);
         let floor = if fitted.is_some() { floor - 50.0 * s } else { floor };
         for (lev, t) in self.remarks(tight) {
             if later && t.starts_with("Stabilizator za mały") { continue }
             if quiet && t.contains("zassie powietrze") { continue }
-            if tight && matches!(lev, Level::Good) { continue }
+            if tight && matches!(lev, Level::Good) || blocked && self.obstacle(&t) { continue }
             if brief && ["Turbina za mała", "Turbina niskoprężna za mała", "Chłodnia za mała", "Skraplacz i chłodnia", "Pompa obiegowa za słaba", "Dmuchawa za słaba", "Wytwornica pary za mała"].iter().any(|p| t.starts_with(p)) { continue }
             let c = match lev { Level::Good => GREEN, Level::Warn => ACCENT, Level::Bad => RED };
             let t = if self.magic() && t == "Brak rdzenia" { "Brak źródła ciepła".into() } else { t };
@@ -3716,8 +3745,8 @@ impl App {
                 self.led = "";
             }
             if let Some(q) = inner[n] {
-                // SCRAM, Usun i Odbior sa i w panelu, i w pasku: wystarczy podswietlic ten w pasku.
-                let near = matches!(k.point, "SCRAM" | "Skasuj SCRAM" | "Włącz źródło" | "Usuń" | "Odbiór");
+                // SCRAM, Usun, Odbior i Uruchom sa i w panelu, i w pasku: wystarczy podswietlic ten w pasku.
+                let near = matches!(k.point, "SCRAM" | "Skasuj SCRAM" | "Włącz źródło" | "Usuń" | "Odbiór" | "Uruchom");
                 if open { k.spot = Some(q) } else if k.spot.is_none() && !near { k.pulse(r) }
             }
             // Strona programu zaslania szuflady.
@@ -3792,7 +3821,12 @@ impl App {
         spot.filter(|r| !open || r[1] + r[3] / 2.0 > area[1] && r[1] + r[3] / 2.0 < area[1] + area[3])
     }
 
-    /// Ostatnie zdarzenie, zamiast calej osi czasu.
+    /// Co sie dzieje w pracujacej elektrowni, a po naprawie i w rozruchu takze co teraz zrobic. W lekcji prowadzi karta.
+    fn happening(&self) -> String {
+        let Some(r) = &self.run else { return String::new() };
+        let led = self.lesson.is_some() || r.shift.as_ref().is_some_and(|d| d.excused());
+        App::why_dark(r.shift.as_ref(), &r.plant).map(|t| tr(t).into()).or_else(|| onward::onward(&r.plant).filter(|_| !led)).unwrap_or_else(|| tr(story(&r.plant)).into())
+    }
     /// Co zrobic w czasie awarii. Lekcja, dyzur i Fukushima maja wlasne zadania.
     fn lifeline(&self) -> Option<&'static str> {
         let r = self.run.as_ref().filter(|r| self.lesson.is_none() && r.shift.is_none() && r.exam.is_none() && !r.fuku)?;
@@ -3816,6 +3850,7 @@ impl App {
         k.text(x + 12.0 * s, y + 24.0 * s, tr("Co zrobić"), 17.0, Bold, GREEN);
         k.p.wrap(x + 12.0 * s, y + 47.0 * s, wide - 24.0 * s, tr(t), 16.5 * s, LINE);
     }
+    /// Ostatnie zdarzenie, zamiast calej osi czasu.
     fn latest(&self, k: &mut Ink, h: f32) {
         let s = self.scale;
         let Some((t, name)) = self.run.as_ref().filter(|r| r.steps.is_none() && r.shift.is_none() && r.exam.is_none()).and_then(|r| r.plant.events.last().copied()) else { return };
@@ -4344,7 +4379,7 @@ impl App {
         // Opis nie moze zdradzic rozwiazania zadania, a przy zacietych pretach takze zadania, ktore dopiero bedzie.
         let quiz = self.lesson.as_ref().is_some_and(|l| !l.asked && l.course().steps.iter().skip(l.at).take(if p.bath.jammed { 9 } else { 1 }).any(|q| q.quiz()));
         k.text(x, y, tr("Co się dzieje"), 21.0, Bold, l.text);
-        y = k.p.wrap(x, y + 32.0 * s, wide, tr(if quiz { "Coś się tu nie zgadza. Porównaj wskaźniki ze sobą i z rysunkiem." } else { App::why_dark(r.shift.as_ref(), p).unwrap_or_else(|| story(p)) }), 18.0 * s, hex(0xC9D5EA)) + 20.0 * s;
+        y = k.p.wrap(x, y + 32.0 * s, wide, &if quiz { tr("Coś się tu nie zgadza. Porównaj wskaźniki ze sobą i z rysunkiem.").into() } else { self.happening() }, 18.0 * s, hex(0xC9D5EA)) + 20.0 * s;
         // Lekcja sama prowadzi, a na dyzurze i w Fukushimie trzeba zgadnac samemu.
         if let Some(t) = self.lifeline() {
             k.text(x, y, tr("Co zrobić"), 21.0, Bold, GREEN);

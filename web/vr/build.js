@@ -365,7 +365,7 @@ function house(c, h) {
   for (let j = 0; j + 1 < tall.length; j++) { const y = j + 2 === tall.length ? top - 34 : tall[j + 1] - 21, m = Math.max(1, Math.round((x1 - x0) / 190)); if (tall[j + 1] - tall[j] > 50) for (let k = 0; k < m; k++) { const x = x0 + (x1 - x0) * (k + 0.5) / m; if (h.con && j < tall.length - 2 && Math.abs(x - h.con.cx) < h.con.hw + 10) continue; if (h.items.some(i => ['vessel', 'pool', 'boiler', 'store', 'pressurizer', 'tank'].includes(i.kind) && Math.abs(x - i.cx) < i.hw + 30 && y > i.y0 - 8 && y < i.y1 + 2)) continue; c.lampSpan = Math.max(60, Math.min(x - x0, x1 - x) - 2); c.lamp([x, y, -D * 0.45], Math.max(210, (tall[j + 1] - tall[j]) * 1.25), [0.62, 0.54, 0.40], w(C.lit, g)); c.lampSpan = undefined; } }
   // Na dachu.
   if (!h.dome) {
-    for (let k = 0; k < Math.floor((x1 - x0) / 130); k++) { const x = x0 + 60 + k * 130, z = k % 2 ? -D * 0.45 : D * 0.35; if (x > x1 - 40) break; s.with(torn ? fates[`t${Math.min(n - 1, Math.floor((x - x0) / bay))}|${Math.max(0, zs.findIndex(v => v > z) - 1)}`] : null, () => { s.box([x - 20, top, z - 14], [x + 20, top + 20, z + 14], w(C.machine, g), { bevel: 2 }); s.cyl([x - 8, top + 20, z], [x - 8, top + 23, z], 7, w(C.black, g), { n: 14 }); s.cyl([x + 9, top + 20, z], [x + 9, top + 23, z], 7, w(C.black, g), { n: 14 }); }); }
+    for (let k = 0; k < Math.floor((x1 - x0) / 130); k++) { const x = x0 + 60 + k * 130, z = k % 2 ? -D * 0.45 : D * 0.35; if (x > x1 - 40) break; (h.fans ??= []).push([x - 8, top + 25, z], [x + 9, top + 25, z]); s.with(torn ? fates[`t${Math.min(n - 1, Math.floor((x - x0) / bay))}|${Math.max(0, zs.findIndex(v => v > z) - 1)}`] : null, () => { s.box([x - 20, top, z - 14], [x + 20, top + 20, z + 14], w(C.machine, g), { bevel: 2 }); s.cyl([x - 8, top + 20, z], [x - 8, top + 23, z], 7, w(C.black, g), { n: 14 }); s.cyl([x + 9, top + 20, z], [x + 9, top + 23, z], 7, w(C.black, g), { n: 14 }); }); }
     if (!torn) s.tube(path([[x0 + 30, top + 7, -D * 0.72], [x1 - 40, top + 7, -D * 0.72]], 8), 4, w(C.clad, g), { n: 8 });
   }
   // Drzwi: brama montazowa i mniejsze wejscie z daszkiem.
@@ -375,6 +375,10 @@ function house(c, h) {
       s.box([x - 30 * k, 0, z - T - 1], [x + 30 * k, 62 * k, z + 1.6], w(paint(0x6f7f88, { rough: 0.5, metal: 0.2, tex: TEX.siding, scale: 1.6 }), g)); s.box([x - 34 * k, 62 * k, z - 2], [x + 34 * k, 66 * k, z + 12], w(C.frame, g));
       const y = x + 58 * k; s.box([y - 8 * k, 0, z - T - 1], [y + 8 * k, 32 * k, z + 1.8], w(C.navy, g)); s.box([y - 13 * k, 35 * k, z], [y + 13 * k, 37 * k, z + 14], w(C.frame, g)); s.box([y - 4, 38 * k, z + 1], [y + 4, 40 * k, z + 4], w(C.lit, g));
       c.doors = [...(c.doors ?? []), [x, z]];
+    }
+    // Z tylu male drzwi: tu konczy sie korytarz, ktorym chodzi sie w spacerze (`tyl` w `teren.js`).
+    if (hall || c.houses[0] === h && !c.houses.some(q => q.kind === 'hall')) {
+      const L = c.M.unit, lewo = (c.M.items.find(i => ['vessel', 'pool', 'core'].includes(i.kind))?.cx ?? -1e4) <= (x0 + x1) / 2, e = Math.min(7 * L, 0.35 * (x1 - x0)), t = hall ? lewo ? x0 + e : x1 - e : (x0 + x1) / 2, m = Math.min(1.7 * L, 0.3 * (x1 - x0)); c.tyl = { x: t, z: -D }; if (t > x0 + m && t < x1 - m && free(t, -D)) { s.box([t - 0.7 * m, 0, -D - 1.8], [t + 0.7 * m, 1.45 * m, -D + T + 1], w(C.navy, g)); s.box([t - 1.1 * m, 1.6 * m, -D - 0.6 * m], [t + 1.1 * m, 1.7 * m, -D], w(C.frame, g)); s.box([t - 4, 1.75 * m, -D - 4], [t + 4, 1.85 * m, -D - 1], w(C.lit, g)); }
     }
   }
 }

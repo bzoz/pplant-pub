@@ -35,7 +35,7 @@ void main() { float r = dot(vK, vK); if (r > 1. || vA < .004) discard; float n =
   }
   /** Koguty: najblizszy rozlewa bursztynowe swiatlo po scianach. Przelacza sie tylko wtedy, gdy wlasnie zgasl. */
   _koguty(p, dt, jest_) {
-    this.jasno = (this.jasno ?? 0) + ((jest_ ? 1 : 0) - (this.jasno ?? 0)) * (1 - Math.exp(-dt * 3)); this.puls = (this.puls + dt / 1.4) % 1; const f = Math.max(0, Math.sin(this.puls * 2 * Math.PI)) ** 1.5 * this.jasno; stan.uMoc.value[G.alarm].setScalar(0.04 + 1.5 * f); if (f < 0.02 || this.sala !== p) { this.sala = p; let d = 1e9; this.kogut = null; for (const q of p.koguty ?? []) { const e = (q[0] - this.sp.p.x) ** 2 + (q[1] - this.sp.p.y - 1.7) ** 2 + (q[2] - this.sp.p.z) ** 2; if (e < d) { d = e; this.kogut = q; } } }
+    this.jasno = (this.jasno ?? 0) + ((jest_ ? 1 : 0) - (this.jasno ?? 0)) * (1 - Math.exp(-dt * 3)); this.puls = (this.puls + dt / 1.4) % 1; const f = Math.max(0, Math.sin(this.puls * 2 * Math.PI)) ** 1.5 * this.jasno; stan.uMoc.value[G.alarm].setScalar(0.04 + 1.5 * f); if (f < 0.02 || this.sala !== p) { this.sala = p; let d = 1e9; this.kogut = null; const X = p.tam?.(this.sp.p).x ?? this.sp.p.x; for (const q of p.koguty ?? []) { const e = (q[0] - X) ** 2 + (q[1] - this.sp.p.y - 1.7) ** 2 + (q[2] - this.sp.p.z) ** 2; if (e < d) { d = e; this.kogut = q; } } }
     if (this.kogut) stan.uOgien.value.set(...this.kogut, f > 0.01 ? 13 : 0); stan.uOgienC.value.setRGB(1, 0.42, 0.06).multiplyScalar(0.55 * f);
   }
   tick(dt, p) {
