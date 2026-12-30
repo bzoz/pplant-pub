@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { Shader, tier } from '../tier.js';
 import { shared as swiat, FINISH, offscreen } from '../look.js';
 import { G, KAFEL } from './forma.js';
-import { K } from '../styl.js';
+import { K, skad } from '../styl.js';
 
 const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const ARKUSZE = ['gladki', 'tynk', '../../swiat/beton', 'plytki', 'zywica', 'ryfel', 'szczotka', 'oslona', 'odlew', 'trapez', 'lino', 'glazura', 'kable', 'krata', 'brud', 'detal'];
@@ -36,7 +36,7 @@ export async function faktury(renderer, tick) {
   const m = new Shader({ uniforms: { uArk: { value: null }, uBrzeg: { value: 0 } }, vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }', fragmentShader: `uniform sampler2D uArk; uniform float uBrzeg; varying vec2 vUv;
 void main() { vec2 q = clamp(vUv, uBrzeg, 1. - uBrzeg) * .5; gl_FragColor = vec4(textureLod(uArk, q + vec2(0., .5), 0.).r, textureLod(uArk, q + .5, 0.).r, textureLod(uArk, q, 0.).r, textureLod(uArk, q + vec2(.5, 0.), 0.).r); }`, depthTest: false, depthWrite: false });
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m), camera = new THREE.Camera(); quad.frustumCulled = false; let k = 0;
-  await Promise.all(ARKUSZE.map(async (f, i) => { const a = await tekstura(new URL(`./faktury/${f}.webp`, import.meta.url), { max: 2 * n }); m.uniforms.uArk.value = a; m.uniforms.uBrzeg.value = 1 / a.image.width; offscreen(renderer, null, () => { renderer.setRenderTarget(t, i); renderer.render(quad, camera); }); a.dispose(); tick?.(++k / N); }));
+  await Promise.all(ARKUSZE.map(async (f, i) => { const a = await tekstura(skad(`./faktury/${f}.webp`, import.meta.url), { max: 2 * n }); m.uniforms.uArk.value = a; m.uniforms.uBrzeg.value = 1 / a.image.width; offscreen(renderer, null, () => { renderer.setRenderTarget(t, i); renderer.render(quad, camera); }); a.dispose(); tick?.(++k / N); }));
   quad.geometry.dispose(); m.dispose(); stan.uFakt.value?.dispose(); stan.uFakt.value = t.texture; t.texture.userData.r = renderer;
 }
 

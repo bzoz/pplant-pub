@@ -89,6 +89,16 @@ const WAVE: f64 = 51.0 * 60.0;
 /// Zapis w dzienniku, od ktorego zaczyna sie "Noc w Czarnobylu".
 const NIGHT: &str = "Mała moc, pręty wyciągnięte, pompy zwalniają";
 
+/// Uwaga ze starszej gry nie zna nowych pol, wiec biora wartosc ze swiezej elektrowni.
+fn fill(v: &mut serde_json::Value, fresh: &serde_json::Value) {
+    let (Some(v), Some(fresh)) = (v.as_object_mut(), fresh.as_object()) else { return };
+    // Jedno pole ma wariant wyliczenia, na przyklad rodzaj dziury.
+    if v.len() < 2 { return }
+    for (k, f) in fresh {
+        match v.get_mut(k) { Some(old) => fill(old, f), None => { v.insert(k.clone(), f.clone()); } }
+    }
+}
+
 impl Run {
     /// Gracz wybiera tempo; zero to pauza.
     pub fn tempo(&mut self, v: f32) {
@@ -169,6 +179,27 @@ impl Run {
         self.next = plant.time;
         self.plant = plant;
         self.becalm();
+    }
+    /// Chwila pracy do zapisu: elektrownia, tempo i to, co widac z ruin.
+    pub fn moment(&self) -> serde_json::Value {
+        let m = &self.motion;
+        serde_json::json!({
+            "plant": self.plant, "speed": self.speed, "paused": self.paused, "rods_goal": self.rods_goal, "fuku": self.fuku,
+            "ruin": m.ruin, "pour": m.pour, "wave": m.wave, "rift": m.rift,
+        })
+    }
+    /// Uruchomiona przed chwila elektrownia przejmuje chwile z `moment`, takze zapisana przez starsza wersje gry.
+    pub fn resume(&mut self, q: &serde_json::Value) -> Result<(), String> {
+        let bad = |e: serde_json::Error| e.to_string();
+        let take = |v: &serde_json::Value| v.as_f64().unwrap_or(0.0) as f32;
+        let mut plant = q["plant"].clone();
+        fill(&mut plant, &serde_json::to_value(&self.plant).map_err(bad)?);
+        let plant: Plant = serde_json::from_value(plant).map_err(bad)?;
+        self.restore(plant);
+        (self.speed, self.paused, self.rods_goal, self.fuku) = (take(&q["speed"]), q["paused"] == true, q["rods_goal"].as_f64().unwrap_or(0.0), q["fuku"] == true);
+        (self.motion.ruin, self.motion.pour, self.motion.wave) = (take(&q["ruin"]), take(&q["pour"]), take(&q["wave"]));
+        self.motion.rift = serde_json::from_value(q["rift"].clone()).unwrap_or_default();
+        Ok(())
     }
     /// Czego nie ma w uwadze, a trzeba do lekcji: rozruch, dyzur, warsztat i hala paliwa.
     pub fn extra(&self) -> serde_json::Value {

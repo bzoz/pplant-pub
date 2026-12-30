@@ -56,7 +56,7 @@ Do pracy nad samą stroną służy `python tools/vr.py`. Otwiera http://localhos
 | `?okno` | bez przycisku „Gra”; dopisuje go program na PC |
 | `?pomiar` | w panelu w goglach widać klatki na sekundę, wywołania i trójkąty |
 | `?ostrosc=0.8` | mniejszy obraz w goglach, gdyby brakowało szybkości (1 to normalny) |
-| `?styl=lowpoly` | oszczędne bryły o płaskich ściankach w barwach rysunku 2D, opisane w [styl-lowpoly.md](styl-lowpoly.md) |
+| `?styl=lowpoly` | oszczędne bryły o płaskich ściankach w barwach rysunku 2D, opisane w [styl-lowpoly.md](styl-lowpoly.md); `zwykly` to wygląd zwykły. Bez dopisku i wyboru jest low-poly. Dopisek ma pierwszeństwo przed wyborem przyciskiem **Wygląd** |
 | `?tryb=telefon` | na komputerze to samo co na telefonie: najpierw prosta bryła, potem kolejne stopnie |
 | `?tryb=lekki` | lżejszy świat na słabszą kartę; są też `pelny` i `najlzejszy` |
 | `?diagnoza` | na ekranie karta graficzna, jej granice, tryb, pamięć, czasy i ostatnie kłopoty, do zrobienia zrzutu; nic nie jest wysyłane |
@@ -70,6 +70,8 @@ Gra też zna trzy: `?3d` otwiera ją od razu w widoku 3D (na telefonie otwiera t
 **Ujęcia:** **Całość**, **Z drona** (powoli krąży), **Z ziemi** (z wysokości oczu człowieka), **Reaktor** i **Maszynownia**. Dwa ostatnie same otwierają ściany. Okręt ma zamiast tego **Z góry** i **Z dna**, a statek **Z góry** i **Z boku**. Miejsce na ziemi strona wybiera sama: najchętniej za płotem od środka, z dala od drzew i latarni. Odległość liczy się z wymiarów elektrowni i wolnego miejsca obok panelu, więc każda mieści się w kadrze, także na stojącym telefonie. Ujęcie **Maszynownia** jest tylko wtedy, gdy są jakieś maszyny.
 
 **Mysz:** przeciąganie obraca, prawy przycisk przesuwa, kółko przybliża do miejsca pod kursorem. Kliknięcie elementu pokazuje liczby, a podwójne podchodzi do niego. Klawisze 1–5 włączają kolejne przekroje, spacja zatrzymuje czas, a Home wraca do całości.
+
+Przyciski **Wygląd: zwykły** i **Wygląd: low-poly** zmieniają wygląd świata bez utraty stanu elektrowni i miejsca kamery, a przeglądarka pamięta wybór. Są też w oknie „Miejsca” podczas spaceru i w karcie „Kamera” w grze.
 
 Przyciski **Dzień**, **Zmierzch** i **Noc** zmieniają porę dnia, a **Dźwięk: tak** wyłącza i włącza odgłosy awarii.
 
@@ -357,7 +359,7 @@ Strona nie potrzebuje node ani kroku pakowania. three.js r180 leży w `web/vr/li
 | `tier.js`, `forge.js` | wybór trybu, płótno i powrót po utracie obrazu |
 | `climb.js` | telefon: stopnie, zapis prób, diagnoza na ekranie błędu |
 | `soft.js`, `bake.js` | telefon: proste materiały i światło liczone na procesorze, w osobnym wątku |
-| `styl.js`, `lowpoly/` | wygląd low-poly, wczytywany tylko z dopiskiem `?styl=lowpoly` |
+| `wybor.js`, `styl.js`, `lowpoly/` | wybór wyglądu i wygląd low-poly (domyślny), wczytywany tylko wtedy, gdy jest wybrany |
 | `stills.js`, `swiat/obrot/` | obrazy elektrowni zamiast 3D, obracane palcem |
 | `diag.js`, `gauge.js` | `?diagnoza`: dane na ekranie i miernik pamięci grafiki |
 | `stage.js` | scena wspólna dla strony i gry: elektrownia, świat, kamera, klatka |

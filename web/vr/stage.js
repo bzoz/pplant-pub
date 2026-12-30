@@ -132,6 +132,20 @@ export class Stage {
     if (ok && pedzi) this.walk.hud.uwaga(tr('Czas zwolnił do 1×, żeby nic cię tu nie ominęło. Tempo zmienisz na pulpicie w nastawni.'), true); return ok;
   }
 
+  // ---- Zmiana wygladu (`wybor.js`) --------------------------------------------------------------------------------
+  /** Jak gracz teraz patrzy. Same liczby i napisy, bo strona odklada to na czas swojego ponownego wczytania. */
+  gaze() {
+    const { on, plane, gale = 0 } = this.plant, w = this.walk?.on ? this.walk : null;
+    return { on: { ...on }, plane, gale, tab: this.tab, hour: this.world.key, was: this.was ?? null, eye: this.view.save(), walk: w && { tu: w.tu, p: w.p.toArray(), yaw: w.yaw, pitch: w.pitch } };
+  }
+  /** Ta sama elektrownia w drugim wygladzie: te same przekroje, pora dnia i kamera, od razu, bez przejsc. */
+  regard(o) {
+    const p = this.plant; Object.assign(p.on, o.on); for (const k of CUTS) p.t[k] = p.on[k] ? 1 : 0; p.plane = p.now = o.plane; p.gale = o.gale; p._cut(); p.relight(); this.tab = this.tabs().includes(o.tab) ? o.tab : 'cuts';
+    this.world.when(o.hour, true); this.was = o.was; this.view.load(o.eye); this._page();
+  }
+  /** Gracz wraca dokladnie tam, gdzie stal; ruina wpuszcza go tylko przed brame. */
+  async stroll({ tu, p, yaw, pitch }) { if (!await this.inside([tu, 'wejscie'])) return; const w = this.walk; if (tu !== 'teren' && w.wrak()) return; await w.skocz(tu, 'wejscie', true); w.p.fromArray(p); w.yaw = yaw; w.pitch = pitch; w.nad = null; }
+
   // ---- Noz przekroju i ramka zaznaczenia -------------------------------------------------------------------------
   _blade() {
     const line = new THREE.LineBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.8, depthWrite: false, toneMapped: false });

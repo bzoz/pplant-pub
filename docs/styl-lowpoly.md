@@ -1,6 +1,6 @@
 # Low-poly: widok 3D w barwach rysunku 2D
 
-Elektrownia z oszczędnych brył o płaskich ściankach, w kolorach i o zmierzchu z realistycznego widoku 2D. Włącza się dopiskiem w adresie: **`?styl=lowpoly`** (na przykład `vr/?n=1&styl=lowpoly&pora=zmierzch`). Bez dopisku nic się nie zmienia.
+Elektrownia z oszczędnych brył o płaskich ściankach, w kolorach i o zmierzchu z realistycznego widoku 2D. Włącza się przyciskiem **„Wygląd: low-poly”** w widoku 3D, w spacerze i w grze albo dopiskiem w adresie: **`?styl=lowpoly`** (na przykład `vr/?n=1&styl=lowpoly&pora=zmierzch`). Od wersji 0.4.3 to wygląd domyślny. Zwykły włącza przycisk **„Wygląd: zwykły”** albo `?styl=zwykly`.
 
 **Skąd się wzięło.** Pierwsza próba, schodkowe klocki, wyglądała zbyt kanciasto. Autor wybrał low-poly 30.12.2026, a klocki zostały usunięte. Ostatni commit, w którym są, to `a84b0e2`.
 
@@ -11,6 +11,19 @@ Elektrownia z oszczędnych brył o płaskich ściankach, w kolorach i o zmierzch
 - **Sterownia:** zegary, cyfry, napisy, ekrany i mapa prętów są gładkie i ostre jak zwykle. Oszczędne są ściany, podłoga, sufit, meble i obudowy.
 - **Awarie w środku:** para, mgła, deszcz zraszaczy, ogień, dym, iskry, sadza i stopiony rdzeń w misie. Sterują nimi te same liczby z gry co w zwykłym wyglądzie. Nie ma żadnego nowego burzenia.
 - **Inne elektrownie:** styl działa we wszystkich ich salach, także w odbitych. Barwy dobrane ręcznie mają tylko sale PWR, a część farb w cudzych halach reaktorów jest przeliczana ogólną regułą. Statek nie ma spaceru, tak jak w zwykłym wyglądzie.
+
+## Przełącznik
+
+| Gdzie | Przyciski „Wygląd: zwykły” i „Wygląd: low-poly” |
+|---|---|
+| strona widoku 3D, także z programu na PC | w panelu, pod „Wczytaj plik z gry”; na telefonie po rozwinięciu panelu |
+| spacer | na końcu okna „Miejsca” |
+| gra w przeglądarce, widok 3D | w karcie „Kamera” |
+
+- **Po zmianie zostaje:** elektrownia z awarią i czasem, pauza, pora dnia, przekroje, kamera, a w spacerze miejsce i kierunek patrzenia. W grze czas biegnie dalej, a na chwilę wczytywania widać rysunek 2D.
+- **Wybór** pamięta przeglądarka (`elektrownia-styl`), wspólnie dla gry i strony. Program na PC podaje stronę za każdym razem z innego portu, więc na własnym komputerze pamięta ją też ciasteczko. `?styl=` ma pierwszeństwo, a kliknięcie usuwa go z adresu. Skrypty, które mierzą lub wypiekają sale, dopisują `?styl=zwykly`, bo światło liczy się dla zwykłych brył.
+- **Styl czyta się raz**, przy wczytaniu modułów. Strona odkłada stan w `sessionStorage` (`elektrownia-powrot`, ważny minutę, czytany raz) i wczytuje się od nowa. Gra nie może się przeładować, więc bierze drugi zestaw modułów spod adresu `/%76r/`: serwer podaje te same pliki, a dla przeglądarki to inne moduły. Obrazy i `three` są wspólne.
+- **Nowy moduł z obrazkiem** ma go brać przez `skad(plik, import.meta.url)` ze `styl.js`, bo inaczej gra pobierze go dwa razy.
 
 ## Jak to działa
 
@@ -26,10 +39,11 @@ Elektrownia z oszczędnych brył o płaskich ściankach, w kolorach i o zmierzch
 | `sterownia.js` | ściany i meble sterowni |
 | `efekty.js` | para, deszcz, ogień, iskry, sadza i stopiony rdzeń |
 
-Zwykły kod nie zna szczegółów stylu: pyta `web/vr/styl.js`, a ten bez dopisku oddaje puste `K`.
+Zwykły kod nie zna szczegółów stylu: pyta `web/vr/styl.js`, a ten w zwykłym wyglądzie oddaje puste `K`. Wybór gracza czyta i zapisuje `web/vr/wybor.js`.
 
 - **Bryły:** rura ma 8 boków (cienka 6), zbiornik 12, największe okrągłe budowle 16–20, a kolanko to kilka prostych odcinków. Schodków nie ma, także udawanych.
 - **Światło:** niczego nie trzeba wypiekać od nowa. Wierzchołki i ich miejsca na mapie światła zostają, siatka łączy tylko co któryś z nich, więc suma w `spis.json` się zgadza. Płaską normalną i jasność ścianki liczy shader.
+- **Jasność sal** (`nastroj`, `przygas` i `zywo` w `sale.js`): cień dostaje więcej światła niż plama pod lampą, farba z bliska dochodzi najwyżej do 85% bieli, a barwy są nasycone przed światłem. Ekspozycja się nie zmieniła, więc lampy i ekrany się nie przepalają. Boki rur i zbiorników zwrócone w różne strony mają różną jasność także w świetle rozproszonym (`scianka`).
 - **Nowa bryła sali** działa od razu, bo w kodzie nie ma wymiarów. Sprawdziło się to przy nowym korytarzu i nowej hali turbin. Nową farbę dopisuje się do `BARWY`; bez tego kolor przelicza ogólna reguła.
 - **Odbite sale** (skala ujemna): normalna ścianki powstaje z położenia względem oka, więc odbicie jej nie odwraca. Kłęby pary i dymu są zamkniętymi bryłami i pokazują tylko przód, a three.js sam pilnuje, która strona to przód.
 - **Rdza** jest tylko w pasie 1–6 cm od krawędzi, spawu albo kołnierza, a z daleka znika. Czarne listwy, guma i stal pod wodą nie rdzewieją.
@@ -55,6 +69,9 @@ RTX 5080, Chrome, Vulkan, PWR o zmierzchu, 1920×1080, mediana z trzech wczytań
 | kopuła, przy pompach | 0,26 → 0,42 ms | 121 → 81 tys. |
 | kopuła, awaria (para, deszcz, stopiony rdzeń) | 0,39 → 0,56 ms | 174 → 121 tys. |
 
+- **Jasność** (20 ujęć sal, przed rozjaśnieniem → po): średnia 83 → 120 z 255, najciemniejsze 10% 44 → 78, nasycenie 29 → 30%, przepalone 0,25 → 0,21%, różnica jasności sąsiednich ścianek 3,5 → 3,9. Ta ostatnia lekko spadła w śluzie, basenie, przy pokrywie reaktora i w deszczu.
+- **Pamięć przy ruchu** (minuta krążenia kamery, 12 zmian elektrowni i 3 awarie): karta 614 → 606 MB, JavaScript 40 → 43 MB, bufory i faktury bez zmian. W zwykłym wyglądzie 656 → 664 i 52 → 55 MB.
+- **Przełączanie w grze:** sześć zmian z zewnątrz 92 → 94 MB JavaScriptu, sześć ze spaceru 172 → 188 MB. Pamięć karty nie rośnie.
 - **3840×2160** (jedno wczytanie): sale 0,8–1,4 ms, awaria w kopule do 1,3 ms, z zewnątrz do 2,3 ms. Zwykły wygląd z zewnątrz ma do 1,4 ms.
 - **Pamięć karty** po obejściu wszystkich sal: 665 → 611 MB (bufory 63 → 51, faktury 571 → 425, obraz 32 → 134). W 3840×2160 jest odwrotnie, 665 → 983 MB, bo obraz z poświatą zajmuje 443 MB.
 - **Wejście do środka:** 1,1 → 1,4 s. Pierwsze wczytanie strony trwa tyle samo.
@@ -63,7 +80,9 @@ RTX 5080, Chrome, Vulkan, PWR o zmierzchu, 1920×1080, mediana z trzech wczytań
 
 ## Czy zwykły wygląd jest nietknięty
 
-Tak. Porównany z gałęzią `spacer-uklad` (`ae89db0`) po wejściu do wszystkich sal PWR: 158 tekstów shaderów i 48 siatek na komputerze oraz 100 i 6 w trybie telefonu, żadnej różnicy. Z nowych plików pobiera się tylko `styl.js`. Zdjęcia siedmiu miejsc różnią się najwyżej ruchem wody i wskazówek.
+Tak. Porównany z gałęzią `spacer-uklad` (`ae89db0`) po wejściu do wszystkich sal PWR: 158 tekstów shaderów i 48 siatek na komputerze oraz 100 i 6 w trybie telefonu, żadnej różnicy. Z nowych plików pobierają się tylko `styl.js` i `wybor.js`. Zdjęcia siedmiu miejsc różnią się najwyżej ruchem wody i wskazówek.
+
+Po dodaniu przełącznika porównany jeszcze raz, z gałęzią `noc-29` (0.4.2): PWR z sześcioma salami (157 tekstów shaderów na komputerze, 80 w trybie telefonu) oraz BWR i basen z zewnątrz (po 63), razem z siatkami. Żadnej różnicy.
 
 ## Telefon i gogle
 
@@ -77,8 +96,7 @@ Tak. Porównany z gałęzią `spacer-uklad` (`ae89db0`) po wejściu do wszystkic
 - W gęstej mgle napisy malowane na zbiornikach (na przykład „WP-1”) znikają szybciej niż w zwykłym wyglądzie. Tabliczki są czytelne.
 - Rozerwana turbina ma przy napisie „NP-1” mały czarny ślad.
 - Drzwi w korytarzu po zaniku zasilania są jaśniejsze od ścian, a ościeże drzwi wytwornicy pary jest kropkowane. Oba ślady są też w zwykłym wyglądzie i biorą się z wypieczonego światła.
-- W elektrowni z turbiną po lewej tabliczka „Misa na stopiony rdzeń” jest odbita jak w lustrze. W zwykłym wyglądzie też: `zNapisami` w `wnetrza/zniszczenia.js` nie zamienia stron napisu, a `pokoj.js` to robi.
-- Nie ma przełącznika w menu, działa tylko adres.
-- Raz na kilkadziesiąt uruchomień próbnych padła karta Chrome z low-poly („Target crashed”), przy ruchu kamery na zewnątrz. W 54 następnych przebiegach już się to nie powtórzyło i przyczyna jest nieznana.
-- Niesprawdzone: prawdziwy telefon, gogle, słabsza karta, przeglądarki inne niż Chrome i widok 3D włączany w samej grze (`live.js`) z tym dopiskiem.
-- Zdjęcia „obecnie | low-poly”: `target/lowpoly-zdjecia/porownanie-*.png` (nie są w repozytorium).
+- W goglach nie ma przełącznika. Wygląd wybiera się przed ich założeniem.
+- Raz na kilkadziesiąt uruchomień próbnych padła karta Chrome z low-poly („Target crashed”), przy ruchu kamery na zewnątrz. W 68 następnych przebiegach już się to nie powtórzyło. Pamięć nie rośnie, w klatce nie powstają materiały ani tekstury, a przyczyna jest nieznana.
+- Niesprawdzone: prawdziwy telefon, gogle, słabsza karta, przeglądarki inne niż Chrome i gra rysowana przez WebGPU (sprawdzona na WebGL 2).
+- Zdjęcia w `target/lowpoly-zdjecia/` (nie są w repozytorium): `porownanie-*.png` „zwykły | low-poly” sprzed rozjaśnienia, `jasnosc-*.png` „przed | po” i `przelacznik-*.png`.

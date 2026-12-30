@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { Shader, tier } from './tier.js';
 import { shared, base, FINISH, LIGHT } from './look.js';
-import { K } from './styl.js';
+import { K, skad } from './styl.js';
 
 const V = (...a) => new THREE.Vector3(...a), deg = Math.PI / 180, step = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 const from = (az, el) => V(Math.cos(az * deg) * Math.cos(el * deg), Math.sin(el * deg), Math.sin(az * deg) * Math.cos(el * deg));
@@ -28,7 +28,7 @@ const TREES = [[0.372, 21, [1.25, 1.42, 1.25]], [0.464, 16, [1.25, 1.42, 1.25]],
 export const files = {};
 /** Wczytuje obrazki strony i zwraca arkusze faktur dla `makeDetail`. */
 export async function load(renderer, tick) {
-  const l = new THREE.TextureLoader(); l.setPath(new URL('./swiat/', import.meta.url).href); let n = 0;
+  const l = new THREE.TextureLoader(); l.setPath(skad('./swiat/', import.meta.url).href); let n = 0;
   // Telefon pobiera male wersje obrazkow, a na najlzejszym poziomie jeszcze je zmniejsza.
   await Promise.all(FILES.map(async f => {
     const small = tier.light && SMALL.has(f), t = files[f] = await l.loadAsync(`${small ? 'lekki/' : ''}${f}.webp`); tick?.(++n / FILES.length);
@@ -50,7 +50,7 @@ function trim(renderer) {
 export async function hollow(renderer) { for (const f of FILES) files[f] = new THREE.Texture(); await fill(['mapa-d'], false); trim(renderer); }
 /** Wczytuje obrazki `list` do ich pustych miejsc; na karte ida przy pierwszym rysowaniu. */
 export const fill = (list, use = true) => Promise.all(list.map(async f => {
-  const i = new Image(); i.src = new URL(`./swiat/${SMALL.has(f) ? 'lekki/' : ''}${f}.webp`, import.meta.url).href; await i.decode().catch(() => { throw Object.assign(new Error(`obrazy: ${f}`), { net: true }); }); files[f].image = i; if (use) files[f].needsUpdate = true;
+  const i = new Image(); i.src = skad(`./swiat/${SMALL.has(f) ? 'lekki/' : ''}${f}.webp`, import.meta.url).href; await i.decode().catch(() => { throw Object.assign(new Error(`obrazy: ${f}`), { net: true }); }); files[f].image = i; if (use) files[f].needsUpdate = true;
 }));
 export const sheets = () => ({ 1: files.beton, 2: files.blacha, 3: files.stal, 5: files.asfalt, 6: files.grunt, 8: files.papa, 10: files.posadzka, 12: files.zwir });
 

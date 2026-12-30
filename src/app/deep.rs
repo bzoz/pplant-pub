@@ -3,7 +3,7 @@
 //! co idzie do strony i co z niej wraca. W goglach jest odwrotnie: gracz stoi w swiecie 3D, a cala gra lezy na tablecie, ktory trzyma w reku.
 
 use super::*;
-use crate::vr::{View, Vr, SINCE};
+use crate::vr::{age, View, Vr, SINCE};
 use serde::Deserialize;
 
 /// Jak gracz patrzy na elektrownie.
@@ -67,6 +67,8 @@ struct Panes {
     hour: String,
     /// Czy na tym urzadzeniu da sie wejsc do srodka elektrowni.
     inside: bool,
+    /// Wyglad swiata z `LOOKS`; pusty, gdy strona nie umie go zmienic.
+    look: String,
 }
 
 /// Dlugosc wiadomosci ze strony: patrz `App::deep_hear`.
@@ -75,6 +77,7 @@ pub const SAID: usize = 24;
 pub const META: usize = 20;
 /// Tyle sekund po wybuchu maly ekran nie pokazuje zadnych plakietek.
 const CLEAR: f32 = 10.0;
+const LOOKS: [(&str, &str); 2] = [("zwykly", "Wygląd: zwykły"), ("lowpoly", "Wygląd: low-poly")];
 const HOURS: [(&str, &str); 3] = [("day", "Dzień"), ("dusk", "Zmierzch"), ("night", "Noc")];
 
 #[derive(Default)]
@@ -283,14 +286,7 @@ impl App {
         let other = self.twin.as_ref().and_then(|t| t.run.as_ref());
         for (n, r) in [(self.block, self.run.as_ref()), (1 - self.block, other)] {
             let Some(r) = r else { d.since[n] = Default::default(); continue };
-            let p = &r.plant;
-            let now = [p.exploded, p.popped, p.lid[0] > 0.02, r.hole.is_some() || p.ruptured, false];
-            for (k, (t, on)) in d.since[n].iter_mut().zip(now).enumerate() {
-                // Zerwana pokrywa podskakuje i opada, ale na swoje miejsce juz nie wraca.
-                let on = on || k == 2 && *t > 0.0;
-                *t = if on { *t + if r.paused { 0.0 } else { dt }.max(1.0e-4) } else { 0.0 }
-            }
-            d.since[n][4] = r.motion.struck;
+            age(&mut d.since[n], r, dt);
         }
         // Po zerwaniu pokrywy nikt juz nie ma czego naciskac: zamiast polecenia gra mowi, co sie stalo.
         let torn = self.deep.since[self.block][2] > 0.0;
@@ -508,7 +504,9 @@ impl App {
         let one = if cuts { title + lines(p.cuts.len()) + row + gap + 62.0 * s } else { 0.0 };
         // Na malym ekranie wejscie do srodka jest w tej karcie, a na duzym ma wlasny przycisk nad swiatem.
         let walk = shots && up && p.inside;
-        let two_ = if shots { title + lines(p.shots.len()) + row + gap } else { 0.0 } + if walk { row + gap } else { 0.0 } + if hours { row + gap } else { 0.0 };
+        // W goglach zmiana wygladu zdjelaby je graczowi z glowy.
+        let looks = shots && !p.look.is_empty();
+        let two_ = if shots { title + lines(p.shots.len()) + row + gap } else { 0.0 } + if walk { row + gap } else { 0.0 } + if hours { row + gap } else { 0.0 } + if looks { row + gap } else { 0.0 };
         let tall = if pair { one.max(two_) } else { one + two_ } + 2.0 * pad - gap;
         let mut y = if up { (at[1] - tall).max(self.field(self.wide, self.high)[1] + 4.0 * s) } else { at[1] };
         let area = [at[0], y, wide, tall];
@@ -549,6 +547,12 @@ impl App {
             let one = (col - 2.0 * gap) / 3.0;
             for (n, (key, name)) in HOURS.into_iter().enumerate() {
                 if k.button([x + n as f32 * (one + gap), y, one, row], tr(name), p.hour == key) { self.deep.orders.push(format!("hour {key}")) }
+            }
+            y += row + gap;
+        }
+        if looks {
+            for (n, (key, name)) in LOOKS.into_iter().enumerate() {
+                if k.button(cell(x, y, n), tr(name), p.look == key) && p.look != key { self.deep.orders.push(format!("look {key}")) }
             }
             y += row + gap;
         }
@@ -654,6 +658,39 @@ mod tests {
         a.message = None;
         go(&mut a, &mut i);
         assert!(a.message.is_none(), "mowi sie to raz");
+    }
+
+    /// Oba wyglady swiata stoja w karcie kamery na komputerze i na telefonie, a nacisniecie drugiego wysyla stronie rozkaz. Strona, ktora wygladu nie zmieni, przyciskow nie dostaje.
+    #[test]
+    fn wyglad_swiata_przelacza_sie_z_karty_kamery() {
+        for (wide, high, dpi, open) in [(1600.0, 900.0, 1.0, 1), (1080.0, 1848.0, 2.8125, 2)] {
+            let mut a = solid(Fuel::Pwr);
+            a.dpi = dpi;
+            a.deep_hear(&ready());
+            a.deep_plan();
+            let mut card = |look: &str| {
+                a.deep_panes(&format!(r#"{{"shots":[["side","Z boku"]],"hour":"day","look":"{look}"}}"#));
+                a.deep.open = Some(open);
+                a.frame(&Input { mouse: [-1.0e6; 2], ..Default::default() }, wide, high, 0.016);
+                let area = *a.deep.pane.iter().max_by(|a, b| a[3].total_cmp(&b[3])).unwrap();
+                let mut said = std::collections::BTreeSet::new();
+                for n in 0..(area[3] / 10.0) as usize {
+                    for x in [0.25, 0.75] {
+                        a.deep.open = Some(open);
+                        a.deep.orders.clear();
+                        let mouse = [area[0] + area[2] * x, area[1] + 5.0 + 10.0 * n as f32];
+                        a.frame(&Input { mouse, pressed: true, left: true, ..Default::default() }, wide, high, 0.016);
+                        said.extend(a.deep.orders.iter().filter(|o| o.starts_with("look")).cloned());
+                    }
+                }
+                (area[3], said.into_iter().collect::<Vec<_>>())
+            };
+            let (whole, said) = card("zwykly");
+            assert_eq!(said, ["look lowpoly"], "{wide}");
+            assert_eq!(card("lowpoly"), (whole, vec!["look zwykly".into()]), "{wide}");
+            let (less, said) = card("");
+            assert!(less < whole && said.is_empty(), "{wide}: {said:?}");
+        }
     }
 
     /// W waskim oknie przyciski widoku nie leza na przelaczniku Projekt / Praca, a po lewej zostaje miejsce na nazwe.

@@ -4,11 +4,11 @@ import { WSPOLNE_SALI, PLASKA, zmien } from './cienie.js';
 import { kolumny, wybierz } from './boki.js';
 
 /** Barwa swiatla jak w halach: cien chlodny, plama pod lampa ciepla. */
-const NASTROJ = /* glsl */`vec3 nastroj(vec3 L) { float k = smoothstep(.30, 1.5, dot(L, vec3(.3, .5, .2)) * 1.9); return L * mix(vec3(.82, .96, 1.), vec3(1.08, 1.01, .87), k) * mix(.80, 1.14, k); }`;
+const NASTROJ = /* glsl */`vec3 nastroj(vec3 L) { float j = dot(L, vec3(.3, .5, .2)) * 1.9; return L * mix(vec3(.89, .98, 1.02), vec3(1.07, 1.01, .89), smoothstep(.30, 1.5, j)) * min(1.55 * pow(max(j, .001), -.25), 2.8); }`;
 
 /** Farby scian i mebli: [bylo, jest]. Tablice zostaja jasniejsze od lamperii, zeby czarne napisy nie zginely. */
 const BARWY = {
-  0x8aa891: 0x86a692, 0x7d9a85: 0x275246, 0x7a4a30: 0x7c4a28, 0x1b1f22: 0x171c1e, 0xc9bfa6: 0x958d7c, 0xd0c8b4: 0x958d7c, 0xc6bfab: 0xa39b86, 0x66727e: 0x46525c, 0xd2d0c6: 0x7f7c70, 0xb9b2a0: 0x8a8170, 0x8f958f: 0x6b736e, 0x7f867f: 0x58625e, 0x6b7276: 0x343c40, 0xd9dcdc: 0x7a858a, 0x9a9e9f: 0x5b666b,
+  0x8aa891: 0x7a9a85, 0x7d9a85: 0x2f6452, 0x7a4a30: 0x8f5429, 0x1b1f22: 0x1a2124, 0xc9bfa6: 0xaca38c, 0xd0c8b4: 0xaca38c, 0xc6bfab: 0xb0a88f, 0x66727e: 0x586a7a, 0xd2d0c6: 0xa09c8b, 0xb9b2a0: 0x9f9680, 0x8f958f: 0x7a857f, 0x7f867f: 0x67746e, 0x6b7276: 0x434e54, 0xd9dcdc: 0x7a858a, 0x9a9e9f: 0x5b666b,
 };
 export function przemaluj(g) {
   const c = g.attributes.aCoat.array, m = g.attributes.aKind.array; for (let i = 0; i < c.length; i += 4) {
@@ -36,7 +36,9 @@ export function sala(ROOM) {
   const f = ROOM.fragment, i = f.indexOf('void main() {'), koniec = f.slice(f.indexOf('\n#include <tonemapping_fragment>'));
   return { vertex: ROOM.vertex, fragment: f.slice(0, i) + WSPOLNE_SALI + PLASKA + NASTROJ + /* glsl */`
 const float BOK[10] = float[10](.6, 1.5, 1.6, 1.1, .6, .16, 1., .3, .305, .6);
-float scianka(vec3 n, vec3 g) { const vec3 k = vec3(.24, .90, .36); return clamp((.72 + .46 * dot(n, k)) / max(.72 + .46 * dot(g, k), .30), .5, 1.6) * (1. + .04 * sin(dot(n, vec3(11., 6., 14.)))); }
+float scianka(vec3 n, vec3 g) { const vec3 k = vec3(.24, .90, .36); vec3 a = abs(n); float w = mix(.50, .12, step(.999, max(a.x, max(a.y, a.z)))), d = dot(n, vec3(-.64, .42, .64)); return clamp((.72 + .46 * dot(n, k)) / max(.72 + .46 * dot(g, k), .30), .5, 1.6) * (1. + w * max(d, .55 * d)) * (1. + .22 * w * sin(dot(n, vec3(11., 6., 14.)))); }
+float przygas(float m) { return m < .42 ? 1. : (.42 + .43 * (1. - exp((.42 - m) / .43))) / m; }
+vec3 zywo(vec3 c) { return max(mix(vec3(dot(c, vec3(.3, .55, .15))), c, 1.22), 0.); }
 float plam(vec2 c) { return kprog((knoise(c * .5) * .6 + knoise(c * 1.2 + 40.) * .4) * 5. + .5) / 5.; }
 void main() {
   int k = int(vK.x + .5); vec3 G = normalize(vN), N = plasko(-vV), col = lin(vC.rgb), V = normalize(vV), a = abs(G); if (any(isnan(N))) N = G; if (dot(G, N) < 0.) G = -G; float glow = floor(vK.w / 16. + .01), metal = vK.y / 255., rough = vC.a;
@@ -51,7 +53,7 @@ void main() {
     else if (k == 1 || k == 2) { vec2 g = mod(u, .8); col *= (.80 + .30 * p) * (.90 + .20 * kprog(knoise(c * 7.) * 3. + .5) / 3.); if (min(g.x, g.y) < max(.012, s)) col *= mix(1., .68, z); }
     else if (k == 3) { col *= .76 + .40 * kprog(knoise(vec2(u.x * 1.1, u.y * 13.)) * 4. + .5) / 4.; }
     else { col *= .82 + .32 * p; if (metal > .5) metal = .55; }
-    vec3 L = nastroj(lamps(vL)) * scianka(N, G); rough = max(rough, .32); gl_FragColor = vec4((col * (1. - metal) * L + gloss(vP, V, N, mix(vec3(.04), col, metal), rough, L)) * uGain, 1.);
+    col = zywo(col); vec3 L = nastroj(lamps(vL)) * scianka(N, G), m = col * L; L *= przygas(max(m.r, max(m.g, m.b))); rough = max(rough, .32); gl_FragColor = vec4((col * (1. - metal) * L + gloss(vP, V, N, mix(vec3(.04), col, metal), rough, L)) * uGain, 1.);
   }` + koniec };
 }
 /** Przyrzady zostaja gladkie i dostaja swiatlo w tej samej barwie. Podswietlone klawisze swieca slabiej, bo poswiata obrazu zalalaby napis. */

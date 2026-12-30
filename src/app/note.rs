@@ -50,10 +50,7 @@ impl App {
     }
     /// Wszystko, czego trzeba, zeby odtworzyc te chwile.
     pub(super) fn state(&self, size: V2) -> serde_json::Value {
-        let run = self.run.as_ref().map(|r| json!({
-            "plant": r.plant, "speed": r.speed, "paused": r.paused, "rods_goal": r.rods_goal, "fuku": r.fuku,
-            "ruin": r.motion.ruin, "pour": r.motion.pour, "wave": r.motion.wave, "rift": r.motion.rift,
-        }));
+        let run = self.run.as_ref().map(|r| r.moment());
         json!({
             "version": env!("CARGO_PKG_VERSION"), "plan": self.plan, "run": run,
             "view": { "cam": self.cam, "zoom": self.zoom, "fit": self.fit, "real": self.real, "map": self.map, "layer": self.layer, "rules": self.rules, "menu": self.menu, "size": size, "english": english() },
@@ -78,17 +75,7 @@ impl App {
     }
     /// Uruchomiona przed chwila elektrownia przejmuje stan zapisany w pliku.
     pub(super) fn revive(&mut self, q: &serde_json::Value) -> Result<(), String> {
-        let bad = |e: serde_json::Error| e.to_string();
-        let take = |v: &serde_json::Value| v.as_f64().unwrap_or(0.0) as f32;
-        let r = self.run.as_mut().ok_or("projekt nie działa")?;
-        let mut plant = q["plant"].clone();
-        fill(&mut plant, &serde_json::to_value(&r.plant).map_err(bad)?);
-        let plant: Plant = serde_json::from_value(plant).map_err(bad)?;
-        r.restore(plant);
-        (r.speed, r.paused, r.rods_goal, r.fuku) = (take(&q["speed"]), q["paused"] == true, q["rods_goal"].as_f64().unwrap_or(0.0), q["fuku"] == true);
-        (r.motion.ruin, r.motion.pour, r.motion.wave) = (take(&q["ruin"]), take(&q["pour"]), take(&q["wave"]));
-        r.motion.rift = serde_json::from_value(q["rift"].clone()).unwrap_or_default();
-        Ok(())
+        self.run.as_mut().ok_or("projekt nie działa")?.resume(q)
     }
 
     /// Klatka uwagi: gra stoi, a mysz i klawiatura naleza do rysowania i opisu.
@@ -195,16 +182,6 @@ impl App {
         for (k, v) in n.state.as_object().expect("stan") { all[k] = v.clone() }
         if let Err(e) = store::write(&dir.join(format!("{name}.json")), &serde_json::to_string_pretty(&all).expect("json")) { self.say(format!("{} {e}", tr("Nie udało się zapisać uwagi:"))) }
         name
-    }
-}
-
-/// Uwaga ze starszej gry nie zna nowych pol, wiec biora wartosc ze swiezej elektrowni.
-fn fill(v: &mut serde_json::Value, fresh: &serde_json::Value) {
-    let (Some(v), Some(fresh)) = (v.as_object_mut(), fresh.as_object()) else { return };
-    // Jedno pole ma wariant wyliczenia, na przyklad rodzaj dziury.
-    if v.len() < 2 { return }
-    for (k, f) in fresh {
-        match v.get_mut(k) { Some(old) => fill(old, f), None => { v.insert(k.clone(), f.clone()); } }
     }
 }
 

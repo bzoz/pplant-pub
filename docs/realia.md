@@ -31,9 +31,9 @@ Kolejność: wartość dla gracza do kosztu [ocena]. Nic z tej listy nie wymaga 
 
 **1. Upał.** Latem rzeka i powietrze są cieplejsze, więc skraplacz działa gorzej, a przepisy nie pozwalają zbytnio grzać rzeki. Golfech we Francji ma granicę 28 °C w Garonnie; w czerwcu 2026 z powodu upałów ubyło tam ok. 4 GW [W] ([oEnergetice][oene], [Euronews][euro]). Gra ma na stałe powietrze 18 °C (`plant.rs:1264`, `plant.rs:3144`) i morze 10 °C (`plant.rs:672`), więc pogoda niczego nie zmienia. Wystarczy zmienna temperatura na dyżurze (`shift.rs:811`, obok dobowego zapotrzebowania). Drugi krok: dać lądowym projektom czerpnię morską i meduzy, patrz rozdział 5.4.
 
-**2. Przepływ zamiast prętów w BWR.** Szybsza woda wypłukuje parę z rdzenia, neutrony lepiej zwalniają i moc rośnie. Według symulatora IAEA do 65% mocy prowadzą pręty, a wyżej głównie przepływ, z szybkością 30% na minutę (`docs/iaea-przeglad.md`, w. 58). Gra już liczy przepływ `recirc` i jego skutek dla mocy, ale pompy są tylko włączone albo wyłączone (`plant.rs:2372`), a `docs/model.md` sam wymienia ten brak. Zysk: BWR na dyżurze dostaje własny sposób prowadzenia, inny niż w PWR. Mały wykres „moc i przepływ” z zakazanym rogiem to dodatek na później.
+**2. Przepływ zamiast prętów w BWR.** Szybsza woda wypłukuje parę z rdzenia, neutrony lepiej zwalniają i moc rośnie. Według symulatora IAEA do 65% mocy prowadzą pręty, a wyżej głównie przepływ, z szybkością 30% na minutę (materiały IAEA). Gra już liczy przepływ `recirc` i jego skutek dla mocy, ale pompy są tylko włączone albo wyłączone (`plant.rs:2372`), a `docs/model.md` sam wymienia ten brak. Zysk: BWR na dyżurze dostaje własny sposób prowadzenia, inny niż w PWR. Mały wykres „moc i przepływ” z zakazanym rogiem to dodatek na później.
 
-**3. Rozbieg turbiny.** Gdy generator nagle traci odbiorców, para rozpędza wał. Prawdziwa turbina ma do tego osobne szybkie zawory przed częścią wysokoprężną i przed niskoprężnymi ([NRC 7.3][n73]). W Salem-2 w 1991 r. trzy zawory zabezpieczenia nie zadziałały i turbina się rozpadła [W] ([NRC][salem]). W grze obroty są przycięte do 100% (`plant.rs:2314`). Zniszczenie turbiny z pożarem wodoru już istnieje (`wet.rs:11`, `wet.rs:105`), brakuje tylko tej przyczyny. Pomysł był już w `docs/elektrownia.md` (ranking, nr 7).
+**3. Rozbieg turbiny.** Gdy generator nagle traci odbiorców, para rozpędza wał. Prawdziwa turbina ma do tego osobne szybkie zawory przed częścią wysokoprężną i przed niskoprężnymi ([NRC 7.3][n73]). W Salem-2 w 1991 r. trzy zawory zabezpieczenia nie zadziałały i turbina się rozpadła [W] ([NRC][salem]). W grze obroty są przycięte do 100% (`plant.rs:2314`). Zniszczenie turbiny z pożarem wodoru już istnieje (`wet.rs:11`, `wet.rs:105`), brakuje tylko tej przyczyny. Pomysł był już wcześniej na liście.
 
 **4. Praca na własne potrzeby.** Blok odcięty od sieci może zejść z mocy i zasilać tylko swoje pompy. Francuskie bloki potrafią tak pracować do 24 godzin, a nadzór uważa to za warunek szybkiego odbudowania sieci ([ASNR 2026][asnr]). Próba w Civaux w 2023 r. się nie udała: czujniki się nie zgadzały, zawory pary zostały zamknięte, obroty spadły i reaktor się wyłączył ([ASNR 2026][asnr]). W Hiszpanii 28.04.2025 pracujące bloki wyłączyły się same, a prąd z zewnątrz wrócił po 5-15 godzinach ([CSN][csn]). W grze zanik sieci zawsze odcina turbinę i wyłącza reaktor (`backup.rs:211`). Potrzebne: obejście turbiny o dużej wydajności (EPR: 60% pary, [EDF 10][edf10]), obroty z punktu 3 i powrót do sieci przyciskiem, który już jest (`plant.rs:2089`).
 
@@ -266,7 +266,7 @@ Przy każdym braku: po co jest, gdzie występuje, wartość i koszt. „Świadom
 
 | Typ | Czego gra nie pokazuje | Czy warto |
 |---|---|---|
-| WWER | leżące wytwornice pary (`docs/iaea-przeglad.md`) i chwytacz rdzenia | leżąca wytwornica jako kształt części, koszt średni; typu nie dodawać |
+| WWER | leżące wytwornice pary i chwytacz rdzenia | leżąca wytwornica jako kształt części, koszt średni; typu nie dodawać |
 | EPR | cztery ciągi, chwytacz, druga ściana | tylko chwytacz |
 | AP1000, ESBWR | chłodzenie grawitacją i obiegiem naturalnym | punkt 8 |
 | CANDU | gadolin; dwie maszyny do paliwa po obu stronach rdzenia, ok. 14 kanałów na tydzień [W] ([CNS][candu]) | gadolin tak; maszyny w 3D |
@@ -277,7 +277,7 @@ Przy każdym braku: po co jest, gdzie występuje, wartość i koszt. „Świadom
 ## 7. Czego nie dokładać
 
 - Rur bez decyzji: oczyszczania wody, obiegu pośredniego, siedmiu podgrzewaczy, uszczelnień jako osobnych części.
-- Nowych reaktorów i nowych lekcji. `docs/recenzja-8.md` mówi to wprost.
+- Nowych reaktorów i nowych lekcji.
 - Ochrony fizycznej, samolotu, przerobu paliwa, rozbiórki.
 - Pełnej ekonomii z cenami co godzinę. Jedna cena dnia postoju da to samo.
 

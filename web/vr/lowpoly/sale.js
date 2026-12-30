@@ -93,15 +93,15 @@ export function uprosc(f, p) {
 /** Farby sal z `wnetrza` i to, czym sa na rysunku 2D: [barwa, faktura]. Faktura 14 to lamperia, 15 blacha obudowy w arkuszach. */
 const BARWY = {
   // Wspolne czesci: stal, zolte bariery, rdzawa miedz, ciemne szafy.
-  0xa2a6a8: [0x76858f], 0x8a8c8c: [0x5d6a72], 0xd0d3d5: [0x9fa9b0], 0xbfc3c5: [0x67727e], 0xb87b4b: [0xb96a2c], 0x8d9192: [0x56616a], 0x8b9093: [0x56616a], 0xa8a59c: [0x7d796c], 0xdcdad2: [0x8e8979], 0x8d9396: [0x5a666e], 0x3a3f43: [0x30383c], 0x17191b: [0x14181b],
-  0xe0a91c: [0xd39a1e], 0xb0281e: [0xa8381f], 0x2f7a4a: [0x2f6b4c], 0x2f5f8f: [0x2a5a8a], 0xd9671c: [0xc05f24], 0xb9beb8: [0x5f6d6b], 0x9a7548: [0x86592f], 0xe9e6da: [0xcfc9b4], 0xaab0b1: [0x65727a], 0xb4babc: [0x6d7a82], 0x73797c: [0x525c63],
+  0xa2a6a8: [0x82939f], 0x8a8c8c: [0x5d6a72], 0xd0d3d5: [0x9fa9b0], 0xbfc3c5: [0x74818f], 0xb87b4b: [0xb96a2c], 0x8d9192: [0x56616a], 0x8b9093: [0x56616a], 0xa8a59c: [0x7d796c], 0xdcdad2: [0x8e8979], 0x8d9396: [0x5a666e], 0x3a3f43: [0x30383c], 0x17191b: [0x14181b],
+  0xe0a91c: [0xe6b024], 0xb0281e: [0xa8381f], 0x2f7a4a: [0x2f7d54], 0x2f5f8f: [0x2b68a6], 0xd9671c: [0xc05f24], 0xb9beb8: [0x5f6d6b], 0x9a7548: [0x86592f], 0xe9e6da: [0xcfc9b4], 0xaab0b1: [0x65727a], 0xb4babc: [0x6d7a82], 0x73797c: [0x525c63],
   // Korytarz.
-  0x7f9aa8: [0x1b443b, 14], 0xdedacb: [0x8f8a7a], 0x8f7a5e: [0x5c5f58], 0xe2e0d6: [0x8b8778],
+  0x7f9aa8: [0x2b5b4c, 14], 0xdedacb: [0xa79f88], 0x8f7a5e: [0x6d6f64], 0xe2e0d6: [0xa39d8a],
   // Hala basenu.
-  0x7f9fa6: [0x1b443b, 14], 0xdfe0d8: [0x8f8a7a], 0x7b8781: [0x454e4b], 0x3b6f99: [0x2a5a8a], 0x8ea3a9: [0x5e6b72], 0xd0cfc4: [0x3e4a48], 0xe3e4df: [0xa29c8b], 0xb9bfc1: [0x8593a0], 0x747e81: [0x4d5a63], 0x8d9698: [0x6f8794], 0x99a4a8: [0x9fb0ba], 0x7d8587: [0x5a6a74],
+  0x7f9fa6: [0x2b5b4c, 14], 0xdfe0d8: [0xa79f88], 0x7b8781: [0x56635e], 0x3b6f99: [0x2b68a6], 0x8ea3a9: [0x5e6b72], 0xd0cfc4: [0x3e4a48], 0xe3e4df: [0xa29c8b], 0xb9bfc1: [0x8593a0], 0x747e81: [0x4d5a63], 0x8d9698: [0x6f8794], 0x99a4a8: [0x9fb0ba], 0x7d8587: [0x5a6a74],
   // Obudowa: ciemne blachy z siatka spoin, komory z betonu, zielony pas przy podlodze.
-  0xdedbcd: [0x5a625f, 15], 0xb4bfb6: [0x515c59, 15], 0xd8d8d0: [0x87826f], 0x7f9f90: [0x1b443b, 14], 0x4d5f57: [0x27332f], 0x59645e: [0x2f3836], 0xb3af9f: [0x39413f], 0x8a918a: [0x3f4745], 0xb7b7ae: [0x6f6b5e], 0x93a59b: [0x48524e], 0x7c8a84: [0x4b5551], 0xa7a79a: [0x6b685c], 0x979b94: [0x565d59], 0x828c8d: [0x566066],
-  0xc6cbcd: [0x74838f], 0xc4c9cc: [0x8a949c], 0x33363a: [0x23282c], 0xc3c8ca: [0x6d7a84], 0xd0a636: [0xd09a2c], 0xe4e4de: [0x8e8979], 0x8b969a: [0x56636a], 0x7f8f88: [0x4a5a55], 0x4f7f9c: [0x2f6a94], 0xd8d3c0: [0x3c6f58], 0x9ea3a6: [0x66727f], 0xeceee8: [0x8d8a7e], 0xb4bdc1: [0x5d6a74], 0x66747a: [0x4a565d], 0xd8d9d3: [0x8e8979],
+  0xdedbcd: [0x6f7974, 15], 0xb4bfb6: [0x466a5e, 15], 0xd8d8d0: [0x9d957d], 0x7f9f90: [0x2b5b4c, 14], 0x4d5f57: [0x2c3b36], 0x59645e: [0x3a4743], 0xb3af9f: [0x4a5552], 0x8a918a: [0x4f5a57], 0xb7b7ae: [0x6f6b5e], 0x93a59b: [0x48524e], 0x7c8a84: [0x4b5551], 0xa7a79a: [0x6b685c], 0x979b94: [0x565d59], 0x828c8d: [0x566066],
+  0xc6cbcd: [0x8494a2], 0xc4c9cc: [0x98a4ad], 0x33363a: [0x23282c], 0xc3c8ca: [0x7d8c98], 0xd0a636: [0xe2b02e], 0xe4e4de: [0x8e8979], 0x8b969a: [0x56636a], 0x7f8f88: [0x4a5a55], 0x4f7f9c: [0x3078ac], 0xd8d3c0: [0x3c6f58], 0x9ea3a6: [0x74828f], 0xeceee8: [0x8d8a7e], 0xb4bdc1: [0x5d6a74], 0x66747a: [0x4a565d], 0xd8d9d3: [0x8e8979],
 };
 /** Przemalowuje siatki sali. Lampy i to, co swieci samo, zostaja. */
 function przemaluj(f) {
@@ -118,7 +118,14 @@ export const vert = VERT => zmien(VERT, [['attribute vec2 aUv, aMapa;', 'attribu
 const FARBY = /* glsl */`
 uniform float uStyl; varying vec4 vB;
 // Mapa swiatla zna gladka bryle: scianka jest od niej jasniejsza albo ciemniejsza zaleznie od tego, jak bardzo patrzy w gore.
-float scianka(vec3 n, vec3 g) { const vec3 k = vec3(.30, .86, .41); return clamp((.72 + .46 * dot(n, k)) / max(.72 + .46 * dot(g, k), .30), .5, 1.6) * (1. + .05 * sin(dot(n, vec3(11., 6., 14.)))); }
+// Do tego boki zwrocone w rozne strony dostaja rozna jasnosc, zeby rura i zbiornik mialy widoczne scianki takze w swietle rozproszonym; proste sciany sali tylko troche.
+float scianka(vec3 n, vec3 g) { const vec3 k = vec3(.30, .86, .41); vec3 a = abs(n); float w = mix(.70, .14, step(.999, max(a.x, max(a.y, a.z)))), d = dot(n, vec3(.66, .30, -.69)); return clamp((.72 + .46 * dot(n, k)) / max(.72 + .46 * dot(g, k), .30), .5, 1.6) * (1. + w * max(d, .55 * d)) * (1. + .22 * w * sin(dot(n, vec3(11., 6., 14.)))); }
+/** Swiatlo sali: cien jest chlodny i zostaje cieniem, ale widac w nim barwe, a plama pod lampa jest ciepla i nie bieleje. \`j\`: ile razy jasniej niz srednio w tej sali. */
+vec3 nastroj(vec3 E, float j) { return E * mix(vec3(.88, .99, 1.03), vec3(1.10, 1.02, .87), smoothstep(.35, 1.7, j)) * min(2.1 * pow(max(j, .001), -.25), 3.6); }
+/** Farba oswietlona z bliska dochodzi najwyzej do 85% bieli, zeby poswiata byla tylko wokol lamp. */
+float przygas(float m) { return m < .42 ? 1. : (.42 + .43 * (1. - exp((.42 - m) / .43))) / m; }
+/** Farby z rysunku sa nasycone, a mapa swiatla z odbiciami od scian troche je gasi. Zolc i czerwien sa juz pelne, wiec zostaja, bo inaczej zolc robi sie pomaranczowa. */
+vec3 zywo(vec3 c) { float g = max(c.r, max(c.g, c.b)), n = 1. - min(c.r, min(c.g, c.b)) / max(g, .001); return max(mix(vec3(dot(c, vec3(.3, .55, .15))), c, mix(1.36, 1., n * n)) * 1.10, 0.); }
 float plamH(vec2 c) { return kprog((knoise(c * .42) * .6 + knoise(c * 1.1 + 40.) * .4) * 5. + .5) / 5.; }
 float zaciekH(vec2 c) { return .6 * ktnij(.66, knoise(c * vec2(3.2, .33))) + .4 * ktnij(.74, knoise(c * vec2(7.1, .21) + 9.)); }
 /** Ile metrow stad do krawedzi blachy, spawu albo konca rury. */
@@ -133,18 +140,18 @@ vec3 rdzaH(vec3 col, vec2 c, float e, float s, float ile, inout float rough, ino
 vec3 farbaH(vec3 col, int tex, vec2 c, float s, float y, float up, vec2 uv, inout float rough, inout float metal, inout float mokro, inout float r, inout float e) {
   float n = plamH(c), zc = zaciekH(c), kn = kfbm2(c * .40 + 11.), ka = ktnij(.60, kn) * (.6 + .4 * ktnij(.66, kn)), l = dot(col, vec3(.3, .55, .15)), sat = (max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b))) / max(max(col.r, max(col.g, col.b)), .01); bool pion = abs(up) < .5; vec2 g;
   if (tex == 9) {
-    if (up < -.5) { col = klin(vec3(.235, .27, .265)) * (.80 + .30 * n) * (mod(c.x, .6) < .06 ? .7 : 1.); }
-    else { float x = mod(c.x, .40), z = abs(mod(y, 2.4) - 1.2); col = y < 7.95 && y > -.5 ? klin(vec3(.44, .435, .40)) : klin(vec3(.118, .268, .262)); col *= (x < .07 ? .72 : x < .16 ? 1.14 : 1.) * (.78 + .36 * n) * (1. - .14 * zc); if (z > 1.175) col *= .68; e = min(e, 1.175 - z); r = .45; }
+    if (up < -.5) { col = klin(vec3(.29, .335, .325)) * (.80 + .30 * n) * (mod(c.x, .6) < .06 ? .7 : 1.); }
+    else { float x = mod(c.x, .40), z = abs(mod(y, 2.4) - 1.2); col = y < 7.95 && y > -.5 ? klin(vec3(.50, .49, .44)) : klin(vec3(.15, .32, .29)); col *= (x < .07 ? .72 : x < .16 ? 1.14 : 1.) * (.78 + .36 * n) * (1. - .14 * zc); if (z > 1.175) col *= .68; e = min(e, 1.175 - z); r = .45; }
     rough = .8;
-  } else if (tex == 1) { float w = y > -.2 ? y : y + 8.; col = w > -.2 ? (w < 1.42 ? klin(vec3(.12, .27, .245)) : w < 1.52 ? klin(vec3(.07, .11, .11)) : klin(vec3(.45, .44, .40))) : klin(vec3(.40, .40, .37)); col *= (.76 + .42 * n) * (1. - .16 * zc); rough = .9; }
+  } else if (tex == 1) { float w = y > -.2 ? y : y + 8.; col = w > -.2 ? (w < 1.42 ? klin(vec3(.165, .35, .295)) : w < 1.52 ? klin(vec3(.08, .13, .125)) : klin(vec3(.52, .505, .44))) : klin(vec3(.47, .465, .42)); col *= (.76 + .42 * n) * (1. - .16 * zc); rough = .9; }
   else if (tex == 4 || tex == 3 || tex == 10) { // Posadzka: duze plyty, wytarcia i kaluze.
-    g = mod(c, 3.); col = klin(vec3(.352, .366, .356)) * (.70 + .50 * n); if (min(g.x, g.y) < max(.035, s)) col *= s < .1 ? .66 : .85; mokro = ka; col *= 1. - .34 * mokro; rough = mix(.62, .08, mokro);
-  } else if (tex == 2) { g = mod(c, vec2(4.8, 2.4)); col = klin(vec3(.40, .39, .36)) * (.70 + .50 * n); if (min(g.x, g.y) < max(.03, s)) col *= s < .1 ? .74 : .88; if (pion) col *= 1. - .16 * zaciekH(c); rough = .92; if (up > .5) { mokro = ka; col *= 1. - .34 * mokro; rough = mix(.8, .08, mokro); } }
+    g = mod(c, 3.); col = klin(vec3(.40, .415, .395)) * (.70 + .50 * n); if (min(g.x, g.y) < max(.035, s)) col *= s < .1 ? .66 : .85; mokro = ka; col *= 1. - .34 * mokro; rough = mix(.62, .08, mokro);
+  } else if (tex == 2) { g = mod(c, vec2(4.8, 2.4)); col = klin(vec3(.47, .455, .41)) * (.70 + .50 * n); if (min(g.x, g.y) < max(.03, s)) col *= s < .1 ? .74 : .88; if (pion) col *= 1. - .16 * zaciekH(c); rough = .92; if (up > .5) { mokro = ka; col *= 1. - .34 * mokro; rough = mix(.8, .08, mokro); } }
   else if (tex == 7) { float z = mod(uv.y, 2.4); col = klin(vec3(.52, .565, .585)) * (.76 + .36 * n); if (z < .05) col *= .62; metal = .45; rough = .5; e = min(e, abs(z - .05)); r = .55; }
   else if (tex == 5 || tex == 13) { col = klin(vec3(.27, .29, .30)) * (.84 + .24 * n); if (s < .02) col *= .86 + .28 * step(.5, fract((c.x + c.y) * 8.)) * step(.5, fract((c.x - c.y) * 8.)); metal = .3; rough = .55; r = .8; }
   else if (metal > .7) { col = klin(vec3(.56, .60, .62)) * (.70 + .36 * n); metal = .45; rough = .38; r = .35; }
-  else if (sat > .42) { col *= .68 + .34 * n; r = up > .9 && abs(y) < .06 ? 0. : .6; rough = max(rough, .5); } // Pasy malowane na posadzce nie rdzewieja.
-  else if (l > .28) { col = mix(col, vec3(l), .72) * vec3(.93, 1., .99) * (.46 + .32 * n); r = .6; rough = max(rough, .5); } // Kremowe kadluby sa na rysunku szare.
+  else if (sat > .42) { col *= .74 + .34 * n; if (col.g > .45 * col.r && col.b < .2 * col.r) col.g = max(col.g, .58 * col.r); /* zolc suwnicy i barierek */ r = up > .9 && abs(y) < .06 ? 0. : .6; rough = max(rough, .5); } // Pasy malowane na posadzce nie rdzewieja.
+  else if (l > .28) { col = mix(col, vec3(l), .72) * vec3(.95, 1., .98) * (.54 + .32 * n); r = .6; rough = max(rough, .5); } // Kremowe kadluby sa na rysunku szare.
   else { col = mix(col, klin(vec3(.27, .32, .345)), tex == 0 && l > .05 ? .65 : .0) * (tex == 0 ? .80 + .34 * n : .52 + .28 * n); r = tex == 0 ? .7 : 0.; rough = max(rough, .5); }
   return col;
 }
@@ -165,7 +172,8 @@ vec3 farbaS(vec3 col, int tex, vec2 c, float s, float y, float up, vec2 uv, inou
   else { col *= (.80 + .34 * n) * (1. - .10 * z); r = up > .9 && abs(y) < .06 || dot(col, vec3(.3, .55, .15)) < .035 ? 0. : .5; rough = max(rough, .45); } // Guma, tworzywo i czarne listwy nie rdzewieja.
   return col;
 }
-float mglaH(float g, vec3 p) { float n = knoise(vec2(p.x + p.z, p.y * 1.7) * .22 + vec2(uCzas * .05, -uCzas * .03)) * .6 + knoise(vec2(p.x - p.z, p.y * 1.7) * .55 - uCzas * .06) * .4; return exp(-g * (.72 + .56 * kstopnie(n, 6.))); }`;
+// Para jest jasna i rzadsza niz w zwyklym wygladzie: druga strone sali widac przez nia takze wtedy, gdy rura peknie.
+float mglaH(float g, vec3 p) { float n = knoise(vec2(p.x + p.z, p.y * 1.7) * .22 + vec2(uCzas * .05, -uCzas * .03)) * .6 + knoise(vec2(p.x - p.z, p.y * 1.7) * .55 - uCzas * .06) * .4; return exp(-g * (.40 + .36 * kstopnie(n, 6.))); }`;
 const SRODEK = /* glsl */`
   float mokro = 0., rdz = 0., kraj = dokraju();
 #ifndef NAPISY
@@ -194,7 +202,7 @@ export function frag(FRAG) {
 #ifdef BASEN
     if (vP.y < uLustro.x && vP.x > uBrzegi.x && vP.x < uBrzegi.z && vP.z > uBrzegi.y && vP.z < uBrzegi.w) rdz = 0.; // Pod woda jest sama stal nierdzewna.
 #endif
-    col = rdzaH(col, c_, kraj, s_, rdz, rough, metal);
+    col = rdzaH(zywo(col), c_, kraj, s_, rdz, rough, metal);
     if (uMgla.w > 0.) rough = max(rough, min(.55, uMgla.w * 14.)); // W parze kaluze nie odbijaja ostro okien.
   }
 `);
@@ -202,12 +210,16 @@ export function frag(FRAG) {
   b = wytnij(b, '  // Swiatlo z mapy nie zna', '#endif', '\n#ifndef NAPISY\n  E *= scianka(Ng, Gg);\n#endif\n');
   b = zmien(b, [['float nv = max(dot(N, V), .02)', /* glsl */`
 #ifndef NAPISY
-  { float j = dot(E, vec3(.3, .5, .2)) / max(uSred, .02), k = smoothstep(.35, 1.7, j); E *= mix(vec3(.80, .97, 1.02), vec3(1.11, 1.02, .85), k) * mix(.72, 1.18, k); } // Cien jest chlodny i ciemny, plama pod lampa ciepla: tak jak na rysunku.
+  E = nastroj(E, dot(E, vec3(.3, .5, .2)) / max(uSred, .02)); 
+#ifdef BASEN
+  if (vP.y > uLustro.x) // Pod woda swiatlo gasi sama woda.
 #endif
-  float nv = max(dot(N, V), .02)`], ['else if (grupa < 7) o += vBarwa.rgb', 'else if (grupa < 7) o += (min(vBarwa.r, vBarwa.b) > .6 ? vec3(1.2, .92, .52) : vec3(1.)) * vBarwa.rgb'], ['if (uMgla.w > 0.) o = mix(uMgla.rgb * ', 'if (uMgla.w > 0.) o = mix(uMgla.rgb * vec3(.80, .95, .97) * '],
+  { vec3 m = col * E; E *= przygas(max(m.r, max(m.g, m.b))); }
+#endif
+  float nv = max(dot(N, V), .02)`], ['else if (grupa < 7) o += vBarwa.rgb', 'else if (grupa < 7) o += (min(vBarwa.r, vBarwa.b) > .6 ? vec3(1.2, .92, .52) : vec3(1.)) * vBarwa.rgb'], ['if (uMgla.w > 0.) o = mix(uMgla.rgb * ', 'if (uMgla.w > 0.) o = mix(uMgla.rgb * vec3(1.22, 1.34, 1.30) * '],
     // Blask fal na dnie basenu i mgla skladaja sie z trojkatow, tak jak plamy farby.
     ['o *= 1. + .16 * ka * exp(-h * .35);', 'ka = knoise(vP.xz * .95 + vP.y * .4 + vec2(uCzas * .11, -uCzas * .08)) + knoise(vP.xz * 1.4 - vP.y * .3 - vec2(uCzas * .07, uCzas * .12) + 9.); o *= 1. + .62 * (kstopnie(ka * .5, 5.) - .5) * exp(-h * .16);'], ['exp(-dal * uMgla.w));', 'MGLA);']]);
-  return gotowy = FRAG.slice(0, i) + WSPOLNE_SALI + PLASKA + FARBY + '\n#ifdef NAPISY\n#define MGLA exp(-dal * uMgla.w)\n#else\n#define MGLA mglaH(dal * uMgla.w, vP)\n#endif\n' + b;
+  return gotowy = FRAG.slice(0, i) + WSPOLNE_SALI + PLASKA + FARBY + '\n#ifdef NAPISY\n#define MGLA exp(-dal * uMgla.w * .58)\n#else\n#define MGLA mglaH(dal * uMgla.w, vP)\n#endif\n' + b;
 }
 
 /** Tafla basenu z plaskich trojkatow, ktore powoli sie kolysza; przy scianach jasna kreska. Spod niej przeswituja regaly. */

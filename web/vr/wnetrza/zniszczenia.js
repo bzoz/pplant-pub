@@ -18,7 +18,7 @@ export function luzem(p, buduj, co = 'stale') { const f = new Forma(); if (p.sty
 
 /** To samo z tabliczkami: grupa z bryla i napisami. */
 export function zNapisami(p, buduj) {
-  const f = new Forma(), g = new THREE.Group(); if (p.styl) K.sale.nastaw(f); buduj(f); if (p.styl) K.sale.uprosc(f, p); f.uloz(); const N = f.kosze.napisy; let ark = null; if (N) { ark = arkusz(f.napisy, { max: (co, v) => v || 1, zone: () => null, tablica: () => [] }); f.napisy.forEach((q, i) => { const [u0, v0, u1, v1] = ark.miejsca[i]; N.U.set([u0, v0, u1, v0, u1, v1, u0, v1], 8 * i); }); }
+  const f = new Forma(), g = new THREE.Group(); if (p.styl) K.sale.nastaw(f); buduj(f); if (p.styl) K.sale.uprosc(f, p); f.uloz(); const N = f.kosze.napisy; let ark = null; if (N) { ark = arkusz(f.napisy, { max: (co, v) => v || 1, zone: () => null, tablica: () => [] }); f.napisy.forEach((q, i) => { let [u0, v0, u1, v1] = ark.miejsca[i]; if (p.odbita) [u0, u1] = [u1, u0]; N.U.set([u0, v0, u1, v0, u1, v1, u0, v1], 8 * i); }); }
   for (const [k, q] of Object.entries(f.gotowe(f.wys))) { const m = new THREE.Mesh(q.g, k === 'napisy' ? material('napisy', p.u, { uniforms: { uNapisy: { value: ark.t } }, defines: { RUCHOME: 1 } }) : k === 'stale' ? p.luzne ??= material('ruchome', p.u) : material(k, p.u, { defines: { RUCHOME: 1 } })); m.frustumCulled = false; m.renderOrder = k === 'napisy' ? 2 : k === 'krata' ? 1 : 0; g.add(m); } return g;
 }
 

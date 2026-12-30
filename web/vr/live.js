@@ -11,6 +11,7 @@ import { lines } from './diag.js';
 import { Desk } from './desk.js';
 import { Sound } from './sound.js';
 import { beat } from './havoc.js';
+import { STYL } from './styl.js';
 import { tr, setEnglish, isEnglish } from './words.js';
 
 beat.second = 1.6;
@@ -54,20 +55,30 @@ export class Live extends Stage {
     this.box = document.createElement('div'); this.box.id = 'swiat'; this.box.hidden = true; document.body.append(this.box); this.sound = new Sound([]); this.sound._start();
     this.keeper = new (tier.phone ? Climber : Keeper)(this.box, {
       tick: p => { this.keeper.pause(); this.part = 0.05 + 0.55 * p; }, up: r => this._up(r), mend: () => { this.mend(); this.late = true; }, idle: () => !this.on,
-      down: () => { this.ready = false; this.part = 0.05; if (this.xr?.mode) this.leave(); this._hush(); }, fail: code => { clearTimeout(this.keeper.later); if (this.on) this.trouble = code ?? 'weak'; this.once = true; },
+      down: () => { this.ready = false; this.part = 0.05; if (this.xr?.mode) this.leave(); this.walk?.porzuc(); this._hush(); }, fail: code => { clearTimeout(this.keeper.later); if (this.on) this.trouble = code ?? 'weak'; this.once = true; },
     });
     // Zdarzenia czekaja na najblizsza klatke: dopiero gra wie, czy pod palcem jest przycisk, czy swiat.
     const keep = e => { if (this.on) this.queue.push(e); }; for (const k of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'wheel']) over.addEventListener(k, keep, { passive: true });
+    this._sign();
+  }
+  /** Gra i diagnoza maja patrzec na ten swiat, ktory widac: drugi, w innym wygladzie, moze czekac obok bez karty. */
+  _sign() {
     window.diorama = { THREE, app: this, shared, stats, tier, keeper: this.keeper, get plant() { return this.app.plant; }, get renderer() { return this.app.renderer; } };
     if (DIAG && window.grafika) window.grafika.world = () => lines(this.keeper.renderer?.getContext(), true, () => this.load ? [...(tier.phone ? report() : []), `${Math.round(this.rate)} ${tr('kl/s')}, ×${this.sharp?.k ?? 1}, ${this.load.calls} ${tr('rysowań')}, ${Math.round(this.load.triangles / 1000)}k ${tr('trójkątów')}`] : []);
   }
+  /** Ten swiat ustepuje drugiemu wygladowi: od razu oddaje karte i miejsce na stronie, a zwraca to, jak patrzy gracz. */
+  yield() { const o = { ...this.gaze(), hour: this.hour, lit: this.lit, dim: this.dim, key: this.world.key }; this.rest(); clearTimeout(this.gone); this.keeper.rest(); this.box.remove(); this.plant.gale = 0; return o; }
+  /** Drugi swiat zaczyna dokladnie od tego. */
+  take(o) { this.back = o; this.key = this.told = ''; this.once = false; document.body.append(this.box); this._sign(); }
   desk() { return new Desk(this); }
   room() { return this.place; }
   async _up(r) {
-    const t = performance.now(); this._place(); if (this.post.json && this.plant) this.plant.model = null; this.stage(r); if (this.post.json) this._build(); stats.times.budowa = performance.now() - t;
+    const t = performance.now(); this._place(); if (this.post.json && this.plant) this.plant.model = null; this.stage(r); if (this.post.json) this._build(); this._return(); stats.times.budowa = performance.now() - t;
     await this.wake(p => { this.keeper.pause(); this.part = 0.62 + 0.38 * p; }); stats.times.shadery = performance.now() - t - stats.times.budowa; this.ready = this.late = true; return this;
   }
   _build() { const first = !this.plant.layout; this._set(new Feed(this.post.json, this.post)); this.post.json = null; this.wait = undefined; if (first) this.world.when(this._hour() ?? 'day', true); this.late = true; }
+  _return() { const o = this.back; if (!o || !this.plant.layout) return; const { hour, lit, dim, key } = o; Object.assign(this, { hour, lit, dim }); this.regard({ ...o, hour: key }); this.back = null; this.walks = o.walk; }
+  zmien(styl) { this.post.look?.(styl); }
   /** Pore dnia wybiera dyzur, a poza nim gracz. Awaria, ktora zdarzyla sie w nocy, sama wlacza noc, a po niej wraca to, co bylo. */
   _hour() {
     const m = this.post.meta, night = m[17] > 0.5; if (night !== !!this.dim) { this.dim = night; if (night) { this.lit = this.hour ?? this.world.key ?? 'day'; this.hour = 'night'; } else if (this.hour === 'night') this.hour = this.lit; }
@@ -127,7 +138,7 @@ export class Live extends Stage {
     const feed = this.plant.model; feed.dt = m[11]; const fresh = feed.born !== m[12]; feed.born = m[12]; const hour = this._hour(); if (hour && this.world.key !== hour) this.world.when(hour);
     if (fresh || this.late) { this.late = false; this.plant.join(); }
     if (m[16] !== this.news0) { if (this.news0 !== undefined && this.xr.mode) for (const a of this.xr.arms) a.buzz(0.7, 90); this.news0 = m[16]; }
-    if (this.xr.mode) return;
+    if (this.xr.mode) return; if (this.walks) { const w = this.walks; this.walks = null; this.stroll(w); }
     if (this.inner) { this.queue.length = 0; if (m[14] > 0.5) this.walk?.wyjdz(); } else { this._pass(m[10] > 0.5); this.hover(m[10] > 0.5 && !this.held.size ? this.under : null); }
     // Pod menu swiata nie widac, wiec stoi ostatnia klatka.
     if (m[14] > 0.5) return;
@@ -146,7 +157,7 @@ export class Live extends Stage {
   toggle(k, v) { this.plant.toggle(k, v); }
   /** Lista dla gry, gdy cos sie w niej zmienilo. */
   panes() {
-    if (!this.ready) return; const t = JSON.stringify({ cuts: this.cuts().map(k => [k, tr(this.cutName(k)), this.plant.on[k]]), slide: this.slide(), shots: this.view.shots().map(([k, t]) => [k, tr(t)]), shot: this.view.now ?? '', hour: this.world.kind === 'land' ? this.world.key : '', inside: !powod(this) });
+    if (!this.ready) return; const t = JSON.stringify({ cuts: this.cuts().map(k => [k, tr(this.cutName(k)), this.plant.on[k]]), slide: this.slide(), shots: this.view.shots().map(([k, t]) => [k, tr(t)]), shot: this.view.now ?? '', hour: this.world.kind === 'land' ? this.world.key : '', inside: !powod(this), look: STYL });
     if (t === this.key) return; this.key = t; return t;
   }
 

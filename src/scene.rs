@@ -51,7 +51,8 @@ const NIGHT: Col = hex(0x0B1730);
 const DARK: Col = hex(0x0C1118);
 
 /// Co rusza sie na ekranie.
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Default, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Motion {
     pub main: f32,
     pub exhaust: f32,

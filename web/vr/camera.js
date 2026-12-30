@@ -103,6 +103,12 @@ export class Camera {
     this.app._page();
   }
   _here() { const o = V().subVectors(this.eye.position, this.orbit.target), d = o.length(); return { t: this.orbit.target.clone(), a: Math.atan2(o.x, o.z), up: Math.asin(o.y / d), d, fov: this.eye.fov }; }
+  /** Oko i cel w ukladzie elektrowni, do odtworzenia w drugim wygladzie. */
+  save() { const inv = this.frame().m.clone().invert(), at = v => v.clone().applyMatrix4(inv).toArray(), T = this.trip; return { shot: this.now, fly: this.orbit.autoRotate || !!T?.fly, fov: this.eye.fov, eye: at(this.eye.position), target: at(this.orbit.target) }; }
+  load({ shot, fly, fov, eye, target }) {
+    this.trip = this.pull = null; this.now = shot; if (shot && !fly) return this.go(shot, true); const { m } = this.frame();
+    this.orbit.target.fromArray(target).applyMatrix4(m); this.eye.position.fromArray(eye).applyMatrix4(m); this.eye.fov = fov; this.eye.updateProjectionMatrix(); this.orbit.autoRotate = fly && !calm.matches;
+  }
   _fly(to, fly) { const from = this._here(); from.a = to.a + Math.atan2(Math.sin(from.a - to.a), Math.cos(from.a - to.a)); this.trip = { from, to, t: 0, fly }; this.orbit.autoRotate = false; }
   /** Po wybuchu kamera powoli odjezdza i patrzy wyzej, zeby bylo widac slup dymu, z kazdego ujecia tak samo. Na telefonie ruina bylaby wtedy plamka, wiec kamera podlatuje do niej z gory. */
   recede() {

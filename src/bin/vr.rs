@@ -60,6 +60,13 @@ mod page {
         pub fn panel(&self) -> String {
             self.0.panel().to_string()
         }
+        /// Ta chwila pracy jako tekst i powrot do niej: na czas ponownego wczytania strony.
+        pub fn save(&self) -> String {
+            self.0.save()
+        }
+        pub fn restore(&mut self, text: &str) -> Result<(), String> {
+            self.0.restore(text)
+        }
     }
 
     #[wasm_bindgen]

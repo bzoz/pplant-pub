@@ -75,6 +75,7 @@ pub struct Vr {
     cause: &'static str,
     /// Chwila przetopienia dna na zegarze modelu.
     fell: Option<f64>,
+    since: [f32; SINCE],
     out: Vec<f32>,
 }
 
@@ -84,7 +85,7 @@ impl Vr {
         let check = plan.check();
         let still = !check.ready();
         let run = Run::new(&if still { stand_in(&check, &plan) } else { check.clone() }, &plan).ok_or("model")?;
-        let mut v = Vr { plan, check, run, still, cause: "", fell: None, out: vec![] };
+        let mut v = Vr { plan, check, run, still, cause: "", fell: None, since: [0.0; SINCE], out: vec![] };
         v.settle();
         Ok(v)
     }
@@ -99,7 +100,7 @@ impl Vr {
     pub fn again(&mut self) {
         if self.still { return }
         if let Some(r) = Run::new(&self.check, &self.plan) { self.run = r }
-        self.cause = "";
+        (self.cause, self.since) = ("", [0.0; SINCE]);
         self.settle();
     }
     /// Elektrownia numer `n` z listy `names`; `hall` dostawia basen na paliwo, suwnice i plac.
@@ -130,7 +131,26 @@ impl Vr {
         self.run.fx = fx;
         let p = &self.run.plant;
         self.fell = if p.fallen { self.fell.or(Some(p.time)) } else { None };
+        age(&mut self.since, &self.run, dt);
         self.write();
+    }
+    /// Ta chwila jako tekst: strona odklada go na czas ponownego wczytania, gdy gracz zmienia wyglad.
+    pub fn save(&self) -> String {
+        json!({ "run": self.run.moment(), "extra": self.run.extra(), "motion": self.run.motion, "cause": self.cause, "fell": self.fell, "since": self.since }).to_string()
+    }
+    /// Swiezo wczytana elektrownia z tego samego projektu wraca do chwili z `save`. Gdy zapis nie pasuje, stoi dalej tak, jak stala.
+    pub fn restore(&mut self, text: &str) -> Result<(), String> {
+        let v: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let Some(mut run) = Some(()).filter(|_| !self.still).and_then(|_| Run::new(&self.check, &self.plan)) else { return Ok(()) };
+        run.resume(&v["run"])?;
+        run.regain(&v["extra"])?;
+        run.motion = serde_json::from_value(v["motion"].clone()).map_err(|e| e.to_string())?;
+        self.run = run;
+        self.cause = self.faults().into_iter().map(|f| f.0).find(|k| v["cause"] == *k).unwrap_or("");
+        self.fell = v["fell"].as_f64();
+        self.since = serde_json::from_value(v["since"].clone()).unwrap_or_default();
+        self.write();
+        Ok(())
     }
     /// Co mozna popsuc w tej elektrowni: klucz dla `act` i nazwa przycisku.
     pub fn faults(&self) -> Vec<(&'static str, &'static str)> {
@@ -268,7 +288,7 @@ impl Vr {
     }
     /// To samo, co ta elektrownia pokazuje stronie, ale bez prawa do zmian.
     pub fn view(&self) -> View<'_> {
-        View { plan: &self.plan, check: &self.check, run: &self.run, still: self.still, since: [0.0; SINCE] }
+        View { plan: &self.plan, check: &self.check, run: &self.run, still: self.still, since: self.since }
     }
     pub fn layout(&self) -> Value {
         self.view().layout()
@@ -293,6 +313,17 @@ fn gale(told: f64, at: f64, t: f64) -> f32 {
 
 /// Tyle zegarow zdarzen idzie w stanie: patrz `View::since`.
 pub const SINCE: usize = 5;
+/// Posuwa te zegary o `dt` sekund ekranu. Kazdy rusza, gdy cos sie stalo, a w pauzie stoi.
+pub fn age(clocks: &mut [f32; SINCE], r: &Run, dt: f32) {
+    let p = &r.plant;
+    let now = [p.exploded, p.popped, p.lid[0] > 0.02, r.hole.is_some() || p.ruptured, false];
+    for (k, (t, on)) in clocks.iter_mut().zip(now).enumerate() {
+        // Zerwana pokrywa podskakuje i opada, ale na swoje miejsce juz nie wraca.
+        let on = on || k == 2 && *t > 0.0;
+        *t = if on { *t + if r.paused { 0.0 } else { dt }.max(1.0e-4) } else { 0.0 }
+    }
+    clocks[4] = r.motion.struck;
+}
 /// Elektrownia do obejrzenia: rysunek, jego sprawdzenie i to, co sie w niej teraz dzieje. Gra podaje tu wlasna, a strona z gotowcami swoja.
 pub struct View<'a> {
     pub plan: &'a Plan,
@@ -822,6 +853,31 @@ mod tests {
             assert!(!t.to_string().contains("NaN") && !t.to_string().contains("inf"), "{name}: {t}");
         }
         assert!(v.info(u32::MAX).is_none());
+    }
+
+    /// Zapisana chwila wraca co do liczby w swiezo wczytanej elektrowni i idzie dalej tak samo, takze po awarii.
+    #[test]
+    fn chwila_wraca_po_ponownym_wczytaniu() {
+        for (n, f) in names().into_iter().enumerate() {
+            let causes: Vec<_> = Vr::ready(n, false).unwrap().faults().into_iter().map(|f| f.0).collect();
+            for cause in std::iter::once("").chain(causes) {
+                let mut a = Vr::ready(n, false).unwrap();
+                a.run.speed = 3.0;
+                if !cause.is_empty() { a.act(cause); }
+                for _ in 0..40 { a.step(0.1) }
+                let mut b = Vr::ready(n, false).unwrap();
+                b.restore(&a.save()).unwrap_or_else(|e| panic!("{f:?} {cause}: {e}"));
+                assert_eq!(a.cause, b.cause, "{f:?}");
+                assert_eq!(a.since, b.since, "{f:?} {cause}");
+                assert_eq!(serde_json::to_value(&a.run.plant).unwrap(), serde_json::to_value(&b.run.plant).unwrap(), "{f:?} {cause}");
+                let far = a.state().iter().zip(b.state()).enumerate().find(|(_, (x, y))| (*x - *y).abs() > 1.0e-3 * x.abs().max(1.0));
+                assert!(far.is_none(), "{f:?} {cause}: {far:?}");
+            }
+        }
+        let mut v = Vr::ready(0, false).unwrap();
+        let before = v.state().to_vec();
+        assert!(v.restore("{}").is_err() && v.restore("bzdura").is_err());
+        assert_eq!(before, v.state(), "zly zapis niczego nie rusza");
     }
 
     /// Kazdy gotowy projekt daje uklad i skonczone liczby, takze z hala paliwa i po minucie pracy.

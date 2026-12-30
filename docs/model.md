@@ -95,7 +95,7 @@ RBMK z prętami bez grafitowych końcówek przeżywa w modelu noc z Czarnobyla, 
 
 ## Jak mała może być obudowa
 
-BWR zaczyna przepuszczać przy 4,1 bar (projektowe 310 kPa ponad ciśnienie powietrza), PWR przy 4,5 bar, tyle co [obudowa Three Mile Island](elektrownia.md). Najwyższe ciśnienie w modelu:
+BWR zaczyna przepuszczać przy 4,1 bar (projektowe 310 kPa ponad ciśnienie powietrza), PWR przy 4,5 bar, tyle co obudowa Three Mile Island. Najwyższe ciśnienie w modelu:
 
 | Wolna przestrzeń na megawat | BWR, urwana gruba rura | PWR, urwana główna rura bez prądu |
 |---|---|---|
@@ -561,7 +561,7 @@ Te ułamki, progi i przeliczenie na dawkę są przyjęte, tylko co do rzędu wie
 
 ## Budowa bloków BWR i PWR
 
-Kod: `src/plan_water.rs` (rury) i `src/scene_dry.rs` (rysunek). Podstawa zmian: `docs/recenzja-7-lekkowodne.md`.
+Kod: `src/plan_water.rs` (rury) i `src/scene_dry.rs` (rysunek).
 
 - **Obejście turbiny** odchodzi za głównym zaworem na parze. Zamknięty zawór odcina więc turbinę i skraplacz naraz, a parę wypuszczają zawory bezpieczeństwa. Stare rysunki z obejściem przed zaworem działają po staremu i mają podpowiedź.
 - **Stabilizator PWR** łączy się z gorącą rurą, a nie ze zbiornikiem.

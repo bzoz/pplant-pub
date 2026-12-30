@@ -39,7 +39,7 @@ def licz(nazwy, tol=0.015, przeslo=6.0, przenika=False, zdjecia=0, zdaleka=False
     with sync_playwright() as p:
         b = p.chromium.launch(channel="chrome", args=["--use-angle=vulkan", "--ignore-gpu-blocklist"]); g = b.new_page(); g.set_default_timeout(300000)
         g.on("pageerror", lambda e: print("BLAD", str(e)[:400])); g.on("console", lambda m: print("konsola", m.text[:300]) if m.type == "error" else None)
-        g.route("**/vr/pusta.html", lambda r: r.fulfill(body=PAGE, content_type="text/html")); g.goto(f"http://127.0.0.1:{s.server_port}/vr/pusta.html")
+        g.route("**/vr/pusta.html*", lambda r: r.fulfill(body=PAGE, content_type="text/html")); g.goto(f"http://127.0.0.1:{s.server_port}/vr/pusta.html?styl=zwykly")
         jest = g.evaluate("import('./wnetrza/plan.js').then(m => Object.keys(m.mapy()))"); zle = [n for n in nazwy if n not in jest]
         if zle:
             sys.exit(f"nie ma sali {', '.join(zle)}; sa: {', '.join(jest)}")

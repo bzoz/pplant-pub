@@ -8,12 +8,12 @@ import { liczba, zakres, granica } from './zywe.js';
 import { many } from '../chunks.js';
 import { offscreen } from '../look.js';
 import { tier } from '../tier.js';
-import { K } from '../styl.js';
+import { K, skad } from '../styl.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), OBROT = new THREE.Matrix4(), LUSTRO = new THREE.Matrix4().makeScale(-1, 1, 1);
 let puste = null; const biel = () => puste ??= (() => { const t = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1); t.needsUpdate = true; return t; })();
 /** Mapy swiatla lezace obok kodu: nazwa -> {h, suma, zakres, sred}. Wczytuje je pierwsza sala. */
-let spis = null; export const mapy = async () => spis ??= await fetch(new URL('./swiatlo/spis.json', import.meta.url)).then(r => r.ok ? r.json() : {}).catch(() => ({}));
+let spis = null; export const mapy = async () => spis ??= await fetch(skad('./swiatlo/spis.json', import.meta.url)).then(r => r.ok ? r.json() : {}).catch(() => ({}));
 
 /** Buduje bryle sali. To samo wywoluje skrypt, ktory wysyla ja do Blendera. */
 if (K) K.sale.podsluchaj(Forma);
@@ -24,7 +24,7 @@ export class Pokoj {
   async wczytaj() {
     this.styl = K?.sale.jego(this.mapa) ?? false; const { f, d } = bryla(this.buduj, this.o, { ...this.o.siatka, odbita: this.odbita, styl: this.styl }); this.d = d; this.mury = f.mury; this.podlogi = f.podlogi; this.koguty = f.koguty ?? []; const s = (await mapy())[this.mapa], dobra = s && s.suma === suma(f);
     if (s && !dobra) console.warn(`Mapa swiatla ${this.mapa} jest od innej bryly: ${s.suma} zamiast ${suma(f)}. Wypiecz ja od nowa (tools/blender/wnetrza).`);
-    const adres = k => new URL(`./swiatlo/${this.mapa}-${k}.webp`, import.meta.url), [a, b] = dobra ? await Promise.all([tekstura(adres('a'), { max: tier.phone ? 1024 : undefined }), zloz(this.renderer, adres('b'), { max: tier.phone ? 512 : undefined })]) : [biel(), biel()];
+    const adres = k => skad(`./swiatlo/${this.mapa}-${k}.webp`, import.meta.url), [a, b] = dobra ? await Promise.all([tekstura(adres('a'), { max: tier.phone ? 1024 : undefined }), zloz(this.renderer, adres('b'), { max: tier.phone ? 512 : undefined })]) : [biel(), biel()];
     this.u = sala({ a, b, zakres: dobra ? s.zakres : [4, 0], pud: d.pud, srodek: d.srodek, sred: dobra ? s.sred : 0.5, basen: d.basen }); this.u.uOko = { value: new THREE.Matrix4() }; if (this.styl) this.u.uStyl = { value: K.sale.rodzaj(this.mapa) }; Object.assign(this.u, d.uniforms); this.wlasne = dobra ? [a, b] : [];
     const ark = arkusz(f.napisy, { max: (co, v) => v || zakres(co, this.dane), zone: (co, p, q) => granica(co, p, q), tablica: () => this.dane.tablica() }), N = f.kosze.napisy; f.napisy.forEach((q, i) => { let [u0, v0, u1, v1] = ark.miejsca[i]; if (this.odbita) [u0, u1] = [u1, u0]; N.U.set([u0, v0, u1, v0, u1, v1, u0, v1], 8 * i); }); this.ark = ark.t;
     this.swieci = new Set(f.lampy.map(l => G[l.zestaw])); for (const k of Object.values(f.kosze)) for (let i = 0; i < k.n; i++) this.swieci.add(k.S[4 * i] >> 4);

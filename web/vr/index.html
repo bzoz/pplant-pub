@@ -46,7 +46,7 @@ button.tak { color: var(--tlo); background: var(--akcent); border-color: var(--a
 #awarie { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; } #awarie button { padding: 4px 6px; font-size: 14px; line-height: 1.15; } #awarie .trwa { background: #a33a16; border-color: #ff8a4a; } button:disabled { opacity: .4; cursor: default; }
 #znak, #stoi { margin: 0; padding: 8px 10px; border-radius: 8px; background: #3a2f10; color: var(--akcent); font-size: 14px; }
 #zdarzenia { list-style: none; margin: 0; padding: 0; font-size: 13px; display: grid; gap: 3px; } #zdarzenia li { display: flex; gap: 8px; } #zdarzenia span { color: var(--ciche); font-variant-numeric: tabular-nums; }
-#tempo > button, #pora > button { padding: 0 2px; font-size: 14px; }
+#tempo > button, #pora > button, #wyglad > button { padding: 0 2px; font-size: 14px; }
 #moc::-webkit-slider-runnable-track { background: #31466f; }
 .rzad { display: flex; gap: 8px; align-items: center; }
 .rzad > button { flex: 1; padding: 0 6px; }
@@ -111,6 +111,7 @@ body.gogle #bok, body.gogle #karta, body.gogle #dymek { display: none; }
   <nav id="ujecia"></nav>
   <p id="stoi" hidden></p>
   <div class="rzad"><button id="wczytaj" data-t="Wczytaj plik z gry"></button><input type="file" id="plik" accept=".json,.txt,application/json" hidden></div>
+  <div class="rzad" id="wyglad"></div>
   <div id="zakladki" role="tablist"><button role="tab" data-k="cuts" data-t="Przekroje"></button><button role="tab" data-k="control" data-t="Sterowanie"></button></div>
   <div class="karta" id="widok" role="tabpanel">
     <div id="przelaczniki"></div>

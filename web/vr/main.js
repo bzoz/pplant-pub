@@ -11,6 +11,8 @@ import { CUTS } from './plant.js';
 import { Stage } from './stage.js';
 import { Xr } from './xr.js';
 import { tr, setEnglish, isEnglish } from './words.js';
+import { STYL } from './styl.js';
+import { WYGLADY, zapamietaj } from './wybor.js';
 
 const plants = () => JSON.parse(names());
 const $ = q => document.querySelector(q), query = new URLSearchParams(location.search);
@@ -21,6 +23,10 @@ const TONGUE = 'projekty/jezyk.txt';
 /** Zapisy gry z tej samej przegladarki: projekty, kopie robocze i zaliczone zlecenia. Strona tylko je czyta. */
 const saved = () => { try { return Object.entries(localStorage).filter(([k]) => /^projekty\/([^/]+\.json|kopia-\d+\.txt|zlecenie-\d+-zaliczone\.txt|widok-3d\.txt)$/.test(k)).sort(); } catch { return []; } };
 
+/** Chwila odlozona na czas ponownego wczytania strony w drugim wygladzie. Dziala raz i krotko, zeby zwykle odswiezenie zaczynalo od poczatku. */
+const POWROT = 'elektrownia-powrot';
+function powrot() { try { const o = JSON.parse(sessionStorage.getItem(POWROT)); sessionStorage.removeItem(POWROT); return o && Date.now() - o.at < 60e3 ? o : null; } catch { return null; } }
+
 /** Strona do samego ogladania: gotowe elektrownie, zapisy z gry i pliki. */
 class App extends Stage {
   constructor(pad, wasm) { super(pad); this.wasm = wasm; }
@@ -28,8 +34,15 @@ class App extends Stage {
   room() { const box = $('#bok').getBoundingClientRect(), w = innerWidth, h = innerHeight, wide = box.width < w * 0.6, side = wide && box.height > h * 0.4 ? box.right + 14 : 0, low = wide ? 0 : h - box.top; return { x: 0, y: 0, w, h, free: [side, 0, w - side, h - low] }; }
   /** Do wyboru sa gotowe elektrownie, a za nimi te, ktore gracz zbudowal w grze albo wczytal z pliku. */
   shelf() { return [...plants().map((name, n) => ({ name, n })), ...this.mine]; }
-  show(at, hall = this.hall, kit = this.kit) { if (at !== this.at) this.view.now ??= 'whole'; const s = this.shelf()[at], m = s.text ? Model.load(s.text) : Model.ready(s.n, hall); if (!s.text && kit) m.equip(true); this.name = s.name; this._set(m); this.at = at; this.hall = hall; this.kit = kit; this.own = !!s.text; this._page(); }
+  show(at, hall = this.hall, kit = this.kit) { if (at !== this.at) this.view.now ??= 'whole'; const s = this.shelf()[at], m = s.text ? Model.load(s.text) : Model.ready(s.n, hall); if (!s.text && kit) m.equip(true); this._resume(m); this.name = s.name; this._set(m); this.at = at; this.hall = hall; this.kit = kit; this.own = !!s.text; this._page(); }
   open(text, file = '') { Model.load(text).free(); this.found([[file, text]]); this.show(plants().length + this.mine.findIndex(s => s.text === text)); }
+  /** Pierwsza elektrownia po zmianie wygladu przejmuje odlozona chwile. */
+  _resume(m) { const t = this.back?.chwila; if (!t) return; this.back.chwila = null; try { m.restore(t); } catch (e) { console.warn(e); } }
+  /** Drugi wyglad wczytuje sie razem ze strona, wiec ona odswieza sie sama, a elektrownia, jej chwila i to, na co patrzy gracz, przechodza dalej. */
+  zmien(styl) {
+    if (styl === STYL) return; const { n, text, file } = this.shelf()[this.at], o = { at: Date.now(), n, text, file, hall: this.hall, kit: this.kit, pace: this.pace, wide: !document.body.classList.contains('zwiniete'), gaze: this.gaze(), chwila: this.plant.model.save() }; zapamietaj(styl);
+    curtain(tr('Zmieniam wygląd…')); try { sessionStorage.setItem(POWROT, JSON.stringify(o)); } catch (e) { console.warn(e); } location.reload();
+  }
   /** Zapis o tej nazwie w pamieci przegladarki albo w katalogu projekty. */
   where(file) { return this.mine.findIndex(s => s.file === `projekty/${file}` || s.file === file); }
   has(file) { return this.where(file) >= 0; }
@@ -59,6 +72,7 @@ function page(app) {
     const group = label => Object.assign(document.createElement('optgroup'), { label }), drawn = group(tr('Rysunek z gry')), done = group(tr('Zaliczone zlecenia')), mine = group(tr('Twoje projekty'));
     app.shelf().forEach((s, k) => (!s.text ? list : s.kind === 'drawn' ? drawn : s.kind === 'order' ? done : mine).append(new Option(s.kind === 'copy' ? `${s.name} (${tr('niezapisany')})` : s.name, k))); list.prepend(...[drawn].filter(g => g.children.length)); list.append(...[done, mine].filter(g => g.children.length));
   };
+  $('#wyglad').append(...WYGLADY.map(([s, t]) => { const b = document.createElement('button'); b.dataset.t = t; b.className = s === STYL ? 'tak' : ''; b.onclick = () => app.zmien(s); return b; }));
   const make = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
   let key = '';
   app.page = () => {
@@ -97,7 +111,7 @@ function page(app) {
   $('#dzwiek').onclick = () => { app.sound.set(!app.sound.want); words(); };
   $('#jezyk').onclick = () => { setEnglish(!isEnglish()); english(isEnglish()); try { localStorage.setItem(TONGUE, isEnglish() ? 'en' : 'pl'); } catch {} app.sort(); guard(() => app.show(app.at)); };
   // Na telefonie panel jest na dole i zaczyna zwiniety, zeby bylo widac elektrownie.
-  const fold = v => { document.body.classList.toggle('zwiniete', v); $('#zwin').textContent = tr(v ? 'Więcej' : 'Mniej'); $('#zwin').setAttribute('aria-expanded', !v); }; fold(true); $('#zwin').onclick = () => { fold(!document.body.classList.contains('zwiniete')); }; new ResizeObserver(() => app.frame(false)).observe($('#bok'));
+  const fold = v => { document.body.classList.toggle('zwiniete', v); $('#zwin').textContent = tr(v ? 'Więcej' : 'Mniej'); $('#zwin').setAttribute('aria-expanded', !v); }; fold(!app.back?.wide); $('#zwin').onclick = () => { fold(!document.body.classList.contains('zwiniete')); }; new ResizeObserver(() => app.frame(false)).observe($('#bok'));
   card.querySelector('button').onclick = () => app.select(null);
   addEventListener('dragover', e => { e.preventDefault(); $('#upusc').hidden = false; }); addEventListener('dragleave', e => { if (!e.relatedTarget) $('#upusc').hidden = true; });
   addEventListener('drop', async e => { e.preventDefault(); $('#upusc').hidden = true; const f = e.dataTransfer.files[0]; if (f) { const s = await f.text(); guard(() => app.open(s, f.name)); } });
@@ -137,13 +151,13 @@ function start() {
     tick: p => step(0.6 * p),
     up: async renderer => {
       let t = performance.now(); const w = await wasm(); english(isEnglish()); t = performance.now(); const fresh = !app;
-      if (fresh) { app = new App($('#obraz'), w); app.stage(renderer); page(app); open(app); } else app.stage(renderer);
+      if (fresh) { app = new App($('#obraz'), w); app.back = powrot(); app.stage(renderer); page(app); open(app); } else app.stage(renderer);
       stats.times.budowa = performance.now() - t; t = performance.now(); await app.wake(p => step(0.65 + 0.35 * p)); stats.times.shadery = performance.now() - t; stats.times.razem ??= performance.now() - began;
-      let last = performance.now(), bad = 0; curtain(''); words = tr('Obraz się urwał. Wczytuję lżejszy widok…');
+      const { back } = app; app.back = null; if (back) app.plant.join(); let last = performance.now(), bad = 0; curtain(''); words = tr('Obraz się urwał. Wczytuję lżejszy widok…');
       window.diorama ??= { THREE, shared, Model, stats, tier, keeper, get wasm() { return app?.wasm; }, get app() { return app; }, get scene() { return app?.scene; }, get camera() { return app?.camera; }, get orbit() { return app?.orbit; }, get plant() { return app?.plant; }, get renderer() { return app?.renderer; } };
-      renderer.setAnimationLoop((t, frame) => { const dt = Math.max(0, (t - last) / 1000); last = t; renderer.info.reset(); try { app.tick(Math.min(0.1, dt), frame, dt); bad = 0; } catch (e) { if (!bad++) { console.error(e); log(e.message ?? e); } } }); return app;
+      renderer.setAnimationLoop((t, frame) => { const dt = Math.max(0, (t - last) / 1000); last = t; renderer.info.reset(); try { app.tick(Math.min(0.1, dt), frame, dt); bad = 0; } catch (e) { if (!bad++) { console.error(e); log(e.message ?? e); } } }); if (back?.gaze.walk) app.stroll(back.gaze.walk); return app;
     },
-    down: again => { if (app) { app.xr?.mode && app.leave(); for (const n in app.sound.loops) app.sound.hold(n, 0); } if (!again) step(0); },
+    down: again => { if (app) { app.xr?.mode && app.leave(); app.walk?.porzuc(); for (const n in app.sound.loops) app.sound.hold(n, 0); } if (!again) step(0); },
     fail: (why, lines) => {
       const [text, more] = { net: ['Nie udało się pobrać widoku 3D.', 'Sprawdź połączenie z internetem i spróbuj jeszcze raz.'], blocked: ['Przeglądarka na chwilę wyłączyła grafikę 3D na tej stronie.', 'Zamknij inne karty. Za dwie minuty strona spróbuje sama.'], weak: ['Ten telefon nie utrzymał widoku 3D.', 'Zostają zdjęcia elektrowni, a gra działa dalej.'], none: ['Przeglądarka nie potrafi wyświetlić grafiki 3D (WebGL 2).', 'Zamknij inne karty albo zaktualizuj przeglądarkę.'] }[why] ?? ['Nie udało się wyświetlić widoku 3D na tym urządzeniu.', 'Zamknij inne karty i aplikacje, żeby zwolnić pamięć, a potem spróbuj jeszcze raz.'];
       const again = () => { step(0); keeper.raise(true); }; curtain(tr(text), null, tr(more), again); if (tier.phone && why !== 'net') stills(tr(text), tr(why === 'blocked' ? 'Odśwież stronę z menu przeglądarki (⋮, a potem ↻), to włącza ją od razu. Za dwie minuty strona spróbuje też sama.' : more), lines);
@@ -164,9 +178,10 @@ function share(keeper, back) {
 function open(app) {
   const hour = { dzien: 'day', zmierzch: 'dusk', noc: 'night' }[query.get('pora')]; if (hour) app.world.key = hour;
   // Dopisek `?plik=` z przycisku w grze otwiera od razu te elektrownie. Gdy jej tu nie ma albo jest uszkodzona, stoi zwykla.
-  let file = query.get('plik'); const seek = () => { if (file && app.has(file)) { const f = file; file = null; app.guard(() => app.visit(f)); } };
-  const mine = () => app.found(saved()); mine(); seek(); addEventListener('focus', mine);
+  const { back } = app; let file = back ? null : query.get('plik'); const seek = () => { if (file && app.has(file)) { const f = file; file = null; app.guard(() => app.visit(f)); } };
+  const mine = () => app.found(saved()); mine(); if (back) app.guard(() => back.text ? app.open(back.text, back.file) : app.show(back.n, back.hall, back.kit)); seek(); addEventListener('focus', mine);
   if (!app.plant.layout) app.show(Math.min(plants().length - 1, Math.max(0, +(query.get('n') ?? 0) || 0)), query.has('hala'));
+  if (back) { app.pace = app.plant.pace = back.pace; app.regard(back.gaze); }
   // Serwer z tools/vr.py podaje projekty zapisane przez gre na tym komputerze.
   const local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? fetch('projekty.json').then(r => r.ok ? r.json() : []).catch(() => []) : Promise.resolve([]);
   local.then(l => { app.found(l); seek(); if (file) app.note(tr('Nie ma tu tej elektrowni. Strona widzi tylko gry z tej samej przeglądarki.')); });

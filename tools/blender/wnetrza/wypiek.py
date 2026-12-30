@@ -22,7 +22,7 @@ JS = '''async nazwa => { const { mapy } = await import('./wnetrza/plan.js'), { b
 def wez(names):
     with sync_playwright() as p:
         b = p.chromium.launch(channel='chrome'); pg = b.new_page(); pg.on('pageerror', lambda e: print('BLAD', e)); pg.on('console', lambda m: print('  ', m.text) if m.type == 'error' else None)
-        pg.route('**/vr/pusta.html', lambda r: r.fulfill(body=PAGE, content_type='text/html')); pg.goto(f'http://127.0.0.1:{srv.server_port}/vr/pusta.html'); all_ = pg.evaluate("import('./wnetrza/plan.js').then(m => Object.keys(m.mapy()))"); out = {}
+        pg.route('**/vr/pusta.html*', lambda r: r.fulfill(body=PAGE, content_type='text/html')); pg.goto(f'http://127.0.0.1:{srv.server_port}/vr/pusta.html?styl=zwykly'); all_ = pg.evaluate("import('./wnetrza/plan.js').then(m => Object.keys(m.mapy()))"); out = {}
         for n in names or all_: out[n] = pg.evaluate(JS, n)
         b.close(); return out
 KIND = dict(P=np.float32, L=np.float32, T=np.uint8, S=np.uint8, Q=np.uint8, Z=np.uint8, N=np.int8, I=np.uint32, M=np.uint8)

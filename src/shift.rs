@@ -1246,7 +1246,7 @@ mod tests {
         }
         s
     }
-    /// Uklady z docs/recenzja-5.md (1.3): sama szybka ekipa nie wystarcza w co najmniej polowie, a czlowiek, ktory namysla sie
+    /// Uklady z docs/archiwum/recenzja-5.md (1.3): sama szybka ekipa nie wystarcza w co najmniej polowie, a czlowiek, ktory namysla sie
     /// 10 minut i ma pecha z czasem naprawy, konczy kazdy na co najmniej 85 punktow. Rada po przegranej naprawde ratuje rdzen.
     #[test]
     fn trudna_awaria_wymaga_wiecej_niz_ekipy() {
@@ -1325,7 +1325,7 @@ mod tests {
         }
         s
     }
-    /// Tabela z docs/recenzja-6.md (1.4): drugi wtrysk daje czas, ale nie wygrywa za gracza. Kto nie zrobi nic, nie zalicza zadnej naglej awarii,
+    /// Tabela z docs/archiwum/recenzja-6.md (1.4): drugi wtrysk daje czas, ale nie wygrywa za gracza. Kto nie zrobi nic, nie zalicza zadnej naglej awarii,
     /// a kto wysle ekipe po 5 minutach i otworzy zawory po 8, ma w kazdej co najmniej 85 punktow.
     #[test]
     fn brak_reakcji_nie_ratuje_dobrego_projektu() {

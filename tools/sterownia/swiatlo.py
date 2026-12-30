@@ -13,7 +13,7 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
     extensions_map = {'.js': 'text/javascript', '.html': 'text/html', '.webp': 'image/webp', '.json': 'application/json', '': 'application/octet-stream'}
     def log_message(self, *a): pass
     def do_GET(self):
-        if self.path == '/pusta': b = b'<!doctype html><script type=importmap>{"imports":{"three":"/lib/three.module.min.js"}}</script>'; self.send_response(200); self.send_header('Content-Type', 'text/html'); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
+        if self.path.split('?')[0] == '/pusta': b = b'<!doctype html><script type=importmap>{"imports":{"three":"/lib/three.module.min.js"}}</script>'; self.send_response(200); self.send_header('Content-Type', 'text/html'); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
         else: super().do_GET()
 http.server.ThreadingHTTPServer.request_queue_size = 256
 
@@ -24,7 +24,7 @@ def bryla(fuel, size):
     from playwright.sync_api import sync_playwright
     s = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Quiet, directory=WEB)); threading.Thread(target=s.serve_forever, daemon=True).start()
     with sync_playwright() as p:
-        b = p.chromium.launch(channel='chrome', headless=True); g = b.new_page(); g.on('pageerror', lambda e: print('BLAD', e)); g.goto(f'http://127.0.0.1:{s.server_port}/pusta'); d = g.evaluate(DUMP, [fuel, size]); b.close()
+        b = p.chromium.launch(channel='chrome', headless=True); g = b.new_page(); g.on('pageerror', lambda e: print('BLAD', e)); g.goto(f'http://127.0.0.1:{s.server_port}/pusta?styl=zwykly'); d = g.evaluate(DUMP, [fuel, size]); b.close()
     s.shutdown(); f = lambda k, t, n: np.frombuffer(base64.b64decode(d[k]), t).reshape(-1, n) if n > 1 else np.frombuffer(base64.b64decode(d[k]), t)
     return f('p', np.float32, 3), f('i', np.uint32, 1).astype(np.int64), f('l', np.float32, 2), f('c', np.uint8, 7), d
 
