@@ -49,7 +49,10 @@ export function block(c, v, nozzle) {
   // ---- Szyb, pomieszczenia obok i basen pod nimi.
   s.box([B.pool.x0, 1.7, -D], [B.pool.x1, low, D], P.stone, { step: 60, paints: { 3: P.floor } });
   s.box([B.pool.x0 + T, ceil, -D + T], [B.pool.x1 - T, floor, D - T], P.stone, { step: 60 });
-  wall(back, back + T, low, torn, -D, D); wall(far - T, far, low, head - 8, -D, D);
+  wall(back, back + T, low, torn, -D, D);
+  // W elektrowni, po ktorej sie chodzi, sa w tej scianie drzwi do pompy i do walczaka.
+  const drzwi = c.blokDrzwi = c.zgodna ? [[floor, 150], [top - 68, 196]].map(([y, z]) => ({ y, z0: z, z1: z + 36 })) : null;
+  if (drzwi) { let y = low; for (const d of drzwi) { wall(far - T, far, y, d.y, -D, D); wall(far - T, far, d.y, d.y + 46, -D, d.z0); wall(far - T, far, d.y, d.y + 46, d.z1, D); y = d.y + 46; } wall(far - T, far, y, head - 8, -D, D); } else wall(far - T, far, low, head - 8, -D, D);
   wall(back + T, far - T, low, torn, -D, -D + T); wall(0, far - T, torn, head - 8, -D, -D + T); wall(0, far - T, low, head - 8, D - T, D);
   wall(-T, 0, floor, torn, -D + T, D - T);
   // Przod szybu peka tam, gdzie wybuch wyrywa tez sciane budynku: z zewnatrz widac, co plonie w srodku.
@@ -82,7 +85,7 @@ export function block(c, v, nozzle) {
   /** Rura `pts` z woda ze stanu `at`, zaczynajaca sie `s0` od poczatku drogi, ktora zna model. */
   const run = (o, pts, s0, coat, f, q = {}) => {
     const way = path(pts.map(p => p.length > 2 ? p : [...p, 0]), o.w, { arcs: q.arcs ?? 5, step: 60, arc: q.arc }), t = q.back ? o.len - s0 - way.flat : s0; way.s = way.s.map(d => d + t);
-    s.with(q.fate ?? c.s.fate, () => s.tube(way, o.w / 2 + coat, f, { n: q.n ?? 16 })); const b = { way, half: o.w / 2 - 0.2, at: q.at ?? o.at, len: o.len, group: g, order: o.w }; c.ribbons.push(b); return way;
+    s.with(q.fate ?? c.s.fate, () => s.tube(way, o.w / 2 + coat, f, { n: q.n ?? 16 })); const b = { way, half: o.w / 2 - 0.2, at: q.at ?? o.at, len: o.len, group: g, order: o.w, coat }; c.ribbons.push(b); return way;
   };
   const collar = (p, d, rr, f = P.steel) => s.cyl(vec.add(p, d, -2.5), vec.add(p, d, 2.5), rr, f, { n: 18 });
   const [px, py] = B.pump, dy = (B.drum.y0 + B.drum.y1) / 2, fall = reed('fall'), main = reed('main'), cut = X(-T - 8);
@@ -154,6 +157,8 @@ export function block(c, v, nozzle) {
     const x = cx + (a + 0.5 - N / 2) * d, z = (b + 0.5 - N / 2) * d; if (Math.hypot(x - cx, z) > RC) continue; const q = (a * 7 + b * 13 + a * b * 3) % 11, f = fates.find(o => x >= o.lo[0] && x <= o.hi[0] && z >= o.lo[1] && z <= o.hi[1]);
     s.with(f ? { ...f.f, host: undefined } : null, () => s.box([x - d * 0.45, top, z - d * 0.45], [x + d * 0.45, top + 3 + (q % 3), z + d * 0.45], kinds[q < 5 ? 1 : q - 4] ?? P.steel));
   }
+  // Napedy pretow jak na schemacie: zolty trzon od gornej plyty przez podloge hali, a na nim zolta glowica.
+  if (c.zgodna && k) { const nb = columns(k), p = 2 * k.hw / nb; for (let a = 2; a < nb - 1; a += 3) for (const b of [0, -3, -6]) { const x = k.x0 + p * (a + 0.5), z = b * p - (b ? 0 : 5); if (Math.hypot(x - k.cx, z) > k.hw * 1.02 - p) continue; const f = fates.find(o => x >= o.lo[0] && x <= o.hi[0] && z >= o.lo[1] && z <= o.hi[1]); s.with({ ...f?.f, host: undefined, keep: true }, () => { s.cyl([x, lid?.y1 ?? GT, z], [x, top - B.rim, z], 1.5, P.yellow, { n: 8 }); s.box([x - 3.6, top, z - 3.6], [x + 3.6, top + 11, z + 3.6], P.yellow); s.box([x - 2, top + 11, z - 2], [x + 2, top + 14, z + 2], P.black); }); } }
   // Swiatla w pomieszczeniach, do ktorych nie dochodzi dzien.
   const lit = w(C.lit, g); for (const [x, y, z, reach] of [[cx, top - 14, -70, 260], [X(60), top - 80, -90, 330], [X(150), top - 80, -90, 300], [X(100), head - 12, -90, 240], [cx - 70, sole[0] - 3, -128, 200], [cx + 70, sole[0] - 3, -128, 200], [X(110), ceil - 3, -110, 240], [cx, ceil - 3, -110, 260]]) c.lamp([x, y, z], reach, [0.62, 0.54, 0.40], lit, [18, 2.4, 5]);
 

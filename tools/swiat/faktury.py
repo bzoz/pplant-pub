@@ -33,7 +33,7 @@ if __name__ == "__main__":
     with sync_playwright() as p:
         browser = p.chromium.launch(channel="chrome", headless=True, args=["--use-angle=d3d11", "--enable-gpu", "--ignore-gpu-blocklist"])
         page = browser.new_page(viewport={"width": 720, "height": 900})
-        page.goto(f"http://localhost:{server.server_address[1]}/vr/?n=0&pl&tryb=pelny&styl=zwykly")
+        page.goto(f"http://localhost:{server.server_address[1]}/vr/?n=0&pl&tryb=pelny&styl=zwykly&wnetrze=sale")
         page.wait_for_function("window.diorama?.stats.state === 'działa'", timeout=120000)
         if "faktury" in what:
             sheet = Image.new("L", (4 * N, 14 * N))

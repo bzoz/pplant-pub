@@ -12,12 +12,12 @@ const FARBA = paint(0xffffff, { rough: 0.5, tex: TEX.smooth }), SZKLO = paint(0x
 export const znak = (b, z, f) => { const a = b.s.n; f(); b.zywe.push([a, b.s.n, z]); };
 
 function rury(b, c) {
-  for (const r of c.ribbons) { if (r.group !== G.pipes || r.duct) continue; const R = r.half + 4.4; znak(b, [R, r.at, r.phase, r.len], () => b.s.with({ keep: true }, () => b.s.tube(sciete(r.way, R), R, FARBA, { n: 2 * r.half > 29 ? 28 : 18 }))); }
+  for (const r of c.ribbons) { if (r.group !== G.pipes && !r.coat || r.duct) continue; const R = r.half + (r.coat ? r.coat + 1.4 : 4.4); /* `coat` maja rury wewnatrz bloku RBMK. */ znak(b, [R, r.at, r.phase, r.len], () => b.s.with({ keep: true }, () => b.s.tube(sciete(r.way, R), R, FARBA, { n: 2 * r.half > 29 ? 28 : 18 }))); }
 }
 /** Rurka ze skala przed zbiornikiem: widac w niej ten sam poziom wody, co na schemacie. */
 function wodowskazy(b, c, przod) {
-  const { s } = b; for (const i of c.M.items) {
-    if (!['boiler', 'pressurizer', 'condenser', 'injection', 'drum'].includes(i.kind)) continue; const w = c.waters.find(q => q.at === i.at); if (!w) continue; const kula = !['condenser', 'drum'].includes(i.kind), R = przod(i), dx = kula ? 0.42 * i.hw : 0.2 * i.hw, x = i.cx + dx, z = (kula ? Math.sqrt(Math.max(0, i.hw * i.hw - dx * dx)) : R) + 5, m = 0.1 * (w.y1 - w.y0), y0 = w.y0 + m, y1 = w.y1 - m;
+  const { s } = b, v = c.M.find('vessel'), W = v?.inner?.drum; for (const i of [...c.M.items, ...(W ? [{ kind: 'drum', at: v.at, cx: (W.x0 + W.x1) / 2, hw: (W.x1 - W.x0) / 2, R: (W.y1 - W.y0) / 2 }] : [])]) {
+    if (!['boiler', 'pressurizer', 'condenser', 'injection', 'drum'].includes(i.kind)) continue; const w = c.waters.find(q => q.at === i.at); if (!w) continue; const kula = !['condenser', 'drum'].includes(i.kind), R = i.R ?? przod(i), dx = kula ? 0.42 * i.hw : 0.2 * i.hw, x = i.cx + dx, z = (kula ? Math.sqrt(Math.max(0, i.hw * i.hw - dx * dx)) : R) + 5, m = 0.1 * (w.y1 - w.y0), y0 = w.y0 + m, y1 = w.y1 - m;
     znak(b, [-1, i.at, 0, 0], () => s.box([x - 1.7, y0, z - 1], [x + 1.7, y1, z + 1], SZKLO)); s.with({ keep: true }, () => { for (const d of [-2.9, 2.1]) s.box([x + d, y0 - 1, z - 1.6], [x + d + 0.8, y1 + 1, z + 1.4], OPRAWA); for (const y of [y0 - 3, y1]) { s.box([x - 3.4, y, z - 2], [x + 3.4, y + 3, z + 2], OPRAWA); s.bar([x, y + 1.5, z - 1], [x, y + 1.5, z - 11], 2.4, BELKA); }
       for (let k = 0; k <= 10; k++) { const y = y0 + (y1 - y0) * k / 10; s.box([x + 2.9, y - 0.25, z + 0.2], [x + (k % 5 ? 4.6 : 6.6), y + 0.25, z + 0.8], C.white); } });
   }

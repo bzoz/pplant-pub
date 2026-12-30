@@ -51,7 +51,7 @@ export class Spacer {
   async wejdz(cel = null) {
     if (this.wchodzi) return; const p = powod(this.app); if (p) { this.hud.uwaga(tr(p)); return false; } this.wchodzi = true;
     try {
-      this.hud.zaslona(tr('Otwieram elektrownię…'), 0); const id = `${this.app.plant.layout.name}|${this.app.plant.layout.fuel}`; if (this.id !== id || this.dla !== this.renderer) { this._wyrzuc(); this.id = id; this.dla = this.renderer; }
+      this.hud.zaslona(tr('Otwieram elektrownię…'), 0); const L = this.app.plant.layout, id = `${L.name}|${L.fuel}|${zgodna(L)}`; if (this.id !== id || this.dla !== this.renderer) { this._wyrzuc(); this.id = id; this.dla = this.renderer; }
       this.dane ??= this._dane(); this.jezyk ??= isEnglish(); this._teren(); const po = this.teren.model; this.plan ??= (p => po ? this.teren.plan(p) : p)(plan(this.dane.kind, this.dane.moc, this.dane.turbina, this.dane.strona)); cel ??= po ? this.teren.start : start(this.plan); if (!this.plan[cel[0]] && cel[0] !== 'teren') cel = [Object.keys(this.plan)[0], 'wejscie'];
       await this._czcionki(); if (!po) await faktury(this.renderer, q => this.hud.zaslona(null, 0.4 * q)); if (this.wrak()) cel = ['teren', 'brama']; if (cel[0] !== 'teren') await this.sala(cel[0]); this.hud.zaslona(null, 0.7);
       if (!tier.light && !po) { const l = Object.keys(this.plan); let k = 0; for (const s of l) { await this.sala(s).catch(e => console.error(s, e)); this.hud.zaslona(null, 0.7 + 0.3 * ++k / l.length); } }

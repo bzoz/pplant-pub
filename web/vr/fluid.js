@@ -267,7 +267,7 @@ void main() {
       float z = zuzycie(vC.x); if (z < -.5) discard; if (state(HALA).y > .5) { vec3 b = pow(wypalenie(z), vec3(2.2)); col = mix(b * (.55 + .45 * (1. - abs(f))), vec3(.36, .42, .5), g); glow = b * .10 * (1. - g); metal = .1; }
 #endif
     } else {
-      float j = max(smoothstep(.06, .0, u), smoothstep(.94, 1., u)), b = smoothstep(.985, 1., fract(v * 6.)); col = vec3(.075, .078, .085) * (1. - .6 * max(j, b)); rough = .7; metal = 0.;
+      float j = max(smoothstep(.06, .0, u), smoothstep(.94, 1., u)), b = smoothstep(.985, 1., fract(v * 6.)); col = mix(vec3(.075, .078, .085), vec3(.110, .068, .055), uJasno) * (1. - .6 * max(j, b)); rough = .7; metal = 0.;
       // Kanal w srodku bloku: rura, a w niej paliwo.
       float c = smoothstep(.20, .17, abs(u - .5)), q = smoothstep(.12, .08, abs(u - .5));
       if (uPile.x > 0.) {
@@ -286,6 +286,8 @@ void main() {
     else glow = blue * .35 + hot * .4;
   } else if (kind == 3) { col = vec3(.12, .12, .13); rough = .55; metal = 0.; float t = smoothstep(650., 1150., k.y); glow = vec3(1., .20, .03) * (.20 + t * 1.4) * lit_ + hot; }
   else if (kind == 4) { float b = step(.5, fract((vUv.x + vUv.y) / 9.)); col = mix(vec3(.02), vec3(.75, .48, .03), b); metal = 0.; rough = .5; glow = vec3(.02, .1, .35) * uCutGlow() * smoothstep(uBox.w * .35 + 20., 0., P.y - uBox.y - uBox.w);
+    // Na schemacie prety sa zolte, tez w RBMK.
+    if (uJasno > .5 && uPile.x > 0.) { col = vec3(.92, .62, .035); glow = col * .30; }
     if (uJasno > .5 && uPile.x < 0.) { bool t = vUv.y > uBox.y + uBox.w + .5; col = vec3(.92, .62, .035) * (t ? .55 : 1.); glow = col * (t ? .12 : .34); metal = 0.;
 #ifdef HALA
       if (t && state(HALA).y > .5) discard;

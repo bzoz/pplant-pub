@@ -5,6 +5,7 @@ import { C, bolts } from './parts.js';
 import { tier } from './tier.js';
 import { BELKA, GR, clamp } from './pomosty.js';
 import { znak } from './otuliny.js';
+import { isBlock } from './rbmk.js';
 
 const OBEJMA = paint(0x8f9aa3, { rough: 0.45, metal: 0.5 }), KORYTO = paint(0x9aa5ad, { rough: 0.5, metal: 0.4 }), KANAL = paint(0xb4bfc6, { rough: 0.45, metal: 0.35 }), OPRAWA = paint(0x39444e, { rough: 0.5, metal: 0.3 }), SWIECI = paint(0xffe2ac, { rough: 0.5, glow: 0.6 }), GASNICA = paint(0xc52a1c, { rough: 0.35 }), SKRZYNKA = paint(0x7f8d98, { rough: 0.5, metal: 0.25 });
 const KABLE = [paint(0x20262c, { rough: 0.7 }), paint(0xd0692a, { rough: 0.7 }), paint(0x2f5f8f, { rough: 0.7 })];
@@ -38,6 +39,14 @@ export function szczegoly(b, c) {
     // Dookola tylnej sciany obudowy: dwa korytka i kanal wentylacyjny z kratkami.
     const Rw = con.hw - 16, luk = (r, n) => Array.from({ length: n + 1 }, (_, k) => { const a = Math.PI * (1.04 + 0.92 * k / n); return [con.cx + r * Math.cos(a), r * Math.sin(a)]; }), doSrodka = p => { const L = Math.hypot(p[0] - con.cx, p[1]); return [(con.cx - p[0]) / L, -p[1] / L]; }, H = con.y1 - con.y0;
     for (const y of [con.y0 + 0.24 * H, con.y0 + 0.52 * H]) koryto(b, y, luk(Rw - 9, 14), doSrodka); const y = con.y0 + 0.84 * H, l = luk(Rw - 15, 14); for (let k = 0; k + 1 < l.length; k++) { s.bar([l[k][0], y, l[k][1]], [l[k + 1][0], y, l[k + 1][1]], 20, KANAL, 20); if (k % 3 === 1) { const m = [(l[k][0] + l[k + 1][0]) / 2, (l[k][1] + l[k + 1][1]) / 2], n = doSrodka(m); s.bar([m[0] + n[0] * 10, y, m[1] + n[1] * 10], [m[0] + n[0] * 13, y, m[1] + n[1] * 13], 13, OPRAWA, 13); } if (k % 2) s.bar([l[k][0], y + 8, l[k][1]], [l[k][0], con.y1 - 18, l[k][1]], 2.4, BELKA); }
+  }
+  const blok = !con && c.hala && M.items.find(isBlock);
+  if (blok) {
+    // Hala RBMK: korytka i kanal wentylacyjny wzdluz tylnej sciany, a w pokojach obok reaktora korytka pod sufitem.
+    const h = c.houses.find(q => q.kind === 'reactor'), D = h.D - T, B = blok.inner, e = B.side, od = u => (e > 0 ? blok.x1 : blok.x0) + e * u, W = B.wall, dal = B.annex[0].x1 - B.annex[0].x0, tyl = () => [0, 1], z0 = -D + 13, a = h.x0 + T + 6, q = h.x1 - T - 6, y = blok.y1 + 0.56 * (h.top - blok.y1);
+    for (const v of [blok.y0 + 0.4 * (blok.y1 - blok.y0), blok.y1 - 40]) koryto(b, v, e > 0 ? [[a, z0], [blok.x0 - 4, z0]] : [[blok.x1 + 4, z0], [q, z0]], tyl); koryto(b, blok.y1 + 60, [[a, z0], [q, z0]], tyl);
+    s.bar([a, y, z0 + 5], [q, y, z0 + 5], 20, KANAL, 20); for (let x = a + 50; x < q - 30; x += 130) s.box([x - 13, y - 6, z0 + 14.6], [x + 13, y + 6, z0 + 16.4], C.dark);
+    for (const [v, w] of [[B.pool.y1 + 150, -D + W + 9], [B.annex[0].y1 - 26, -D + W + 9]]) koryto(b, v, [[Math.min(od(4), od(dal - W - 4)), w], [Math.max(od(4), od(dal - W - 4)), w]], tyl);
   }
   // Lampy pod pomostami, mniej wiecej co piec metrow, tylko tam, gdzie pod spodem jest po czym chodzic.
   const plaskie = b.podlogi.filter(p => !p.dy && !p.gdy && p.x1 - p.x0 > 60 && p.z1 - p.z0 > 40), jest = (p, x, z) => x > p.x0 && x < p.x1 && z > p.z0 && z < p.z1 && (!p.kolo || Math.hypot(x - p.kolo.x, z) < p.kolo.r - 12) && (!p.poza || Math.hypot(x - p.poza.x, z) > p.poza.r + 12);

@@ -51,12 +51,13 @@ Do pracy nad samą stroną służy `python tools/vr.py`. Otwiera http://localhos
 | `?n=1` | od razu elektrownia o tym numerze: 0 BWR, 1 PWR, 2 RBMK, 3 CANDU, 4 HTR, 5 basen, 6 reaktor testowy, 7 okręt, 8 statek, 9 duży BWR |
 | `?plik=zlecenie-2-zaliczone.txt` | od razu ten zapis z gry: z pamięci przeglądarki albo z katalogu `projekty`; `widok-3d.txt` to rysunek, z którym gra otworzyła widok |
 | `?pora=noc` | od razu noc; tak samo `dzien` i `zmierzch` |
-| `?hala` | z basenem na paliwo, suwnicą i placem |
+| `?hala` | z basenem na paliwo, suwnicą i placem; PWR i RBMK otwierają się tak bez dopisku |
 | `?en`, `?pl` | po angielsku, po polsku |
 | `?okno` | bez przycisku „Gra”; dopisuje go program na PC |
 | `?pomiar` | w panelu w goglach widać klatki na sekundę, wywołania i trójkąty |
 | `?ostrosc=0.8` | mniejszy obraz w goglach, gdyby brakowało szybkości (1 to normalny) |
 | `?styl=lowpoly` | oszczędne bryły o płaskich ściankach w barwach rysunku 2D, opisane w [styl-lowpoly.md](styl-lowpoly.md); `zwykly` to wygląd zwykły. Bez dopisku i wyboru jest low-poly. Dopisek ma pierwszeństwo przed wyborem przyciskiem **Wygląd** |
+| `?wnetrze=sale` | stary spacer po osobnych salach także w PWR i RBMK; bez dopisku chodzi się w nich po modelu, który widać z zewnątrz, opis w [Spacer po tym samym modelu](#spacer-po-tym-samym-modelu). Skrypty, które wypiekają światło sal, biorą `sale` |
 | `?tryb=telefon` | na komputerze to samo co na telefonie: najpierw prosta bryła, potem kolejne stopnie |
 | `?tryb=lekki` | lżejszy świat na słabszą kartę; są też `pelny` i `najlzejszy` |
 | `?diagnoza` | na ekranie karta graficzna, jej granice, tryb, pamięć, czasy i ostatnie kłopoty, do zrobienia zrzutu; nic nie jest wysyłane |
@@ -262,6 +263,27 @@ RBMK, BWR, CANDU, HTR  [ nastawnia ]
 - **Na teren wychodzi się dwiema drogami.** Brama w ścianie z oknami hali turbin to brama z przodu makiety. Koniec korytarza to drzwi z tyłu, przy podjeździe za halą.
 - **Mapka „tu jesteś”** (`mapka.js`) ma te same budynki i maszyny co rysunek, a nad nimi, czyli z tyłu, korytarz i nastawnię. Strzałka pokazuje, gdzie stoisz i w którą stronę patrzysz. Dotknięcie części mapki przenosi do tej sali. Na dużym ekranie mapka leży w rogu i można ją schować, na telefonie jest w oknie **Miejsca**.
 
+### Spacer po tym samym modelu
+
+Od wersji 0.4.4 domyślnie, ale tylko w PWR i RBMK z halą paliwa (basen i suwnica); reszta elektrowni, a także PWR i RBMK po wyłączeniu hali, ma osobne sale. Schemat 2D, widok z zewnątrz i spacer pokazują tu te same urządzenia w tych samych miejscach, w tych samych barwach i w tej samej chwili, także przy wymianie paliwa. Gdy schemat kłóci się z prawdziwą elektrownią, wygrywa schemat.
+
+- **Wszystko jest całe i zamknięte.** W spacerze nie ma przekrojów. Miejsce poznaje się po rurach w barwach ze schematu ze strzałkami przepływu, po napisach, wodowskazach i tablicach z liczbami z modelu. Wnętrze widać tylko tam, gdzie naprawdę jest otwarte: basen z góry, szyb przy wymianie paliwa, dziury po awarii.
+- **Dokąd można wejść.** PWR: cztery poziomy w obudowie, pokrywa reaktora, góra wytwornicy i stabilizatora, brzeg basenu, dostawa paliwa, hala turbin z galerią przy skraplaczu. RBMK: podłoga hali z napędami prętów, brzeg basenu, wtrysk, dach nad walczakiem, pokój walczaka i pompy, hala turbin. W obu: wnętrze chłodni kominowej i nastawnia, która jest dotychczasową salą.
+- **Chłodnia** jest na schemacie dużo mniejsza niż w rzeczywistości, więc w środku ma własną skalę: za drzwiami śluzy komin robi się cztery razy większy. Deszcz i para zależą od przepływu i ciepła z modelu.
+- **Drabiny**: W i S albo jedno stuknięcie. Skacząc po liście **Miejsca** można je ominąć.
+- **Wybuch** wyrzuca gracza na dwór, a ruiny ogląda się stamtąd. Kto stoi wtedy w chłodni, zostaje w niej.
+
+| Plik | Rola |
+|---|---|
+| `zgodnie.js` | jeden przełącznik: `DOMYSLNIE` włącza to wszystkim, `TYPY` mówi, którym elektrowniom |
+| `uklad.js`, `uklad-rbmk.js`, `chlodnia.js` | gdzie stoją pomosty, schody, drabiny, drzwi i tablice: obudowa PWR i hala turbin, blok RBMK, chłodnia |
+| `pomosty.js` | z czego się składają oraz mury, od których gracz się odbija; powstają z samej geometrii |
+| `otuliny.js`, `szczegoly.js` | rury w barwie tego, co w nich płynie, wodowskazy i kontrolki; podpory, korytka, lampy, gaśnice |
+| `paliwo.js` | hala paliwa jak na schemacie: basen, stojaki, suwnica albo maszyna, pojemniki, dostawa i plac |
+| `wnetrza/model.js`, `wnetrza/wskazniki.js` | chodzenie po modelu, miejsca, tablice z liczbami |
+
+Miary wynikają z układu elektrowni, a nie z liczb wpisanych pod jedną z nich. Kolejny typ wymaga własnej funkcji układu dla swojego reaktora, takiej jak `przyBloku`, i wpisu w `TYPY`; hala turbin, chłodnia, rury i tablice działają bez zmian. Pomosty powstają dopiero przy pierwszym wejściu. Klatka 1280 × 720 na mocnej karcie (RTX 5080) trwa 1,0 ms wobec 0,7 ms w dotychczasowym spacerze; na telefonie tego nie zmierzono.
+
 ### Jak są zrobione sale
 
 - `web/vr/walk.js` prowadzi gracza, a `web/vr/wnetrza/` ma sale, napisy, dźwięk i gogle (`rece.js`). Pobiera się to dopiero przy pierwszym wejściu: do 7 MB razem z nastawniami, a jedna elektrownia potrzebuje tylko swoich sal.
@@ -364,6 +386,7 @@ Strona nie potrzebuje node ani kroku pakowania. three.js r180 leży w `web/vr/li
 | `diag.js`, `gauge.js` | `?diagnoza`: dane na ekranie i miernik pamięci grafiki |
 | `stage.js` | scena wspólna dla strony i gry: elektrownia, świat, kamera, klatka |
 | `sterownia.js`, `sterownia/` | nastawnie do chodzenia: bryły, przyrządy, okienka alarmowe, ekrany i policzone światło |
+| `zgodnie.js`, `uklad.js`, `uklad-rbmk.js`, `chlodnia.js`, `pomosty.js`, `otuliny.js`, `szczegoly.js`, `paliwo.js` | PWR i RBMK jak na schemacie i spacer po tym samym modelu |
 | `walk.js`, `wnetrza/` | spacer: sale, chodzenie, drzwi, skutki awarii od środka, gogle w środku |
 | `town.js`, `storm.js`, `shelter.js` | miasto za rzeką z prądem albo bez, burza (wczytywana dopiero, gdy nadchodzi), wyposażenie obudowy |
 | `main.js`, `words.js` | strona do oglądania, angielskie napisy |

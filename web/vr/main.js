@@ -13,6 +13,7 @@ import { Xr } from './xr.js';
 import { tr, setEnglish, isEnglish } from './words.js';
 import { STYL } from './styl.js';
 import { WYGLADY, zapamietaj } from './wybor.js';
+import { zHala } from './zgodnie.js';
 
 const plants = () => JSON.parse(names());
 const $ = q => document.querySelector(q), query = new URLSearchParams(location.search);
@@ -34,13 +35,15 @@ class App extends Stage {
   room() { const box = $('#bok').getBoundingClientRect(), w = innerWidth, h = innerHeight, wide = box.width < w * 0.6, side = wide && box.height > h * 0.4 ? box.right + 14 : 0, low = wide ? 0 : h - box.top; return { x: 0, y: 0, w, h, free: [side, 0, w - side, h - low] }; }
   /** Do wyboru sa gotowe elektrownie, a za nimi te, ktore gracz zbudowal w grze albo wczytal z pliku. */
   shelf() { return [...plants().map((name, n) => ({ name, n })), ...this.mine]; }
-  show(at, hall = this.hall, kit = this.kit) { if (at !== this.at) this.view.now ??= 'whole'; const s = this.shelf()[at], m = s.text ? Model.load(s.text) : Model.ready(s.n, hall); if (!s.text && kit) m.equip(true); this._resume(m); this.name = s.name; this._set(m); this.at = at; this.hall = hall; this.kit = kit; this.own = !!s.text; this._page(); }
+  /** Hala paliwa: tak jak wybral gracz, a bez wyboru stoi tam, gdzie widok jest zgodny ze schematem (`zgodnie.js`). */
+  _hala(at) { const n = this.shelf()[at]?.n; if (this.wola !== undefined || n === undefined) return this.wola ?? this.hall; return (this.hale ??= [])[n] ??= (m => { const L = JSON.parse(m.layout()); m.free(); return zHala(L); })(Model.ready(n, true)); }
+  show(at, hall = this._hala(at), kit = this.kit) { if (at !== this.at) this.view.now ??= 'whole'; const s = this.shelf()[at], m = s.text ? Model.load(s.text) : Model.ready(s.n, hall); if (!s.text && kit) m.equip(true); this._resume(m); this.name = s.name; this._set(m); this.at = at; this.hall = hall; this.kit = kit; this.own = !!s.text; this._page(); }
   open(text, file = '') { Model.load(text).free(); this.found([[file, text]]); this.show(plants().length + this.mine.findIndex(s => s.text === text)); }
   /** Pierwsza elektrownia po zmianie wygladu przejmuje odlozona chwile. */
   _resume(m) { const t = this.back?.chwila; if (!t) return; this.back.chwila = null; try { m.restore(t); } catch (e) { console.warn(e); } }
   /** Drugi wyglad wczytuje sie razem ze strona, wiec ona odswieza sie sama, a elektrownia, jej chwila i to, na co patrzy gracz, przechodza dalej. */
   zmien(styl) {
-    if (styl === STYL) return; const { n, text, file } = this.shelf()[this.at], o = { at: Date.now(), n, text, file, hall: this.hall, kit: this.kit, pace: this.pace, wide: !document.body.classList.contains('zwiniete'), gaze: this.gaze(), chwila: this.plant.model.save() }; zapamietaj(styl);
+    if (styl === STYL) return; const { n, text, file } = this.shelf()[this.at], o = { at: Date.now(), n, text, file, hall: this.hall, wola: this.wola, kit: this.kit, pace: this.pace, wide: !document.body.classList.contains('zwiniete'), gaze: this.gaze(), chwila: this.plant.model.save() }; zapamietaj(styl);
     curtain(tr('Zmieniam wygląd…')); try { sessionStorage.setItem(POWROT, JSON.stringify(o)); } catch (e) { console.warn(e); } location.reload();
   }
   /** Zapis o tej nazwie w pamieci przegladarki albo w katalogu projekty. */
@@ -103,7 +106,7 @@ function page(app) {
   app.note = note; app.guard = guard;
   // Na telefonie nowa elektrownia buduje sie sekunde albo dwie: najpierw widac napis, a dopiero potem rusza praca.
   const soon = f => { if (!tier.light) return f(); curtain(tr('Buduję elektrownię…')); requestAnimationFrame(() => setTimeout(() => { f(); requestAnimationFrame(() => curtain('')); }, 30)); };
-  list.onchange = () => soon(() => { guard(() => app.show(+list.value)); app.page(); }); $('#hala').onclick = () => soon(() => guard(() => app.show(app.at, !app.hall))); $('#oslona').onclick = () => soon(() => guard(() => app.show(app.at, app.hall, !app.kit)));
+  list.onchange = () => soon(() => { guard(() => app.show(+list.value)); app.page(); }); $('#hala').onclick = () => soon(() => guard(() => app.show(app.at, app.wola = !app.hall))); $('#oslona').onclick = () => soon(() => guard(() => app.show(app.at, app.hall, !app.kit)));
   $('#plik').onchange = async e => { const f = e.target.files[0]; if (f) { const s = await f.text(); guard(() => app.open(s, f.name)); } e.target.value = ''; }; $('#wczytaj').onclick = () => $('#plik').click();
   for (const b of $('#zakladki').children) b.onclick = () => app.setTab(b.dataset.k); $('#scram').onclick = () => app.scram(); $('#nowa').onclick = () => app.again(); power.oninput = () => app.setPower(+power.value);
   $('#cale').onclick = () => app.all(false); $('#przekroj').onclick = () => app.all(true); slide.oninput = () => app.setSlide(+slide.value); slide.ondblclick = () => app.setPlane(0); for (const b of document.querySelectorAll('#tempo button')) b.onclick = () => app.setPace(+b.dataset.v);
@@ -180,8 +183,8 @@ function open(app) {
   // Dopisek `?plik=` z przycisku w grze otwiera od razu te elektrownie. Gdy jej tu nie ma albo jest uszkodzona, stoi zwykla.
   const { back } = app; let file = back ? null : query.get('plik'); const seek = () => { if (file && app.has(file)) { const f = file; file = null; app.guard(() => app.visit(f)); } };
   const mine = () => app.found(saved()); mine(); if (back) app.guard(() => back.text ? app.open(back.text, back.file) : app.show(back.n, back.hall, back.kit)); seek(); addEventListener('focus', mine);
-  if (!app.plant.layout) app.show(Math.min(plants().length - 1, Math.max(0, +(query.get('n') ?? 0) || 0)), query.has('hala'));
-  if (back) { app.pace = app.plant.pace = back.pace; app.regard(back.gaze); }
+  if (!app.plant.layout) app.show(Math.min(plants().length - 1, Math.max(0, +(query.get('n') ?? 0) || 0)), (app.wola = query.has('hala') || undefined));
+  if (back) { app.wola = back.wola; app.pace = app.plant.pace = back.pace; app.regard(back.gaze); }
   // Serwer z tools/vr.py podaje projekty zapisane przez gre na tym komputerze.
   const local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? fetch('projekty.json').then(r => r.ok ? r.json() : []).catch(() => []) : Promise.resolve([]);
   local.then(l => { app.found(l); seek(); if (file) app.note(tr('Nie ma tu tej elektrowni. Strona widzi tylko gry z tej samej przeglądarki.')); });

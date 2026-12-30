@@ -84,7 +84,7 @@ export class Budowa {
   przejscie(o) {
     const { s } = this, h = o.h ?? WYS, { x0, x1, z0, z1, y } = o, e = 3.5, f = o.f ?? OSCIEZNICA, wx = o.os !== 'z', a = wx ? [x0 - 1.5, x1 + 1.5] : [z0 - 1.5, z1 + 1.5], q = wx ? [z0, z1] : [x0, x1], B = (p0, p1, y0, y1) => wx ? s.box([a[0], y0, p0], [a[1], y1, p1], f) : s.box([p0, y0, a[0]], [p1, y1, a[1]], f);
     B(q[0] - e, q[0], y - 1, y + h + e); B(q[1], q[1] + e, y - 1, y + h + e); B(q[0], q[1], y + h, y + h + e); if (!o.bezProgu) { const p = wx ? { x0: a[0] - 3, x1: a[1] + 3, z0, z1 } : { x0, x1, z0: a[0] - 3, z1: a[1] + 3 }; s.box([p.x0 + 2, y - 2, p.z0], [p.x1 - 2, y, p.z1], KRATA); this.podlogi.push({ ...p, y }); }
-    const d = { x0, x1, y0: y, y1: y + h, z0, z1 }; this.dziury.push(d); this.c.otwory.push({ ...d, ...(wx ? { x0: x0 - 1.2, x1: x1 + 1.2 } : { z0: z0 - 1.2, z1: z1 + 1.2 }), gdy: () => this.c.spacer }); for (const k of [0, 1]) { const [p0, p1] = k ? [q[1], q[1] + e] : [q[0] - e, q[0]]; wx ? this.mur(a[0], a[1], y, y + h, p0, p1) : this.mur(p0, p1, y, y + h, a[0], a[1]); }
+    const d = { x0, x1, y0: y, y1: y + h, z0, z1 }; this.dziury.push(d); if (!o.gotowe) this.c.otwory.push({ ...d, ...(wx ? { x0: x0 - 1.2, x1: x1 + 1.2 } : { z0: z0 - 1.2, z1: z1 + 1.2 }), gdy: () => this.c.spacer }); for (const k of [0, 1]) { const [p0, p1] = k ? [q[1], q[1] + e] : [q[0] - e, q[0]]; wx ? this.mur(a[0], a[1], y, y + h, p0, p1) : this.mur(p0, p1, y, y + h, a[0], a[1]); }
   }
   /** Bieg schodow wzdluz x od (xa, ya) do (xb, yb), w pasie z0..z1. */
   schody(xa, xb, z0, z1, ya, yb, o = {}) {

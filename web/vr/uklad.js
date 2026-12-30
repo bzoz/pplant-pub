@@ -6,6 +6,8 @@ import { C } from './parts.js';
 import { zywe } from './otuliny.js';
 import { szczegoly } from './szczegoly.js';
 import { chlodnia } from './chlodnia.js';
+import { przyBloku } from './uklad-rbmk.js';
+import { isBlock } from './rbmk.js';
 import { Budowa, POL, WYS, GR, LUKA, BELKA, clamp, od, bez } from './pomosty.js';
 
 const DRZWI = paint(0x2f6f9f, { rough: 0.45, metal: 0.2 }), SZYBKA = paint(0xbfe6ff, { rough: 0.2, glow: 0.2 });
@@ -109,6 +111,6 @@ function maszynownia(b, h, przod) {
 export function pomosty(c) {
   if (!c.zgodna || !c.houses.length) return null; const b = new Budowa(c), hala = c.houses.find(h => h.kind === 'hall'), con = c.hala && c.M.find('containment'), przod = przody(c);
   for (const h of c.houses) if (!h.low) { b.dom(h); b.brama(h); }
-  if (con) wObudowie(b, przod); if (hala) maszynownia(b, hala, przod); chlodnia(b, c);
+  if (con) wObudowie(b, przod); else if (c.hala && isBlock(c.M.find('vessel'))) przyBloku(b, przod); if (hala) maszynownia(b, hala, przod); chlodnia(b, c);
   zywe(c, b, przod); szczegoly(b, c); return b.gotowe();
 }

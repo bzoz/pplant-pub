@@ -181,7 +181,7 @@ function hak(c, i, h) {
 }
 /** Maszyna przeladunkowa RBMK: gruba oslona, w ktorej kaseta jedzie nad hala. */
 function maszyna(c, i, h, woz) {
-  const { m } = c, u = h.u, r = h.rod + 0.32 * u, y = i.y0, stopa = h.Y(h.stopa), b = h.rod + 2;
+  const { m } = c, u = h.u, r = h.rod + 0.32 * u, y = i.y0, stopa = y - h.long - 0.12 * u, b = h.rod + 2;
   rusza(c, woz); const t = r - b; for (const e of [-1, 1]) m.box([e > 0 ? b : -r, stopa, -r], [e > 0 ? r : -b, y, r * 0.55], RURA, { step: 60 }); m.box([-b, stopa, -r], [b, y, -b], RURA); m.box([-b, y - 0.8 * u, -b], [b, y, r * 0.55], RURA); m.box([-b, stopa, -b], [b, stopa + 0.5 * u, r * 0.55], RURA); m.box([-b, stopa + 0.5 * u, -b - 0.5], [b, y - 0.8 * u, -b], GLEBIA);
   m.box([-r - 4, stopa, -r - 4], [r + 4, stopa + 0.35 * u, r * 0.55 + 4], ZOLTY); m.box([-r - 2, y - 0.5 * u, -r - 2], [r + 2, y - 0.3 * u, r * 0.55 + 2], OPASKA);
   const lina = h.ruch((S, q) => { q[0] = h.dx(S[h.at + 6]); q[1] = y; q[2] = S[h.at]; q[3] = h.dy(S[h.at + 5]); }), chwyt = h.ruch((S, q) => { q[0] = h.dx(S[h.at + 6]); q[1] = h.dy(S[h.at + 5]); q[2] = S[h.at]; });
@@ -226,7 +226,7 @@ export function makeBlask(c) {
   const at = b.filter((_, k) => k % 2 === 0), moc = b.filter((_, k) => k % 2); // Numer w tablicy i sila; 2 i 3 to reakcja w basenie i w rdzeniu.
   const co = at.map((_, n) => n < h.racks.length ? 0 : n === h.racks.length ? 1 : moc[n] === 2 ? 2 : 3);
   g.setAttribute('aA', new THREE.InstancedBufferAttribute(new Float32Array(a), 4)); g.setAttribute('aB', new THREE.InstancedBufferAttribute(new Float32Array(at.flatMap((v, n) => [v, moc[n], co[n], 0])), 4)); g.instanceCount = at.length;
-  const m = new Shader({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: own({ uGdzie: { value: new THREE.Vector2(ruch, pal) }, uWoda: { value: new THREE.Vector4(h.water, dno, ...h.pool) } }), vertexShader: /* glsl */`
+  const m = new Shader({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: own({ uGdzie: { value: new THREE.Vector2(ruch, pal) }, uWoda: { value: new THREE.Vector4(h.water, dno, ...h.pool) }, uKanal: { value: h.tube ? 1 : 0 } }), vertexShader: /* glsl */`
 attribute vec4 aA, aB; ${HEAD} uniform vec2 uGdzie; varying vec2 vQ; varying float vS; varying vec2 vY; flat varying float vB;
 void main() {
   int o = int(aB.x + .5); float s = state(o)[o & 3], k = aB.y; vec3 P = vec3(aA.xy, aA.w); float r = aA.z;
@@ -234,8 +234,8 @@ void main() {
   else if (aB.z > 1.5) { vec4 q = state(int(uGdzie.y + .5)); s = aB.z < 2.5 ? q.y : q.z; if (aB.z < 2.5) P.x = q.x; k = 1.1 * (1. + .06 * sin(uTime * 23.)); s *= s; }
   P.xy += position.xy * r; vQ = position.xy; vS = s * k; vY = P.xy; vB = aB.z; gl_Position = projectionMatrix * modelViewMatrix * vec4(P, 1.); if (s < .01) gl_Position = vec4(2., 2., 2., 1.);
 }`, fragmentShader: /* glsl */`
-${HEAD} uniform vec4 uWoda; varying vec2 vQ; varying float vS; varying vec2 vY; flat varying float vB;
-// Blekit nie wychodzi z wody: ten w basenie konczy sie na jego scianach.
-void main() { float d = length(vQ * vec2(1.35, 1.)); if (d > 1. || vY.y > uWoda.x || (vB < .5 || vB > 1.5 && vB < 2.5) && (vY.y < uWoda.y || vY.x < uWoda.z || vY.x > uWoda.w)) discard; float a = pow(1. - d, 2.2); gl_FragColor = vec4((vec3(.02, .22, .95) * a + vec3(.35, .65, 1.) * pow(a, 5.) * step(.8, vS)) * vS, 1.); ${FINISH} }` });
+${HEAD} uniform vec4 uWoda; uniform float uKanal; varying vec2 vQ; varying float vS; varying vec2 vY; flat varying float vB;
+// Blekit nie wychodzi z wody: ten w basenie konczy sie na jego scianach. Kaseta na haku swieci tez w szybie reaktora, ale nie w graficie, bo tam wody dookola nie ma.
+void main() { float d = length(vQ * vec2(1.35, 1.)); if (d > 1. || vY.y > uWoda.x || ((vB < .5 || vB > 1.5 && vB < 2.5 || vB < 1.5 && uKanal > .5) && (vY.x < uWoda.z || vY.x > uWoda.w) || vB < 2.5 && vY.y < uWoda.y && (vB < .5 || vB > 1.5 || uKanal > .5 || vY.x > uWoda.z && vY.x < uWoda.w))) discard; float a = pow(1. - d, 2.2); gl_FragColor = vec4((vec3(.02, .22, .95) * a + vec3(.35, .65, 1.) * pow(a, 5.) * step(.8, vS)) * vS, 1.); ${FINISH} }` });
   const mesh = new THREE.Mesh(g, m); mesh.frustumCulled = false; mesh.renderOrder = 3; return mesh;
 }

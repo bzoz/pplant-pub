@@ -90,6 +90,10 @@ Po dodaniu przełącznika porównany jeszcze raz, z gałęzią `noc-29` (0.4.2):
 - Na pierwszych stopniach wczytywania makietę rysuje prosty shader z `soft.js`: nie ma tam wody w rurach, a przekroje są czerwone.
 - **Gogle** nie były sprawdzane. Poświata jest w nich wyłączona.
 
+## Spacer po modelu
+
+PWR i RBMK mają w low-poly jaśniejsze barwy wody, pary, prętów i grafitu, dobrane do schematu 2D (`uJasno` w `fluid.js` i `lowpoly/cienie.js`). Zwykły wygląd ma ten sam układ, napisy i żółte pręty, ale reszty barw nie dostrajano. Opis jest w [vr.md](vr.md#spacer-po-tym-samym-modelu).
+
 ## Znane braki
 
 - Barwy w halach reaktorów innych elektrowni nie są dobrane ręcznie.

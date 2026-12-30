@@ -63,7 +63,7 @@ def visit(browser, port, n):
     talk = []
     page.on("console", lambda m: talk.append(m.text[:300]) if m.type in ("error", "warning") and not any(c in m.text for c in CALM) else None)
     page.on("pageerror", lambda e: talk.append(str(e)[:300]))
-    page.goto(f"http://127.0.0.1:{port}/vr/?n={n}&pl")
+    page.goto(f"http://127.0.0.1:{port}/vr/?n={n}&pl&wnetrze=sale")
     page.wait_for_function("window.diorama?.app?.plant?.layout && document.querySelector('#stan').hidden", timeout=60000)
     kind = page.evaluate("diorama.app.plant.layout.fuel")
     if kind == "rocket":

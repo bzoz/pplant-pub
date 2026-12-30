@@ -183,7 +183,7 @@ function plan(c) {
   for (const h of c.houses) {
     h.levels = [];
     // Hala nad obudowa jest na schemacie pusta w srodku: pomosty stawia dopiero spacer.
-    if (c.hala && h.con) continue;
+    if (c.hala && (h.con || h.kind === 'reactor' && M.items.some(isBlock))) continue;
     const add = (y, o = {}) => { if (y > 26 && y < h.top - 60 && !h.levels.some(l => Math.abs(l.y - y) < 34)) h.levels.push({ y, ...o }); };
     const t = h.items.filter(i => SHAFT.includes(i.kind));
     if (t.length) add(Math.min(...t.map(i => i.y0)) - 10, { deck: true });
@@ -455,7 +455,7 @@ function fittings(c) {
   }
   const b = c.houses.find(h => h.kind === 'reactor');
   if (b) {
-    const op = b.levels.filter(l => l.hole).map(l => l.y).sort((p, q) => q - p)[0] ?? b.levels[0]?.y ?? 1.6, z = -b.D + c.T, on = x => op + (c.body?.raised(x) ?? 0);
+    const op = b.levels.filter(l => l.hole).map(l => l.y).sort((p, q) => q - p)[0] ?? b.levels[0]?.y ?? 1.6, z = -b.D + c.T, on = x => { const u = c.body?.raised(x); return u ? M.find('vessel').y1 + u : op; };
     for (let k = 0; k < 4; k++) s.box([b.x0 + 40 + k * 34, op, z + 8], [b.x0 + 66 + k * 34, op + 40, z + 34], k % 2 ? C.machine : C.navy, { bevel: 2 });
     if (b.x1 - b.x0 > 220) { person(c, b.x0 + 70, op, z + 70, 0.5); person(c, b.x1 - 90, on(b.x1 - 90), z + 56, 2.6, C.navy); person(c, b.x1 - 70, on(b.x1 - 70), z + 66, -2); s.revolve(half(20, 0, 52, 8, 4), C.yellow, { o: [b.x1 - 50, on(b.x1 - 50), z + 40], n: 28 }); }
     person(c, b.x0 + 60, 1.6, -30, 0.8);
