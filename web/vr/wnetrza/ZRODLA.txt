@@ -1,0 +1,18 @@
+Skad sa faktury i swiatlo wnetrz
+
+Zdjecia ponizszych materialow pochodza z Poly Haven (https://polyhaven.com) i sa na licencji CC0 1.0
+(domena publiczna, https://creativecommons.org/publicdomain/zero/1.0/). Przerabia je tools/blender/wnetrza/faktury.py.
+
+tynk             painted_concrete_02
+zywica           smooth_concrete_floor
+ryfel            metal_plate
+lino             linoleum_brown
+../swiat/beton   concrete_wall_008 (ten sam plik co na zewnatrz)
+
+Kazda strona zasobu: https://polyhaven.com/a/<nazwa>
+
+gladki, plytki, szczotka, oslona, odlew, trapez, glazura, kable, krata, brud, detal   wlasne, liczy je faktury.py
+swiatlo/                                                                       wlasne, wypieka je w Blenderze tools/blender/wnetrza/wypiek.py
+
+Bryly wnetrz sa w calosci wlasne: buduje je kod w tym katalogu. Zdjecia prawdziwych elektrowni sluzyly tylko do ogladania;
+nie ma tu ich kopii, cudzych modeli ani znakow firm.

@@ -1,0 +1,41 @@
+// To, co w czasie spaceru lezy na ekranie: nazwa miejsca, lista miejsc, celownik i zaslona przy przejsciu. W goglach jej nie widac.
+import { tr, isEnglish } from '../words.js';
+const STYL = `
+#spacer { position: fixed; inset: 0; z-index: 3; pointer-events: none; color: #eef3fc; font: 500 15px/1.35 Barlow, system-ui, sans-serif; user-select: none; -webkit-user-select: none; }
+#spacer .gorny { position: absolute; left: 12px; right: 12px; top: 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } #spacer .gorny b { flex: 1; font-weight: 600; font-size: 18px; text-shadow: 0 1px 4px #000, 0 0 2px #000; min-width: 6em; }
+#spacer button { pointer-events: auto; font: inherit; font-weight: 600; color: inherit; background: rgba(11, 23, 48, .88); border: 1px solid #263a63; border-radius: 8px; min-height: 40px; padding: 0 14px; cursor: pointer; touch-action: manipulation; } #spacer button:hover { border-color: #4a66a3; } #spacer button:focus-visible { outline: 2px solid #ffd23f; outline-offset: 2px; } #spacer button.tak { color: #0b1730; background: #ffd23f; border-color: #ffd23f; }
+#spacer .lista { position: absolute; right: 12px; top: 62px; width: min(320px, calc(100% - 24px)); max-height: calc(100% - 84px); overflow: auto; scrollbar-width: thin; pointer-events: auto; padding: 12px; display: grid; gap: 6px; background: rgba(11, 23, 48, .94); border: 1px solid #263a63; border-radius: 14px; } #spacer .lista h2 { margin: 6px 0 0; font-size: 14px; font-weight: 500; color: #93a5c6; } #spacer .lista h2:first-child { margin-top: 0; } #spacer .lista button { text-align: left; background: #132347; }
+#spacer .rada { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px); padding: 7px 14px; border-radius: 10px; background: rgba(11, 23, 48, .82); text-align: center; transition: opacity .5s; } #spacer .rada.cicho { opacity: 0; }
+#spacer .srodek { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px rgba(0, 0, 0, .55); opacity: .75; } #spacer .srodek.guzik { width: 16px; height: 16px; margin: -8px; background: none; border: 3px solid #ffd23f; opacity: 1; } #spacer .cel { position: absolute; width: 34px; height: 34px; margin: -17px; border: 3px solid #ffd23f; border-radius: 50%; animation: spacer-cel .5s ease-out forwards; } @keyframes spacer-cel { from { transform: scale(.4); opacity: 1; } to { transform: scale(1.3); opacity: 0; } }
+#spacer .uwaga { position: absolute; left: 50%; top: 64px; transform: translateX(-50%); max-width: min(560px, calc(100% - 24px)); padding: 10px 16px; border-radius: 10px; background: #a33a16; font-weight: 600; text-align: center; }
+#spacer .mrok { position: absolute; inset: 0; background: #000; opacity: 0; transition: opacity .16s; } #spacer .mrok.tak { opacity: 1; } #spacer .zaslona { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center; background: #0b1730; font-size: 18px; pointer-events: auto; } #spacer .zaslona i { width: 220px; height: 4px; border-radius: 2px; background: linear-gradient(#ffd23f, #ffd23f) 0 0 / calc(var(--ile, 0) * 100%) 100% no-repeat #31466f; }
+#spacer [hidden] { display: none !important; } body.gogle #spacer { display: none; }
+body.spacer:not(.panel) #bok, body.spacer #ujecia, body.spacer #karta, body.spacer #dymek, body.spacer #prawo { display: none; } body.spacer.panel #bok { top: 62px; z-index: 4; max-height: calc(100% - 76px); }
+@media (max-width: 560px) { #spacer .gorny { left: 8px; right: 8px; top: 8px; gap: 6px; } #spacer .gorny b { flex: 1 0 100%; font-size: 16px; } #spacer .gorny button { flex: 1; padding: 0 6px; } #spacer .lista { top: 90px; right: 8px; } #spacer .uwaga { top: 92px; } }`;
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+
+export class Hud {
+  constructor(spacer) {
+    this.sp = spacer; if (!document.querySelector('#spacer-styl')) document.head.append(el('style', { id: 'spacer-styl', textContent: STYL })); const b = (tekst, f) => el('button', { type: 'button', onclick: e => { e.currentTarget.blur(); f(); }, textContent: tekst });
+    this.nazwa = el('b'); this.bMiejsca = b('', () => this.lista()); this.bPanel = b('', () => { const v = document.body.classList.toggle('panel'); this.bPanel.classList.toggle('tak', v); if (v) { document.exitPointerLock?.(); spacer.app.setTab?.('control'); } }); this.bWyjdz = b('', () => spacer.wyjdz()); this.spis = el('div', { className: 'lista', hidden: true }); this.rada = el('div', { className: 'rada' }); this.kropka = el('div', { className: 'srodek' }); this.uw = el('div', { className: 'uwaga', hidden: true }); this.uw.setAttribute('role', 'status'); this.cien = el('div', { className: 'mrok' }); this.zas = el('div', { className: 'zaslona', hidden: true }, el('span'), el('i'));
+    this.gora = el('div', { className: 'gorny', hidden: true }, this.nazwa, this.bMiejsca, this.bPanel, this.bWyjdz); this.box = el('div', { id: 'spacer' }, this.cien, this.kropka, this.rada, this.gora, this.spis, this.uw, this.zas); this.kropka.hidden = this.rada.hidden = true; (spacer.app.box ?? document.body).append(this.box);
+  }
+  get otwarta() { return !this.spis.hidden; }
+  pokaz(v) { this.gora.hidden = this.rada.hidden = !v; if (!v) { this.spis.hidden = true; this.kropka.hidden = true; this.mrok(0); this.uw.hidden = true; return; } this.slowa(); this.mysz(false); }
+  slowa() { this.jezyk = isEnglish(); this.bMiejsca.textContent = tr('Miejsca'); this.bPanel.textContent = tr('Sterowanie'); this.bPanel.hidden = !document.querySelector('#bok') || (this.sp.app.tabs?.().length ?? 0) < 2; this.bWyjdz.textContent = tr('Zakończ spacer'); if (document.querySelector('#spacer .lista')) this._spis(); }
+  /** Czy zdarzenie trafilo w przycisk albo liste. */
+  na(e) { return !!e.target.closest?.('#spacer button, #spacer .lista, #bok'); }
+  mysz(v) {
+    const dotyk = matchMedia('(pointer: coarse)').matches; this.kropka.hidden = !v; this.rada.classList.remove('cicho'); this.rada.textContent = tr(v ? 'WASD: chodzenie, Shift: szybciej, E: użyj, M: miejsca, Esc: puść mysz' : dotyk ? 'Przeciągnij, żeby się rozejrzeć. Stuknij w podłogę, żeby tam pójść.' : this.sp.bezMyszy ? 'WASD: chodzenie. Przeciągnij, żeby się rozejrzeć, kliknij w podłogę, żeby tam pójść. Esc: wyjście' : 'Kliknij, żeby rozglądać się myszą. WASD: chodzenie, M: miejsca, Esc: wyjście'); clearTimeout(this.t); if (v || dotyk) this.t = setTimeout(() => this.rada.classList.add('cicho'), 7000);
+  }
+  miejsce() { this.slowa(); const l = this.sp.lista().find(([s]) => s === this.sp.tu); this.nazwa.textContent = l ? tr(l[3]) : ''; }
+  _spis() { if (!this.sp.plan) return; const k = [], b = []; for (const [s, m, n, sala] of this.sp.lista()) { if (sala !== k.at(-1)) { k.push(sala); b.push(el('h2', { textContent: tr(sala) })); } b.push(el('button', { type: 'button', textContent: tr(n), className: s === this.sp.tu ? 'tu' : '', onclick: () => { this.lista(false); this.sp.skocz(s, m); } })); } this.spis.replaceChildren(...b); }
+  lista(v = this.spis.hidden) { this.spis.hidden = !v; if (v) { document.exitPointerLock?.(); this._spis(); (this.spis.querySelector('.tu') ?? this.spis.querySelector('button'))?.focus({ preventScroll: true }); } }
+  cel(x, y) { const r = this.box.getBoundingClientRect(), e = el('div', { className: 'cel' }); e.style.left = `${x - r.left}px`; e.style.top = `${y - r.top}px`; e.onanimationend = () => e.remove(); this.box.append(e); }
+  uwaga(s) { this.uw.textContent = s; this.uw.hidden = !s; clearTimeout(this.tu); if (s) this.tu = setTimeout(() => { this.uw.hidden = true; }, 7000); }
+  mrok(v) { this.cien.classList.toggle('tak', !!v); }
+  zaslona(s, ile = 0) { if (s !== null) { this.zas.hidden = !s; this.zas.firstChild.textContent = s; } this.zas.lastChild.style.setProperty('--ile', ile); }
+  /** Kropka na srodku rosnie nad przyciskiem, a zwykly kursor zmienia sie w reke. */
+  celuje(v) { if (v === this.nad) return; this.nad = v; this.kropka.classList.toggle('guzik', v); this.sp.miejsce.style.cursor = v ? 'pointer' : ''; }
+  tick() { if (this.jezyk !== isEnglish()) this.miejsce(); }
+}

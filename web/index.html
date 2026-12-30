@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="theme-color" content="#123472">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="description" content="Elektrownia: zbuduj reaktor jądrowy i spróbuj go nie stopić. Build a nuclear reactor and try not to melt it.">
+<link rel="icon" href="data:,">
+<title>Elektrownia</title>
+<script type="importmap">{ "imports": { "three": "./vr/lib/three.module.min.js" } }</script>
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1730; overscroll-behavior: none; }
+body { position: fixed; inset: 0; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+/* Swiat 3D pod przezroczystym plotnem gry; wielkosc i miejsce daje mu web/vr/live.js. */
+#swiat { position: absolute; z-index: -1; pointer-events: none; }
+#swiat[hidden] { display: none; }
+/* W czasie spaceru po wnetrzu swiat lezy na wierzchu i sam dostaje mysz, palce i klawisze. */
+#swiat.spacer { z-index: 2; pointer-events: auto; touch-action: none; }
+#stan { position: absolute; z-index: 1; inset: 0; display: flex; align-items: center; justify-content: center; padding: 2rem; color: #eef3fc; background: #0b1730; font: 1.1rem system-ui, sans-serif; text-align: center; white-space: pre-wrap; }
+#stan[hidden], #widok[hidden], #kod[hidden], #kod [hidden] { display: none !important; }
+/* Edytor programu nad plotnem: tylko prawdziwe pole tekstowe wysuwa klawiature telefonu. */
+#kod { position: absolute; z-index: 1; box-sizing: border-box; display: flex; flex-direction: column; color: #eef3fc; background: #0b1730; font: 16px system-ui, sans-serif; border: 1px solid #ffd23f; border-radius: 8px; overflow: hidden; color-scheme: dark; }
+#kod.caly { border: 0; border-radius: 0; }
+#kod button { font: inherit; color: inherit; background: #101f3f; border: 1px solid #263a63; border-radius: 7px; min-height: 40px; padding: 0 12px; white-space: nowrap; touch-action: manipulation; }
+#kod button.wazny { color: #0b1730; background: #ffd23f; }
+#kod .rzad { display: flex; gap: 6px; padding: 6px; flex: none; }
+#kod .gora { justify-content: space-between; }
+#kod .tekst { position: relative; flex: 1; min-height: 60px; display: flex; overflow: hidden; border: solid #263a63; border-width: 1px 0; }
+#kod pre, #kod textarea { margin: 0; padding: 8px; font: 16px/24px ui-monospace, Menlo, Consolas, monospace; }
+#kod pre { flex: none; min-width: 1.6em; text-align: right; color: #93a5c6; user-select: none; -webkit-user-select: none; }
+#kod pre b { display: inline-block; min-width: 100%; color: #fff; background: #e5484d; font-weight: normal; }
+#kod textarea { flex: 1; min-width: 0; border: 0; outline: 0; resize: none; color: inherit; background: none; white-space: pre; overflow: auto; tab-size: 4; border-radius: 0; }
+#kod .uwaga { flex: none; max-height: 5.5em; overflow: auto; padding: 6px 10px; line-height: 1.35; min-height: 1.35em; white-space: pre-line; }
+#kod .uwaga.zle { background: #e5484d44; }
+#kod .kawalki { overflow-x: auto; }
+#kod .kawalki, #kod textarea { scrollbar-width: thin; }
+/* Telefon na boku z wysunieta klawiatura. */
+#kod.niski button { min-height: 30px; }
+#kod.niski .rzad { padding: 2px 6px; }
+#kod.niski .tekst { min-height: 32px; }
+#kod.niski .uwaga { max-height: 1.35em; padding: 2px 10px; }
+#kod.niski #krecenie { height: 26px; align-items: center; }
+#suwak { flex: 1; position: relative; height: 40px; touch-action: none; cursor: pointer; }
+#suwak::before { content: ''; position: absolute; inset: 18px 0; border-radius: 2px; background: #263a63; }
+#suwak i { position: absolute; top: 9px; width: 22px; height: 22px; margin-left: -11px; border-radius: 50%; background: #ffd23f; }
+#liczba { flex: none; min-width: 4em; line-height: 40px; text-align: right; }
+/* ?diagnoza: pasek na dole, a palec poza przyciskami trafia w gre. */
+#diagnoza { position: absolute; z-index: 3; left: 0; right: 0; bottom: 0; max-height: 58%; display: flex; flex-direction: column; background: #000c; color: #fff; font: 11px/1.35 ui-monospace, Menlo, Consolas, monospace; pointer-events: none; }
+#diagnoza div { display: flex; gap: 6px; padding: 4px 6px 0; }
+#diagnoza button { font: inherit; color: inherit; background: #26406e; border: 1px solid #7e9bd0; border-radius: 5px; padding: 6px 10px; pointer-events: auto; }
+#diagnoza pre { margin: 0; padding: 4px 6px 6px; white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; pointer-events: auto; font: inherit; }
+#diagnoza.mala pre { display: none; }
+/* Widok 3D bez gry: dopoki sie wczytuje i gdy nie ruszy. Potem ma wlasny przycisk w grze. */
+#widok { display: none; position: absolute; z-index: 2; right: 16px; bottom: 2px; font: 11px/14px system-ui, sans-serif; color: #93a5c6; text-decoration: none; }
+#widok:hover, #widok:focus-visible { color: #ffd23f; }
+@media (min-width: 1000px) and (min-height: 600px) { #widok { display: block; } }
+</style>
+</head>
+<body>
+<a id="widok" href="vr/" target="_blank" rel="noopener" title="Gotowe elektrownie w 3D. / Ready-made plants in 3D.">Widok 3D</a>
+<div id="stan">Wczytuję… / Loading…</div>
+<div id="kod" hidden>
+  <div class="rzad gora"><button id="gotowe"></button><button id="lec"></button></div>
+  <div class="tekst"><pre aria-hidden="true"></pre><textarea autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Python"></textarea></div>
+  <div class="uwaga"></div>
+  <div class="rzad" id="wybor"><button data-act="replace"></button><button data-act="mine"></button></div>
+  <div class="rzad" id="krecenie"><div id="suwak"><i></i></div><span id="liczba"></span></div>
+  <div class="rzad kawalki"></div>
+</div>
+<script>
+// Pilnuje karty graficznej: zbiera bledy, ktorych przegladarka nikomu nie pokazuje, i mowi grze, czy potoki sa gotowe
+// i czy karta nie przepadla (src/guard.rs). Niczego nie wysyla: ?diagnoza pokazuje to tylko na ekranie.
+(() => {
+  const g = window.grafika = { waiting: 0, broken: [], errors: [], lost: '', about: '', limits: '', api: '', frames: 0 };
+  const cut = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n) + '…' : t; };
+  const note = (kind, name, text) => {
+    const line = `${kind}${name ? ' [' + name + ']' : ''}: ${cut(text, 700)}`;
+    const old = g.errors.find(e => e.line === line);
+    if (old) { old.n++; return; }
+    console.error('grafika:', line);
+    if (g.errors.length < 40) g.errors.push({ line, n: 1 });
+  };
+  const KIND = { GPUValidationError: 'walidacja', GPUOutOfMemoryError: 'brak pamięci', GPUInternalError: 'sterownik' };
+  const kind = e => KIND[e?.constructor?.name] || e?.constructor?.name || 'błąd';
+  const scopes = ['out-of-memory', 'internal', 'validation'];
+  // Kazdy potok, shader i duzy zasob dostaje wlasne sito na bledy.
+  const watch = (proto, method, what) => {
+    const old = proto[method];
+    proto[method] = function (d) {
+      const name = d?.label || '';
+      for (const s of scopes) this.pushErrorScope(s);
+      g.waiting++;
+      const t0 = performance.now();
+      let made;
+      try { made = old.apply(this, arguments); } finally {
+        Promise.all(scopes.map(() => this.popErrorScope())).then(all => {
+          const bad = all.filter(Boolean);
+          for (const e of bad) note(`${what}, ${kind(e)}`, name, e.message);
+          if (bad.length) { if (!g.broken.includes(name || what)) g.broken.push(name || what); }
+          else if (performance.now() - t0 > 1500) g.slowest = `${name} ${((performance.now() - t0) / 1000).toFixed(1)} s`;
+        }, () => {}).finally(() => g.waiting--);
+      }
+      if (what === 'shader') made.getCompilationInfo?.().then(i => {
+        for (const m of i.messages.slice(0, 4)) note(m.type === 'error' ? 'kompilacja' : 'uwaga', name, `${m.lineNum}:${m.linePos} ${m.message}`);
+      }, () => {});
+      return made;
+    };
+  };
+  if (window.GPUDevice) {
+    watch(GPUDevice.prototype, 'createShaderModule', 'shader');
+    watch(GPUDevice.prototype, 'createRenderPipeline', 'potok');
+    watch(GPUDevice.prototype, 'createComputePipeline', 'potok');
+    watch(GPUDevice.prototype, 'createTexture', 'tekstura');
+    // Zaraz po starcie albo po awarii przegladarka czasem nie ma jeszcze karty, a po chwili juz tak.
+    const seek = GPU.prototype.requestAdapter;
+    GPU.prototype.requestAdapter = async function () {
+      let why = 'brak adaptera';
+      for (let n = 1; n < 5; n++) {
+        try { const a = await seek.apply(this, arguments); if (a) return a; } catch (e) { why = e; }
+        await new Promise(r => setTimeout(r, 80 * n));
+      }
+      note('karta', 'WebGPU', why);
+      return null;
+    };
+    const ask = GPUAdapter.prototype.requestDevice;
+    GPUAdapter.prototype.requestDevice = async function () {
+      const i = this.info || {};
+      g.about = [i.vendor, i.architecture, i.device, i.description].filter(Boolean).join(' / ') + (this.isFallbackAdapter || i.isFallbackAdapter ? ' (programowa)' : '');
+      g.api = 'WebGPU';
+      const l = this.limits;
+      g.limits = [['tekstura', 'maxTextureDimension2D'], ['bufor', 'maxStorageBufferBindingSize'], ['bajtów na próbkę', 'maxColorAttachmentBytesPerSample'], ['cele', 'maxColorAttachments'], ['compute', 'maxComputeInvocationsPerWorkgroup'], ['storage', 'maxStorageTexturesPerShaderStage'], ['grup', 'maxComputeWorkgroupsPerDimension']]
+        .map(([t, n]) => `${t} ${l[n] >= 1 << 20 ? Math.round(l[n] / (1 << 20)) + ' Mi' : l[n]}`).join(', ');
+      const d = await ask.apply(this, arguments).catch(e => { note('karta', 'odmowa', e.message); throw e; });
+      g.device = d;
+      d.addEventListener('uncapturederror', e => { note(kind(e.error), '', e.error?.message); g.loose = (g.loose || 0) + 1; });
+      d.lost.then(i => { if (g.device === d && !(g.gave && i.reason === 'destroyed')) { g.away = document.hidden; g.lost = `${i.reason}: ${i.message}`; note('utrata karty', i.reason, i.message); } });
+      return d;
+    };
+  }
+  const get = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (type) {
+    const c = get.apply(this, arguments);
+    // Swiat 3D (web/vr/forge.js) sam pilnuje swojego plotna: jego utrata nie moze zatrzymac gry.
+    if (type === 'webgl2' && c && !this.watched && !('swiat' in this.dataset)) {
+      this.watched = g.sheet = this;
+      const x = c.getExtension('WEBGL_debug_renderer_info');
+      g.api = 'WebGL 2';
+      g.about = [c.getParameter(x ? x.UNMASKED_VENDOR_WEBGL : c.VENDOR), c.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : c.RENDERER)].join(' / ');
+      g.limits = `tekstura ${c.getParameter(c.MAX_TEXTURE_SIZE)}`;
+      this.addEventListener('webglcontextlost', () => { if (g.sheet === this) { g.away = document.hidden; g.lost = 'webglcontextlost'; note('utrata karty', 'WebGL', 'webglcontextlost'); } });
+    }
+    return c;
+  };
+  // Czy karta przepadla wtedy, gdy gry nie bylo widac.
+  window.karta_w_tle = () => !!g.away;
+  // Pytania gry. Stan: 1 potoki jeszcze sie robia, 2 karta przepadla, 4 cos odrzucila, 8 blad poza sitem.
+  window.karta_stan = () => (g.waiting ? 1 : 0) | (g.lost ? 2 : 0) | (g.broken.length ? 4 : 0) | (g.loose ? 8 : 0);
+  // Co zostalo odrzucone od ostatniego pytania.
+  window.karta_odrzucone = () => { const t = g.broken.join(', '); g.broken = []; g.loose = 0; return t; };
+  // Czysty arkusz pod obrazem palca: po utracie karty albo zmianie API stary do niczego sie nie nada.
+  window.karta_plotno = () => {
+    document.getElementById('obraz')?.remove();
+    const c = Object.assign(document.createElement('canvas'), { id: 'obraz' });
+    c.style.pointerEvents = 'none';
+    document.querySelector('canvas').after(c);
+    g.gave = false;
+    g.lost = '';
+    g.broken = [];
+    return c;
+  };
+  // Ile trwa praca karty nad klatka [ms], 0 zanim cos wiadomo. Pomiar rusza po kazdej skonczonej klatce.
+  window.karta_czas = () => {
+    const q = g.device?.queue;
+    if (q && !g.timing) {
+      const t = performance.now();
+      g.timing = true;
+      q.onSubmittedWorkDone().then(() => { g.ms = g.ms ? g.ms + (performance.now() - t - g.ms) * 0.1 : performance.now() - t; }, () => {}).finally(() => g.timing = false);
+    }
+    return g.ms || 0;
+  };
+  // Gra oddaje karte z wlasnej woli: to nie jest awaria, wiec nikt jej nie zapisuje.
+  window.karta_oddaj = c => {
+    g.gave = true;
+    c ??= g.sheet;
+    if (g.sheet === c) g.sheet = null;
+    if (c?.watched) get.call(c, 'webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
+  };
+  // Czeka, az przegladarka znowu da karte: 2 to WebGPU, a 1 WebGL. Chrome po dwoch awariach grafiki nie daje przez dwie minuty
+  // ani jednego, ani drugiego, wiec pytanie trwa az do skutku. `failed`: ile razy karta byla, ale nie ruszyla.
+  window.karta_czekaj = async (gl, failed) => {
+    for (let n = failed; ; n++) {
+      if (n) await new Promise(r => setTimeout(r, Math.min(250 * n, 3000)));
+      try {
+        if (!gl && navigator.gpu && await navigator.gpu.requestAdapter()) return 2;
+        if (gl || !navigator.gpu || n > 6) {
+          const c = get.call(document.createElement('canvas'), 'webgl2');
+          if (c && !c.isContextLost()) { c.getExtension('WEBGL_lose_context')?.loseContext(); return 1; }
+        }
+      } catch (e) { note('karta', '', e); }
+    }
+  };
+  // Bez karty obraz liczy procesor (src/soft.rs), a zwykle plotno lezy nad martwym.
+  let paper;
+  window.karta_rysuj = (wide, high, rgba) => {
+    if (!wide) { paper?.canvas.remove(); paper = null; return; }
+    if (!paper) {
+      const c = Object.assign(document.createElement('canvas'), { id: 'procesor' });
+      c.style.pointerEvents = 'none';
+      [...document.querySelectorAll('body > canvas')].pop().after(c);
+      paper = c.getContext('2d', { alpha: false });
+    }
+    if (paper.canvas.width !== wide || paper.canvas.height !== high) Object.assign(paper.canvas, { width: wide, height: high });
+    paper.putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.length), wide, high), 0, 0);
+  };
+  // ?diagnoza: tekst na ekranie, czytelny na zrzucie z telefonu.
+  let sheet;
+  const first = e => !e.line.includes('due to a previous error');
+  window.karta_raport = (text, english) => {
+    const say = (pl, en) => english ? en : pl;
+    // Nasze slowa przed trescia bledu; sama tresc jest od przegladarki.
+    const words = { 'utrata karty': 'card lost', 'brak pamięci': 'out of memory', sterownik: 'driver', błąd: 'error', kompilacja: 'compilation', uwaga: 'warning', walidacja: 'validation', potok: 'pipeline', karta: 'card', odmowa: 'refused', gra: 'game', tekstura: 'texture', bufor: 'buffer', 'bajtów na próbkę': 'bytes per sample', cele: 'targets', grup: 'groups' };
+    const own = t => english ? t.replace(/utrata karty|brak pamięci|bajtów na próbkę|\p{L}+/gu, w => words[w] || w) : t;
+    if (!sheet) {
+      sheet = document.createElement('div');
+      sheet.id = 'diagnoza';
+      sheet.innerHTML = '<div><button>Zwiń / Hide</button><button>Kopiuj / Copy</button></div><pre></pre>';
+      document.body.append(sheet);
+      const [hide, copy] = sheet.querySelectorAll('button');
+      hide.onclick = () => sheet.classList.toggle('mala');
+      copy.onclick = () => navigator.clipboard?.writeText(sheet.lastChild.textContent).then(() => copy.textContent = 'OK', () => {});
+    }
+    const ua = navigator.userAgentData;
+    const [chrome, android] = [/Chrom[a-z]*\/[\d.]+/, /Android [\d.]+/].map(r => (navigator.userAgent.match(r) || [''])[0]);
+    const lines = [
+      `${say('Karta', 'Card')}: ${g.about || '?'}`,
+      `${g.api || say('bez API', 'no API')}${navigator.gpu ? '' : say(', brak WebGPU', ', no WebGPU')} | ${chrome} ${android} ${ua?.platform || navigator.platform} | ${innerWidth}×${innerHeight} ×${devicePixelRatio}`,
+      `${say('Limity', 'Limits')}: ${own(g.limits)}`,
+      text + (g.slowest ? `\n${say('Najdłużej robiony potok', 'Slowest pipeline')}: ${g.slowest}` : ''),
+      ...(g.world ? ['', say('Widok 3D', '3D view'), ...g.world(), ''] : []),
+      g.errors.length ? `${say('Błędy', 'Errors')} (${g.errors.length}):` : say('Błędy: brak', 'Errors: none'),
+      // Najpierw przyczyny, a skutki tylko wtedy, gdy przyczyn nie ma.
+      ...(g.errors.some(first) ? g.errors.filter(first) : g.errors).slice(0, 14).map(e => (e.n > 1 ? `${e.n}× ` : '') + e.line.replace(/^[^:]*/, own)),
+    ].join('\n');
+    if (sheet.lastChild.textContent !== lines) sheet.lastChild.textContent = lines;
+  };
+  window.karta_wpis = t => note('gra', '', t);
+})();
+</script>
+<script type="module">
+import init, { pulse, element, hidden, shown } from './elektrownia.js';
+// Drzwi do widoku 3D. Bez nich gra dziala, tylko nie ma przelacznika.
+try { await import('./bryla.js'); window.bryla.post.game = { pulse, element }; } catch (e) { console.error(e); }
+const box = document.getElementById('stan');
+// Prawy przycisk przesuwa widok, a Ctrl+S zapisuje projekt w grze.
+// W polu z programem klawisze, kolko i menu dzialaja zwyczajnie.
+const panel = document.getElementById('kod');
+const typing = e => panel.contains(e.target);
+addEventListener('contextmenu', e => { if (!typing(e)) e.preventDefault(); });
+addEventListener('wheel', e => { if (!typing(e) || e.ctrlKey) e.preventDefault(); }, { passive: false });
+addEventListener('keydown', e => {
+  if (typing(e)) {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.code === 'KeyS') { e.preventDefault(); acts.push('save'); }
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && ['KeyS', 'KeyZ', 'KeyY'].includes(e.code)) e.preventDefault();
+  if (['Space', 'Backspace'].includes(e.code)) e.preventDefault();
+});
+
+// --- edytor programu ---
+// Tekst, wciecia, cofanie i bledy liczy gra (src/desk.rs), a tu jest samo pole. Gra pyta o zmiany w kazdej klatce.
+const [area, lines, note, bits] = ['textarea', 'pre', '.uwaga', '.kawalki'].map(q => panel.querySelector(q));
+const [ask, turn, knob] = ['wybor', 'krecenie', 'suwak'].map(q => document.getElementById(q));
+let sheet = null, seen = '', last = '', acts = [], enter = null, dial = null, marks = '', flights = 0;
+const at = () => [area.selectionStart, area.selectionEnd];
+// Linia z kursorem zostaje widoczna, gdy klawiatura zmniejszy pole albo gra zmieni tekst.
+const reveal = () => {
+  const y = 24 * (area.value.slice(0, area.selectionEnd).split('\n').length - 1);
+  area.scrollTop = Math.max(Math.min(area.scrollTop, y), y + 48 - area.clientHeight);
+};
+const place = () => {
+  if (!sheet || panel.hidden) return;
+  // Na telefonie pole siega od gory ekranu do klawiatury.
+  const v = visualViewport;
+  const [x, y, w, h] = sheet.whole ? (v ? [v.offsetLeft, v.offsetTop, v.width, v.height] : [0, 0, innerWidth, innerHeight]) : sheet.room;
+  Object.assign(panel.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
+  panel.classList.toggle('caly', sheet.whole);
+  panel.classList.toggle('niski', h < 320);
+};
+const show = () => {
+  place();
+  const n = sheet.text.split('\n').length;
+  lines.innerHTML = Array.from({ length: n }, (_, i) => i + 1 === sheet.line ? `<b>${i + 1}</b>` : i + 1).join('\n');
+  note.textContent = sheet.note;
+  note.classList.toggle('zle', sheet.line > 0 && !sheet.ask);
+  document.getElementById('gotowe').textContent = sheet.names[0];
+  [...ask.children].forEach((b, i) => b.textContent = sheet.names[1 + i]);
+  document.getElementById('lec').textContent = sheet.names[3];
+  document.getElementById('lec').className = sheet.line ? '' : 'wazny';
+  ask.hidden = !sheet.ask;
+  turn.hidden = !sheet.dial;
+  if (sheet.dial) {
+    knob.firstElementChild.style.left = 100 * sheet.dial[1] + '%';
+    document.getElementById('liczba').textContent = sheet.dial[0];
+  }
+  const names = [['↶', 'undo'], ['⇥', 'in'], ['⇤', 'out'], ...sheet.bits.map((t, i) => [t, String(i)])];
+  if (bits.dataset.names !== names.join()) {
+    bits.dataset.names = names.join();
+    bits.replaceChildren(...names.map(([t, act]) => Object.assign(document.createElement('button'), { textContent: t, value: act })));
+    for (const b of bits.children) b.dataset.act = b.value;
+  }
+  lines.style.transform = `translateY(${-area.scrollTop}px)`;
+};
+const close = () => {
+  if (panel.hidden) return;
+  panel.hidden = true;
+  area.blur();
+  document.querySelector('canvas')?.focus();
+};
+// Klikniecie, a nie dotkniecie, bo Safari wysuwa klawiature tylko w odpowiedzi na nie.
+addEventListener('click', e => {
+  if (e.target.tagName !== 'CANVAS' || !sheet || !panel.hidden) return;
+  const [x, y, w, h] = sheet.paper;
+  if (e.clientX < x || e.clientY < y || e.clientX > x + w || e.clientY > y + h) return;
+  panel.hidden = false;
+  area.value = seen = sheet.text;
+  last = '';
+  show();
+  // Kursor staje w dotknietej linii.
+  const row = Math.max(0, Math.floor((e.clientY - sheet.top) / sheet.row));
+  const to = seen.split('\n').slice(0, row + 1).join('\n').length;
+  area.focus({ preventScroll: true });
+  area.setSelectionRange(to, to);
+  marks = '';
+  reveal();
+});
+// Bez tego nacisniecie przycisku albo suwaka chowaloby klawiature.
+panel.addEventListener('mousedown', e => { if (e.target !== area) e.preventDefault(); });
+panel.addEventListener('click', e => { const act = e.target.dataset.act; if (act) acts.push(act); });
+document.getElementById('gotowe').addEventListener('click', close);
+document.getElementById('lec').addEventListener('click', () => acts.push('fly'));
+area.addEventListener('input', e => {
+  if (['insertLineBreak', 'insertParagraph'].includes(e.inputType) || e.inputType === 'insertText' && e.data === '\n') enter = area.selectionStart - 1;
+});
+area.addEventListener('scroll', () => lines.style.transform = `translateY(${-area.scrollTop}px)`);
+area.addEventListener('keydown', e => {
+  if (e.isComposing) return;
+  const ctrl = (e.ctrlKey || e.metaKey) && !e.altKey;
+  const act = ctrl && e.code === 'KeyZ' ? (e.shiftKey ? 'redo' : 'undo') : ctrl && e.code === 'KeyY' ? 'redo' : e.key === 'Tab' && !ctrl ? (e.shiftKey ? 'out' : 'in') : '';
+  if (act) { e.preventDefault(); acts.push(act); }
+  if (e.key === 'Escape') close();
+});
+const slide = e => { const r = knob.getBoundingClientRect(); dial = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); };
+knob.addEventListener('pointerdown', e => { knob.setPointerCapture(e.pointerId); slide(e); });
+knob.addEventListener('pointermove', e => { if (knob.hasPointerCapture(e.pointerId)) slide(e); });
+knob.addEventListener('lostpointercapture', () => acts.push('loose'));
+for (const n of ['resize', 'scroll']) visualViewport?.addEventListener(n, () => { place(); if (n === 'resize' && !panel.hidden) reveal(); });
+// Gra wola to w kazdej klatce: dostaje stan edytora, oddaje jedna zmiane.
+window.kod = state => {
+  if (state !== last) {
+    last = state;
+    sheet = state ? JSON.parse(state) : null;
+    // Uruchomiony program oddaje ekran telefonu karcie lekcji.
+    if (!sheet || sheet.whole && sheet.flights > flights) close();
+    flights = sheet ? sheet.flights : 0;
+    if (!panel.hidden) {
+      // Kursor przestawiony przez gracza od ostatniego pytania jest wazniejszy od tego, ktory zna gra.
+      const was = area.value;
+      const moved = area.value === seen && String(at()) === marks && String(sheet.marks) !== marks;
+      if (sheet.text !== seen || moved) {
+        if (sheet.text !== seen) area.value = sheet.text;
+        area.setSelectionRange(...sheet.marks);
+        marks = String(sheet.marks);
+      }
+      seen = sheet.text;
+      show();
+      if (moved || area.value !== was) reveal();
+    }
+  }
+  if (panel.hidden || !sheet) return '';
+  const now = String(at());
+  if (area.value === seen && now === marks && !acts.length && dial === null) return '';
+  const said = JSON.stringify({ text: area.value, marks: at(), enter, dial, act: dial === null && acts.shift() || '' });
+  [seen, marks, enter, dial] = [area.value, now, null, null];
+  return said;
+};
+// Safari ma wlasny gest powiekszania strony.
+addEventListener('gesturestart', e => e.preventDefault());
+new MutationObserver((_, o) => {
+  const c = document.querySelector('canvas');
+  if (c) { c.tabIndex = 0; c.focus(); box.hidden = true; document.getElementById('widok').hidden = true; o.disconnect(); }
+}).observe(document.body, { childList: true });
+try {
+  await init();
+  // Telefon ma miejsce na jeden obraz z karty naraz: gra w tle oddaje swoj widokowi 3D z karty obok (web/vr/main.js), a po powrocie bierze go znowu.
+  const line = new BroadcastChannel('elektrownia-karta');
+  line.onmessage = () => { if (document.hidden) hidden(true); };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) hidden(false); else if (shown()) line.postMessage('gra'); });
+} catch (e) {
+  box.textContent = 'Nie udało się uruchomić gry. / Could not start the game.\n\n' + e;
+  box.hidden = document.getElementById('widok').hidden = false;
+}
+</script>
+</body>
+</html>

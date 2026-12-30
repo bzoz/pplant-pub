@@ -1,0 +1,10 @@
+Zrodla obrazow w tym katalogu
+
+faktury.webp      Sklada go tools/sterownia/faktury.py. Czesc warstw to wycinki faktur z Poly Haven (https://polyhaven.com), licencja CC0 1.0:
+                    granite_tile_03, terrazzo_tiles, sapele_veneer, dirty_carpet, linoleum_brown.
+                  Pozostale warstwy (farba, plyta sufitowa, skaj, stal, podloga techniczna) rysuje sam skrypt.
+*-swiatlo.webp    Swiatlo i odbicia policzone z wlasnej bryly sali: tools/sterownia/swiatlo.py i tools/blender/sterownia.py.
+*-awaria.webp
+*-odbicie*.webp
+
+Uklady sal sa wzorowane na publicznie dostepnych zdjeciach i opisach prawdziwych nastawni, ale zaden obraz, model ani znak z nich nie zostal tu uzyty.

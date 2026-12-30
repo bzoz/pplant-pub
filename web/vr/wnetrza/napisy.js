@@ -1,0 +1,43 @@
+// Tabliczki, tarcze zegarow i znaki: jeden obrazek na sale, rysowany w jezyku gracza.
+import * as THREE from 'three';
+import { tr } from '../words.js';
+import { tier } from '../tier.js';
+
+const TLO = { tablica: ['#f1efe6', '#1c1f22'], zolta: ['#f0b91a', '#15130c'], czerwona: ['#b5241b', '#fff7ef'], zielona: ['#19804a', '#f4fff6'], niebieska: ['#1f5a94', '#f3f8ff'], stal: ['#b9bcbc', '#22262a'], czarna: ['#1b1d1f', '#eceae0'] };
+/** Klucz z numerem na koncu ('PODGRZEWACZ 3') tlumaczy sie bez numeru; znaki urzadzen zostaja takie same. */
+const slowo = s => { const t = tr(s); if (t !== s) return t; const m = /^(.*\S) (\d+)$/.exec(s); return m ? `${tr(m[1])} ${m[2]}` : s; };
+/** Podpisy tarcz i tablic, ktore biora nazwe z tego, co pokazuja. */
+const NAZWY = { obroty: 'OBROTY', moc: 'MOC', cisnienie: 'CIŚNIENIE REAKTORA', proznia: 'PRÓŻNIA', olej: 'OLEJ', lozysko: 'ŁOŻYSKO', poziom: 'POZIOM WODY', obudowa: 'CIŚNIENIE W OBUDOWIE', temperatura: 'TEMPERATURA' };
+const font = (g, px, w = 600) => { g.font = `${w} ${px}px Barlow, "Segoe UI", Roboto, sans-serif`; };
+function zmiesc(g, s, w, h, k = 0.72, fw = 600) { let px = h * k; font(g, px, fw); const m = g.measureText(s).width; if (m > w * 0.9) px *= w * 0.9 / m; font(g, px, fw); }
+/** Skala zegara: gorna granica i co ile duza kreska. */
+export function skala(min, max) { const d = max - min, e = 10 ** Math.floor(Math.log10(d)), k = [0.2, 0.5, 1, 2].map(q => q * e).find(q => d / q <= 8); return { duza: k, mala: k / 5 }; }
+
+const STYLE = {
+  tarcza(g, w, h, t, o) {
+    const [co, min, , jedn] = t.slice(1).split('|'), a = +min, b = o.max(co, +t.split('|')[2]), { duza, mala } = skala(a, b), c = w / 2, R = w * 0.47, kat = v => Math.PI * (0.75 + 1.5 * (v - a) / (b - a)); g.fillStyle = '#f3f1e7'; g.beginPath(); g.arc(c, c, w / 2, 0, 7); g.fill(); g.strokeStyle = '#15181a'; g.lineCap = 'butt';
+    for (let i = 0; a + i * mala <= b * 1.0001; i++) { const v = a + i * mala, q = kat(v), big = i % 5 === 0; g.lineWidth = w * (big ? 0.012 : 0.006); g.beginPath(); g.moveTo(c + R * Math.cos(q), c + R * Math.sin(q)); g.lineTo(c + R * (big ? 0.84 : 0.91) * Math.cos(q), c + R * (big ? 0.84 : 0.91) * Math.sin(q)); g.stroke(); }
+    const z = o.zone?.(co, a, b); if (z) { g.strokeStyle = '#c3271b'; g.lineWidth = w * 0.03; g.beginPath(); g.arc(c, c, R * 0.97, kat(z[0]), kat(z[1])); g.stroke(); } g.fillStyle = '#15181a'; g.textAlign = 'center'; g.textBaseline = 'middle'; font(g, w * 0.085, 600); for (let v = a; v <= b * 1.0001; v += duza) { const q = kat(v); g.fillText(String(+v.toPrecision(4)).replace('.', tr(',')), c + R * 0.70 * Math.cos(q), c + R * 0.70 * Math.sin(q)); }
+    font(g, w * 0.085, 500); g.fillText(tr(jedn), c, c + w * 0.33); font(g, w * 0.05, 500); g.fillStyle = '#555'; if (NAZWY[co]) { const s = tr(NAZWY[co]); let px = w * 0.052; font(g, px, 500); const m = g.measureText(s).width; if (m > w * 0.5) font(g, px * w * 0.5 / m, 500); g.fillText(s, c, c - w * 0.17); }
+  },
+  szablon(g, w, h, t) { g.fillStyle = 'rgba(18,20,22,.86)'; zmiesc(g, t, w, h, 0.86, 600); g.fillText(t, w / 2, h * 0.53); },
+  bialy(g, w, h, t) { g.fillStyle = '#fbf6ee'; zmiesc(g, t, w, h); g.fillText(t, w / 2, h * 0.53); },
+  wyjscie(g, w, h, t) { g.fillStyle = '#0f7a3e'; g.fillRect(0, 0, w, h); g.fillStyle = '#f4fff6'; g.save(); g.translate(h * 0.55, h / 2); const s = h / 100; g.scale(s, s); g.beginPath(); g.arc(4, -28, 8, 0, 7); g.fill(); g.lineWidth = 9; g.strokeStyle = '#f4fff6'; g.lineCap = g.lineJoin = 'round'; g.stroke(new Path2D('M2 -14 L-4 8 M2 -14 L18 -6 L26 -14 M2 -14 L-14 -10 L-20 2 M-4 8 L12 16 L10 34 M-4 8 L-10 24 L-26 28')); g.restore(); zmiesc(g, t, w - h * 1.1, h, 0.6); g.fillText(t, h * 0.95 + (w - h) / 2, h * 0.53); },
+  radio(g, w, h, t) { g.fillStyle = '#f0b91a'; g.fillRect(0, 0, w, h); g.strokeStyle = '#15130c'; g.lineWidth = w * 0.02; g.strokeRect(w * 0.03, w * 0.03, w * 0.94, h - w * 0.06); const r = Math.min(w, h * 0.66) * 0.36, x = w / 2, y = h * 0.40; g.fillStyle = '#5b1a6a'; g.fillStyle = '#15130c'; g.beginPath(); g.arc(x, y, r * 0.2, 0, 7); g.fill(); for (let i = 0; i < 3; i++) { const a = Math.PI * (0.5 + 2 * i / 3) - Math.PI / 6 + Math.PI / 3 - Math.PI / 6; g.beginPath(); g.arc(x, y, r, a, a + Math.PI / 3); g.arc(x, y, r * 0.3, a + Math.PI / 3, a, true); g.closePath(); g.fill(); } g.save(); g.translate(0, h * 0.74); zmiesc(g, t, w, h * 0.2, 0.75); g.fillText(t, w / 2, h * 0.1); g.restore(); },
+  bhp(g, w, h) { g.fillStyle = '#f4f2ea'; g.fillRect(0, 0, w, h); g.fillStyle = '#1f7a49'; g.fillRect(0, 0, w, h * 0.17); g.fillStyle = '#fff'; zmiesc(g, tr('BEZPIECZEŃSTWO'), w, h * 0.17, 0.6); g.fillText(tr('BEZPIECZEŃSTWO'), w / 2, h * 0.09); ['Kask na głowie', 'Ochrona słuchu', 'Trzymaj się poręczy', 'Nie dotykaj gorących rur', 'Zakaz palenia'].forEach((s, i) => { const y = h * (0.26 + i * 0.155); g.fillStyle = i > 2 ? '#c3271b' : '#1f5a94'; g.beginPath(); g.arc(w * 0.13, y, h * 0.05, 0, 7); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = h * 0.012; g.beginPath(); if (i > 2) { g.arc(w * 0.13, y, h * 0.032, 0, 7); g.moveTo(w * 0.13 - h * 0.022, y - h * 0.022); g.lineTo(w * 0.13 + h * 0.022, y + h * 0.022); } else { g.moveTo(w * 0.13 - h * 0.025, y); g.lineTo(w * 0.13 - h * 0.005, y + h * 0.02); g.lineTo(w * 0.13 + h * 0.028, y - h * 0.02); } g.stroke(); g.fillStyle = '#1c1f22'; g.textAlign = 'left'; const t = tr(s); let px = h * 0.052; font(g, px, 500); const m = g.measureText(t).width; if (m > w * 0.7) font(g, px * w * 0.7 / m, 500); g.fillText(t, w * 0.24, y); g.textAlign = 'center'; }); },
+  znamionowa(g, w, h, t, o) { g.fillStyle = '#b4b7b6'; g.fillRect(0, 0, w, h); g.strokeStyle = '#30353a'; g.lineWidth = w * 0.008; g.strokeRect(w * 0.025, w * 0.025, w * 0.95, h - w * 0.05); g.fillStyle = '#20252a'; const l = [tr('TURBOGENERATOR SYNCHRONICZNY'), ...o.tablica()]; l.forEach((s, i) => { let px = h * (i ? 0.105 : 0.085); font(g, px, i ? 500 : 600); const m = g.measureText(s).width; if (m > w * 0.88) font(g, px * w * 0.88 / m, 500); g.fillText(s, w / 2, h * (0.16 + i * 0.145)); }); },
+};
+function rysuj(g, q, o) {
+  const { w, h, tekst, styl } = q, t = tekst.startsWith('Z:') ? tr(NAZWY[tekst.slice(2)] ?? tekst.slice(2)) : slowo(tekst); g.textAlign = 'center'; g.textBaseline = 'middle'; if (STYLE[styl]) { STYLE[styl](g, w, h, styl === 'tarcza' ? tekst : t, o); return; }
+  const [a, b] = TLO[styl] ?? TLO.tablica; g.fillStyle = a; g.fillRect(0, 0, w, h); const e = Math.min(w, h) * 0.05; if (styl !== 'stal') { g.strokeStyle = b; g.lineWidth = Math.max(1, e * 0.7); g.strokeRect(e, e, w - 2 * e, h - 2 * e); } g.fillStyle = b;
+  if (styl === 'zolta' && h > 80) { const r = h * 0.34, x = h * 0.55; g.beginPath(); g.moveTo(x, h * 0.16); g.lineTo(x + r, h * 0.8); g.lineTo(x - r, h * 0.8); g.closePath(); g.fill(); g.fillStyle = a; font(g, h * 0.42, 700); g.fillText('!', x, h * 0.6); g.fillStyle = b; g.save(); g.translate(h * 0.92, 0); zmiesc(g, t, w - h * 1.05, h, 0.42); g.fillText(t, (w - h * 1.05) / 2, h * 0.52); g.restore(); return; }
+  zmiesc(g, t, w, h, 0.62); g.fillText(t, w / 2, h * 0.53);
+}
+/** Uklada i rysuje wszystkie napisy. Zwraca teksture i dla kazdego napisu jego miejsce [u0, v0, u1, v1]. */
+export function arkusz(lista, o) {
+  const max = tier.light ? 384 : 640, uni = new Map(); for (const q of lista) { const k = `${q.tekst}|${q.styl}|${(q.w / q.h).toFixed(2)}`; let u = uni.get(k); if (!u) uni.set(k, u = { ...q }); u.w = Math.max(u.w, q.w); u.h = Math.max(u.h, q.h); q.u = u; }
+  const all = [...uni.values()]; for (const u of all) { const gest = u.styl === 'tarcza' ? 1100 : 620, s = Math.min(gest, max / u.w, max / u.h), min = Math.max(1, 40 / (Math.min(u.w, u.h) * s)); u.w = Math.ceil(u.w * s * Math.min(min, max / (u.w * s))); u.h = Math.ceil(u.h * s * Math.min(min, max / (Math.max(u.w / s, u.h) * s) || 1)); u.h = Math.max(8, u.h); }
+  all.sort((a, b) => b.h - a.h); const W = 2048; let x = 0, y = 0, row = 0; for (const u of all) { if (x + u.w + 4 > W) { x = 0; y += row; row = 0; } u.x = x + 2; u.y = y + 2; x += u.w + 4; row = Math.max(row, u.h + 4); } const H = Math.min(4096, 1 << Math.ceil(Math.log2(Math.max(64, y + row))));
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'); g.clearRect(0, 0, W, H); for (const u of all) { g.save(); g.translate(u.x, u.y); g.beginPath(); g.rect(0, 0, u.w, u.h); g.clip(); rysuj(g, u, o); g.restore(); }
+  const t = new THREE.CanvasTexture(c); Object.assign(t, { colorSpace: THREE.SRGBColorSpace, anisotropy: tier.light ? 2 : 8, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, premultiplyAlpha: false }); return { t, miejsca: lista.map(({ u }) => [u.x / W, 1 - (u.y + u.h) / H, (u.x + u.w) / W, 1 - u.y / H]) };
+}

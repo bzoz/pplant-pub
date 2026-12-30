@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="theme-color" content="#0b1730">
+<meta name="description" content="Elektrownia jądrowa w 3D: obejrzyj ją z drona i z ziemi, zdejmij ściany i zajrzyj do środka.">
+<link rel="icon" href="data:,">
+<title>Elektrownia: widok 3D</title>
+<script type="importmap">{ "imports": { "three": "./lib/three.module.min.js" } }</script>
+<style>
+@font-face { font-family: Barlow; font-weight: 500; src: url(font/Barlow-Medium.ttf); font-display: swap; }
+@font-face { font-family: Barlow; font-weight: 600; src: url(font/Barlow-SemiBold.ttf); font-display: swap; }
+:root { --tlo: #0b1730; --pole: #132347; --brzeg: #263a63; --pismo: #eef3fc; --ciche: #93a5c6; --akcent: #ffd23f; }
+* { box-sizing: border-box; }
+html { color-scheme: dark; } html, body { margin: 0; height: 100%; overflow: hidden; background: var(--tlo); overscroll-behavior: none; }
+body { position: fixed; inset: 0; color: var(--pismo); font: 500 15px/1.35 Barlow, system-ui, sans-serif; user-select: none; -webkit-user-select: none; }
+#obraz, canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; -webkit-touch-callout: none; }
+#obraz { cursor: grab; } #obraz:active { cursor: grabbing; }
+[hidden] { display: none !important; }
+#stan { position: absolute; z-index: 5; inset: 0; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center; padding: 2rem; background: var(--tlo); text-align: center; }
+#stan p { margin: 0; font-size: 18px; max-width: 30em; } #stan small { font-size: 15px; color: var(--ciche); max-width: 30em; } #stan button { min-height: 46px; padding: 0 22px; color: var(--tlo); background: var(--akcent); border-color: var(--akcent); }
+#stan i { width: 220px; height: 4px; border-radius: 2px; background: linear-gradient(var(--akcent), var(--akcent)) 0 0 / calc(var(--ile, 0) * 100%) 100% no-repeat #31466f; }
+/* Zdjecia zamiast widoku 3D: na telefonie, ktory nie dostal grafiki. */
+#stan .obrot, #stan a, #stan pre { display: none; }
+#stan.widoki { gap: 10px; padding: 0 16px calc(12px + env(safe-area-inset-bottom)); justify-content: flex-start; overflow: auto; }
+#stan.widoki .obrot { display: block; position: relative; flex: 1 1 0; min-height: 200px; align-self: stretch; margin: 0 -16px 4px; overflow: hidden; touch-action: pan-y; cursor: grab; }
+.obrot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; } .obrot img.tu { opacity: 1; }
+.obrot span { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); padding: 5px 12px; border-radius: 14px; background: rgba(11, 23, 48, .8); font-size: 14px; white-space: nowrap; }
+#stan.widoki a { display: inline-flex; align-items: center; min-height: 46px; padding: 0 22px; border: 1px solid var(--brzeg); border-radius: 8px; background: var(--pole); color: inherit; font-weight: 600; text-decoration: none; }
+#stan.widoki pre { display: block; align-self: stretch; margin: 2px 0 0; color: var(--ciche); font: 10px/1.35 ui-monospace, Menlo, Consolas, monospace; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+@media (orientation: landscape) and (max-height: 520px) { #stan.widoki { display: grid; grid-template-columns: 45% 1fr; grid-template-rows: auto auto auto auto 1fr; gap: 6px 16px; padding: 8px 12px 8px 0; justify-items: center; } #stan.widoki .obrot { grid-row: 1 / 6; margin: -8px 0; align-self: stretch; justify-self: stretch; } #stan.widoki > button, #stan.widoki > a { min-height: 38px; } #stan.widoki > * { grid-column: 2; } #stan.widoki > .obrot { grid-column: 1; } }
+#diagnoza { position: absolute; z-index: 6; left: 0; right: 0; top: 0; margin: 0; padding: 6px 8px; max-height: 70%; overflow: hidden; pointer-events: none; background: rgba(0, 0, 0, .72); color: #cfe3ff; font: 10.5px/1.32 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+button, select { font: inherit; font-weight: 600; color: inherit; background: var(--pole); border: 1px solid var(--brzeg); border-radius: 8px; min-height: 38px; padding: 0 12px; cursor: pointer; touch-action: manipulation; }
+button:hover, select:hover { border-color: #4a66a3; }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--akcent); outline-offset: 2px; }
+button.tak { color: var(--tlo); background: var(--akcent); border-color: var(--akcent); }
+#bok { position: absolute; z-index: 1; left: 14px; top: 14px; width: 288px; max-height: calc(100% - 28px); overflow: auto; scrollbar-width: thin; padding: 14px; background: rgba(11, 23, 48, .88); border: 1px solid var(--brzeg); border-radius: 14px; display: flex; flex-direction: column; gap: 8px; }
+#bok h1 { font-size: 21px; line-height: 1.1; margin: 0; flex: 1 0 100%; } .gora { flex-wrap: wrap; }
+#bok h2, #karta h2 { font-size: 15px; font-weight: 600; margin: 8px 0 0; }
+#bok h2 { color: var(--ciche); font-weight: 500; font-size: 14px; display: flex; justify-content: space-between; } #bok h2 b { font-weight: 600; color: var(--pismo); }
+#zakladki { display: flex; gap: 4px; padding: 4px; background: var(--pole); border-radius: 10px; }
+#zakladki button { flex: 1; min-height: 34px; border-color: transparent; background: none; color: var(--ciche); border-radius: 7px; } #zakladki button[aria-selected=true] { background: #31466f; color: var(--pismo); }
+.karta { display: flex; flex-direction: column; gap: 8px; }
+#scram { min-height: 48px; font-size: 18px; letter-spacing: .04em; background: #d92d2d; border-color: #ff6a5e; } #scram.juz { background: #5a2430; border-color: #84333f; letter-spacing: 0; }
+#awarie { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; } #awarie button { padding: 4px 6px; font-size: 14px; line-height: 1.15; } #awarie .trwa { background: #a33a16; border-color: #ff8a4a; } button:disabled { opacity: .4; cursor: default; }
+#znak, #stoi { margin: 0; padding: 8px 10px; border-radius: 8px; background: #3a2f10; color: var(--akcent); font-size: 14px; }
+#zdarzenia { list-style: none; margin: 0; padding: 0; font-size: 13px; display: grid; gap: 3px; } #zdarzenia li { display: flex; gap: 8px; } #zdarzenia span { color: var(--ciche); font-variant-numeric: tabular-nums; }
+#tempo > button, #pora > button { padding: 0 2px; font-size: 14px; }
+#moc::-webkit-slider-runnable-track { background: #31466f; }
+.rzad { display: flex; gap: 8px; align-items: center; }
+.rzad > button { flex: 1; padding: 0 6px; }
+.rzad > button.maly { flex: none; min-width: 40px; }
+select { width: 100%; appearance: none; padding-right: 30px; background: linear-gradient(45deg, transparent 50%, var(--ciche) 50%) calc(100% - 18px) 16px / 6px 6px no-repeat, linear-gradient(-45deg, transparent 50%, var(--ciche) 50%) calc(100% - 12px) 16px / 6px 6px no-repeat var(--pole); }
+select option, select optgroup { background: var(--pole); }
+#cale { flex: 1; } #przekroj { flex: 1.5; } #cale, #przekroj { font-size: 14px; white-space: nowrap; }
+.przelacznik { width: 100%; display: flex; align-items: center; justify-content: space-between; text-align: left; }
+.przelacznik i { flex: none; width: 40px; height: 22px; border-radius: 11px; background: #31466f; position: relative; transition: background .2s; }
+.przelacznik i::after { content: ''; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--pismo); transition: transform .2s, background .2s; }
+.przelacznik[aria-checked=true] i { background: var(--akcent); }
+.przelacznik[aria-checked=true] i::after { transform: translateX(18px); background: var(--tlo); }
+#przelaczniki { display: flex; flex-direction: column; gap: 6px; }
+input[type=range] { width: 100%; height: 30px; margin: 0; background: none; appearance: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, #31466f 49.4%, var(--ciche) 49.4% 50.6%, #31466f 50.6%); }
+input[type=range]::-webkit-slider-thumb { appearance: none; width: 20px; height: 20px; margin-top: -8px; border-radius: 50%; background: var(--akcent); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: #31466f; }
+input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border: 0; border-radius: 50%; background: var(--akcent); }
+#liczby { display: grid; gap: 4px; margin-top: 4px; }
+#liczby div { display: flex; justify-content: space-between; border-bottom: 1px solid var(--brzeg); padding-bottom: 4px; }
+#liczby span { color: var(--ciche); } #liczby b { font-weight: 600; }
+#rada { color: var(--ciche); font-size: 13px; margin: 4px 0 0; }
+#prawo { position: absolute; z-index: 1; right: 14px; top: 14px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+#prawo button { background: rgba(11, 23, 48, .88); }
+#prawo .gogle { color: var(--tlo); background: var(--akcent); border-color: var(--akcent); padding: 0 16px; }
+#prawo a { display: inline-flex; align-items: center; min-height: 38px; padding: 0 12px; color: inherit; background: rgba(11, 23, 48, .88); border: 1px solid var(--brzeg); border-radius: 8px; text-decoration: none; font-weight: 600; }
+#prawo a:hover { border-color: #4a66a3; }
+#karta { position: absolute; z-index: 1; right: 14px; top: 66px; width: 300px; padding: 14px 16px; background: rgba(11, 23, 48, .92); border: 1px solid var(--brzeg); border-radius: 14px; }
+#karta h2 { font-size: 19px; color: var(--akcent); margin: 0 30px 2px 0; line-height: 1.2; }
+#karta p { margin: 0 0 8px; color: var(--ciche); font-size: 14px; }
+#karta dl { display: grid; grid-template-columns: 1fr auto; gap: 5px 12px; margin: 0; } #karta dt { color: var(--ciche); } #karta dd { margin: 0; font-weight: 600; text-align: right; }
+#karta button { position: absolute; right: 8px; top: 8px; min-height: 30px; width: 30px; padding: 0; background: none; border: 0; font-size: 20px; color: var(--ciche); }
+#dymek { position: absolute; z-index: 2; left: 0; top: 0; pointer-events: none; padding: 4px 10px; border-radius: 7px; background: var(--akcent); color: var(--tlo); font-weight: 600; white-space: nowrap; }
+#uwaga { position: absolute; z-index: 3; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: min(560px, 90%); padding: 10px 16px; border-radius: 10px; background: #e5484d; font-weight: 600; }
+#upusc { position: absolute; z-index: 4; inset: 14px; display: flex; align-items: center; justify-content: center; border: 3px dashed var(--akcent); border-radius: 18px; background: rgba(11, 23, 48, .6); font-size: 26px; font-weight: 600; pointer-events: none; }
+#zwin { display: none; }
+/* Ujecia kamery: na duzym ekranie u dolu obrazu, a na telefonie w panelu. */
+#ujecia { position: fixed; z-index: 1; left: 316px; right: 0; bottom: 16px; width: max-content; margin: 0 auto; display: flex; gap: 4px; padding: 4px; background: rgba(11, 23, 48, .88); border: 1px solid var(--brzeg); border-radius: 12px; }
+#ujecia button { border-color: transparent; background: none; min-height: 36px; white-space: nowrap; } #ujecia button:hover { background: #31466f; } #ujecia button.tak { background: var(--akcent); }
+body.gogle #bok, body.gogle #karta, body.gogle #dymek { display: none; }
+/* Telefon: caly panel daje sie zwinac. Stojacy ma go na dole razem z ujeciami, a lezacy z lewej. */
+@media (max-width: 820px), (max-height: 480px) {
+  #zwin { display: block; flex: none; min-width: 84px; min-height: 42px; } #rada, #bok h1 { display: none; } #bok h2 { margin: 2px 0 0; }
+  .gora { flex-wrap: nowrap; } .gora select { flex: 1; min-width: 0; min-height: 42px; background-position: calc(100% - 18px) 18px, calc(100% - 12px) 18px, 0 0; }
+  .zwiniete #bok > :not(.gora):not(#ujecia):not(#stoi) { display: none; }
+  #bok { padding: 10px; } #prawo { right: 8px; top: 8px; } #karta { right: 8px; top: 54px; }
+}
+@media (max-height: 480px) { #bok { left: 8px; top: 8px; width: 300px; max-height: calc(100% - 16px); } #ujecia { left: 0; bottom: 8px; } body:not(.zwiniete) #ujecia { left: 316px; } #karta { width: 260px; } }
+@media (max-width: 820px) and (min-height: 480.1px) {
+  #bok { left: 0; right: 0; top: auto; bottom: 0; width: auto; max-height: 56%; padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); gap: 8px; border-width: 1px 0 0; border-radius: 16px 16px 0 0; }
+  #ujecia { position: static; width: auto; margin: 0; padding: 0; gap: 6px; border: 0; background: none; overflow-x: auto; scrollbar-width: none; flex: none; } #ujecia button { flex: 1 0 auto; min-height: 42px; padding: 0 7px; font-size: 14px; background: var(--pole); border-color: var(--brzeg); }
+  #przelaczniki { display: grid; grid-template-columns: 1fr 1fr; } .przelacznik { padding: 0 8px; font-size: 14px; } #karta { left: 8px; width: auto; }
+}
+@media (max-width: 380px) { #ujecia { gap: 4px; } #ujecia button { padding: 0 4px; font-size: 13px; } }
+</style>
+</head>
+<body>
+<div id="obraz"></div>
+<div id="stan"><p>Wczytuję… / Loading…</p><small hidden></small><i hidden></i><button hidden></button></div>
+<div id="bok">
+  <div class="rzad gora"><h1 data-t="Widok 3D">Widok 3D</h1><select id="elektrownia" aria-label="Elektrownia"></select><button id="zwin" aria-controls="bok"></button></div>
+  <nav id="ujecia"></nav>
+  <p id="stoi" hidden></p>
+  <div class="rzad"><button id="wczytaj" data-t="Wczytaj plik z gry"></button><input type="file" id="plik" accept=".json,.txt,application/json" hidden></div>
+  <div id="zakladki" role="tablist"><button role="tab" data-k="cuts" data-t="Przekroje"></button><button role="tab" data-k="control" data-t="Sterowanie"></button></div>
+  <div class="karta" id="widok" role="tabpanel">
+    <div id="przelaczniki"></div>
+    <div class="rzad"><button id="cale" data-t="Wszystko całe"></button><button id="przekroj" data-t="Wszystko w przekroju"></button></div>
+    <h2 data-t="Miejsce cięcia"></h2>
+    <input type="range" id="ciecie" min="0" max="1" step="0.002" value="0.5" aria-label="Miejsce cięcia">
+    <button class="przelacznik" id="hala" role="switch"><span data-t="Hala paliwa"></span><i></i></button>
+  </div>
+  <div class="karta" id="sterowanie" role="tabpanel" hidden>
+    <button id="scram">SCRAM</button>
+    <div id="moce"><h2><span data-t="Moc zadana"></span><b id="ile"></b></h2><input type="range" id="moc" min="0" max="1" step="0.01" value="1" aria-label="Moc zadana"></div>
+    <h2 data-t="Wywołaj awarię"></h2>
+    <div id="awarie"></div>
+    <button id="nowa" data-t="Od nowa"></button>
+    <p id="znak" hidden></p>
+    <ul id="zdarzenia"></ul>
+  </div>
+  <div class="rzad" id="pora"><button data-v="day" data-t="Dzień"></button><button data-v="dusk" data-t="Zmierzch"></button><button data-v="night" data-t="Noc"></button></div>
+  <h2 id="czas"><span data-t="Czas"></span><b id="zegar"></b></h2>
+  <div class="rzad" id="tempo"><button data-v="0" data-t="Pauza"></button><button data-v="1">1×</button><button data-v="10">10×</button><button data-v="60">60×</button><button data-v="600">600×</button></div>
+  <div id="liczby"></div>
+  <p id="rada"></p>
+</div>
+<div id="prawo"><a id="gra" href="../" data-t="Gra">Gra</a><button id="dzwiek"></button><button id="jezyk">EN</button><button id="wejdz" class="gogle" data-t="Wejdź do środka"></button><button id="ar" class="gogle" data-t="Postaw na stole" hidden></button><button id="vr" class="gogle" data-t="Gogle VR" hidden></button></div>
+<div id="karta" hidden><button aria-label="×">×</button><h2></h2><p></p><dl></dl></div>
+<div id="dymek" hidden></div><div id="uwaga" role="alert" hidden></div><div id="upusc" data-t="Upuść tu plik elektrowni" hidden></div>
+<script type="module" src="main.js"></script>
+</body>
+</html>

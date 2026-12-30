@@ -1,0 +1,52 @@
+# Testuje i buduje gre na trzech systemach. Tag v* dodatkowo wydaje wersje w Releases.
+# Tylko wydania (i strona, zob. strona.yml) maja wbudowane dzwieki z prywatnego repo; reszta uzywa tych z assets/dzwieki.
+name: programy
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  # Strona widoku 3D jest taka sama dla kazdego systemu: buduje sie raz, a system.yml wklada ja do srodka programu.
+  widok:
+    if: github.repository == 'bzoz/pplant-pub'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: Budowanie
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add wasm32-unknown-unknown
+          V=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | tail -1 | cut -d'"' -f2)
+          cargo install wasm-bindgen-cli --version "$V" --locked --root target/narzedzia
+          bash tools/web.sh vr
+          python3 tools/licencje.py wasm32-unknown-unknown target/web/vr/LICENCJE-BIBLIOTEK.txt
+      - uses: actions/upload-artifact@v7
+        with: { name: widok-3d, path: target/web/vr, if-no-files-found: error }
+  # Kazdy system idzie osobno (system.yml) i sam wydaje swoj program, wiec brak wolnego Maca nie wstrzymuje reszty.
+  system:
+    needs: widok
+    if: github.repository == 'bzoz/pplant-pub'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: windows, target: x86_64-pc-windows-msvc, flags: "-C target-feature=+crt-static" }
+          - { os: ubuntu-22.04, name: linux, target: x86_64-unknown-linux-gnu, flags: "" }
+          - { os: macos-latest, name: macos, target: aarch64-apple-darwin, flags: "", czesci: '["wszystko"]' }
+    # Zapis jest potrzebny tylko wydaniu.
+    permissions:
+      contents: write
+    uses: ./.github/workflows/system.yml
+    with:
+      os: ${{ matrix.os }}
+      name: ${{ matrix.name }}
+      target: ${{ matrix.target }}
+      flags: ${{ matrix.flags }}
+      czesci: ${{ matrix.czesci || '["przejscie-lekcji", "samouczek", "reszta"]' }}
+    secrets:
+      DZWIEKI_KLUCZ: ${{ secrets.DZWIEKI_KLUCZ }}

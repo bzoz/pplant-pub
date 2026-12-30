@@ -1,0 +1,28 @@
+Skad sa obrazki otoczenia
+
+Wszystkie zdjecia i modele pochodza z Poly Haven (https://polyhaven.com) i sa na licencji CC0 1.0
+(domena publiczna, https://creativecommons.org/publicdomain/zero/1.0/). Przerabiaja je skrypty z tools/swiat.
+
+niebo-dzien      kloofendal_48d_partly_cloudy_puresky
+niebo-zmierzch   kloppenheim_06_puresky
+beton            concrete_wall_008
+blacha           box_profile_metal_sheet
+stal             green_metal_rust
+asfalt           asphalt_02
+grunt            excavated_soil_wall
+papa             bitumen
+posadzka         concrete_floor_worn_001
+zwir             gravel_floor_02
+trawa            grass_ground
+laka             forrest_ground_01
+gleba            farm_soil
+drzewa, drzewa-n fir_tree_01, pine_tree_01, jacaranda_tree, tree_small_02, island_tree_01, searsia_lucida
+                 (wyrenderowane w Blenderze z czterech wysokosci)
+
+mapa, mapa-d     wlasne, liczy je tools/swiat/mapa.py
+
+lekki/           zmniejszone kopie dla telefonow, robi je tools/swiat/lekkie.py
+lekki/faktury    powyzsze materialy w jednym obrazku, robi go tools/swiat/faktury.py
+obrot/           wlasne: 24 obrazy elektrowni z widoku 3D, robi je tools/swiat/faktury.py obrot
+
+Kazda strona zasobu: https://polyhaven.com/a/<nazwa>
