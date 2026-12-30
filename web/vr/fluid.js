@@ -122,7 +122,8 @@ varying vec3 vP; flat varying vec4 vA, vB, vD, vS; flat varying float vL, vC, vC
 void main() {
   float cut = uCut[int(aD.y + .5)], R = aA.w, D = aB.x, shape = aB.z; vS = state(int(aD.x + .5));
   float top = shape > 2.5 ? aA.y + R : aA.z, low = shape > 2.5 ? aA.y - R : aA.y;
-  vL = min(uFloor - vS.x, top); vec3 P = vec3(aA.x, 0., 0.);
+  // Basen otwarty od gory (ksztalt .25) ma lustro takze wtedy, gdy jest pelny.
+  vL = min(uFloor - vS.x, top - (abs(shape - .25) < .1 ? .31 : 0.)); vec3 P = vec3(aA.x, 0., 0.);
   if (aB.w < .5) { P.x += position.x * R; P.y = mix(low, top, position.y * .5 + .5); P.z = cut + .02; if (cut > D - .5 || cut < -D + .5) P = vec3(0., -1e5, 0.); }
   else { P.x += position.x * R; P.z = position.y * D; P.y = vL; if (vL < low + .5 || vL > top - .3) P = vec3(0., -1e5, 0.); }
   vP = P; vA = aA; vB = aB; vD = aD; vC = cut; vCher = state(24).z * max(aD.z, 0.); vEye = (uInv * vec4(cameraPosition, 1.)).xyz;
@@ -314,9 +315,10 @@ void main() {
 
 // ---- Para nad chlodnia, krople, lampki i plomien -----------------------------------------------------------------
 
-export function makePlume(c) {
+/** `o` zmienia tor klebow: tak samo wyglada para ogladana od srodka chlodni (`chlodnia.js`). `miekka` zostawia mgle takze w low-poly, bo z bliska bryly wygladaja jak glazy. */
+export function makePlume(c, o = {}) {
   if (!c.plume) return null;
-  const g = new THREE.InstancedBufferGeometry(), r = random(3), a = [], N = 54, p = c.plume;
+  const g = new THREE.InstancedBufferGeometry(), r = random(3), a = [], N = o.ile ?? 54, p = c.plume;
   buffer(g, 'position', [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3); g.setIndex([0, 1, 2, 0, 2, 3]);
   for (let k = 0; k < N; k++) a.push(k / N, r(), r(), r());
   instanced(g, 'aA', a, 4); g.instanceCount = N;
@@ -324,15 +326,15 @@ export function makePlume(c) {
 attribute vec4 aA; ${HEAD} uniform vec4 uFrom;
 varying vec2 vQ; varying float vA; varying float vH; flat varying vec4 vR; varying vec3 vP; flat varying vec3 vEye;
 void main() {
-  vec3 eye = (uInv * vec4(cameraPosition, 1.)).xyz; float t = fract(aA.x + uTime * .017), k = t * t, R = uFrom.w, S = clamp(state(8).x, 0., 1.4) * smoothstep(-uFrom.w * 1.3, -uFrom.w * .7, uCut[3]);
-  float q = 6.283 * aA.y, d = sqrt(aA.z) * R * (.62 + t * 1.1);
-  vec3 C = uFrom.xyz + vec3(cos(q) * d, -46. + 330. * t, sin(q) * d) + vec3(190. * k + 14. * sin(uTime * .23 + aA.w * 9.) * t, 0., -70. * k);
-  float r = R * (.62 + 1.25 * t) * (.8 + .4 * aA.w);
+  vec3 eye = (uInv * vec4(cameraPosition, 1.)).xyz; float t = fract(aA.x + uTime * ${o.tempo ?? '.017'}), k = t * t, R = uFrom.w, S = clamp(state(8).x, 0., 1.4) * smoothstep(-uFrom.w * 1.3, -uFrom.w * .7, uCut[3]);
+  float q = 6.283 * aA.y, d = sqrt(aA.z) * R * ${o.daleko ?? '(.62 + t * 1.1)'};
+  vec3 C = uFrom.xyz + ${o.tor ?? 'vec3(cos(q) * d, -46. + 330. * t, sin(q) * d) + vec3(190. * k + 14. * sin(uTime * .23 + aA.w * 9.) * t, 0., -70. * k)'};
+  float r = ${o.promien ?? 'R * (.62 + 1.25 * t) * (.8 + .4 * aA.w)'};
   vec3 f = normalize(eye - C), x = normalize(cross(vec3(0., 1., 0.), f)), y = cross(f, x); float a = 6.283 * aA.w + uTime * .05 * (aA.z - .5), co = cos(a), si = sin(a);
   vec3 P = C + (x * (position.x * co - position.y * si) + y * (position.x * si + position.y * co)) * r;
   vQ = position.xy; vA = S * smoothstep(0., .12, t) * pow(1. - t, 1.5) * .42; vH = t; vR = aA; vP = P; vEye = eye;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(P, 1.); if (S < .01) gl_Position = vec4(2., 2., 2., 1.);
-}`, fragmentShader: (K ? K.cienie.para : f => f)(/* glsl */`
+}`, fragmentShader: (K && !o.miekka ? K.cienie.para : f => f)(/* glsl */`
 ${HEAD}${LIGHT} uniform vec4 uFrom; uniform vec3 uAir;
 varying vec2 vQ; varying float vA; varying float vH; flat varying vec4 vR; varying vec3 vP; flat varying vec3 vEye;
 void main() {
@@ -346,7 +348,7 @@ void main() {
   gl_FragColor = vec4(col, a);
   ${FINISH}
 }`) });
-  K?.klab(g, m); const mesh = still(new THREE.Mesh(g, m)); mesh.renderOrder = 5;
+  if (!o.miekka) K?.klab(g, m); const mesh = still(new THREE.Mesh(g, m)); mesh.renderOrder = 5;
   return mesh;
 }
 

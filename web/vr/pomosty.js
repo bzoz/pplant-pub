@@ -33,6 +33,13 @@ function obrys(r, { kolo, poza } = {}) {
 
 export class Budowa {
   constructor(c) { this.c = c; this.s = new Solid(); this.k = { s: this.s, H: c.H }; this.podlogi = []; this.mury = []; this.sciany = []; this.dziury = []; this.miejsca = []; this.tablice = []; this.wejscia = []; this.strefy = []; this.drabiny = []; this.pulpity = []; }
+  /**
+   * Wnetrze, ktore jest `q` razy wieksze niz na rysunku: wszystko, co powstanie w `f`, ma prawdziwe miary, a zapisuje sie w ukladzie rysunku ze znacznikiem `skala`.
+   */
+  wSkali(q, f) {
+    const { s } = this, l = ['podlogi', 'mury', 'miejsca', 'tablice', 'wejscia', 'drabiny', 'pulpity'], ile = l.map(n => this[n].length), P = Object.getPrototypeOf(s); s.vertex = (p, ...r) => P.vertex.call(s, [p[0] / q, p[1] / q, p[2] / q], ...r); s._p = i => P._p.call(s, i).map(v => v * q); try { f(); } finally { delete s.vertex; delete s._p; }
+    l.forEach((n, j) => { for (const o of this[n].slice(ile[j])) { for (const e of ['x', 'y', 'z', 'x0', 'x1', 'y0', 'y1', 'z0', 'z1', 'r', 'w', 'h', 'hx', 'hz', 'dy', 'pol']) if (typeof o[e] === 'number') o[e] /= q; for (const e of ['kolo', 'poza']) if (o[e]) o[e] = { x: o[e].x / q, r: o[e].r / q }; o.skala = q; } });
+  }
   mur(x0, x1, y0, y1, z0, z1, o) { this.mury.push({ x: (x0 + x1) / 2, z: (z0 + z1) / 2, hx: (x1 - x0) / 2, hz: (z1 - z0) / 2, c: 1, s: 0, y0, y1, ...o }); }
   /** Sciana z przejsciami: dziury wycina na koniec `gotowe`. */
   sciana(x0, x1, y0, y1, z0, z1) { this.sciany.push({ x0, x1, y0, y1, z0, z1 }); }
@@ -98,11 +105,12 @@ export class Budowa {
         if (tam) { this.pomost([pol(SPOCZNIK + BIEG, K)], y); const s = [[X(SPOCZNIK + BIEG), z0 + 1], [X(K - 1), z0 + 1], [X(K - 1), z1 - 1], [X(SPOCZNIK + BIEG), z1 - 1]]; if (bok(y)) { this.barierka(y, s.slice(0, 2)); this.barierka(y, s.slice(2)); } else this.barierka(y, s); } else if (k + 1 < n) { this.pomost([pol(0, SPOCZNIK)], y); this.barierka(y, [[X(SPOCZNIK), z0 + 1], [X(1), z0 + 1], [X(1), z1 - 1], [X(SPOCZNIK), z1 - 1]]); } }
       if (plyty) { this.pomost([pol(0, SPOCZNIK)], yb); this.barierka(yb, [[X(1), z0], [X(1), z1 - 1], [X(SPOCZNIK), z1 - 1]]); }
     }
-    const top = poziomy.at(-1); for (const v of [0, SPOCZNIK, SPOCZNIK + BIEG, K]) for (const z of [z0 - 3, z1 + 3]) if (!(z < z0 && v < SPOCZNIK + 1)) this.slup(X(v), z, dno, v < SPOCZNIK + 1 ? top : top - (poziomy.at(-1) - poziomy.at(-2)) / (2 * Math.ceil((poziomy.at(-1) - poziomy.at(-2)) / 192)), 3);
+    // Na ostatnim poziomie nie ma juz biegu w gore, wiec nad dolnym biegiem stoi barierka.
+    this.barierka(poziomy.at(-1), [[X(SPOCZNIK), z0], [X(SPOCZNIK), z0 + TOR + 1]]); const top = poziomy.at(-1); for (const v of [0, SPOCZNIK, SPOCZNIK + BIEG, K]) for (const z of [z0 - 3, z1 + 3]) if (!(z < z0 && v < SPOCZNIK + 1)) this.slup(X(v), z, dno, v < SPOCZNIK + 1 ? top : top - (poziomy.at(-1) - poziomy.at(-2)) / (2 * Math.ceil((poziomy.at(-1) - poziomy.at(-2)) / 192)), 3);
     return { z0, z1, x0: od(X(0), X(K))[0], x1: od(X(0), X(K))[1], w: od(X(0), X(SPOCZNIK)) };
   }
   tablica(tekst, x, y, z, o = {}) { this.tablice.push({ tekst, x, y, z, w: o.w ?? 60, h: o.h ?? 9, yaw: o.yaw ?? 0, styl: o.styl ?? 'nazwa' }); }
-  miejsce(k, nazwa, grupa, x, y, z, o = {}) { this.miejsca.push({ k, nazwa, grupa, x, y, z, yaw: o.yaw ?? 0, pitch: o.pitch ?? 0, dwor: !!o.dwor }); }
+  miejsce(k, nazwa, grupa, x, y, z, o = {}) { this.miejsca.push({ k, nazwa, grupa, x, y, z, yaw: o.yaw ?? 0, pitch: o.pitch ?? 0, ukryte: !!o.ukryte }); }
   /** Sciany budynku jako przeszkody. */
   dom(h) {
     const { T } = this.c, y1 = h.top, hala = h.kind === 'hall'; this.sciana(h.x0, h.x1, -20, y1, h.D - T, h.D); this.sciana(h.x0, h.x1, -20, y1, -h.D, -h.D + T);
@@ -151,7 +159,7 @@ export class Budowa {
  * na wysokosci ciala lezy jakis trojkat, i lacze je w prostokaty. Sciany budynkow i plaszcz obudowy maja juz wlasne mury, z przejsciami.
  */
 export function przeszkody(c, b) {
-  const { s } = c, E = 6, plaskie = b.podlogi.filter(p => !p.dy), poziomy = new Map(); for (const p of plaskie) { const k = Math.round(p.y), q = poziomy.get(k) ?? { y: p.y, x0: 1e9, x1: -1e9, z0: 1e9, z1: -1e9 }; q.x0 = Math.min(q.x0, p.x0); q.x1 = Math.max(q.x1, p.x1); q.z0 = Math.min(q.z0, p.z0); q.z1 = Math.max(q.z1, p.z1); poziomy.set(k, q); }
+  const { s } = c, E = 6, plaskie = b.podlogi.filter(p => !p.dy && !p.skala), poziomy = new Map(); for (const p of plaskie) { const k = Math.round(p.y), q = poziomy.get(k) ?? { y: p.y, x0: 1e9, x1: -1e9, z0: 1e9, z1: -1e9 }; q.x0 = Math.min(q.x0, p.x0); q.x1 = Math.max(q.x1, p.x1); q.z0 = Math.min(q.z0, p.z0); q.z1 = Math.max(q.z1, p.z1); poziomy.set(k, q); }
   const L = [...poziomy.values()].map(q => ({ ...q, n: Math.ceil((q.x1 - q.x0) / E), m: Math.ceil((q.z1 - q.z0) / E) })); for (const q of L) q.pola = new Uint8Array(q.n * q.m); const con = c.hala && c.M.find('containment'), domy = c.houses.filter(h => !h.low), wSrodku = (x, z) => domy.some(h => x > h.x0 + c.T + 4 && x < h.x1 - c.T - 4 && Math.abs(z) < h.D - c.T - 4);
   for (let t = 0; t < s.m; t++) {
     const i = s.tris[3 * t], g = s.skin[4 * i + 3], P = s.place, [a, d, e] = [3 * i, 3 * s.tris[3 * t + 1], 3 * s.tris[3 * t + 2]], hi = Math.max(P[a + 2], P[d + 2], P[e + 2]); if (g === G.walls && ![a, d, e].every(q => wSrodku(P[q], P[q + 2])) || g === G.containment && con && [a, d, e].some(q => Math.hypot(P[q] - con.cx, P[q + 2]) > con.hw - 22)) continue; const los = s.parts[s.part[i]]; if (los?.hidden) continue;

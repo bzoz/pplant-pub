@@ -12,6 +12,7 @@ import { makeShelter } from './shelter.js';
 import { makeBlask } from './paliwo.js';
 import { przeszkody } from './pomosty.js';
 import { pomosty } from './uklad.js';
+import { wnetrzeChlodni } from './chlodnia.js';
 import { znaczniki, materialSpaceru } from './otuliny.js';
 import { makeRibbons, makeWater, makeCore, makePlume, makeDrops, makeLeds, makeFlame } from './fluid.js';
 
@@ -59,7 +60,7 @@ export class Plant {
     this.S = new Float32Array(rows * 256);
     shared.uState.value?.dispose();
     this.texture = shared.uState.value = new THREE.DataTexture(this.S, 64, rows, THREE.RGBAFormat, THREE.FloatType);
-    this.kinds = [makeCore(c), makeRibbons(c), makeWater(c), makeLeds(c), makeDrops(c), makeFlame(c), makePlume(c), makeBlask(c), ...makeShelter(c)];
+    this.kinds = [makeCore(c), makeRibbons(c), makeWater(c), makeLeds(c), makeDrops(c), makeFlame(c), makePlume(c), makeBlask(c), ...makeShelter(c)]; this.dalekie = [this.kinds[4], this.kinds[6]].filter(Boolean);
     const meshes = [this.still, this.moving, ...this.extra.map(e => e?.mesh), ...this.kinds, ...(this.havoc = new Havoc(c, this.open)).meshes].filter(Boolean);
     for (const m of meshes) { m.frustumCulled = false; m.matrixAutoUpdate = false; this.body.add(m); }
     const b = c.box, s = b.getSize(new THREE.Vector3());
@@ -147,7 +148,7 @@ export class Plant {
   // ---- Spacer po modelu ------------------------------------------------------------------------------------------
   /** Pomosty, schody i mury dla spaceru; powstaja raz, przy pierwszym wejsciu. Swiatlo na nie pada, ale same cienia nie rzucaja, bo z zewnatrz ich nie ma. */
   pomosty() {
-    if (this.kladki !== undefined) return this.kladki; const k = this.kladki = pomosty(this.c); if (!k) return null; przeszkody(this.c, k); const m = this.kladka = new THREE.Mesh(znaczniki(k, k.s.geometry()), materialSpaceru(this.c.M.floor)); k.s = null; m.userData.bezCienia = true; clipped(m); this.doklej(m); this.relight(); return k;
+    if (this.kladki !== undefined) return this.kladki; const k = this.kladki = pomosty(this.c); if (!k) return null; przeszkody(this.c, k); const m = this.kladka = new THREE.Mesh(znaczniki(k, k.s.geometry()), materialSpaceru(this.c.M.floor)); k.s = null; m.userData.bezCienia = true; clipped(m); this.doklej(m); if (k.chlodnia) for (const q of wnetrzeChlodni(this.c, k.chlodnia)) { q.userData.wieza = true; this.doklej(q); q.visible = false; } this.relight(); return k;
   }
   /** To, co widac tylko w spacerze. */
   doklej(m) { m.frustumCulled = false; m.matrixAutoUpdate = false; m.visible = !!this.tryb; this.wSpacerze.push(m); this.body.add(m); }
@@ -156,10 +157,12 @@ export class Plant {
    * `dom`: gracz stoi w srodku i wszystko wokol niego jest cale i zamkniete; tylko swiatlo liczy sie dalej jak dla makiety otwartej od przodu.
    * `dwor`: pod golym niebem wszystko stoi cale. `null`: koniec spaceru. `zaraz` pomija plynne przejscie.
    */
-  spaceruj(tryb, zaraz = false, pomosty = true) {
+  spaceruj(tryb, zaraz = false, pomosty = true, wieza = false) {
+    // Deszcz i para sa w chlodni inne z bliska niz z zewnatrz.
+    for (const m of this.dalekie ?? []) m.visible = !(tryb && wieza);
     const c = this.c; if (tryb && !this.tryb) { this.przedtem = { on: { ...this.on }, plane: this.plane }; this.plane = this.now = 0; fate.uCut.value = Float32Array.from(shared.uCut.value); }
     if (!tryb) { if (!this.tryb) return; this.tryb = null; if (c) c.spacer = false; fate.uCut.value = shared.uCut.value; Object.assign(this.on, this.przedtem.on); this.plane = this.now = this.przedtem.plane; for (const k of CUTS) this.t[k] = this.on[k] ? 1 : 0; for (const m of this.wSpacerze) m.visible = false; if (this.S) { this._dziury(this.S); this._cut(); this.stale = 0.02; this.light.cast(); } return; }
-    const zmiana = tryb !== this.tryb; this.tryb = tryb; c.spacer = pomosty; for (const m of this.wSpacerze) m.visible = pomosty; if (!zmiana && !zaraz) return; this.all(tryb === 'dom'); if (zaraz) { for (const k of CUTS) this.t[k] = this.on[k] ? 1 : 0; this._dziury(this.S); this._cut(); if (zmiana) { this.light.cast(); this.stale = 0.02; } }
+    const zmiana = tryb !== this.tryb; this.tryb = tryb; c.spacer = pomosty; for (const m of this.wSpacerze) m.visible = pomosty && (wieza || !m.userData.wieza); if (!zmiana && !zaraz) return; this.all(tryb === 'dom'); if (zaraz) { for (const k of CUTS) this.t[k] = this.on[k] ? 1 : 0; this._dziury(this.S); this._cut(); if (zmiana) { this.light.cast(); this.stale = 0.02; } }
   }
   _cut() {
     for (const k of CUTS) { const t = this.t[k], f = this.front[k], z = f + (Math.max(-f, Math.min(this.now, f - 1)) - f) * ease(t); fate.uCut.value[GROUP[k]] = t <= 0 ? 1e6 : z; }

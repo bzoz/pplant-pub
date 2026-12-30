@@ -30,6 +30,8 @@ function tablice(lista) {
 
 export class Model extends Teren {
   constructor(spacer) { super(spacer); this.model = true; this.skala = 1; this.strefa = null; }
+  /** Rozerwany budynek reaktora nie ma juz pomostow, ale chlodnia stoi dalej, wiec z niej nikt nie wychodzi od razu. */
+  get rozerwana() { return this.sp.dane?.kind !== 'pwr' && this.sp.wrak(); }
   /** Zamiast sal zostaje sama nastawnia; wychodzi sie z niej z powrotem na poziom turbiny. */
   plan(p) { return { sterownia: { ...p.sterownia, wyjscie: ['teren', 'nastawnia'] } }; }
   get start() { return ['teren', this.miejsca[0]?.k ?? 'drzwi']; }
@@ -37,19 +39,20 @@ export class Model extends Teren {
   /** Pomosty powstaja przy pierwszym wejsciu; `true`, gdy jest po czym chodzic. */
   przygotuj() { this._bryly(); return !!this.kladki; }
   _bryly() {
-    const p = this.app.plant, c = p.c; if (this.dla === c) return; super._bryly(); this.zewn = { mury: this.mury, dachy: this.dachy }; this.kladki = p.pomosty(); this.zestawy = new Map(); this.miejsca = this.kladki?.miejsca ?? []; this.strefa = null; this._zestaw(1);
+    const p = this.app.plant, c = p.c; if (this.dla === c) return; super._bryly(); this.zewn = { mury: this.mury, dachy: this.dachy }; this.kladki = p.pomosty(); this.zestawy = new Map(); this.miejsca = this.kladki?.miejsca ?? []; this.wieza = this.kladki?.strefy.find(s => s.skala)?.skala; this.strefa = null; this._zestaw(1);
   }
   /** Przeszkody i podlogi w metrach. W chlodni wszystko jest tyle razy wieksze, ile wynosi `skala`. */
   _zestaw(q) {
     this.skala = q; let z = this.zestawy.get(q); if (!z) {
       const U = this.U, k = this.kladki, met = m => { const o = { ...m, x: m.x / U, z: m.z / U, y0: m.y0 / U, y1: m.y1 / U }; if (m.r) o.r = m.r / U; else { o.hx = m.hx / U; o.hz = m.hz / U; } return o; }, kolo = o => o && { x: o.x / U, r: o.r / U };
-      const obce = m => { const o = { ...m, x: m.x * q, z: m.z * q, y0: m.y0 * q, y1: m.y1 * q }; for (const e of ['r', 'hx', 'hz']) if (m[e]) o[e] = m[e] * q; return o; };
-      z = { cale: this.zewn.mury.map(obce), dachy: this.zewn.dachy.map(obce), mury: [...this.zewn.mury.filter(m => !m.dom).map(obce), ...(k?.mury ?? []).map(met)], drabiny: (k?.drabiny ?? []).map(d => ({ ...d, x: d.x / U, z: d.z / U, y0: d.y0 / U, y1: d.y1 / U })), podlogi: (k?.podlogi ?? []).map(p => ({ gdy: p.gdy, x0: p.x0 / U, x1: p.x1 / U, z0: p.z0 / U, z1: p.z1 / U, y: p.y / U, dy: (p.dy ?? 0) / U, kolo: kolo(p.kolo), poza: kolo(p.poza) })) }; this.zestawy.set(q, z);
+      // W chlodni licza sie tylko jej wlasne pomosty: reszta elektrowni jest za plaszczem.
+      const tu = l => (l ?? []).filter(m => (m.skala ?? 1) === q), z1 = q === 1 ? this.zewn : { mury: [], dachy: [] };
+      z = { cale: z1.mury, dachy: z1.dachy, mury: [...z1.mury.filter(m => !m.dom), ...tu(k?.mury).map(met)], drabiny: tu(k?.drabiny).map(d => ({ ...d, x: d.x / U, z: d.z / U, y0: d.y0 / U, y1: d.y1 / U })), podlogi: tu(k?.podlogi).map(p => ({ gdy: p.gdy, x0: p.x0 / U, x1: p.x1 / U, z0: p.z0 / U, z1: p.z1 / U, y: p.y / U, dy: (p.dy ?? 0) / U, kolo: kolo(p.kolo), poza: kolo(p.poza) })) }; this.zestawy.set(q, z);
     }
     this.dachy = z.dachy; this.zestaw = z; this._mury();
   }
   /** W obudowie PWR wybuch zrywa kopule i dach hali, ale pomosty stoja, wiec gracz zostaje w srodku i oglada niebo przez dziure. Rozerwany RBMK jest ruina, ktora zwiedza sie tylko z zewnatrz. */
-  get zburzona() { return this.sp.dane?.kind !== 'pwr' && this.sp.wrak(); }
+  get zburzona() { return this.skala === 1 && this.rozerwana; }
   _mury() {
     const w = this.ruina = this.zburzona, S = this.app.plant.S, z = this.zestaw, jest = q => !q.gdy || q.gdy(S); this.otwarte = this._klucz(); this.mury = w ? z.cale : z.mury.filter(jest); this.podlogi = w ? [] : z.podlogi.filter(jest); this.drabiny = w ? [] : z.drabiny.filter(jest);
   }
@@ -57,7 +60,7 @@ export class Model extends Teren {
   _klucz() { const S = this.app.plant.S; return this.zestaw.drabiny.map(d => !d.gdy || d.gdy(S) ? 1 : 0).join(''); }
 
   // ---- Gdzie jest gracz ------------------------------------------------------------------------------------------
-  _gdzie(p = this.sp.p) { const U = this.U, x = p.x * U, y = p.y * U, z = p.z * U; return this.kladki && !this.ruina ? this.kladki.strefy.find(s => y >= s.y0 - 2 && y < s.y1 && (s.kolo ? Math.hypot(x - s.kolo.x, z) < s.kolo.r : x > s.x0 && x < s.x1 && z > s.z0 && z < s.z1)) ?? null : null; }
+  _gdzie(p = this.sp.p) { const U = this.U, x = p.x * U, y = p.y * U, z = p.z * U; return this.kladki && !this.ruina ? this.kladki.strefy.find(s => (s.skala ?? 1) === this.skala && y >= s.y0 - 2 && y < s.y1 && (s.kolo ? Math.hypot(x - s.kolo.x, z) < s.kolo.r : x > s.x0 && x < s.x1 && z > s.z0 && z < s.z1)) ?? null : null; }
   get sala() { const s = this.strefa; return !s ? 'teren' : s.obudowa ? 'pompy' : s.dom ? s.dom.kind === 'hall' ? 'maszynownia' : 'reaktor' : s.sala ?? 'teren'; }
   get nazwa() { const s = this.strefa; return !s ? 'Na zewnątrz' : s.nazwa ?? (s.obudowa ? 'Obudowa reaktora' : s.dom.kind === 'hall' ? 'Hala turbin' : 'Hala paliwa'); }
   get tempo() { return this.strefa ? 1.15 : 1.6; }
@@ -65,18 +68,18 @@ export class Model extends Teren {
   /** Ustawia przekroj i widocznosc pomostow do miejsca, w ktorym stoi gracz. */
   _tryb(zaraz) {
     const s = this._gdzie(), p = this.app.plant, byla = this.strefa; if (s !== byla || zaraz) { this.strefa = s; if (zaraz || s?.nazwa !== byla?.nazwa || !s !== !byla || s?.dom !== byla?.dom) this.sp.hud.miejsce(); }
-    p.spaceruj(s && !s.cale ? 'dom' : 'dwor', zaraz, !this.ruina);
+    p.spaceruj(s && !s.cale ? 'dom' : 'dwor', zaraz, !this.ruina, this.skala !== 1);
   }
   // ---- Miejsca -----------------------------------------------------------------------------------------------------
-  lista() { return [...(this.ruina ? [] : this.miejsca.map(m => ['teren', m.k, m.nazwa, m.grupa])), ['teren', 'drzwi', 'Przed wejściem', 'Na zewnątrz'], ['teren', 'brama', 'Widok na elektrownię', 'Na zewnątrz'], ...(this.ma('dach') ? [['teren', 'dach', 'Na dachu', 'Na zewnątrz']] : [])]; }
+  lista() { return [...(this.ruina ? [] : this.miejsca.filter(m => !m.ukryte).map(m => ['teren', m.k, m.nazwa, m.grupa])), ['teren', 'drzwi', 'Przed wejściem', 'Na zewnątrz'], ['teren', 'brama', 'Widok na elektrownię', 'Na zewnątrz'], ...(this.ma('dach') ? [['teren', 'dach', 'Na dachu', 'Na zewnątrz']] : [])]; }
   stan(gdzie) {
-    this._bryly(); if (gdzie === 'wejscie') gdzie = this.start[1]; const m = this.miejsca.find(q => q.k === gdzie), a = this.app, s = this.sp; this.wsp = null; if (!m || this.zburzona) { this._zestaw(1); super.stan(m ? 'brama' : gdzie); this._tryb(true); return; }
-    this._zestaw(m.skala ?? 1); const U = this.U; if (!this.on) { this.on = true; a.scene.visible = true; this.przed = a.plant.root.visible; } s.tu = 'teren'; s.pitch = m.pitch; s._stoi(V(m.x / U, m.y / U, m.z / U), m.yaw); a._mark(null); this._tryb(true); base.dom = this.strefa && !this.strefa.cale ? 1 : 0;
+    this._bryly(); if (gdzie === 'wejscie') gdzie = this.start[1]; const m = this.miejsca.find(q => q.k === gdzie), a = this.app, s = this.sp; this.wsp = null; if (!m || this.rozerwana && !m.skala) { this._zestaw(1); super.stan(m ? 'brama' : gdzie); this._tryb(true); return; }
+    this._zestaw(m.skala ?? 1); const U = this.U; if (!this.on) { this.on = true; a.scene.visible = true; this.przed = a.plant.root.visible; } s.tu = 'teren'; s.pitch = m.pitch; s._stoi(V(m.x / U, m.y / U, m.z / U), m.yaw); a._mark(null); this._tryb(true); base.dom = this.strefa ? this.strefa.jasno ?? (this.strefa.cale ? 0 : 1) : 0;
   }
   koniec() { base.dom = 0; this.on = false; this.strefa = null; this.app.plant.spaceruj(null); }
-  /** Polozenie w metrach elektrowni, bez powiekszenia, i powrot do niego po zmianie wygladu. */
-  zapis() { return this.sp.p.clone().divideScalar(this.skala); }
-  postaw(p) { this.wsp = null; this.sp.p.copy(p); this._tryb(true); }
+  /** Polozenie razem z powiekszeniem i powrot do niego po zmianie wygladu. */
+  zapis() { return [...this.sp.p.toArray(), this.skala]; }
+  postaw([x, y, z, q = 1]) { this.wsp = null; if (q !== 1 && this.wieza) this._zestaw(this.wieza); this.sp.p.set(x, y, z); this._tryb(true); }
 
   // ---- Chodzenie ---------------------------------------------------------------------------------------------------
   _na(q, x, z) { if (x < q.x0 || x > q.x1 || z < q.z0 || z > q.z1 || q.kolo && Math.hypot(x - q.kolo.x, z) > q.kolo.r || q.poza && Math.hypot(x - q.poza.x, z) < q.poza.r) return null; return q.dy ? q.y + q.dy * (x - q.x0) / (q.x1 - q.x0) : q.y; }
@@ -128,13 +131,13 @@ export class Model extends Teren {
     // Woda zalewa szyb albo cos innego zamyka podloge, na ktorej stoi gracz: wychodzi na gore.
     else if (this.otwarte !== this._klucz()) { this._mury(); if (!this.wchodzi && (this.wsp && !this.drabiny.includes(this.wsp.d) || !this.wsp && this.podloga(s.p.x, s.p.z, s.p.y, 0.45, 0.75) === null)) { this.wchodzi = true; s.hud.uwaga(tr('Szyb nad reaktorem zalewa woda, więc trzeba z niego wyjść.')); s.skocz('teren', 'szyb').finally(() => { this.wchodzi = false; }); } } this._tryb(false);
     if (this.wchodzi || this.ruina) return; const U = this.U; for (const b of this.kladki.wejscia) {
-      const dx = s.p.x - b.x / U, dy = s.p.y - b.y / U, z = (b.z / U - s.p.z) * b.dz; if (Math.abs(dy) > 1 || Math.abs(dx) > (b.pol ?? 18) / U) continue; if (b.do[0] !== 'teren' && z < 7 && s.plan[b.do[0]] && !s.sale.get(b.do[0])) s.sala(b.do[0]).catch(e => console.error(e));
+      if ((b.skala ?? 1) !== this.skala) continue; const dx = s.p.x - b.x / U, dy = s.p.y - b.y / U, z = (b.z / U - s.p.z) * b.dz; if (Math.abs(dy) > 1 || Math.abs(dx) > (b.pol ?? 18) / U) continue; if (b.do[0] !== 'teren' && z < 7 && s.plan[b.do[0]] && !s.sale.get(b.do[0])) s.sala(b.do[0]).catch(e => console.error(e));
       if (z < 0.7 && z > -1 && s.v.z * b.dz > 0.2) { this.wchodzi = true; s.szum.drzwi(); s.skocz(...b.do).finally(() => { this.wchodzi = false; }); return; }
     }
   }
   get metr() { return this.skala / this.app.plant.layout.unit; }
   tick(dt, frame) {
     const p = this.app.plant; if (this.kladki && (this.napisy?.dla !== p.c || this.napisy.jezyk !== isEnglish())) { const m = tablice(this.kladki.tablice); if (this.napisy?.m.parent) { p.wyrzuc(this.napisy.m); } if (this.wsk?.mesh.parent) p.wyrzuc(this.wsk.mesh); this.wsk = new Wskazniki(this.kladki.pulpity); this.napisy = { m, dla: p.c, jezyk: isEnglish() }; p.doklej(m); p.doklej(this.wsk.mesh); this.wsk.tick(0, p, this.sp.p, 1, true); } if (this.napisy) { const j = { day: 0.82, dusk: 0.6, night: 0.4 }[this.app.world.key] ?? 0.82; this.napisy.m.material.color.setScalar(j); this.wsk.mesh.material.color.setScalar(Math.max(0.62, j)); if (this.strefa) { const U = this.U; this.wsk.tick(dt, p, V().copy(this.sp.p).multiplyScalar(U), U); } }
-    const jasno = this.strefa && !this.strefa.cale ? 1 : 0; base.dom += (jasno - base.dom) * Math.min(1, dt * 2.5); super.tick(dt, frame);
+    const jasno = this.strefa ? this.strefa.jasno ?? (this.strefa.cale ? 0 : 1) : 0; base.dom += (jasno - base.dom) * Math.min(1, dt * 2.5); super.tick(dt, frame);
   }
 }

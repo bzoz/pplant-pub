@@ -204,8 +204,8 @@ export class Spacer {
   /** Sala, w ktorej slychac i widac gracza; na modelu mowi to jego polozenie. */
   get gdzie() { return this.tu === 'teren' ? this.teren.sala ?? 'teren' : this.tu; }
   /** Polozenie do zapamietania na czas zmiany wygladu i powrot do niego. */
-  zapis() { return (this.tu === 'teren' && this.teren.zapis?.() || this.p).toArray(); }
-  postaw(p) { if (this.tu === 'teren' && this.teren.postaw) this.teren.postaw(V(...p)); else this.p.fromArray(p); }
+  zapis() { return this.tu === 'teren' && this.teren.zapis?.() || this.p.toArray(); }
+  postaw(p) { if (this.tu === 'teren' && this.teren.postaw) this.teren.postaw(p); else this.p.fromArray(p); }
 }
 
 /** Odleglosc, na ktorej promien wchodzi w mur. */

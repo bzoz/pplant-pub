@@ -339,7 +339,7 @@ export const PARTS = {
     const R = v => { const z = (v - 0.32) / 0.68; return (W - 8) * (0.62 + 0.38 * z * z); };
     const wall = (d, up) => { const p = []; for (let k = 0; k <= 26; k++) { const v = 0.84 * (up ? 1 - k / 26 : k / 26); p.push([R(v) - d(v), H * (1 - v)]); } return p; };
     const out = wall(() => 0, true), into = wall(v => 6 + 5 * (v / 0.84) ** 3, true);
-    shell(s, out, into, w(C.dome, g), w(C.dark, g), { o, n: 96, step: 30 });
+    shell(s, out, into, w(C.dome, g), w(c.zgodna ? C.concrete : C.dark, g), { o, n: 96, step: 30 });
     s.revolve(ring(R(0) - 7, R(0) + 6, H - 9, H + 1), w(C.concrete, g), { o, n: 96 });
     const stripe = [C.red, C.white];
     for (let k = 0; k < 4; k++) { const v = 0.035 + 0.035 * k, r = R(v) + 0.7; s.revolve([[r, H * (1 - v) - 15], [r, H * (1 - v)], [r - 3, H * (1 - v)], [r - 3, H * (1 - v) - 15]], w(paint(k % 2 ? 0xe6e2d8 : 0xb23524, { rough: 0.8, tex: TEX.concrete }), g), { o, n: 96 }); }
@@ -365,7 +365,7 @@ export const PARTS = {
     const a = 0.7; for (let k = 0; k < 24; k++) { const v0 = 0.84 * k / 24, v1 = 0.84 * (k + 1) / 24; for (const d of [-0.028, 0.028]) s.bar([i.cx + (R(v0) + 5) * Math.cos(a + d), base + H * (1 - v0), (R(v0) + 5) * Math.sin(a + d)], [i.cx + (R(v1) + 5) * Math.cos(a + d), base + H * (1 - v1), (R(v1) + 5) * Math.sin(a + d)], 1.8, w(C.rail, g)); }
     for (let k = 0; k < 6; k++) { const q = TAU * (k + 0.5) / 6; s.ball([i.cx + (R(0) + 2) * Math.cos(q), base + H + 4, (R(0) + 2) * Math.sin(q)], 3.4, w(paint(0xff4030, { glow: 0.8 }), g), { n: 8 }); }
     for (const q of i.sockets) if (q.pipe) nozzle(c, q, g, 6, 14);
-    c.water({ shape: 0, x: i.cx, y0: base + 9, y1: base + hb - 2, R: W - 9, r: 0, at: i.at, group: g });
+    c.water({ shape: c.zgodna ? 0.25 : 0, x: i.cx, y0: base + 9, y1: base + hb - 2, R: W - 9, r: 0, at: i.at, group: g });
   },
 
   // ---- Pompy, zawory i zasilanie -------------------------------------------------------------------------------
