@@ -15,12 +15,6 @@ export const CUTS = ['walls', 'containment', 'vessel', 'gear', 'pipes'];
 /** Telefon liczy swiatlo na procesorze. */
 const lamp = renderer => new (tier.phone ? Soft : Light)(renderer);
 const ease = t => t * t * (3 - 2 * t);
-/** Karta czyta stan po cztery liczby naraz, wiec miejsca elementow i rur w tablicy musza dzielic sie przez cztery. Gdy wspolnych liczb na jej poczatku jest inaczej (od burzy 89), reszta przesuwa sie o `gap` w ukladzie i w stanie. */
-function align(L) {
-  const gap = -L.head & 3; if (!gap) return 0; const walk = o => { for (const k in o) { const v = o[k]; if (v && typeof v === 'object') walk(v); else if (k === 'at' && v >= L.head) o[k] = v + gap; } };
-  walk(L); L.len += gap; return gap;
-}
-
 export class Plant {
   constructor(renderer) {
     this.light = lamp(renderer); this.open = true;
@@ -44,7 +38,7 @@ export class Plant {
     this.body.children.slice().forEach(m => { this.body.remove(m); m.geometry.dispose(); (this.worn ??= []).push(m.material); });
     this.model?.free();
     this.model = model;
-    const L = this.layout = JSON.parse(model.layout()); this.gap = align(L); const c = this.c = build(L);
+    const L = this.layout = JSON.parse(model.layout()); const c = this.c = build(L);
     const { index, list } = c.s.chunks(tier.cell); this.chunks = new Chunks(list);
     this.still = many(new THREE.Mesh(c.s.geometry(index), solidMaterial()), 2 * list.length);
     this.moving = new THREE.Mesh(c.m.geometry(c.s.parts.length - 1), solidMaterial(0, true));
@@ -116,7 +110,7 @@ export class Plant {
     if (pace > 1 && dt > 0) { this.load += ((performance.now() - t) / (done * dt) - this.load) * 0.1; this.most = Math.max(2, Math.min(600, this.spare / Math.max(1e-4, this.load * dt))); }
     this._take(this.pace > 0 ? dt : 0);
   }
-  _read() { const { S, gap, model, layout: { head, len } } = this; model.read(S, len - gap); if (gap) S.copyWithin(head + gap, head, len - gap).fill(0, head, head + gap); }
+  _read() { this.model.read(this.S, this.layout.len); }
   /** Przepisuje stan z modelu na karte graficzna. `live` to czas, ktory minal na ekranie; zero w pauzie. */
   _take(live) {
     const c = this.c, S = this.S; this._read();

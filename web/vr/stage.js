@@ -19,7 +19,7 @@ const LABEL = { walls: 'Ściany budynków', containment: 'Obudowa bezpieczeństw
 
 /** Dlaczego na tym urzadzeniu nie ma spaceru; `null`, gdy jest. */
 export function powod(app) {
-  const kind = app.plant.layout?.fuel; if (kind === 'rocket') return 'Silnik rakiety nie ma pomieszczeń, do których da się wejść.';
+  const kind = app.plant.layout?.fuel; if (kind === 'magic') return 'Czajnik nie ma pomieszczeń, do których da się wejść.'; if (kind === 'rocket') return 'Silnik rakiety nie ma pomieszczeń, do których da się wejść.';
   if (tier.level >= 2 && !tier.phone) return 'Karta graficzna jest za słaba na wnętrza w skali 1:1.'; if (tier.phone && !(navigator.deviceMemory >= 6)) return 'Ten telefon ma za mało pamięci na wnętrza w skali 1:1.'; return null;
 }
 

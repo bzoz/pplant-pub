@@ -131,7 +131,7 @@ pub struct Deep {
 impl App {
     /// Warsztat z lekcji ma tylko pojedynczy element na niby, a na pustym rysunku nie ma czego pokazac.
     pub fn deep_wanted(&self) -> bool {
-        self.deep.there && self.deep.eye != Eye::Flat && self.plan.bench.is_none() && !self.plan.items.is_empty()
+        self.deep.there && self.deep.eye != Eye::Flat && self.plan.bench.is_none() && !self.magic() && !self.plan.items.is_empty()
     }
     /// Czy zamiast rysunku widac swiat 3D.
     pub fn deep(&self) -> bool {

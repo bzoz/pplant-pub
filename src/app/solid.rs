@@ -8,9 +8,9 @@ fn address(file: &str) -> String {
 }
 
 impl App {
-    /// Warsztat z lekcji ma tylko pojedynczy element na niby.
+    /// Warsztat z lekcji ma tylko pojedynczy element na niby, a czajnik na magicznym cieple nie jest elektrownia.
     fn viewable(&self) -> bool {
-        self.solid && self.plan.bench.is_none()
+        self.solid && self.plan.bench.is_none() && !self.magic()
     }
     /// Przycisk na duzym ekranie, od `x` do `end`. Gdy brakuje miejsca, ma krotszy napis. Zwraca, gdzie zaczyna sie nastepny.
     pub(super) fn view_button(&mut self, k: &mut Ink, x: f32, end: f32) -> f32 {

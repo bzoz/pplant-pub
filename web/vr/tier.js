@@ -34,8 +34,9 @@ else {
   if (kept && Date.now() - kept.at < MONTH && kept.level > n && kept.level <= LAST) { n = kept.level; why = kept.why; }
   set(n, why);
 }
-/** Schodzi o poziom nizej i zapamietuje to. Zwraca, czy bylo dokad. */
-export function fall(why) { const more = tier.level < LAST; set(Math.min(LAST, tier.level + 1), why); write(KEPT, { level: tier.level, at: Date.now(), why }); return more; }
+/** Schodzi o poziom nizej i zapamietuje to. Zwraca, czy jest po co probowac dalej. Pierwsza utrata po wejsciu niczego nie obniza: bywa, ze karta dopiero sie budzi. */
+let lost = false;
+export function fall(why) { if (!lost) return lost = true; const more = tier.level < LAST; set(Math.min(LAST, tier.level + 1), why); write(KEPT, { level: tier.level, at: Date.now(), why }); return more; }
 /** Proby zapisuje tylko telefon, i to dokladniej (`climb.js`); na komputerze nie ma czego pilnowac. */
 export const trying = () => {};
 

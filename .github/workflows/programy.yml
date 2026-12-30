@@ -37,7 +37,6 @@ jobs:
         include:
           - { os: windows-latest, name: windows, target: x86_64-pc-windows-msvc, flags: "-C target-feature=+crt-static" }
           - { os: ubuntu-22.04, name: linux, target: x86_64-unknown-linux-gnu, flags: "" }
-          - { os: macos-latest, name: macos, target: aarch64-apple-darwin, flags: "", czesci: '["wszystko"]' }
     # Zapis jest potrzebny tylko wydaniu.
     permissions:
       contents: write
@@ -47,6 +46,42 @@ jobs:
       name: ${{ matrix.name }}
       target: ${{ matrix.target }}
       flags: ${{ matrix.flags }}
-      czesci: ${{ matrix.czesci || '["przejscie-lekcji", "samouczek", "reszta"]' }}
+    secrets:
+      DZWIEKI_KLUCZ: ${{ secrets.DZWIEKI_KLUCZ }}
+  # GitHub oddaje zadanie bez pracy, gdy przez kwadrans nie znajdzie wolnego Maca. Wydanie probuje wtedy jeszcze trzy razy.
+  mac:
+    needs: widok
+    if: github.repository == 'bzoz/pplant-pub'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/system.yml
+    with: { os: macos-latest, name: macos, target: aarch64-apple-darwin, flags: "", czesci: '["wszystko"]' }
+    secrets:
+      DZWIEKI_KLUCZ: ${{ secrets.DZWIEKI_KLUCZ }}
+  mac2:
+    needs: [widok, mac]
+    if: startsWith(github.ref, 'refs/tags/v') && !cancelled() && needs.widok.result == 'success' && (needs.mac.result == 'failure' || needs.mac.result == 'cancelled')
+    permissions:
+      contents: write
+    uses: ./.github/workflows/system.yml
+    with: { os: macos-latest, name: macos, target: aarch64-apple-darwin, flags: "", czesci: '["wszystko"]' }
+    secrets:
+      DZWIEKI_KLUCZ: ${{ secrets.DZWIEKI_KLUCZ }}
+  mac3:
+    needs: [widok, mac2]
+    if: startsWith(github.ref, 'refs/tags/v') && !cancelled() && needs.widok.result == 'success' && (needs.mac2.result == 'failure' || needs.mac2.result == 'cancelled')
+    permissions:
+      contents: write
+    uses: ./.github/workflows/system.yml
+    with: { os: macos-latest, name: macos, target: aarch64-apple-darwin, flags: "", czesci: '["wszystko"]' }
+    secrets:
+      DZWIEKI_KLUCZ: ${{ secrets.DZWIEKI_KLUCZ }}
+  mac4:
+    needs: [widok, mac3]
+    if: startsWith(github.ref, 'refs/tags/v') && !cancelled() && needs.widok.result == 'success' && (needs.mac3.result == 'failure' || needs.mac3.result == 'cancelled')
+    permissions:
+      contents: write
+    uses: ./.github/workflows/system.yml
+    with: { os: macos-latest, name: macos, target: aarch64-apple-darwin, flags: "", czesci: '["wszystko"]' }
     secrets:
       DZWIEKI_KLUCZ: ${{ secrets.DZWIEKI_KLUCZ }}

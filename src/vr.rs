@@ -17,7 +17,9 @@ use crate::tr::tr;
 use serde_json::{json, Value};
 use Kind::*;
 
-pub const HEAD: usize = 89;
+/// Karta czyta stan po cztery liczby naraz, wiec kazdy kawalek tablicy zaczyna sie w miejscu podzielnym przez cztery; za ostatnia wspolna liczba zostaje zapas.
+pub const HEAD: usize = 92;
+const _: () = assert!(HEAD % 4 == 0 && PART % 4 == 0 && TUBE % 4 == 0 && CELL == 4);
 pub const PART: usize = 8;
 pub const TUBE: usize = 12;
 /// Numer goracego kolektora CANDU w makiecie; zimny ma o jeden mniejszy.
