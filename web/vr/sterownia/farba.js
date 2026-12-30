@@ -1,6 +1,8 @@
 // Materialy sterowni. Swiatlo jest policzone wczesniej (tools/sterownia) i lezy na dwoch mapach: glownej i awaryjnej,
 // a odbicia bierze sie z obrazu sali na szescianie. Nie ma tu zadnego swiatla liczonego na biezaco.
 
+import { K } from '../styl.js';
+
 /** Ile przyrzadow moze podawac liczby: `sig(k)` w shaderze czyta k-ta. */
 export const SIGNALS = 1024;
 /** Najjasniejsze swiatlo, jakie miesci sie w bajcie mapy i odbicia; te same liczby sa w COMMON i w tools/sterownia. */
@@ -178,8 +180,8 @@ export class Paints {
     };
   }
   make(shader, more = {}, o = {}) { const { THREE } = this; return new THREE.ShaderMaterial({ vertexShader: shader.vertex, fragmentShader: shader.fragment, uniforms: { ...this.u, ...more }, defines: this.lite ? { LITE: 1 } : {}, ...o }); }
-  room() { return this.make(ROOM); }
-  fleet(move, glass) { const m = this.make(FLEET, { uMove: { value: new this.THREE.Vector4(...move) } }, glass ? { transparent: true, depthWrite: false } : {}); if (glass) m.defines.GLASS = 1; return m; }
+  room() { return this.make(K ? K.sterownia.sala(ROOM) : ROOM); }
+  fleet(move, glass) { const m = this.make(K ? K.sterownia.przyrzady(FLEET) : FLEET, { uMove: { value: new this.THREE.Vector4(...move) } }, glass ? { transparent: true, depthWrite: false } : {}); if (glass) m.defines.GLASS = 1; return m; }
   ink() { return this.make(INK, {}, { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }); }
   shade() { return this.make(SHADE, {}, { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }); }
   digit() { return this.make(DIGIT, {}, { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }); }
@@ -188,5 +190,5 @@ export class Paints {
   screen(pages, tube) { return this.make(SCREEN, { uPages: { value: pages }, uTube: { value: tube ? 1 : 0 } }); }
   halo() { return this.make(HALO, { uSize: { value: new this.THREE.Vector2(0.1, 0.1) }, uTone: { value: new this.THREE.Color(1, 0.75, 0.12) }, uBeat: { value: 1 } }, { transparent: true, depthWrite: false, depthTest: false }); }
   works() { return this.make(WORKS, { uShow: { value: 0 } }, { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -6 }); }
-  note(map) { return this.make(NOTE, { uMap: { value: map } }, { transparent: true, depthTest: false, depthWrite: false }); }
+  note(map) { return this.make(K ? K.sterownia.dymek(NOTE) : NOTE, { uMap: { value: map } }, { transparent: true, depthTest: false, depthWrite: false }); }
 }

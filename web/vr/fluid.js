@@ -3,14 +3,15 @@
 import * as THREE from 'three';
 import { Shader } from './tier.js';
 import { shared, LIGHT, STATE, FINISH, offscreen } from './look.js';
+import { K } from './styl.js';
 import { Solid, TAU, paint, GROUP as G } from './solid.js';
 import { random } from './site.js';
 import { columns, isBlock } from './rbmk.js';
 
-export const HEAD = /* glsl */`
+export const HEAD = (K ? K.cienie.ciepla : f => f)(/* glsl */`
 uniform float uCut[9]; uniform mat4 uInv; uniform float uTime, uFloor; uniform sampler2D uNoise;
 ${STATE}
-vec3 heat(float t) { float k = clamp(t, 0., 1.) * 2.; return pow(mix(mix(vec3(.118, .482, .878), vec3(.604, .357, .816), min(k, 1.)), vec3(1., .478, .235), max(k - 1., 0.)), vec3(2.2)); }`;
+vec3 heat(float t) { float k = clamp(t, 0., 1.) * 2.; return pow(mix(mix(vec3(.118, .482, .878), vec3(.604, .357, .816), min(k, 1.)), vec3(1., .478, .235), max(k - 1., 0.)), vec3(2.2)); }`);
 export const own = extra => ({ ...shared, uFloor: { value: 0 }, uNoise, ...extra });
 const uNoise = { value: null };
 
@@ -65,7 +66,7 @@ void main() {
   int f = int(aSlot.y + .5); vK = vec3(state(f)[f & 3], aSlot.z, aSide.w);
   vP = P; vF = vec4(aFlow.x, aSide.z * w, r, d); vN = aSide.xy; vEye = (uInv * vec4(cameraPosition, 1.)).xyz;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(P, 1.);
-}`, fragmentShader: /* glsl */`
+}`, fragmentShader: K ? K.cienie.rura(HEAD, LIGHT, FINISH) : /* glsl */`
 ${HEAD}${LIGHT}
 varying vec3 vP; varying vec4 vF; flat varying vec4 vT0; flat varying vec4 vT1; flat varying vec4 vT2; flat varying vec3 vK; flat varying vec3 vEye; flat varying vec2 vN;
 void main() {
@@ -126,7 +127,7 @@ void main() {
   else { P.x += position.x * R; P.z = position.y * D; P.y = vL; if (vL < low + .5 || vL > top - .3) P = vec3(0., -1e5, 0.); }
   vP = P; vA = aA; vB = aB; vD = aD; vC = cut; vCher = state(24).z * max(aD.z, 0.); vEye = (uInv * vec4(cameraPosition, 1.)).xyz;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(P, 1.);
-}`, fragmentShader: /* glsl */`
+}`, fragmentShader: (K ? K.cienie.zbiornik : f => f)(/* glsl */`
 ${HEAD}${LIGHT} uniform vec4 uCore, uFire; uniform vec3 uFireC; uniform vec2 uFireIn;
 varying vec3 vP; flat varying vec4 vA, vB, vD, vS; flat varying float vL, vC, vCher; flat varying vec3 vEye;
 bool inside(vec3 p) {
@@ -173,7 +174,7 @@ void main() {
   }
   gl_FragColor = o;
   ${FINISH}
-}` });
+}`) });
   m.uniforms.uFloor.value = c.M.floor;
   const mesh = still(new THREE.Mesh(g, m)); mesh.renderOrder = 2;
   return mesh;
@@ -229,7 +230,7 @@ void main() {
   if (kind == 4) { int o = int(uGrid.z + uGrid.x * uGrid.y * 4. + aCell.x + .5); P.y -= uGrid.w * uBox.w * (1. - clamp(state(o)[o & 3], 0., 1.)); }
   vP = P; vN = normal; vUv = aUv(); vC = aCell; vEye = (uInv * vec4(cameraPosition, 1.)).xyz;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(P, 1.);
-}`.replace('vUv = aUv();', 'vUv = position.xy;'), fragmentShader: /* glsl */`
+}`.replace('vUv = aUv();', 'vUv = position.xy;'), fragmentShader: (K ? K.cienie.rdzen : f => f)(/* glsl */`
 ${HEAD}${LIGHT} uniform vec4 uBox, uGrid, uPile; uniform float uPitch, uRuin;
 varying vec3 vP, vN; varying vec2 vUv; flat varying vec4 vC; flat varying vec3 vEye;
 vec4 cell(float col, float v) {
@@ -290,7 +291,7 @@ void main() {
   vec3 o = lit(col, N, V, rough, metal, uFill * .8 + .05, shade(P, N));
   gl_FragColor = vec4(o + glow, 1.);
   ${FINISH}
-}`.replace('uCutGlow()', 'state(24).z') });
+}`.replace('uCutGlow()', 'state(24).z')) });
   m.uniforms.uFloor.value = M.floor;
   return c.pile = still(new THREE.Mesh(g, m));
 }
@@ -315,7 +316,7 @@ void main() {
   vec3 P = C + (x * (position.x * co - position.y * si) + y * (position.x * si + position.y * co)) * r;
   vQ = position.xy; vA = S * smoothstep(0., .12, t) * pow(1. - t, 1.5) * .42; vH = t; vR = aA; vP = P; vEye = eye;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(P, 1.); if (S < .01) gl_Position = vec4(2., 2., 2., 1.);
-}`, fragmentShader: /* glsl */`
+}`, fragmentShader: (K ? K.cienie.para : f => f)(/* glsl */`
 ${HEAD}${LIGHT} uniform vec4 uFrom; uniform vec3 uAir;
 varying vec2 vQ; varying float vA; varying float vH; flat varying vec4 vR; varying vec3 vP; flat varying vec3 vEye;
 void main() {
@@ -328,8 +329,8 @@ void main() {
   vec3 col = mix(vec3(.20, .25, .34), vec3(.92, .89, .86), l) * (1. - .25 * vH) * uAir;
   gl_FragColor = vec4(col, a);
   ${FINISH}
-}` });
-  const mesh = still(new THREE.Mesh(g, m)); mesh.renderOrder = 5;
+}`) });
+  K?.klab(g, m); const mesh = still(new THREE.Mesh(g, m)); mesh.renderOrder = 5;
   return mesh;
 }
 

@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { Shader, tier } from '../tier.js';
 import { shared as swiat, FINISH, offscreen } from '../look.js';
 import { G, KAFEL } from './forma.js';
+import { K } from '../styl.js';
 
 const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const ARKUSZE = ['gladki', 'tynk', '../../swiat/beton', 'plytki', 'zywica', 'ryfel', 'szczotka', 'oslona', 'odlew', 'trapez', 'lino', 'glazura', 'kable', 'krata', 'brud', 'detal'];
@@ -154,8 +155,8 @@ export function zawczasu(renderer, sale, scena, kamera, dt) {
   for (const s of sale) if (s.ready && renderer.info.programs.length === bylo) s.root.traverse(o => {
     const m = o.material; if (!m || Array.isArray(m)) return;
     for (const odbicie of s.odbij ? [false, true] : [false]) if (!zywe.has(m)) { const k = m.uuid + odbicie; if (!klucze.has(k) && renderer.info.programs.length === bylo) { klucze.add(k); buduj(o, odbicie); } } else for (const wiele of m.defines.RUCHOME ? [!!o.isInstancedMesh, !o.isInstancedMesh] : [!!o.isInstancedMesh]) {
-      const k = [odbicie, ...Object.keys(m.defines).filter(d => d !== 'SKUTKI').sort(), wiele, !!o.isBatchedMesh, m.side, m.transparent, m.alphaToCoverage].join(); if (klucze.has(k) || renderer.info.programs.length !== bylo) continue; klucze.add(k); const { SKUTKI, ...defines } = m.defines;
-      const b = new Shader({ vertexShader: VERT, fragmentShader: FRAG, defines: { ...defines, SKUTKI: 1 }, uniforms: m.uniforms, side: m.side, transparent: m.transparent, depthWrite: m.depthWrite }); b.alphaToCoverage = m.alphaToCoverage; blizniaki.push(b);
+      const k = [odbicie, ...Object.keys(m.defines).filter(d => d !== 'SKUTKI').sort(), wiele, !!o.isBatchedMesh, m.side, m.transparent, m.alphaToCoverage, m.fragmentShader !== FRAG].join(); if (klucze.has(k) || renderer.info.programs.length !== bylo) continue; klucze.add(k); const { SKUTKI, ...defines } = m.defines;
+      const b = new Shader({ vertexShader: m.vertexShader, fragmentShader: m.fragmentShader, defines: { ...defines, SKUTKI: 1 }, uniforms: m.uniforms, side: m.side, transparent: m.transparent, depthWrite: m.depthWrite }); b.alphaToCoverage = m.alphaToCoverage; blizniaki.push(b);
       buduj(Object.create(o, { material: { value: b }, isInstancedMesh: { value: wiele }, instanceColor: { value: null }, morphTexture: { value: null } }), odbicie);
     }
   });
@@ -163,11 +164,11 @@ export function zawczasu(renderer, sale, scena, kamera, dt) {
 /** Material sali. `rodzaj`: stale, krata, szklo, napisy albo ruchome; `sala` niesie jej mapy, obrys i basen. */
 export function material(rodzaj, sala, o = {}) {
   const ruch = rodzaj === 'ruchome', defs = { ...(ruch && { RUCHOME: 1 }), ...(rodzaj === 'krata' && { KRATA: 1 }), ...(rodzaj === 'szklo' && { SZKLO: 1 }), ...(rodzaj === 'napisy' && { NAPISY: 1 }), ...(tier.phone && { PROSTE: 1 }), ...(sala.uBrzegi && !ruch && { BASEN: 1 }), ...o.defines };
-  const m = new Shader({ vertexShader: VERT, fragmentShader: FRAG, defines: defs, uniforms: { ...stan, ...sala, ...o.uniforms }, side: rodzaj === 'krata' || rodzaj === 'szklo' ? THREE.DoubleSide : THREE.FrontSide, transparent: rodzaj === 'szklo' || rodzaj === 'napisy', depthWrite: rodzaj !== 'szklo' && rodzaj !== 'napisy' });
+  const m = new Shader({ vertexShader: sala.uStyl ? K.sale.vert(VERT) : VERT, fragmentShader: sala.uStyl ? K.sale.frag(FRAG) : FRAG, defines: defs, uniforms: { ...stan, ...sala, ...o.uniforms }, side: rodzaj === 'krata' || rodzaj === 'szklo' ? THREE.DoubleSide : THREE.FrontSide, transparent: rodzaj === 'szklo' || rodzaj === 'napisy', depthWrite: rodzaj !== 'szklo' && rodzaj !== 'napisy' });
   if (trzeba(sala)) m.defines.SKUTKI = 1; zywe.set(m, sala); m.addEventListener('dispose', () => zywe.delete(m)); if (rodzaj === 'krata') m.alphaToCoverage = true; if (rodzaj === 'napisy') Object.assign(m, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); return m;
 }
 /** Tafla wody w basenie: odbija sale tym mocniej, im bardziej z ukosa sie patrzy, i lekko faluje. To, co pod nia, barwi `BASEN` powyzej. */
-export const woda = sala => new Shader({ uniforms: { ...stan, ...sala }, transparent: true, depthWrite: false, side: THREE.DoubleSide, vertexShader: `uniform mat4 uOko; varying vec3 vP, vOko; void main() { vP = (uOko * modelMatrix * vec4(position, 1.)).xyz; vOko = (uOko * vec4(cameraPosition, 1.)).xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`, fragmentShader: `uniform samplerCube uOdbicie; uniform vec3 uPudA, uPudB, uPudC, uBasen; uniform float uCzas, uOdb; varying vec3 vP, vOko;
+export const woda = sala => new Shader({ uniforms: { ...stan, ...sala }, transparent: true, depthWrite: false, side: THREE.DoubleSide, vertexShader: `uniform mat4 uOko; varying vec3 vP, vOko; void main() { vP = (uOko * modelMatrix * vec4(position, 1.)).xyz; vOko = (uOko * vec4(cameraPosition, 1.)).xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`, fragmentShader: sala.uStyl ? K.sale.lustro(FINISH) : `uniform samplerCube uOdbicie; uniform vec3 uPudA, uPudB, uPudC, uBasen; uniform float uCzas, uOdb; varying vec3 vP, vOko;
 void main() {
   vec3 V = normalize(vOko - vP); vec2 p = vP.xz, g = vec2(0.); float t = uCzas; for (int i = 0; i < 5; i++) { float a = float(i) * 2.4 + .7, k = 1.7 + float(i) * 1.9; vec2 d = vec2(cos(a), sin(a)); g += d * cos(dot(d, p) * k + t * (.5 + .33 * float(i)) + float(i)) * .0075; }
   vec3 N = normalize(vec3(g.x, sign(V.y), g.y)), R = reflect(-V, N), q = max((uPudA - vP) / R, (uPudB - vP) / R), D = vP + R * min(min(q.x, q.y), q.z) - uPudC; float F = .02 + .98 * pow(1. - max(abs(dot(N, V)), .02), 5.);

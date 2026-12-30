@@ -9,6 +9,7 @@ import { own } from './fluid.js';
 import { shared } from './look.js';
 import { solid, plain, blank, detail, noise } from './soft.js';
 import { tr } from './words.js';
+import { K } from './styl.js';
 
 const wait = ms => new Promise(f => setTimeout(f, ms)), fault = (text, more) => Object.assign(new Error(text), more), DAY = 864e5, KEY = 'elektrownia-3d-stopnie';
 /** Zmiana numeru kasuje zakazy: po poprawce w kodzie warto sprobowac jeszcze raz. */
@@ -153,7 +154,7 @@ async function found(pad) {
   const get = gl.getExtension.bind(gl), SKIP = ['WEBGL_multi_draw', 'WEBGL_clip_cull_distance', 'WEBGL_multisampled_render_to_texture']; gl.getExtension = k => (SKIP.includes(k) ? null : get(k));
   try {
     const info = get('WEBGL_debug_renderer_info'); stats.card = mem.card = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? mem.card); if (DIAG) stats.gauge = gauge(gl);
-    const renderer = new THREE.WebGLRenderer({ canvas, context: gl, ...o }); renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.info.autoReset = false; renderer.setClearColor(0x000000, 1); renderer.debug.checkShaderErrors = false; pad.append(canvas);
+    const renderer = new THREE.WebGLRenderer({ canvas, context: gl, ...o }); renderer.toneMapping = THREE.ACESFilmicToneMapping; if (K) K.ton(renderer); renderer.info.autoReset = false; renderer.setClearColor(0x000000, 1); renderer.debug.checkShaderErrors = false; pad.append(canvas);
     await Promise.all([hollow(renderer), ...['500', '600'].map(w => document.fonts.load(`${w} 20px Barlow`).catch(() => {}))]); if (gl.isContextLost()) throw fault('obraz zgubiony przy wczytywaniu'); return renderer;
   } catch (e) { canvas.remove(); throw e; }
 }

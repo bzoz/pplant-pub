@@ -2,6 +2,7 @@
 // Kazda bryla jest zamknieta i ma prawdziwa grubosc. Dzieki temu przekroj powstaje w cieniowaniu: gdzie plaszczyzna
 // odcina przod, widac tylne sciany bryly, a te maluje sie jako plaskie, pelne czolo ciecia.
 import * as THREE from 'three';
+import { K } from './styl.js';
 
 export const TAU = Math.PI * 2;
 /** Co razem sie przecina. `none` samo z siebie nie przecina sie nigdy, a stropy (`floor`, w obudowie `base`) ida za sciana, ale zostaja pod maszynami. */
@@ -11,6 +12,7 @@ export const TEX = { smooth: 0, concrete: 1, siding: 2, steel: 3, grass: 4, asph
 
 /** Farba: barwa i material bryly. */
 export function paint(color, o = {}) {
+  if (K) [color, o] = K.farba(color, o);
   const c = typeof color === 'number' ? [(color >> 16) & 255, (color >> 8) & 255, color & 255] : color;
   return { c, glow: Math.round(255 * (o.glow ?? 0)), k: [Math.round(255 * (o.rough ?? 0.6)), Math.round(255 * (o.metal ?? 0)), o.tex ?? 0, o.group ?? GROUP.none], scale: o.scale ?? 1 };
 }
@@ -124,7 +126,7 @@ export class Solid {
   /** Prostopadloscian od `a` do `b`. `bevel` scina krawedzie, `step` zageszcza siatke. */
   box(a, b, f, o = {}) {
     const lo = [0, 1, 2].map(i => Math.min(a[i], b[i])), hi = [0, 1, 2].map(i => Math.max(a[i], b[i]));
-    const bevel = Math.min(o.bevel ?? 0, ...[0, 1, 2].map(i => (hi[i] - lo[i]) / 2.2));
+    const bevel = Math.min(K ? 0 : o.bevel ?? 0, ...[0, 1, 2].map(i => (hi[i] - lo[i]) / 2.2));
     if (bevel > 0) return this._beveled(lo, hi, bevel, f, o);
     for (let i = 0; i < 3; i++) for (const s of [-1, 1]) {
       const [j, k] = [(i + 1) % 3, (i + 2) % 3];
@@ -347,7 +349,7 @@ export class Solid {
     return g;
   }
 }
-for (const k of ['sheet', 'box', 'revolve', 'cyl', 'bar', 'ball', 'tube', 'prism', 'sleeve']) { const f = Solid.prototype[k]; Solid.prototype[k] = function (...a) { if (this.busy) f.apply(this, a); else this.one(() => f.apply(this, a)); }; }
+for (const k of ['sheet', 'box', 'revolve', 'cyl', 'bar', 'ball', 'tube', 'prism', 'sleeve']) { const f = Solid.prototype[k]; Solid.prototype[k] = function (...a) { K?.oszczednie(k, a); if (this.busy) f.apply(this, a); else this.one(() => f.apply(this, a)); }; }
 
 /** Obrys walca z zaokraglonymi koncami: od osi na dole do osi na gorze. `r` to promien rogow. */
 export function half(R, y0, y1, r, n = 8) {

@@ -7,6 +7,7 @@ import { WRECK, thrower, rubble } from './havoc.js';
 import { body, isBlock } from './rbmk.js';
 import { wetwell, spare, furnish, dodge, dip, tees } from './lwr.js';
 import { torn, tray } from './shelter.js';
+import { K } from './styl.js';
 
 /** Ruchome czesci: kazdy wierzcholek wie, wokol czego sie kreci i skad bierze polozenie. */
 class Mover extends Solid {
@@ -90,7 +91,7 @@ export function build(L) {
   c.well = wetwell(c);
   for (const i of M.all('diesel')) { const d = spare(c, i); if (d) c.sets.push({ id: i.id, kind: 'diesel', x0: i.x0 + d[0], x1: i.x1 + d[0], y0: i.y0, y1: i.y1, move: d, span: [d[1] - 32, d[1] + 32] }); }
   grounds(c);
-  c.houses.forEach(h => house(c, h));
+  c.houses.forEach(h => house(c, h)); if (K) K.kinkiety(c, w(C.lit, G.walls));
   for (const i of M.items) {
     if (i.kind === 'containment' && L.hull) { drum(c, i); continue; }
     const own = { host: hostOf(c, i) };

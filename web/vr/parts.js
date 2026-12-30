@@ -6,6 +6,7 @@ import { block, elena, isBlock } from './rbmk.js';
 import { chair, block as stone, plinth, footing, exhaust, canopy } from './lwr.js';
 import { equip } from './shelter.js';
 import { tier } from './tier.js';
+import { K } from './styl.js';
 
 export const C = {
   concrete: paint(0xaaa79f, { rough: 0.88, tex: TEX.concrete }),
@@ -46,6 +47,7 @@ export const C = {
   tile: paint(0x9fc3cf, { rough: 0.3, tex: TEX.brick, scale: 1.2 }),
   person: paint(0xe8792b, { rough: 0.7 }), trousers: paint(0x2f3b52, { rough: 0.8 }), skin: paint(0xd9a583, { rough: 0.7 }), helmet: paint(0xf2f2ee, { rough: 0.4 }),
 };
+if (K) K.paleta(C);
 
 /** Miekkie, krotkie nazwy na czesto uzywane bryly. */
 const inner = (loop, list) => { const s = new Set(list); return (i, a, b) => s.has(a) && s.has(b) ? loop.in : loop.out; };

@@ -3,6 +3,7 @@ import { Mold, Place, Face, paint, ROLE, RAD, TAU } from './bryla.js';
 import { Ink, letterMap } from './pismo.js';
 import { Signals } from './sygnaly.js';
 import { isEnglish } from '../words.js';
+import { K } from '../styl.js';
 
 const FRONT = new Place([0, 0, 0], [1, 0, 0], [0, 0, 1], [0, -1, 0]), O = new Place();
 export const C = { black: 0x1d1e20, soot: 0x2b2c2e, chrome: 0xc9ccd0, alu: 0xb4b6b6, cream: 0xe6e0cd, white: 0xe9e9e4, red: 0xc3241c, green: 0x2fa84a, amber: 0xf0a51e, yellow: 0xe8c52a, blue: 0x2d5fa8, ink: 0x1c1f22, bone: 0xd8cfb4 };
@@ -55,7 +56,7 @@ const seat = (face, x, y, up) => { const p = face.place.move(x, y, 0); return up
 
 export class Hall {
   constructor(THREE, paints, sheet, words) {
-    this.THREE = THREE; this.paints = paints; this.tr = words; this.sheet = sheet; this.mold = new Mold(); this.ink = new Ink(sheet); this.sig = new Signals(paints); this.fleets = {}; this.shades = []; this.digits = []; this.papers = []; this.pages = []; this.hits = []; this.solid = []; this.later = []; this.tapes = []; this.group = new THREE.Group(); this.meshes = {};
+    this.THREE = THREE; this.paints = paints; this.tr = words; this.sheet = sheet; this.mold = K ? K.sterownia.nastaw(new Mold()) : new Mold(); this.ink = new Ink(sheet); this.sig = new Signals(paints); this.fleets = {}; this.shades = []; this.digits = []; this.papers = []; this.pages = []; this.hits = []; this.solid = []; this.later = []; this.tapes = []; this.group = new THREE.Group(); this.meshes = {};
   }
   // ---- Stawianie -----------------------------------------------------------------------------------------------
   /** Jedna sztuka przyrzadu. `span` to zakres liczby, od ktorej zalezy ruch: para albo funkcja od zwyklej pracy. */
@@ -129,7 +130,7 @@ export class Hall {
   /** Siatki gotowe do rysowania; `size` to bok mapy swiatla. */
   finish(size) {
     const { THREE, mold, paints } = this, add = (name, mesh, order = 0) => { mesh.frustumCulled = false; mesh.matrixAutoUpdate = false; mesh.renderOrder = order; mesh.name = name; this.group.add(mesh); this.meshes[name] = mesh; return mesh; };
-    mold.pack(size); this.stamp = mold.print(); add('sala', new THREE.Mesh(mold.geometry(THREE), paints.room())); paints.u.uSheet.value = letterMap(THREE, this.sheet);
+    mold.pack(size); this.stamp = mold.print(); add('sala', new THREE.Mesh(K ? K.sterownia.przemaluj(mold.geometry(THREE)) : mold.geometry(THREE), paints.room())); paints.u.uSheet.value = letterMap(THREE, this.sheet);
     // Pismo na plytach zna swoje miejsce na mapie swiatla dopiero teraz.
     // Przyrzady stoja w kostkach po poltora metra: `view` rysuje tylko te, ktore widac, a z daleka prostszy ksztalt.
     const cells = new Map(), cell = q => { const k = q.place.o.map(v => Math.floor(v / CELL)).join(); let c = cells.get(k); if (!c) cells.set(k, c = { k, box: new THREE.Box3(), state: 1 }); c.box.expandByPoint(new THREE.Vector3(...q.place.o)); return c; };

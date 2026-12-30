@@ -56,6 +56,7 @@ Do pracy nad samą stroną służy `python tools/vr.py`. Otwiera http://localhos
 | `?okno` | bez przycisku „Gra”; dopisuje go program na PC |
 | `?pomiar` | w panelu w goglach widać klatki na sekundę, wywołania i trójkąty |
 | `?ostrosc=0.8` | mniejszy obraz w goglach, gdyby brakowało szybkości (1 to normalny) |
+| `?styl=lowpoly` | oszczędne bryły o płaskich ściankach w barwach rysunku 2D, opisane w [styl-lowpoly.md](styl-lowpoly.md) |
 | `?tryb=telefon` | na komputerze to samo co na telefonie: najpierw prosta bryła, potem kolejne stopnie |
 | `?tryb=lekki` | lżejszy świat na słabszą kartę; są też `pelny` i `najlzejszy` |
 | `?diagnoza` | na ekranie karta graficzna, jej granice, tryb, pamięć, czasy i ostatnie kłopoty, do zrobienia zrzutu; nic nie jest wysyłane |
@@ -356,6 +357,7 @@ Strona nie potrzebuje node ani kroku pakowania. three.js r180 leży w `web/vr/li
 | `tier.js`, `forge.js` | wybór trybu, płótno i powrót po utracie obrazu |
 | `climb.js` | telefon: stopnie, zapis prób, diagnoza na ekranie błędu |
 | `soft.js`, `bake.js` | telefon: proste materiały i światło liczone na procesorze, w osobnym wątku |
+| `styl.js`, `lowpoly/` | wygląd low-poly, wczytywany tylko z dopiskiem `?styl=lowpoly` |
 | `stills.js`, `swiat/obrot/` | obrazy elektrowni zamiast 3D, obracane palcem |
 | `diag.js`, `gauge.js` | `?diagnoza`: dane na ekranie i miernik pamięci grafiki |
 | `stage.js` | scena wspólna dla strony i gry: elektrownia, świat, kamera, klatka |

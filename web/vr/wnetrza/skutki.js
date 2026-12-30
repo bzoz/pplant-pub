@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { Shader, tier } from '../tier.js';
 import { FINISH, shared } from '../look.js';
+import { K } from '../styl.js';
 import { stan } from './wyglad.js';
 import { G } from './forma.js';
 import { Zniszczenia } from './zniszczenia.js';
@@ -22,7 +23,7 @@ export class Skutki {
   _para() {
     if (this.para) return this.para; const g = new THREE.InstancedBufferGeometry(), q = new THREE.PlaneGeometry(2, 2); g.index = q.index; g.setAttribute('position', q.attributes.position); const l = new Float32Array(4 * N); for (let i = 0; i < l.length; i++) l[i] = Math.random(); g.setAttribute('aLos', new THREE.InstancedBufferAttribute(l, 4)); g.instanceCount = N;
     const u = this.u = { uSkad: { value: new THREE.Vector3() }, uDokad: { value: new THREE.Vector3(1, 0, 0) }, uSila: { value: 0 }, uCzas: stan.uCzas, uPlyn: { value: 0 }, uKolor: { value: new THREE.Color() } };
-    const m = this.para = new THREE.Mesh(g, new Shader({ uniforms: u, transparent: true, depthWrite: false, vertexShader: `attribute vec4 aLos; uniform vec3 uSkad, uDokad; uniform float uSila, uCzas, uPlyn; varying vec2 vK; varying float vA, vC;
+    const m = this.para = new THREE.Mesh(g, new Shader((K ? o => K.efekty.strumien(o, FINISH) : o => o)({ uniforms: u, transparent: true, depthWrite: false, vertexShader: `attribute vec4 aLos; uniform vec3 uSkad, uDokad; uniform float uSila, uCzas, uPlyn; varying vec2 vK; varying float vA, vC;
 void main() {
   float zyje = mix(1.7, 1., uPlyn), t = fract(uCzas / zyje * (.8 + .4 * aLos.w) + aLos.x), s = t * zyje, dal = mix(5.5, 7.5, uPlyn) * (1. - exp(-s * 1.9)) * (.35 + .65 * uSila), r = mix(.10 + 1.35 * t, .05 + .16 * t, uPlyn) * (.7 + .6 * aLos.y);
   vec3 bok = normalize(cross(uDokad, abs(uDokad.y) > .8 ? vec3(1., 0., 0.) : vec3(0., 1., 0.))), gora = cross(bok, uDokad); float a = aLos.z * 6.283, w = (.04 + .22 * dal * mix(.8, .35, uPlyn)) * sqrt(aLos.y);
@@ -31,7 +32,7 @@ void main() {
 }`, fragmentShader: `uniform vec3 uKolor; varying vec2 vK; varying float vA, vC; float h(vec2 p) { return fract(sin(dot(p, vec2(12.99, 78.23))) * 43758.5); } float sz(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(h(i), h(i + vec2(1., 0.)), f.x), mix(h(i + vec2(0., 1.)), h(i + 1.), f.x), f.y); }
 void main() { float r = dot(vK, vK); if (r > 1. || vA < .004) discard; float n = sz(vK * 2.2 + vC) * .65 + sz(vK * 5. - vC) * .35, a = vA * (1. - r) * smoothstep(.12, .75, n + .35 * (1. - r)); gl_FragColor = vec4(uKolor * (.8 + .35 * n), a);
   ${FINISH}
-}` })); m.frustumCulled = false; m.renderOrder = 6; m.visible = false; return m;
+}` }))); K?.efekty.bryla(g, m.material); m.frustumCulled = false; m.renderOrder = 6; m.visible = false; return m;
   }
   /** Koguty: najblizszy rozlewa bursztynowe swiatlo po scianach. Przelacza sie tylko wtedy, gdy wlasnie zgasl. */
   _koguty(p, dt, jest_) {

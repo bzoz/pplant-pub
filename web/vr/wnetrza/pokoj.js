@@ -8,6 +8,7 @@ import { liczba, zakres, granica } from './zywe.js';
 import { many } from '../chunks.js';
 import { offscreen } from '../look.js';
 import { tier } from '../tier.js';
+import { K } from '../styl.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), OBROT = new THREE.Matrix4(), LUSTRO = new THREE.Matrix4().makeScale(-1, 1, 1);
 let puste = null; const biel = () => puste ??= (() => { const t = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1); t.needsUpdate = true; return t; })();
@@ -15,18 +16,19 @@ let puste = null; const biel = () => puste ??= (() => { const t = new THREE.Data
 let spis = null; export const mapy = async () => spis ??= await fetch(new URL('./swiatlo/spis.json', import.meta.url)).then(r => r.ok ? r.json() : {}).catch(() => ({}));
 
 /** Buduje bryle sali. To samo wywoluje skrypt, ktory wysyla ja do Blendera. */
-export function bryla(buduj, o, { gest = 9, bok = 2048, odbita = false } = {}) { const f = new Forma({ gest, bok }); f.odbita = odbita; const d = buduj(f, o); f.uloz(); return { f, d }; }
+if (K) K.sale.podsluchaj(Forma);
+export function bryla(buduj, o, { gest = 9, bok = 2048, odbita = false, styl } = {}) { const f = new Forma({ gest, bok }); f.odbita = odbita; if (styl) K.sale.nastaw(f); const d = buduj(f, o); f.uloz(); return { f, d }; }
 
 export class Pokoj {
   constructor(renderer, klucz, buduj, o, { mapa = klucz, dane, odbita = false }) { Object.assign(this, { renderer, klucz, buduj, o, mapa, dane, odbita, root: new THREE.Group(), ruchome: [], ready: false }); this.root.matrixAutoUpdate = false; this.f = new THREE.Frustum(); this.m = new THREE.Matrix4(); this.oko = V(); }
   async wczytaj() {
-    const { f, d } = bryla(this.buduj, this.o, { ...this.o.siatka, odbita: this.odbita }); this.d = d; this.mury = f.mury; this.podlogi = f.podlogi; this.koguty = f.koguty ?? []; const s = (await mapy())[this.mapa], dobra = s && s.suma === suma(f);
+    this.styl = K?.sale.jego(this.mapa) ?? false; const { f, d } = bryla(this.buduj, this.o, { ...this.o.siatka, odbita: this.odbita, styl: this.styl }); this.d = d; this.mury = f.mury; this.podlogi = f.podlogi; this.koguty = f.koguty ?? []; const s = (await mapy())[this.mapa], dobra = s && s.suma === suma(f);
     if (s && !dobra) console.warn(`Mapa swiatla ${this.mapa} jest od innej bryly: ${s.suma} zamiast ${suma(f)}. Wypiecz ja od nowa (tools/blender/wnetrza).`);
     const adres = k => new URL(`./swiatlo/${this.mapa}-${k}.webp`, import.meta.url), [a, b] = dobra ? await Promise.all([tekstura(adres('a'), { max: tier.phone ? 1024 : undefined }), zloz(this.renderer, adres('b'), { max: tier.phone ? 512 : undefined })]) : [biel(), biel()];
-    this.u = sala({ a, b, zakres: dobra ? s.zakres : [4, 0], pud: d.pud, srodek: d.srodek, sred: dobra ? s.sred : 0.5, basen: d.basen }); this.u.uOko = { value: new THREE.Matrix4() }; Object.assign(this.u, d.uniforms); this.wlasne = dobra ? [a, b] : [];
+    this.u = sala({ a, b, zakres: dobra ? s.zakres : [4, 0], pud: d.pud, srodek: d.srodek, sred: dobra ? s.sred : 0.5, basen: d.basen }); this.u.uOko = { value: new THREE.Matrix4() }; if (this.styl) this.u.uStyl = { value: K.sale.rodzaj(this.mapa) }; Object.assign(this.u, d.uniforms); this.wlasne = dobra ? [a, b] : [];
     const ark = arkusz(f.napisy, { max: (co, v) => v || zakres(co, this.dane), zone: (co, p, q) => granica(co, p, q), tablica: () => this.dane.tablica() }), N = f.kosze.napisy; f.napisy.forEach((q, i) => { let [u0, v0, u1, v1] = ark.miejsca[i]; if (this.odbita) [u0, u1] = [u1, u0]; N.U.set([u0, v0, u1, v0, u1, v1, u0, v1], 8 * i); }); this.ark = ark.t;
     this.swieci = new Set(f.lampy.map(l => G[l.zestaw])); for (const k of Object.values(f.kosze)) for (let i = 0; i < k.n; i++) this.swieci.add(k.S[4 * i] >> 4);
-    const g = f.gotowe(f.wys); this.siatki = []; for (const [k, q] of Object.entries(g)) {
+    if (this.styl) K.sale.uprosc(f, this); const g = f.gotowe(f.wys); this.siatki = []; for (const [k, q] of Object.entries(g)) {
       if (k === 'ruchome') { const m = new THREE.Mesh(q.g, material('ruchome', this.u)); m.frustumCulled = false; this.root.add(m); this.ruchome.push(m); continue; }
       const m = many(new THREE.Mesh(q.g, material(k, this.u, k === 'napisy' ? { uniforms: { uNapisy: { value: ark.t } } } : { defines: d.defines })), 2 * q.list.length); m.frustumCulled = false; m.renderOrder = { stale: 0, krata: 1, napisy: 2, szklo: 3 }[k] ?? 0; m.userData.list = q.list.map(c => ({ ...c, box: new THREE.Box3(V(...c.lo), V(...c.hi)) })); m.onBeforeRender = (r, s, c) => this._wybierz(m, c); this.root.add(m); this.siatki.push(m); this.trojkaty = (this.trojkaty ?? 0) + q.trojkaty;
     }

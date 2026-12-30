@@ -5,6 +5,7 @@ import { makeNoise } from './fluid.js';
 import { load, sheets } from './world.js';
 import { tier, mobile, fall, inspect, log, trying } from './tier.js';
 import { gauge } from './gauge.js';
+import { K } from './styl.js';
 
 const wait = ms => new Promise(f => setTimeout(f, ms)), fault = (text, more) => Object.assign(new Error(text), more);
 export const DIAG = new URLSearchParams(location.search).has('diagnoza');
@@ -37,7 +38,7 @@ export async function forge(pad, tick) {
       if (inspect(gl) && look.antialias !== tier.smooth) { scrap(canvas); continue; }
       if (DIAG) stats.gauge = gauge(gl);
       renderer = new THREE.WebGLRenderer({ canvas, context: gl, ...look }); alive();
-      renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0; renderer.info.autoReset = false; renderer.setClearColor(0x000000, 1); renderer.debug.checkShaderErrors = DIAG || !mobile; pad.append(canvas);
+      renderer.toneMapping = THREE.ACESFilmicToneMapping; if (K) K.ton(renderer); renderer.toneMappingExposure = 1.0; renderer.info.autoReset = false; renderer.setClearColor(0x000000, 1); renderer.debug.checkShaderErrors = DIAG || !mobile; pad.append(canvas);
       let t = performance.now(); await Promise.all([load(renderer, tick).catch(e => { throw gl.isContextLost() ? e : fault(`obrazy: ${e.message ?? 'nie pobrano'}`, { net: true }); }), ...['500', '600'].map(w => document.fonts.load(`${w} 20px Barlow`).catch(() => {}))]); stats.times.obrazy = performance.now() - t; alive();
       t = performance.now(); prepare(renderer); makeDetail(renderer, sheets()); makeNoise(renderer); await settled(gl); stats.times.faktury = performance.now() - t; alive();
       return renderer;

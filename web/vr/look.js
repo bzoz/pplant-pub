@@ -2,6 +2,7 @@
 // Swiatlo liczy sie w ukladzie makiety, wiec cienie zostaja na miejscu, gdy ktos ja obraca albo powieksza.
 import * as THREE from 'three';
 import { Shader, tier } from './tier.js';
+import { K } from './styl.js';
 
 /** Wspolne dla wszystkich materialow; `uCut[g]` to polozenie plaszczyzny ciecia grupy `g` (GROUP w `solid.js`). */
 export const shared = {
@@ -30,6 +31,7 @@ export const shared = {
   uMask: { value: null }, uMaskA: { value: new THREE.Vector4() }, uMaskZ: { value: 1e9 },
   uState: { value: null },
   uTime: { value: 0 },
+  ...K?.uniforms,
 };
 
 /** Swiatlo pory dnia, zanim awaria zgasi lampy: ustawia je `world.js`, a nanosi `havoc.js`. `table` to pokoj z prawdziwym stolem. */
@@ -96,8 +98,7 @@ const CLIPPED = (z, cut) => `
   gl_ClipDistance[0] = ${cut} - ${z};
 #endif`;
 
-/** Swiatlo wspolne dla bryl, wody i pary. */
-export const LIGHT = /* glsl */`
+const LAMPY = /* glsl */`
 uniform vec3 uSun, uSunC, uFill;
 uniform highp sampler2DShadow uShade;
 uniform mat4 uShadeM;
@@ -154,6 +155,8 @@ vec3 lit(vec3 col, vec3 N, vec3 V, float rough, float metal, vec3 amb, float sun
   o += room(reflect(-V, N), rough) * (F0 * ab.x + ab.y) * mix(.25, 1.25, open);
   return o + dif * amb;
 }`;
+/** Swiatlo wspolne dla bryl, wody i pary. */
+export const LIGHT = K ? K.cienie.swiatlo(LAMPY) : LAMPY;
 
 export const FINISH = /* glsl */`
 #include <tonemapping_fragment>
@@ -288,7 +291,7 @@ void main() {
 
 /** Material bryl. `base` to numer pierwszego wierzcholka siatki w teksturze wypieku. */
 export function solidMaterial(base = 0, moving = false) {
-  return new Shader(cutting({ vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide, defines: moving ? { MOVING: 1 } : {}, uniforms: { ...shared, uBase: { value: base } } }));
+  return new Shader(cutting({ vertexShader: K ? K.cienie.wierzcholki(VERT) : VERT, fragmentShader: K ? K.cienie.bryla(LIGHT, FINISH) : FRAG, side: THREE.DoubleSide, defines: moving ? { MOVING: 1 } : {}, uniforms: { ...shared, ...K?.latarnie, uBase: { value: base } } }));
 }
 
 // ---- Cienie i swiatlo rozproszone ------------------------------------------------------------------------------

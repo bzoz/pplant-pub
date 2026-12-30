@@ -1,5 +1,6 @@
 // Spacer na zewnatrz: ta sama elektrownia co w widoku z lotu ptaka, tylko w skali 1:1 i z wysokosci oczu. Polozenie gracza jest tu w metrach od srodka rysunku.
 import * as THREE from 'three';
+import { rysuj } from '../styl.js';
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), UP = V(0, 1, 0), OKO = 1.68, KAT = f => f.w < f.h ? 78 : 62;
 
 export class Teren {
@@ -47,6 +48,6 @@ export class Teren {
     // Wejscie: wystarczy podejsc do drzwi. Z przodu wchodzi sie prosto do hali turbin, z tylu do korytarza.
     for (const [b, e, cel] of [[this.brama, 1, s.plan?.maszynownia ? ['maszynownia', 'brama'] : ['korytarz', 'wejscie']], [this.tyl, -1, ['korytarz', 'wejscie']]]) { const g = (s.p.z - b.z) * e, blisko = b.h && Math.abs(s.p.x - b.x) < 1.4 && g < 0.55 && g > -0.5 && s.p.y < 3; if (blisko && !this.wchodzi && s.v.z * e < -0.2) { this.wchodzi = true; s.skocz(...cel).finally(() => { this.wchodzi = false; }); } }
     if (s.vr) { s.rece.teren(r, k); } else { r.scale.setScalar(k); r.rotation.set(0, 0, 0); r.position.set(0, 0, 0); const f = a.field; c.position.set(s.p.x, s.p.y + OKO, s.p.z); c.rotation.order = 'YXZ'; c.rotation.set(s.pitch, s.yaw, 0); c.near = 0.12; c.far = 14000; c.fov = KAT(f); c.aspect = f.w / f.h; c.clearViewOffset(); c.updateProjectionMatrix(); } r.updateMatrixWorld(true);
-    a.plant.aim(); s.skutki.poza(); s.szum.tick(dt); s.szum.alarm(dt, s.skutki); s.hud.tick(dt); if (a.plant.cold) a.plant.warm(() => s.renderer.render(a.scene, c)); s.renderer.render(a.scene, c); const i = s.renderer.info.render; a.load = { calls: i.calls, triangles: i.triangles };
+    a.plant.aim(); s.skutki.poza(); s.szum.tick(dt); s.szum.alarm(dt, s.skutki); s.hud.tick(dt); if (a.plant.cold) a.plant.warm(() => rysuj(s.renderer, a.scene, c)); rysuj(s.renderer, a.scene, c); const i = s.renderer.info.render; a.load = { calls: i.calls, triangles: i.triangles };
   }
 }

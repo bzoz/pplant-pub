@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { tier } from '../tier.js';
 import { Pokoj } from './pokoj.js';
 import { luz, trasa } from './trasa.js';
+import { K } from '../styl.js';
 const OKO = 1.68;
 
 export class Obcy {
@@ -14,7 +15,7 @@ export class Obcy {
     } catch (e) { if (e && !/sterownia|import|fetch/i.test(e.message ?? '')) console.error(e); const z = await import(`./${q.plik}.js`); return new Pokoj(spacer.renderer, 'sterownia', z[q.fn], q.o, { mapa: q.mapa, dane: spacer.dane }).wczytaj(); }
   }
   constructor(spacer, q, s) {
-    this.s = s; this.sp = spacer; this.app = spacer.app; this.root = new THREE.Group(); this.root.matrixAutoUpdate = false; this.root.add(s.group); this.ready = true; const p = s.spawn.pos, D = s.door, n = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), D.yaw);
+    this.styl = !!K; this.s = s; this.sp = spacer; this.app = spacer.app; this.root = new THREE.Group(); this.root.matrixAutoUpdate = false; this.root.add(s.group); this.ready = true; const p = s.spawn.pos, D = s.door, n = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), D.yaw);
     this.d = { drzwi: { korytarz: { pos: D.pos.toArray(), n: n.toArray(), w: D.width, h: D.height } }, miejsca: { wejscie: { pos: p.toArray(), yaw: s.spawn.yaw } }, przejscia: q.wyjscie ? [{ pos: D.pos.toArray(), n: n.toArray(), do: q.wyjscie }] : [] }; this.podlogi = [{ x: D.pos.x + n.x * 30, z: D.pos.z + n.z * 30, hx: Math.abs(n.x) > 0.5 ? 30 : 60, hz: Math.abs(n.x) > 0.5 ? 60 : 30, c: 1, s: 0, y: 0, dy: 0 }];
     this.mury = s.colliders.map(b => ({ x: (b.min.x + b.max.x) / 2, z: (b.min.z + b.max.z) / 2, hx: (b.max.x - b.min.x) / 2, hz: (b.max.z - b.min.z) / 2, c: 1, s: 0, y0: b.min.y, y1: b.max.y })); this.ray = new THREE.Raycaster();
     // Dwa pulpity, przy ktorych jest co nacisnac: moc zadana ze SCRAM i stanowisko instruktora.

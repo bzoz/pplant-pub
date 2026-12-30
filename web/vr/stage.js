@@ -13,6 +13,7 @@ import { Xr } from './xr.js';
 import { Camera } from './camera.js';
 import { Sound } from './sound.js';
 import { tr } from './words.js';
+import { rysuj } from './styl.js';
 
 const query = new URLSearchParams(location.search), V = (...a) => new THREE.Vector3(...a);
 const LABEL = { walls: 'Ściany budynków', containment: 'Obudowa bezpieczeństwa', vessel: 'Zbiornik reaktora', gear: 'Urządzenia', pipes: 'Rury' };
@@ -212,8 +213,8 @@ export class Stage {
     this.fresh = (this.fresh ?? 0) - dt;
     if (this.fresh <= 0) { this.fresh = 0.35; this.ctl = null; if (this.focus) { this.detail = this.info(this.focus.target); if (this.xr.mode) this.card.show(this.detail); } this.news?.(); if (this.xr.mode && (this.tab === 'control' || query.has('pomiar'))) this.panel.draw(); }
     if (this.focus && this.xr.mode) this.card.place(V(...this.focus.at).applyMatrix4(this.plant.root.matrixWorld), V().setFromMatrixPosition(this.renderer.xr.getCamera().matrixWorld), V(0, this.plant.c.box.max.y, 0).applyMatrix4(this.plant.root.matrixWorld).y);
-    if (this.plant.cold) this.plant.warm(() => this.renderer.render(this.scene, this.camera));
-    this.renderer.render(this.scene, this.camera); this.load = { calls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles };
+    if (this.plant.cold) this.plant.warm(() => rysuj(this.renderer, this.scene, this.camera));
+    rysuj(this.renderer, this.scene, this.camera); this.load = { calls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles };
   }
   /** Karta zniknela na chwile, na przyklad gdy przegladarka przenosi obraz na te, do ktorej sa podlaczone gogle: to samo plotno dostaje obrazy od nowa. */
   mend() {

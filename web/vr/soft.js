@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { Shader, tier } from './tier.js';
 import { shared, Light, PLACE, STATE, FINISH } from './look.js';
+import { K } from './styl.js';
 
 // ---- Bryly -----------------------------------------------------------------------------------------------------
 
@@ -146,7 +147,7 @@ void main() {
 /** Prosty odpowiednik materialu swiata: te same liczby, zadnych obrazkow. */
 export function plain(kind, full) {
   // Wykop kladzie wierzcholki tak samo, jak pelny material.
-  const { vertexShader = full.vertexShader, fragmentShader } = PLAIN[kind];
+  const { vertexShader = full.vertexShader, fragmentShader } = K && kind === 'photo' ? { ...PLAIN.photo, fragmentShader: K.cienie.nieboTelefonu(FINISH) } : PLAIN[kind];
   return new Shader({ side: full.side, depthWrite: full.depthWrite, polygonOffset: full.polygonOffset, polygonOffsetFactor: full.polygonOffsetFactor, polygonOffsetUnits: full.polygonOffsetUnits, uniforms: full.uniforms, vertexShader, fragmentShader });
 }
 

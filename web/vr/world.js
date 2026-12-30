@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { Shader, tier } from './tier.js';
 import { shared, base, FINISH, LIGHT } from './look.js';
+import { K } from './styl.js';
 
 const V = (...a) => new THREE.Vector3(...a), deg = Math.PI / 180, step = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 const from = (az, el) => V(Math.cos(az * deg) * Math.cos(el * deg), Math.sin(el * deg), Math.sin(az * deg) * Math.cos(el * deg));
@@ -95,8 +96,9 @@ vec3 local(vec3 P, vec3 N) {
   if (uFire.w > 0.) { vec3 d = uFire.xyz / uUnit - P; float r = length(d) + .01, w = uFire.w / uUnit * 1.6, k = max(1. - r / w, 0.); o += uFireC * k * k * (.35 + .65 * max(dot(N, d / r), 0.)); }
   if (uFlash.r > .002) { vec3 d = uFire.xyz / uUnit - P; o += uFlash * (.4 + .6 * max(N.y, 0.)) / (1. + dot(d, d) / 7000.); } return o;
 }`;
-export const own = o => ({ uDetail: shared.uDetail, uUnit: shared.uUnit, uFire: shared.uFire, uFireC: shared.uFireC, uFlash: shared.uFlash, uNight: posts.night, uPosts: posts.map, uPostA: posts.at, uHaze: posts.haze, uThick: posts.thick, uSun: shared.uSun, uSunC: shared.uSunC, uFill: shared.uFill, uShade: shared.uShade, uShadeM: shared.uShadeM, uTexel: shared.uTexel, uSkyA: shared.uSkyA, uSkyB: shared.uSkyB, uEnv: shared.uEnv, uSkyT: shared.uSkyT, uGround: shared.uGround, uVeil: shared.uVeil, uInv: shared.uInv, ...o });
+export const own = o => ({ uDetail: shared.uDetail, uUnit: shared.uUnit, uFire: shared.uFire, uFireC: shared.uFireC, uFlash: shared.uFlash, uNight: posts.night, uPosts: posts.map, uPostA: posts.at, uHaze: posts.haze, uThick: posts.thick, uSun: shared.uSun, uSunC: shared.uSunC, uFill: shared.uFill, uShade: shared.uShade, uShadeM: shared.uShadeM, uTexel: shared.uTexel, uSkyA: shared.uSkyA, uSkyB: shared.uSkyB, uEnv: shared.uEnv, uSkyT: shared.uSkyT, uGround: shared.uGround, uVeil: shared.uVeil, uInv: shared.uInv, ...K?.uniforms, ...o });
 const posts = { night: { value: 0 }, haze: { value: new THREE.Color(0, 0, 0) }, thick: { value: 3800 }, at: { value: new THREE.Vector4(0, 0, 0, 0) }, map: { value: null } };
+if (K) { K.pory(TIMES); Object.assign(K.latarnie, { uNight: posts.night, uPosts: posts.map, uPostA: posts.at }); }
 /** Swiatlo latarni policzone raz na mapie placu: czerwony kanal to grunt, zielony to rzeczy, ktore stoja (drzewa, plot). */
 function lampMap(list) {
   const old = posts.map.value; posts.at.value.set(1e6, 1e6, 0, 0); const n = 192, d = new Uint16Array(4 * n * n), H = THREE.DataUtils.toHalfFloat;
@@ -111,7 +113,7 @@ export const EYE = 'uniform mat4 uInv; uniform float uUnit; varying vec3 vP, vEy
 // ---- Niebo ------------------------------------------------------------------------------------------------------
 
 const skyMaterial = () => new Shader({ side: THREE.DoubleSide, depthWrite: false, uniforms: own({ uStars: { value: 0 }, uPlace: { value: 0 }, uTime: shared.uTime }), vertexShader: /* glsl */`
-varying vec3 vD; void main() { vD = position; vec4 p = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.); gl_Position = p.xyww; }`, fragmentShader: /* glsl */`
+varying vec3 vD; void main() { vD = position; vec4 p = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.); gl_Position = p.xyww; }`, fragmentShader: (K ? K.cienie.niebo : f => f)(/* glsl */`
 ${HEAD}
 uniform float uStars, uTime; uniform int uPlace; varying vec3 vD;
 float hash(vec3 p) { p = fract(p * vec3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
@@ -156,12 +158,12 @@ void main() {
   c += (hash(vec3(gl_FragCoord.xy, 3.)) - .5) * (.0035 + c * .012);
   gl_FragColor = vec4(max(c, 0.), 1.);
   ${FINISH}
-}` });
+}`) });
 
 // ---- Teren ------------------------------------------------------------------------------------------------------
 
 const landMaterial = u => new Shader({ polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2, uniforms: own({ uMap: { value: files.mapa }, uGrass: { value: files.trawa }, uMeadow: { value: files.laka }, uFine: { value: Math.log2(shared.uDetail.value?.image?.width ?? 1024) }, ...u }), vertexShader: /* glsl */`
-${EYE} varying vec3 vN; void main() { vP = position; vN = normal; vEye = eye(); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`, fragmentShader: /* glsl */`
+${EYE} varying vec3 vN; void main() { vP = position; vN = normal; vEye = eye(); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`, fragmentShader: K ? K.cienie.ziemia(HEAD, FINISH, REACH) : /* glsl */`
 ${HEAD}
 uniform sampler2D uMap, uGrass, uMeadow, uPlan; uniform vec4 uPit[4]; uniform float uDig, uSize, uSmooth, uFine, uSheet; uniform vec4 uScorch; varying vec3 vP, vN, vEye;
 float roadZ(float x) { float a = abs(x), k = smoothstep(170., 900., a); return 96. + k * (110. * sin(x / 720.) + 40. * sin(x / 310.)); }
@@ -201,7 +203,7 @@ void main() {
 /** Wykop pod przecietym budynkiem: plyta fundamentowa, chudy beton i warstwy gruntu na czole ciecia. */
 const pitMaterial = u => new Shader({ side: THREE.DoubleSide, uniforms: own({ ...u, uCut: shared.uCut }), vertexShader: /* glsl */`
 ${EYE} uniform float uDig; uniform vec4 uPit[4]; attribute vec2 aSide; varying vec3 vN; varying float vI;
-void main() { vec3 P = position; int i = int(aSide.y + .5); float back = max(uDig, uPit[i].w); P.z = P.z > .5 ? uPit[i].z : min(back, uPit[i].z); vN = normal; vI = aSide.x; vP = P / uUnit; vP.y = position.y / uUnit; vEye = eye(); gl_Position = uDig > uPit[i].z ? vec4(2., 2., 2., 1.) : projectionMatrix * modelViewMatrix * vec4(vP, 1.); }`, fragmentShader: /* glsl */`
+void main() { vec3 P = position; int i = int(aSide.y + .5); float back = max(uDig, uPit[i].w); P.z = P.z > .5 ? uPit[i].z : min(back, uPit[i].z); vN = normal; vI = aSide.x; vP = P / uUnit; vP.y = position.y / uUnit; vEye = eye(); gl_Position = uDig > uPit[i].z ? vec4(2., 2., 2., 1.) : projectionMatrix * modelViewMatrix * vec4(vP, 1.); }`, fragmentShader: K ? K.cienie.wykop(HEAD, FINISH) : /* glsl */`
 ${HEAD}
 uniform vec4 uPit[4]; uniform float uDig, uDeep; varying vec3 vP, vN, vEye; varying float vI;
 void main() {
@@ -232,10 +234,10 @@ vec3 grow(vec3 F, out float row) {
   vUv = vec2((float(k) + .5 + q.x * side * .995) / 8., 1. - (row + .5 - q.y * .995) / 4.); vR = R * side; vU = U; vF = F; vTint = uTint[k] * (.80 + .42 * fract(aKind.w * 7.3 + .5)) * mix(vec3(1.), vec3(1.12, 1.02, .82), fract(aKind.w * 3.1 + .7)); vH = q.y + .5; vIn = aKind.z;
   return aTree.xyz + vec3(0., h * .5 - h * .035, 0.) + R * q.x * h * uShape[k].x * 1.05 + U * q.y * h * 1.05;
 }`;
-const woodMaterial = shapes => new Shader({ side: THREE.DoubleSide, alphaToCoverage: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.ZeroFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor, uniforms: own({ uTrees: { value: files.drzewa }, uTreesN: { value: files['drzewa-n'] }, uCount: { value: 0 }, ...shapes }), vertexShader: /* glsl */`
+const woodMaterial = shapes => new Shader({ side: THREE.DoubleSide, alphaToCoverage: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.ZeroFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor, uniforms: own({ uTrees: { value: files.drzewa }, uTreesN: { value: files['drzewa-n'] }, uCount: { value: 0 }, ...shapes }), vertexShader: K ? K.cienie.drzewo(EYE) : /* glsl */`
 ${EYE} ${WOOD}
 // Cien drzewa rzuca jego plaski obrazek, wiec korona pyta o cien tuz przed nim, a nie w srodku: inaczej dzielilaby ja prosta kreska.
-uniform vec3 uSun; varying vec3 vC; void main() { vEye = eye(); vec3 c = aTree.xyz + vec3(0., aTree.w * .5, 0.), F = normalize(vEye - c); float row; vP = grow(F, row); vC = c + uSun * aTree.w * .5; gl_Position = projectionMatrix * modelViewMatrix * vec4(vP, 1.); }`, fragmentShader: /* glsl */`
+uniform vec3 uSun; varying vec3 vC; void main() { vEye = eye(); vec3 c = aTree.xyz + vec3(0., aTree.w * .5, 0.), F = normalize(vEye - c); float row; vP = grow(F, row); vC = c + uSun * aTree.w * .5; gl_Position = projectionMatrix * modelViewMatrix * vec4(vP, 1.); }`, fragmentShader: K ? K.cienie.las(HEAD, FINISH) : /* glsl */`
 ${HEAD}
 uniform sampler2D uTrees, uTreesN; varying vec2 vUv; varying vec3 vP, vEye, vTint, vR, vU, vF, vC; varying float vH, vIn;
 void main() {
@@ -257,7 +259,7 @@ void main() {
 
 // ---- Woda, slupy, plot ------------------------------------------------------------------------------------------
 
-const waterMaterial = () => new Shader({ uniforms: own({ uTime: shared.uTime }), vertexShader: `${EYE} void main() { vP = position; vEye = eye(); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`, fragmentShader: /* glsl */`
+const waterMaterial = () => new Shader({ uniforms: own({ uTime: shared.uTime }), vertexShader: `${EYE} void main() { vP = position; vEye = eye(); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`, fragmentShader: K ? K.cienie.rzeka(HEAD, FINISH) : /* glsl */`
 ${HEAD}
 uniform float uTime; varying vec3 vP, vEye;
 float ripple(vec2 q) { return texture(uDetail, vec3(q / 19. + uTime * vec2(.010, .004), 13.)).a * .6 + texture(uDetail, vec3(q.yx / 7.3 - uTime * vec2(.013, .008), 13.)).b * .4; }
@@ -275,12 +277,12 @@ varying vec3 vP, vN, vC, vEye;
 void main() { vec3 N = normalize(vN), V = vEye - vP; bool lamp = vC.r > 1.5; vec3 c = lamp ? vec3(.05, .06, .07) : vC; vec3 o = c * (uSunC * max(dot(N, uSun), 0.) * .3183 * shade(vP * uUnit, N) + uFill * (.8 + .2 * N.y) + local(vP, N) * .5); if (lamp) o += vec3(1.5, .95, .45) * uNight * step(2.5, vC.r) + heaven(reflect(-normalize(V), N), 4.) * .25; gl_FragColor = vec4(mist(o, -V, length(V)), 1.);
   ${FINISH}
 }` });
-const meshMaterial = () => new Shader({ side: THREE.DoubleSide, transparent: true, depthWrite: false, uniforms: own({}), vertexShader: `${EYE} varying vec2 vUv; void main() { vP = position; vUv = uv; vEye = eye(); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`, fragmentShader: /* glsl */`
+const meshMaterial = () => new Shader({ side: THREE.DoubleSide, transparent: true, depthWrite: false, uniforms: own({}), vertexShader: `${EYE} varying vec2 vUv; void main() { vP = position; vUv = uv; vEye = eye(); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`, fragmentShader: (K ? K.cienie.plot : f => f)(/* glsl */`
 ${HEAD}
 varying vec3 vP, vEye; varying vec2 vUv;
 void main() { vec2 q = mat2(.7071, .7071, -.7071, .7071) * vUv / .06, w = fwidth(q); float s = max(w.x, w.y), r = .07; vec2 l = abs(fract(q) - .5); float a = max(smoothstep(.5 - r - s, .5 - r, l.x), smoothstep(.5 - r - s, .5 - r, l.y)); a = mix(a * .9, .20, smoothstep(.35, 1.1, s)); vec3 V = vEye - vP; vec3 o = vec3(.34, .36, .36) * (uSunC * .20 * shade(vP * uUnit, vec3(0.)) + uFill + local(vP, vec3(0., 1., 0.)) * .4); gl_FragColor = vec4(o, a);
   ${FINISH}
-}` });
+}`) });
 
 /** Proste bryly swiata w metrach: slupy, domy, przewody. */
 class Shapes {
@@ -323,8 +325,8 @@ export class World {
     this.fence = new THREE.Mesh(new THREE.BufferGeometry(), meshMaterial()); this.fence.renderOrder = 6;
     const shapes = { uShape: { value: TREES.map(t => new THREE.Vector4(t[0], t[1], 0, 0)) }, uTint: { value: TREES.map(t => V(...t[2])) } };
     this.wood = new THREE.Mesh(new THREE.InstancedBufferGeometry(), woodMaterial(shapes));
-    this.shade = new Shader({ side: THREE.DoubleSide, uniforms: { uTrees: { value: files.drzewa }, uUnit: shared.uUnit, uSun: shared.uSun, uView: { value: new THREE.Matrix4() }, ...shapes }, vertexShader: `uniform float uUnit; uniform vec3 uSun; uniform mat4 uView; ${WOOD}
-void main() { float row; vec3 P = grow(uSun, row); gl_Position = uView * vec4(P * uUnit, 1.); }`, fragmentShader: 'uniform sampler2D uTrees; varying vec2 vUv; void main() { if (texture2D(uTrees, vUv).a < .45) discard; gl_FragColor = vec4(1.); }' });
+    this.shade = new Shader({ side: THREE.DoubleSide, uniforms: { uTrees: { value: files.drzewa }, uUnit: shared.uUnit, uSun: shared.uSun, uView: { value: new THREE.Matrix4() }, ...shapes }, vertexShader: K ? K.cienie.drzewo('', true) : `uniform float uUnit; uniform vec3 uSun; uniform mat4 uView; ${WOOD}
+void main() { float row; vec3 P = grow(uSun, row); gl_Position = uView * vec4(P * uUnit, 1.); }`, fragmentShader: K ? 'void main() { gl_FragColor = vec4(1.); }' : 'uniform sampler2D uTrees; varying vec2 vUv; void main() { if (texture2D(uTrees, vUv).a < .45) discard; gl_FragColor = vec4(1.); }' });
     this.dark = new THREE.Scene(); this.copse = new THREE.Mesh(this.wood.geometry, this.shade); this.copse.frustumCulled = false; this.dark.add(this.copse);
     this.dry = [this.land, this.slope, this.pit, this.water, this.plain, this.lines, this.fence, this.wood];
     this.deep(); for (const m of [this.sky, ...this.dry]) { m.frustumCulled = false; this.root.add(m); }
@@ -359,14 +361,14 @@ void main() { vec3 V = vEye - vP; float d = length(V); vec2 q = vP.xz; vec4 s = 
     const n = 150, w = [], P = [], N = [], I = []; for (let i = 0; i <= n; i++) { const t = i / n * 2 - 1, a = Math.abs(t); w.push(Math.sign(t) * EDGE * (0.045 * a + 0.955 * a ** 3.6)); }
     for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) { const x = w[i], z = w[j], e = Math.max(2, Math.hypot(x, z) * 0.02), y = G.height(x, z); P.push(x, y - (Math.hypot(x, z) > EDGE * 0.9 ? 60 : 0), z); const q = V(G.height(x - e, z) - G.height(x + e, z), 2 * e, G.height(x, z - e) - G.height(x, z + e)).normalize(); N.push(q.x, q.y, q.z); }
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const a = j * (n + 1) + i; I.push(a, a + n + 1, a + 1, a + 1, a + n + 1, a + n + 2); }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setIndex(I); this.land.geometry.dispose(); this.land.geometry = g;
+    const g = K ? K.teren(G, EDGE) : new THREE.BufferGeometry(); if (!K) { g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setIndex(I); } this.land.geometry.dispose(); this.land.geometry = g;
     this._slope(c, U); this._pits(c); this._plan(c, s, U); this._forest(c, s, U); this._far(c, s, U);
     lampMap(s.posts);
   }
   /** Skarpa pod chlodnia: te same boki, co w makiecie na stole, ale porosniete prawdziwa trawa. */
   _slope(c, U) {
     const h = c.hill, g = new THREE.BufferGeometry(), P = [], N = [];
-    if (h) {
+    if (h && K) K.skarpa(h, U, P, N); else if (h) {
       const { x0, x1, z0, z1, top, sl, right } = h, a = right ? x0 : x0 - sl, b = right ? x1 + sl : x1, put = (...q) => { const u = V().subVectors(q[1], q[0]), n = u.cross(V().subVectors(q[3], q[0])).normalize(); if (n.y < 0) n.negate(); for (const i of [0, 1, 2, 0, 2, 3]) { P.push(q[i].x / U, q[i].y / U, q[i].z / U); N.push(n.x, n.y, n.z); } };
       put(V(x0, top, z1), V(x1, top, z1), V(x1, top, z0), V(x0, top, z0)); put(V(a, 0, z1 + sl), V(b, 0, z1 + sl), V(x1, top, z1), V(x0, top, z1)); put(V(b, 0, z0 - sl), V(a, 0, z0 - sl), V(x0, top, z0), V(x1, top, z0));
       if (right) put(V(b, 0, z1 + sl), V(b, 0, z0 - sl), V(x1, top, z0), V(x1, top, z1)); else put(V(a, 0, z0 - sl), V(a, 0, z1 + sl), V(x0, top, z1), V(x0, top, z0));
@@ -402,7 +404,7 @@ void main() { vec3 V = vEye - vP; float d = length(V); vec2 q = vP.xz; vec4 s = 
     T.sort((a, b) => a.d - b.d); const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]);
     g.setAttribute('aTree', new THREE.InstancedBufferAttribute(new Float32Array(T.flatMap(t => t.a)), 4)); g.setAttribute('aKind', new THREE.InstancedBufferAttribute(new Float32Array(T.flatMap(t => t.k)), 4)); g.instanceCount = T.length;
     // Cien rzucaja tylko drzewa blisko; ich siatka uzywa tych samych buforow.
-    this.wood.geometry.dispose(); this.copse.geometry.dispose(); this.wood.geometry = g; const near = this.copse.geometry = new THREE.InstancedBufferGeometry(); near.setIndex(g.index); Object.assign(near.attributes, g.attributes); near.instanceCount = T.filter(t => t.d < 130).length; this.trees = T.length; this.few(this.sparse);
+    this.wood.geometry.dispose(); this.copse.geometry.dispose(); this.wood.geometry = g; const near = this.copse.geometry = new THREE.InstancedBufferGeometry(); near.setIndex(g.index); Object.assign(near.attributes, g.attributes); near.instanceCount = T.filter(t => t.d < 130).length; this.trees = T.length; if (K) { g.dispose(); [this.wood.geometry, this.copse.geometry] = K.drzewa(this.las ??= { mesh: this.wood }, T); } this.few(this.sparse);
   }
   /** To, co widac z daleka: linia wysokiego napiecia, dom przy domu za lasem i siatka plotu. */
   _far(c, s, U) {
@@ -428,7 +430,7 @@ void main() { vec3 V = vEye - vP; float d = length(V); vec2 q = vP.xz; vec4 s = 
     }
     const { storm } = this, t = this.gale && storm && this.kind === 'land' ? storm.dull(clear, this.gale) : clear, fresh = !this.now, k = fresh ? 1 : 1 - Math.exp(-dt * 2.2), n = this.now ??= { sun: t.sun.clone(), v: {} }, mix = (name, to) => { const a = n.v[name]; if (fresh || !a) return n.v[name] = [...to]; let far = 0; to.forEach((b, i) => { a[i] += (b - a[i]) * k; far = Math.max(far, Math.abs(b - a[i])); }); if (far > 1e-3) this.moving = true; return a; };
     const was = shared.uSun.value.clone(); n.sun.lerp(t.sun, k).normalize(); if (n.sun.distanceTo(t.sun) > 2e-3) this.moving = true; else n.sun.copy(t.sun);
-    Object.assign(base, { sun: mix('light', t.light), fill: mix('fill', t.fill), amb: mix('amb', t.amb), lamps: mix('lamps', [t.lamps])[0], table: false }); shared.uSun.value.copy(n.sun); const e = mix('env', [t.mix, t.gain, t.stars, t.posts, t.show]);
+    Object.assign(base, { sun: mix('light', t.light), fill: mix('fill', t.fill), amb: mix('amb', t.amb), lamps: mix('lamps', [t.lamps])[0], table: false }); shared.uSun.value.copy(n.sun); if (K?.niebo(this.key, k)) this.moving = true; const e = mix('env', [t.mix, t.gain, t.stars, t.posts, t.show]);
     shared.uEnv.value.set(e[0], 0.2369, e[1], 1); shared.uSkyT.value.setRGB(...mix('tint', t.tint)); shared.uGround.value.setRGB(...mix('ground', t.ground)); posts.haze.value.setRGB(...mix('haze', t.haze ?? [0, 0, 0])); this.sky.material.uniforms.uStars.value = e[2]; posts.night.value = e[3]; this.renderer.toneMappingExposure = e[4];
     posts.thick.value = 3800 - 2750 * (storm?.v ?? 0);
     if (storm?.flash > 0.002) { const f = storm.flash * (0.35 + Math.min(1, 2 * base.fill[1])); base.fill = base.fill.map((v, i) => v + f * [0.62, 0.72, 0.95][i]); posts.haze.value.r += 0.10 * f; posts.haze.value.g += 0.12 * f; posts.haze.value.b += 0.17 * f; this.moving = true; } // Blyskawica rozjasnia cala okolice.
@@ -446,7 +448,7 @@ void main() { vec3 V = vEye - vP; float d = length(V); vec2 q = vP.xz; vec4 s = 
     import('./storm.js').then(({ Storm, dull }) => { const s = this.storm = new Storm(this); s.dull = dull; s.grid = true; this.root.add(s.root); this.moving = true; }).catch(e => console.error(e));
   }
   /** W goglach dwoje oczu rysuje las osobno, wiec stoi w nim tylko blizsza czesc drzew; dal ma barwe lasu z mapy. */
-  few(v) { this.sparse = v; this.wood.geometry.instanceCount = v ? Math.min(this.trees, 5200) : this.trees; }
+  few(v) { this.sparse = v; if (K) return K.przerzedz(this.las ?? {}, v); this.wood.geometry.instanceCount = v ? Math.min(this.trees, 5200) : this.trees; }
   /** Wykop idzie za plaszczyzna ciecia; gdy cos przed nia stoi cale, ziemia zostaje. */
   dig(z) { this.u.uDig.value = z; }
   /** Najnizsze miejsce dla kamery, w metrach. */

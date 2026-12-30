@@ -45,6 +45,7 @@ export class Wyrwa {
   constructor(pokoj, o, zaraz = true) { this.pokoj = pokoj; this.czesci = []; this.otwarta = false; this.praca = this._tnij(o); if (zaraz) this.krok(1e9); }
   krok(ms) { if (this.praca && popchnij(this.praca, ms)) this.praca = null; return !this.praca; }
   *_tnij(o) {
+    if (this.pokoj.styl && o.gnij) { const { gnij } = o; o = { ...o, gnij: (p, f, n) => { const a = p.clone(), k = jest(1.7 - 1.7 * f); return k ? a.lerp(gnij(p, f, n) ?? p, k) : a; } }; } // Duze scianki low-poly: dalej od dziury nic sie nie rusza, bo obok niedzielonego trojkata powstalaby szpara.
     const { pokoj } = this, box = new THREE.Box3(V(...o.lo), V(...o.hi)), t = new THREE.Box3(), a = V(); let naj = 0;
     for (const m of pokoj.siatki) {
       const g = m.geometry, I = g.index.array, P = g.attributes.position.array, B = g.attributes.aBarwa.array, zdejmij = [], tnie = []; for (const q of m.userData.list) {

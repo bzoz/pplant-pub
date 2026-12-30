@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { Shader } from './tier.js';
 import { FINISH } from './look.js';
+import { K } from './styl.js';
 import { own, HEAD, EYE, random, TOWN } from './world.js';
 
 /** Ile miasto ma dzielnic (`STREETS` w src/island.rs) i jak szeroka jest kazda, w metrach. */
@@ -12,7 +13,7 @@ export class Town {
   constructor(world) {
     this.world = world; this.power = 1; this.root = new THREE.Group(); const p = this.uPower = { value: new Float32Array(PARTS).fill(1) }, u = own({ uPower: p });
     const glsl = `uniform float uPower[${PARTS}]; varying float vPow;`;
-    this.blocks = new THREE.Mesh(new THREE.BufferGeometry(), new Shader({ vertexColors: true, uniforms: u, vertexShader: `${EYE} ${glsl} attribute vec4 aWall; varying vec3 vN, vC; varying vec4 vW; void main() { vP = position; vN = normal; vC = color; vW = vec4(aWall.xyz, 0.); vPow = uPower[int(aWall.w + .5)]; vEye = eye(); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`, fragmentShader: /* glsl */`
+    this.blocks = new THREE.Mesh(new THREE.BufferGeometry(), new Shader({ vertexColors: true, uniforms: u, vertexShader: `${EYE} ${glsl} attribute vec4 aWall; varying vec3 vN, vC; varying vec4 vW; void main() { vP = position; vN = normal; vC = color; vW = vec4(aWall.xyz, 0.); vPow = uPower[int(aWall.w + .5)]; vEye = eye(); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`, fragmentShader: (K ? K.cienie.miasto : f => f)(/* glsl */`
 ${HEAD}
 ${glsl} varying vec3 vP, vN, vC, vEye; varying vec4 vW;
 float los(vec2 p) { return fract(sin(dot(p, vec2(12.99, 78.23))) * 43758.5); }
@@ -25,7 +26,7 @@ void main() {
   vec3 o = c * (uSunC * max(dot(N, uSun), 0.) * .3183 + uFill * (.8 + .2 * N.y)) + c * vec3(.30, .19, .09) * uNight * vPow * exp(-max(vW.y, 0.) / 9.) + lit * uNight * vPow * .85;
   gl_FragColor = vec4(mist(o, -V, d), 1.);
   ${FINISH}
-}` }));
+}`) }));
     const dot = `varying vec3 vC; varying float vA; void main() { float r = length(gl_PointCoord - .5) * 2.; gl_FragColor = vec4(vC * vA * exp(-r * r * 3.2) * smoothstep(1., .7, r), 0.); ${FINISH} }`;
     this.lamps = new THREE.Points(new THREE.BufferGeometry(), new Shader({ transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, uniforms: u, vertexShader: `${EYE} uniform float uNight; uniform float uPower[${PARTS}]; attribute vec4 aLamp; varying vec3 vC; varying float vA; void main() { vP = position; vEye = eye(); float d = distance(vP, vEye); vC = aLamp.y > .5 ? vec3(1.3, .10, .05) : mix(vec3(1.5, .80, .28), vec3(1.05, 1.05, 1.0), aLamp.z); vA = uNight * (aLamp.y > .5 ? 1. : uPower[int(aLamp.x + .5)]) * exp(-d / 5200.); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); gl_PointSize = clamp(projectionMatrix[1][1] * 2600. / d * (1. + aLamp.w), 1.6, 7.); if (vA < .01) gl_Position = vec4(2., 2., 2., 1.); }`, fragmentShader: dot }));
     // Luna nad miastem: poswiata na niebie, osobna dla kazdej dzielnicy.
