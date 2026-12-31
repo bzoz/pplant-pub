@@ -101,11 +101,11 @@ Zakładka **Sterowanie** jest taka sama na ekranie i w goglach: SCRAM, moc zadan
 | Przycisk | Gdzie | Co widać |
 |---|---|---|
 | SCRAM | wszędzie poza rakietą | pręty wchodzą, rdzeń gaśnie do ciepła powyłączeniowego |
-| Pęka rura przy reaktorze | PWR, CANDU, okręt | strumień pary i wody, mgła w obudowie, woda na dnie |
+| Pęka rura przy reaktorze | PWR, CANDU, okręt | strumień pary i wody, mgła w obudowie, woda zbiera się na dnie; w PWR dno jest przedtem suche |
 | Pęka rura parowa | z turbiną | strumień pary, kłęby pod dachem hali albo w obudowie i słupy z wentylatorów na dachu; im większy wyciek, tym więcej |
 | Pęka rura basenu | basen | woda ucieka z basenu |
 | Zawór bezpieczeństwa | BWR | bąble w wodzie na dnie obudowy |
-| Three Mile Island | PWR | zawór stabilizatora się zacina, woda ucieka, rdzeń się odsłania |
+| Three Mile Island | PWR | zawór stabilizatora się zacina, zbiornik zrzutowy wrze, po ok. 2 min pęka jego membrana i para idzie do obudowy, woda ucieka, rdzeń się odsłania |
 | Brak prądu | wszędzie | światła gasną, pompy stają, po kilku sekundach rusza diesel |
 | Topi się rdzeń | duże reaktory wodne | odsłonięty rdzeń, stop na dnie zbiornika, potem na betonie |
 | Fukushima | BWR, PWR | trzęsienie, fala z daleka zalewa całą okolicę, brak prądu, stopienie, wybuch wodoru |
@@ -220,8 +220,9 @@ Własny projekt gracza dostaje sale według rodzaju reaktora, a ich wielkość w
 | M | lista miejsc do skoku |
 | Esc | puszcza mysz, a drugi raz wychodzi |
 | dotyk | przeciąganie rozgląda, stuknięcie w podłogę prowadzi w to miejsce |
-| gogle: spust albo gałka w przód | łuk teleportu |
+| gogle: spust | łuk teleportu; gdy płynny ruch jest wyłączony, także lewa gałka w przód |
 | gogle: lewa gałka | płynny ruch, wciśnięta: bieg; można go wyłączyć |
+| gogle: prawa gałka w przód i w tył | podnosi i opuszcza oczy, od 0,5 do 3 m nad podłogą; gra pamięta wysokość, więc można chodzić na siedząco |
 | gogle: prawa gałka w bok | płynny obrót; na tablicy z miejscami można włączyć zamiast niego skok o 30° |
 | gogle: palec albo koniec kontrolera | naciska przyrządy w nastawni |
 | gogle: B albo Y | tablica z miejscami i ustawieniami |
@@ -271,12 +272,18 @@ RBMK, BWR, CANDU, HTR  [ nastawnia ]
 
 Od wersji 0.4.4 domyślnie, ale tylko w PWR i RBMK z halą paliwa (basen i suwnica); reszta elektrowni, a także PWR i RBMK po wyłączeniu hali, ma osobne sale. Schemat 2D, widok z zewnątrz i spacer pokazują tu te same urządzenia w tych samych miejscach, w tych samych barwach i w tej samej chwili, także przy wymianie paliwa. Gdy schemat kłóci się z prawdziwą elektrownią, wygrywa schemat.
 
-- **Wszystko jest całe i zamknięte.** W spacerze nie ma przekrojów. Miejsce poznaje się po rurach w barwach ze schematu ze strzałkami przepływu, po napisach, wodowskazach i tablicach z liczbami z modelu. Wnętrze widać tylko tam, gdzie naprawdę jest otwarte: basen z góry, szyb przy wymianie paliwa, dziury po awarii.
+- **Wszystko jest całe i zamknięte.** W spacerze nie ma przekrojów. Miejsce poznaje się po rurach w barwach ze schematu, po ich tabliczkach i przepływomierzach, po napisach, wodowskazach i tablicach z liczbami z modelu. Wnętrze widać tylko tam, gdzie naprawdę jest otwarte: basen z góry, szyb przy wymianie paliwa, dziury po awarii.
 - **Dokąd można wejść.** PWR: cztery poziomy w obudowie, pokrywa reaktora, góra wytwornicy i stabilizatora, brzeg basenu, dostawa paliwa, hala turbin z galerią przy skraplaczu. RBMK: podłoga hali z napędami prętów, brzeg basenu, wtrysk, dach nad walczakiem, pokój walczaka i pompy, hala turbin. W obu: wnętrze chłodni kominowej i nastawnia, która jest dotychczasową salą.
+- **Rury są podpisane tak jak w prawdziwej elektrowni.** Na opaskach wisi tabliczka: co płynie, dokąd albo skąd, i mała strzałka kierunku. Nazwy są te same co na schemacie. Na głównych rurach stoi przepływomierz: tarcza ze wskazówką, szkiełko z wirnikiem, liczba kg/s z modelu i słowo „płynie”, „stoi” albo „wstecz”. Gdy z żadnego pomostu nie dałoby się go odczytać na rurze, stoi obok na stojaku, połączony z nią rurką.
+  - **Miejsca dobierają się same** (`opisy.js`) z punktów, nazw i ról rur w modelu. Kandydaci leżą na prostych odcinkach, a promienie od oczu gracza mówią, z którego miejsca na liście i z którego pomostu widać całą nazwę. Płyta nie wchodzi w nic, nie zasłania istniejących tablic i omija przyciski na ekranie. Gdy przeszkadza słup, odsuwa się w bok albo przed niego na dłuższych ramionach. Po zmianie trasy rury nic nie trzeba poprawiać.
+  - **Po zatrzymaniu pomp** wskazówka spada, a wirnik staje. W obiegu reaktora zwalnia tylko do obiegu naturalnego (PWR 12%, RBMK 25%), bo tyle zostaje w modelu.
+  - **Bez wskaźnika, z samą tabliczką** są rury, dla których model nie liczy kilogramów na sekundę: rura stabilizatora, zrzut pary do wody, a w RBMK także rura za pompą i rurki kanałów.
+- **Zbiornik zrzutowy** leży w PWR na suchej podłodze obudowy, pod najniższym pomostem, i ma własne miejsce na liście. Tablica na barierce pokazuje jego temperaturę, ciśnienie i stan membrany, a lampka na wierzchu świeci na zielono, na żółto (gorąca woda) albo na czerwono (membrana pękła). Po pęknięciu z króćca bije para. Pomost na górze stabilizatora kończy się przed rurą zrzutową.
 - **Chłodnia** jest na schemacie dużo mniejsza niż w rzeczywistości, więc w środku ma własną skalę: za drzwiami śluzy komin robi się cztery razy większy, do 90 m. Pierwszy krok stawia przy drzwiach, skąd widać naraz basen, pomost w snopie światła i wylot; kąt widzenia jest tu szerszy niż w innych miejscach. W goglach nikt nie pochyla głowy za gracza, więc wylot pokazuje się dopiero, gdy sam spojrzy w górę.
   - **Woda i para** zależą od modelu: ulewa pada, dopóki płynie obieg, a pary jest tyle, ile ciepła oddaje chłodnia. Po wyłączeniu reaktora para znika i widać komin aż po wylot. Szum ulewy jest tak głośny jak turbina w swojej hali.
   - **Zraszacz wisi nisko**, 10 m nad pomostem, a wyżej komin jest pusty, jak w prawdziwej chłodni. Na schemacie i w przekroju rury zraszające są wyżej, na wysokości wlotu; w środku tych rur nie widać (`Solid.osobno`), a ciepła woda schodzi od wlotu rurą po ścianie. Nad pomostem nic nie pada i nic nie zasłania wylotu.
   - **Skalę** dają drabina z koszem i lampą co 9 m, galeria z drzwiami i człowiekiem oraz ptaki pod wylotem.
+- **Pomost pod dachem** (`pomost-gorny.js`) biegnie wzdłuż całej elektrowni, od końca hali paliwa nad basenem i reaktorem, przez drzwi w ścianie, do końca hali turbin. Wchodzi się schodami przy basenie albo drabiną z poziomu turbiny. Na liście **Miejsca** są trzy punkty: nad basenem, nad reaktorem (w PWR nad obudową) i nad turbiną. W PWR hala turbin jest niższa, więc przed drzwiami są schodki w dół. Gdy we własnym projekcie pod dachem nie ma na pomost miejsca, nie powstaje.
 - **Drabiny**: W i S albo jedno stuknięcie. Skacząc po liście **Miejsca** można je ominąć.
 - **Turbina, generator i skraplacz** na liście **Miejsca** stawiają z boku, żeby było widać całą maszynę. Skraplacz ogląda się z poziomu pod nim, z tylnego rogu hali.
 - **Wybuch** wyrzuca gracza na dwór, gdy budynek już leci, a ruiny ogląda się stamtąd. Kto stoi wtedy w chłodni, zostaje w niej.
@@ -284,10 +291,11 @@ Od wersji 0.4.4 domyślnie, ale tylko w PWR i RBMK z halą paliwa (basen i suwni
 | Plik | Rola |
 |---|---|
 | `zgodnie.js` | jeden przełącznik: `DOMYSLNIE` włącza to wszystkim, `TYPY` mówi, którym elektrowniom |
-| `uklad.js`, `uklad-rbmk.js`, `chlodnia.js` | gdzie stoją pomosty, schody, drabiny, drzwi i tablice: obudowa PWR i hala turbin, blok RBMK, chłodnia |
+| `uklad.js`, `uklad-rbmk.js`, `pomost-gorny.js`, `chlodnia.js` | gdzie stoją pomosty, schody, drabiny, drzwi i tablice: obudowa PWR i hala turbin, blok RBMK, pomost pod dachem, chłodnia |
 | `komin.js` | wnętrze chłodni: beton, światło z wylotu, woda, ulewa, para i ptaki, każde z własnym tanim shaderem |
 | `pomosty.js` | z czego się składają oraz mury, od których gracz się odbija; powstają z samej geometrii |
-| `otuliny.js`, `szczegoly.js` | rury w barwie tego, co w nich płynie, wodowskazy i kontrolki; podpory, korytka, lampy, gaśnice |
+| `otuliny.js`, `szczegoly.js` | rury w barwie tego, co w nich płynie, wodowskazy i kontrolki, ruch wskazówek i wirników; podpory, korytka, lampy, gaśnice |
+| `opisy.js` | tabliczki i przepływomierze na rurach oraz dobór ich miejsc |
 | `paliwo.js` | hala paliwa jak na schemacie: basen, stojaki, suwnica albo maszyna, pojemniki, dostawa i plac |
 | `wnetrza/model.js`, `wnetrza/wskazniki.js` | chodzenie po modelu, miejsca, tablice z liczbami |
 
@@ -381,7 +389,8 @@ To dodatek: bez nich strona o nich nie wspomina. Gdy przeglądarka zgłasza gogl
 | spust | na elemencie pokazuje liczby, na panelu naciska |
 | dotknięcie panelu palcem albo końcem kontrolera | naciska |
 | żółta gałka przy elektrowni | przesuwa miejsce cięcia |
-| gałka kontrolera | obraca i powiększa elektrownię |
+| lewa gałka kontrolera | obraca i powiększa elektrownię |
+| prawa gałka kontrolera | obraca, a w przód i w tył zmienia wysokość oczu |
 | A albo X | przywołuje panel |
 | B albo Y | przywraca położenie |
 | szczypnięcie gołą dłonią | to samo co chwyt, a krótkie to samo co spust |
@@ -394,7 +403,7 @@ Strona nie potrzebuje node ani kroku pakowania. three.js r180 leży w `web/vr/li
 
 | Plik | Rola |
 |---|---|
-| `src/vr.rs`, `src/bin/vr.rs` | model z gry jako osobny program wasm: lista projektów, wczytanie, krok, sterowanie, awarie, układ (JSON) i stan (jedna tablica f32) |
+| `src/vr.rs`, `src/bin/vr.rs` | model z gry jako osobny program wasm: lista projektów, wczytanie, krok, sterowanie, awarie, układ (JSON) i stan (jedna tablica f32). Zbiornik zrzutowy PWR nie jest elementem projektu, ale w układzie jest jak element (`quench`), a jego osiem liczb leży na końcu wspólnych (92–99). Na samym końcu tablicy, za halą paliwa, leży przepływ w kg/s: obieg reaktora i każda rura po kolei; układ podaje przy rurze miejsce (`flow`, `null` bez liczby) i wartość przy pełnej mocy (`top`) |
 | `web/vr/build.js`, `parts.js`, `site.js` | elektrownia z projektu: budynki, rury, urządzenia, teren |
 | `solid.js` | bryły: obrotowe, pudła, rury z łukami; wszystkie zamknięte |
 | `look.js` | materiał, światło, cienie, cięcie |
@@ -416,7 +425,7 @@ Strona nie potrzebuje node ani kroku pakowania. three.js r180 leży w `web/vr/li
 | `diag.js`, `gauge.js` | `?diagnoza`: dane na ekranie i miernik pamięci grafiki |
 | `stage.js` | scena wspólna dla strony i gry: elektrownia, świat, kamera, klatka |
 | `sterownia.js`, `sterownia/` | nastawnie do chodzenia: bryły, przyrządy, okienka alarmowe, ekrany i policzone światło |
-| `zgodnie.js`, `uklad.js`, `uklad-rbmk.js`, `chlodnia.js`, `komin.js`, `pomosty.js`, `otuliny.js`, `szczegoly.js`, `paliwo.js` | PWR i RBMK jak na schemacie i spacer po tym samym modelu |
+| `zgodnie.js`, `uklad.js`, `uklad-rbmk.js`, `chlodnia.js`, `komin.js`, `pomosty.js`, `otuliny.js`, `opisy.js`, `szczegoly.js`, `paliwo.js` | PWR i RBMK jak na schemacie i spacer po tym samym modelu |
 | `walk.js`, `wnetrza/` | spacer: sale, chodzenie, drzwi, skutki awarii od środka, gogle w środku |
 | `town.js`, `storm.js`, `shelter.js` | miasto za rzeką z prądem albo bez, burza (wczytywana dopiero, gdy nadchodzi), wyposażenie obudowy |
 | `main.js`, `words.js` | strona do oglądania, angielskie napisy |

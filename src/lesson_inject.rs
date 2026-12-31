@@ -153,7 +153,7 @@ fn thrift(r: &Run) -> Vec<(&'static str, String)> {
 /// Ile ubylo ze zbiornika i ile przybylo na dnie obudowy.
 fn floor(r: &Run) -> Vec<(&'static str, String)> {
     let p = &r.plant;
-    vec![("Zapas wody", tons(stock(p))), ("Przybyło na dnie obudowy", tons((p.pool_mass - p.spec.sump).max(0.0))), core(r)]
+    vec![("Zapas wody", tons(stock(p))), ("Przybyło na dnie obudowy", tons(p.spilt())), core(r)]
 }
 /// Pompa siega juz po wode z dna obudowy.
 fn turned(p: &Plant) -> Option<f64> {

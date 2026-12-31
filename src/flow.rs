@@ -14,7 +14,7 @@ pub const SHEET: [usize; 2] = [2048, 512];
 const MOST: f32 = if cfg!(target_arch = "wasm32") { 60_000.0 } else { 90_000.0 };
 
 pub type Key = (u32, u8);
-/// Basen pod reaktorem RBMK jest drugim naczyniem tego samego elementu: ma numer liczony od gory.
+/// Basen pod reaktorem RBMK i zbiornik zrzutowy PWR sa drugim naczyniem tego samego elementu: maja numer liczony od gory.
 pub const BATH: u32 = u32::MAX / 2;
 
 /// Pasek rury: ile jego dlugosci lezy przed przylaczem, dlugosc samej rury i czy obraz jest odwrocony.
@@ -293,7 +293,8 @@ impl Sight<'_> {
         let look = |start: bool| {
             let Some((e, i)) = self.far(c, start).and_then(|e| Some((e, self.plan.item(e.0)?))) else { return (DRY, 0.0) };
             match i.kind {
-                Containment => (pond(i, self.plan, p), ((p.pool - 25.0) / 90.0).clamp(0.0, 1.0) as f32),
+                // Koniec rury zrzutowej: w PWR stoi w zbiorniku, a gdzie indziej w basenie na dnie.
+                Containment => crate::scene::tub(self.plan, self.check).map_or_else(|| (pond(i, self.plan, p), ((p.pool - 25.0) / 90.0).clamp(0.0, 1.0) as f32), |c| (c.brim(&p.quench), crate::scene::tub::chill(&p.quench))),
                 // Do rury, ktora bierze pare znad lustra, woda wlewa sie dopiero gora.
                 Vessel if !self.is_primary(e) => (self.level(e), warmth(p.water_t())),
                 Boiler if !self.is_primary(e) => (self.level(e), warmth(p.vessel.s.t)),
@@ -488,6 +489,7 @@ impl Sight<'_> {
             Containment => {
                 let y = pond(i, plan, p);
                 let full = inset(16.0);
+                if y >= full[3] { return None }
                 // Liczy sie tylko dol obudowy, o dwa skoki wyzej niz woda.
                 let top = (y - 45.0 - ((y - b[1]) % 120.0)).max(full[1]);
                 // Nad rozzarzonym stopem, ktory wypadl ze zbiornika, woda wrze.
@@ -498,7 +500,7 @@ impl Sight<'_> {
                     }
                     None => (0.0, [0.0; 4]),
                 };
-                (Form::Round { full, r: 24.0 }, [full[0], top, full[2], full[3]], Want { level: Some(y), warm: ((p.pool - 25.0) / 90.0).clamp(0.0, 1.0) as f32, boil, zone, taps: self.taps(i, 0.0, &[]), ..Default::default() })
+                (Form::Round { full, r: 24.0 }, [full[0], top, full[2], full[3]], Want { level: Some(y), warm: ((p.pool - 25.0) / 90.0).clamp(0.0, 1.0) as f32, boil, zone, taps: if p.quench.size > 0.0 { vec![] } else { self.taps(i, 0.0, &[]) }, ..Default::default() })
             }
             Pool => {
                 let magic = i.fuel == Fuel::Magic;
@@ -518,6 +520,21 @@ impl Sight<'_> {
             }
             _ => return None,
         })
+    }
+
+    /// Zbiornik zrzutowy PWR: para wychodzi dziurkami pod woda i zaraz znika, a gdy woda jest goraca, wrze.
+    fn tub(&self) -> Option<(u32, (Form, [f32; 4], Want))> {
+        let (c, q) = (crate::scene::tub(self.plan, self.check).filter(|_| self.p.holed == 0.0)?, &self.p.quench);
+        let (i, s, on) = (c.inner(), c.sparger(), (q.into / (0.01 * self.p.spec.rated)).clamp(0.0, 1.0) as f32);
+        let warm = crate::scene::tub::chill(q);
+        let mut taps = vec![];
+        if on > 0.01 { taps.push(Tap { r: s, v: [0.0, -50.0], water: 0.0, gas: 2200.0 * on.sqrt(), warm }) }
+        // Przez krociec po membranie wychodzi tyle samo pary.
+        let d = c.disc;
+        if q.burst && on > 0.01 { taps.push(Tap { r: [d[0] - 6.0, i[1] + 1.0, d[0] + 6.0, i[1] + 7.0], v: [0.0, -120.0], water: 0.0, gas: -2200.0 * on.sqrt(), warm }) }
+        let hot = ((q.t - 60.0) / 40.0).clamp(0.0, 1.0) as f32;
+        let want = Want { level: Some(c.brim(q)), warm, steam: 0.7 * hot, boil: on.sqrt() * (0.25 + 0.35 * hot), zone: [s[0], s[1], s[2], i[3]], taps, ..Default::default() };
+        Some((c.house, (Form::Round { full: i, r: c.round() - crate::scene::tub::SKIN }, i, want)))
     }
 
     /// Wezownica, rurki wytwornicy i turbina.
@@ -571,9 +588,17 @@ pub fn shelf(i: &Item, p: &Plant) -> f32 {
     let left = p.backup.line(i.id).map_or(1.0, |n| p.backup.lines[n].left as f32);
     crate::plan::FULL + (crate::plan::OUT - crate::plan::FULL) * (1.0 - left)
 }
-/// Lustro wody na dnie obudowy: to, co wycieklo, zbiera sie na ok. 90 m2 podlogi.
+/// Lustro wody na dnie obudowy: to, co wycieklo, zbiera sie na ok. 90 m2 podlogi. Suche dno PWR jest na wysokosci samej podlogi.
 pub fn pond(i: &Item, plan: &Plan, p: &Plant) -> f32 {
     let b = i.bounds();
+    if p.spec.dry() {
+        // Woda rozlewa sie na okraglej podlodze, na ktorej jedna czwarta zajmuja sciany i urzadzenia.
+        let wide = (i.size[0] / plan.unit) as f64;
+        let deep = (p.spilt() / 1000.0 / (0.75 * std::f64::consts::FRAC_PI_4 * wide * wide)) as f32 * plan.unit;
+        let floor = b[3] - 16.0;
+        // Ponizej kilku ton to tylko mokra podloga.
+        return if p.spilt() < 2.0 * p.spec.rated { floor } else { floor - deep.clamp(3.0, 0.5 * i.size[1]) };
+    }
     let floor = 90.0 * (p.spec.sump / 5.0e6).powf(2.0 / 3.0);
     let rise = ((p.pool_mass - p.spec.sump) / 1000.0 / floor) as f32 * plan.unit;
     (b[3] - 0.13 * i.size[1] - rise).clamp(b[1] + 0.45 * i.size[1], b[3] - 20.0)
@@ -654,6 +679,7 @@ impl Fluid {
         let own = drive(s.plan);
         for i in s.plan.items.iter().chain(own.iter().flat_map(|d| &d.items)) {
             self.tank((i.id, 0), s.vat(i));
+            if i.kind == Containment { self.tank((BATH - i.id, 0), s.tub().filter(|c| c.0 == i.id).map(|c| c.1)) }
             if i.drum {
                 self.tank((BATH - i.id, 0), s.bath(i));
                 for r in crate::rbmk::reeds(s.plan, i) { self.lane((i.id, r.key), &r.pts, r.w, [0.0; 2], s.reed(i, r.part), false) }
@@ -1302,12 +1328,14 @@ mod tests {
                     note((q.id, 3), 0.0, n == 0, Some(matches!(f.fill, Fill::Below(at) if at[0] != DRY) as u8), true);
                 }
                 for i in &plan.items {
-                    let Some((_, _, w)) = s.vat(i) else { continue };
-                    note((i.id, 0), w.level.unwrap_or(0.0), n == 0, Some(w.level.is_some() as u8), true);
+                    // Suche dno PWR tez ma lustro: na wysokosci podlogi.
+                    let (y, wet) = match s.vat(i) { Some((_, _, w)) => (w.level.unwrap_or(0.0), w.level.is_some()), None if i.kind == Containment => (pond(i, &plan, &r.plant), false), None => continue };
+                    note((i.id, 0), y, n == 0, Some(wet as u8), true);
                 }
+                if let Some((house, (_, _, w))) = s.tub() { note((BATH - house, 0), w.level.unwrap(), n == 0, Some(1), true) }
             }
             for (k, e) in seen {
-                let what = if k.1 == 0 { format!("{:?}", plan.item(k.0).unwrap().kind) } else { format!("rura {:?}", check.role(k.0).0) };
+                let what = if k.1 == 0 { plan.item(k.0).map_or("zbiornik zrzutowy".into(), |i| format!("{:?}", i.kind)) } else { format!("rura {:?}", check.role(k.0).0) };
                 if e.turns > 3 || e.stops > 6 || e.jump > 8.0 { bad.lock().unwrap().push(format!("{name} {fuel:?}, {what}: zmian {}, zatrzyman {}, skok {:.1} w {:.1} s", e.turns, e.stops, e.jump, e.when)) }
             }
         }); });

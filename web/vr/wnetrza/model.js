@@ -6,6 +6,8 @@ import { tr, isEnglish, dopisz } from '../words.js';
 import { base } from '../look.js';
 import { Teren } from './teren.js';
 import { Wskazniki } from './wskazniki.js';
+import { rysujTabliczke } from '../opisy.js';
+import { tier } from '../tier.js';
 import { kat } from '../komin.js';
 import './slowa.js';
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -21,11 +23,16 @@ dopisz({
 /** Barwy tabliczek: nazwa urzadzenia na barierce i napis nad przejsciem. */
 const STYLE = { nazwa: ['#f1efe6', '#1c2430'], drzwi: ['#1f5a94', '#f3f8ff'] };
 /** Wszystkie tabliczki jednej elektrowni na jednym obrazku i w jednej siatce. */
-function tablice(lista) {
-  const H = 48, W = 512, kol = 2, n = Math.ceil(lista.length / kol), c = document.createElement('canvas'), wys = THREE.MathUtils.ceilPowerOfTwo(Math.max(1, n) * H); c.width = W * kol; c.height = wys; const g = c.getContext('2d'), P = [], U = [], I = []; g.textAlign = 'center'; g.textBaseline = 'middle';
+function tablice(wszystkie) {
+  const lista = wszystkie.filter(t => t.styl !== 'rura'), rury = wszystkie.filter(t => t.styl === 'rura').sort((a, b) => b.h - a.h), H = 48, W = 512, kol = 2, n = Math.ceil(lista.length / kol), c = document.createElement('canvas');
+  // Tabliczki rur maja rozne wymiary, wiec ukladaja sie polkami pod zwyklymi: na polce leza tabliczki podobnej wysokosci.
+  const Z = tier.light ? 6 : 9; let px = 0, py = n * H, pw = 0; for (const t of rury) { const s = Z / Math.sqrt(t.h / t.miara), w = Math.ceil(t.w * s), h = Math.ceil(t.h * s); if (px + w > W * kol) { px = 0; py += pw; pw = 0; } t.na = [px, py, w, h, s]; px += w; pw = Math.max(pw, h); }
+  const wys = Math.ceil(Math.max(H, py + pw) / 4) * 4; c.width = W * kol; c.height = wys; const g = c.getContext('2d'), P = [], U = [], I = []; g.textAlign = 'center'; g.textBaseline = 'middle';
+  const plyta = (t, x, y, w, h) => { const C = Math.cos(t.yaw), S = Math.sin(t.yaw), b = P.length / 3; for (const [a, d] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { P.push(t.x + C * a * t.w / 2, t.y + d * t.h / 2, t.z - S * a * t.w / 2); U.push((x + 1 + (a + 1) / 2 * (w - 2)) / c.width, 1 - (y + 1 + (1 - d) / 2 * (h - 2)) / wys); } I.push(b, b + 1, b + 2, b, b + 2, b + 3); };
+  for (const t of rury) { const [x, y, w, h, s] = t.na; rysujTabliczke(g, t, x, y, w, h, s); plyta(t, x, y, w, h); } g.textAlign = 'center'; g.textBaseline = 'middle';
   lista.forEach((t, k) => {
     const x = (k % kol) * W, y = Math.floor(k / kol) * H, s = tr(t.tekst), szer = Math.min(W, H * t.w / t.h), [tlo, pismo] = STYLE[t.styl]; g.fillStyle = tlo; g.fillRect(x, y, szer, H); g.fillStyle = pismo; let px = 34; g.font = `600 ${px}px Barlow, system-ui, sans-serif`; const m = g.measureText(s).width; if (m > szer - 16) { px *= (szer - 16) / m; g.font = `600 ${px}px Barlow, system-ui, sans-serif`; } g.fillText(s, x + szer / 2, y + H / 2 + 2);
-    const C = Math.cos(t.yaw), S = Math.sin(t.yaw), b = P.length / 3; for (const [a, d] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { P.push(t.x + C * a * t.w / 2, t.y + d * t.h / 2, t.z - S * a * t.w / 2); U.push((x + 1 + (a + 1) / 2 * (szer - 2)) / c.width, 1 - (y + 1 + (1 - d) / 2 * (H - 2)) / wys); } I.push(b, b + 1, b + 2, b, b + 2, b + 3);
+    plyta(t, x, y, szer, H);
   });
   const G = new THREE.BufferGeometry(); G.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); G.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); G.setIndex(I); const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4; const m = new THREE.Mesh(G, new THREE.MeshBasicMaterial({ map })); m.frustumCulled = false; m.matrixAutoUpdate = false; m.material.addEventListener('dispose', () => map.dispose()); return m;
 }

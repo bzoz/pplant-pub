@@ -69,6 +69,8 @@ pub struct Run {
     pub bench: Option<Bench>,
     /// Hala paliwa; brak, gdy ten reaktor wymienia paliwo inaczej.
     pub hall: Option<Hall>,
+    /// Gdzie stoi zbiornik zrzutowy PWR.
+    tub: Option<crate::scene::tub::Tub>,
     /// Elektrownia sprzed ustalenia wskazan: tylko tu widac awarie, ktora przychodzi w pierwszych sekundach.
     raw: Box<Plant>,
     /// Do nastepnego trzasku licznika.
@@ -127,6 +129,7 @@ impl Run {
         fx.floor = plan.floor() - 2.0;
         fx.room = plan.first(Kind::Containment).map(|b| [b.at[0] + 22.0, b.at[1] + 22.0, b.at[0] + b.size[0] - 22.0, b.at[1] + b.size[1] - 22.0]);
         Some(Run {
+            tub: crate::scene::tub(plan, check),
             rods_goal: plant.rods,
             // Wczytana gra z dziura w rurze: pekla dawno, wiec nic juz nie szarpie obrazem.
             motion: Motion { torn: 60.0, settled: (plant.rocket.thrust > 0.1) as u8 as f32, ..Motion::default() },
@@ -193,8 +196,10 @@ impl Run {
         let bad = |e: serde_json::Error| e.to_string();
         let take = |v: &serde_json::Value| v.as_f64().unwrap_or(0.0) as f32;
         let mut plant = q["plant"].clone();
+        let old = plant.get("quench").is_none();
         fill(&mut plant, &serde_json::to_value(&self.plant).map_err(bad)?);
-        let plant: Plant = serde_json::from_value(plant).map_err(bad)?;
+        let mut plant: Plant = serde_json::from_value(plant).map_err(bad)?;
+        if old { plant.dried() }
         self.restore(plant);
         (self.speed, self.paused, self.rods_goal, self.fuku) = (take(&q["speed"]), q["paused"] == true, q["rods_goal"].as_f64().unwrap_or(0.0), q["fuku"] == true);
         (self.motion.ruin, self.motion.pour, self.motion.wave) = (take(&q["ruin"]), take(&q["pour"]), take(&q["wave"]));
@@ -685,7 +690,11 @@ impl Run {
                 self.fx.spray(Puff::Steam, [(t[0] + t[2]) / 2.0, t[1] - 4.0], 0.4 * (t[2] - t[0]), [16.0, -80.0 * (0.5 + 0.5 * much)], 20.0, 170.0 * much, dt);
             }
         }
-        if p.relief > 0.02 {
+        // Para wychodzi z basenu na dnie, a w PWR dopiero z peknietej membrany zbiornika zrzutowego.
+        if let Some(c) = self.tub {
+            let much = (p.quench.out / (0.01 * k.rated)).min(1.0) as f32;
+            if p.quench.burst && much > 0.01 { let d = c.disc; self.fx.jet(Puff::Steam, [d[0], d[1] - 16.0], 10.0, [0.0, -60.0 - 120.0 * much], 40.0, 40.0 + 260.0 * much, dt) }
+        } else if p.relief > 0.02 {
             if let Some(b) = plan.first(Kind::Containment) {
                 let end = plan.pipes.iter().find_map(|q| [q.from, q.to].into_iter().find(|e| e.0 == b.id)).and_then(|e| plan.end(e));
                 if let Some(s) = end {

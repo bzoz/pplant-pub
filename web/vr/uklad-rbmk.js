@@ -17,7 +17,7 @@ export function przyBloku(b, przod) {
   const przodem = RC + 12; b.porecz(P2, ...od(v.cx - 0.7 * RC, v.cx + 0.7 * RC), przodem);
   // ---- Od strony basenu: schody, pomost przy wtrysku, brzeg basenu i hala nad wtryskiem.
   const wtrysk = M.find('injection'), pw = M.items.find(i => i.kind === 'pump' && wtrysk && Math.abs(i.cx - wtrysk.cx) < 160 && i.y0 > 60), xl = e > 0 ? basen.x1 + 8 : basen.x0 - 8, dalszy = e > 0 ? basen.x0 : basen.x1, PB = h.rim, P1 = pw && pw.y0 - 9 > 80 && PB - pw.y0 > 90 ? pw.y0 - 9 : null, Zb = 119;
-  const k = b.klatka({ x: lewy - e * 7, kier: -e, z1: D - 11, poziomy: [1.6, P1, PB, P2].filter(y => y !== null), dno: 1.6 }), [w0, w1] = k.w, wej = e > 0 ? w0 : w1, koniec = e > 0 ? k.x0 : k.x1, nogi = (l, z, y) => { for (const x of l) b.slup(x, z, 1.6, y - GR, 4); };
+  const k = b.klatka({ x: lewy - e * 7, kier: -e, z1: D - 11, poziomy: [1.6, P1, PB, P2, b.gora?.y].filter(y => y), dno: 1.6 }), [w0, w1] = k.w, wej = e > 0 ? w0 : w1, koniec = e > 0 ? k.x0 : k.x1, nogi = (l, z, y) => { for (const x of l) b.slup(x, z, 1.6, y - GR, 4); };
   const otwor = { x0: k.x0, x1: k.x1, z0: k.z0, z1: D + 1 }, wzdluzKlatki = (y, x) => b.barierka(y, [[x, k.z0 - 1], [wej, k.z0 - 1]]);
   b.pomost(bez([R(xl, lewy, -D, D)], otwor), P2); b.barierka(P2, [[xl + e, -D], [xl + e, D]]); b.barierka(P2, [[koniec - e, D], [koniec - e, k.z0 - 1], [wej, k.z0 - 1]]);
   for (const z of [-0.6 * D, k.z0 - 6]) b.slup(xl + e * 7, z, 1.6, P2 - GR, 5); { const [x0, x1] = od(lewy - e * 6, lewy); b.s.box([x0, P2 - 18, -D], [x1, P2 - GR - 9, D], BELKA, { step: 60 }); }
@@ -51,4 +51,5 @@ export function przyBloku(b, przod) {
   b.miejsce('naddach', 'Nad walczakiem', 'Reaktor', X(0.3 * daleko), dach, 90, { yaw: ku(X(0.3 * daleko), 90, v.cx - e * 60, 0), pitch: -0.2 }); if (P1) b.miejsce('wtrysk', 'Wtrysk awaryjny', 'Reaktor', wtrysk.cx + e * 34, P1, 150, { pitch: 0.1 });
   b.miejsce('basen', 'Na brzegu basenu', 'Hala paliwa', basen.cx + e * 0.3 * basen.hw, PB, zr + 6.5, { yaw: e * 0.3, pitch: -0.72 }); const s = M.find('supply'); if (s) b.miejsce('dostawa', 'Dostawa paliwa', 'Hala paliwa', s.cx + e * 60, 1.6, Math.min(200, D - 40), { pitch: 0.12 });
   b.wskazniki([...wskaz, { y: 1.6, x0: dom.x0 + T, x1: lewy, z: 0, stoi: 1 }], przod);
+  return k;
 }

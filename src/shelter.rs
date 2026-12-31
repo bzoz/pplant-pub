@@ -160,7 +160,7 @@ impl Plant {
                 let l = &mut self.backup.lines[n];
                 l.left = (l.left - size * dt / (STOCK[0] * k.rated * l.size.max(0.05))).max(0.0);
                 // Ta woda spada na dno i tam zostaje.
-                self.pool += size * (STOCK[1] - self.pool) / self.pool_mass * dt;
+                self.pool += size * (STOCK[1] - self.pool) / self.heft() * dt;
                 self.pool_mass += size * dt;
                 STOCK[1]
             } else { self.pool };
@@ -194,7 +194,7 @@ impl Plant {
             if shut {
                 let warm = at_p((self.containment - 1.0).max(0.05)).t;
                 film = DOME * k.rated * ((warm - 50.0) / 80.0).clamp(0.0, 1.0);
-                self.pool -= film * 1000.0 / (self.pool_mass * CP) * dt * ((self.pool - 40.0) / 20.0).clamp(0.0, 1.0);
+                self.pool -= film * 1000.0 / (self.heft() * CP) * dt * ((self.pool - 40.0) / 20.0).clamp(0.0, 1.0);
                 drops += film * 1000.0 / 2250.0;
             }
             let was = self.shelter.left;

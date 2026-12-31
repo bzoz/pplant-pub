@@ -4837,8 +4837,8 @@ fn dyzur_candu_i_pret_bwr_mowia_prawde() {
         }),
         (0, "Znajdź drugą usterkę", 0, "już tyle, ile umie", |p, d| {
             let q = alone(p, d, 1800.0, |_| false);
-            println!("rurki: doplyw {:.3} -> {:.3}, stabilizator {:.3} -> {:.3}, na zewnatrz {:.3}, w obudowie {:.1}, basen {:.0}", p.keeper.flow, q.keeper.flow, p.primary.level, q.primary.level, p.dose.outside, p.dose.inside, p.pool_mass - p.spec.sump);
-            p.keeper.flow > 0.4 && q.keeper.flow - p.keeper.flow < 0.02 && q.primary.level < p.primary.level - 0.02 && p.pool_mass - p.spec.sump < 100.0 && p.dose.outside > 0.13 && p.events.iter().any(|e| e.1 == "Alarm: promieniotwórcza para w wytwornicy")
+            println!("rurki: doplyw {:.3} -> {:.3}, stabilizator {:.3} -> {:.3}, na zewnatrz {:.3}, w obudowie {:.1}, basen {:.0}", p.keeper.flow, q.keeper.flow, p.primary.level, q.primary.level, p.dose.outside, p.dose.inside, p.spilt());
+            p.keeper.flow > 0.4 && q.keeper.flow - p.keeper.flow < 0.02 && q.primary.level < p.primary.level - 0.02 && p.spilt() < 100.0 && p.dose.outside > 0.13 && p.events.iter().any(|e| e.1 == "Alarm: promieniotwórcza para w wytwornicy")
         }),
         (0, "Poczekaj na ekipę", 1, "Gdyby stabilizator się opróżnił", |p, d| {
             let q = alone(p, d, 20_000.0, |p| p.scram.is_some());
@@ -6196,11 +6196,11 @@ fn zapas_wody_mowi_prawde() {
     let mut most = 0.0f64;
     during(&mut b, "Poczekaj, aż zbiornik się opróżni", |p| most = most.max(p.bare()));
     let p = plant(&mut b);
-    let was = p.pool_mass - p.spec.sump;
+    let was = p.spilt();
     assert!(p.outlook(0) == "bierze wodę z dna obudowy" && p.injection > 10.0 && !p.backup.lines[0].wet(), "{} {}", p.outlook(0), p.injection);
     during(&mut b, "Poczekaj jeszcze dwie godziny", |p| most = most.max(p.bare()));
     let p = plant(&mut b);
-    let is = p.pool_mass - p.spec.sump;
+    let is = p.spilt();
     println!("PWR: pusto po {:.2} h, na dnie przybylo {:.0} t, dwie godziny pozniej {:.0} t", hours(p) - 2.0, was / 1000.0, is / 1000.0);
     assert!(most == 0.0 && (is / was - 1.0).abs() < 0.02 && was > 0.8 * STOCK[0] * p.spec.rated);
 }

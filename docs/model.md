@@ -39,7 +39,7 @@ Krok czasu wynosi 0,01 s.
 - **Wyciek**: przepływ zależy od pola dziury i ciśnienia. Zawór między reaktorem a dziurą go zatrzymuje.
 - **Odsłonięty rdzeń**: piętra nad wodą nagrzewają się, koszulki utleniają się w parze i powstaje wodór. Każda komórka topi się osobno. Przegrzane paliwo po zalaniu stygnie powoli, bo oddziela je warstwa pary. Gdy dość wodoru ucieknie z obudowy, wybucha.
 - **Suchy zbiornik**: para bez wody grzeje się ponad temperaturę wrzenia. Jej ciśnienie i ciepło właściwe dobrano do tablic parowych przy 10-150 bar, więc wyschnięcie nie daje skoku ciśnienia. Zawór wypuszcza parę tak gorącą, jaka jest w obiegu.
-- **Obudowa bezpieczeństwa**: ciśnienie to powietrze, para nad wodą na dnie oraz para i wodór z awarii. W BWR para od razu skrapla się w basenie. W PWR zbiera się w powietrzu i osiada na ścianach w ok. 15 minut, dopóki są chłodniejsze: sto ton pary, czyli tyle, ile robi połowa wody z obiegu, podnosi ciśnienie o 2,7 bar. Przedział reaktora na okręcie jest przyjęty jako 2,5 raza ciaśniejszy na megawat. Liczy się wolna przestrzeń, czyli obudowa bez zbiorników, które w niej stoją, na megawat mocy reaktora (`Spec::house`, w gotowym projekcie 1). Ta sama para i ten sam wodór w dwa razy mniejszej przestrzeni podnoszą ciśnienie dwa razy bardziej. Woda na dnie zajmuje stałą część obudowy, więc w mniejszej jest jej mniej i szybciej się grzeje. W PWR wodór zapala się przy tym samym stężeniu, czyli w ciasnej obudowie wcześniej.
+- **Obudowa bezpieczeństwa**: ciśnienie to powietrze, para nad wodą na dnie oraz para i wodór z awarii. BWR, CANDU i przedział okrętu mają na dnie basen. PWR ma w pracy suchą podłogę, a woda zbiera się na niej dopiero po wycieku, po natrysku albo po pęknięciu membrany [zbiornika zrzutowego](#zbiornik-zrzutowy-pwr). W BWR para od razu skrapla się w basenie. W PWR zbiera się w powietrzu i osiada na ścianach w ok. 15 minut, dopóki są chłodniejsze: sto ton pary, czyli tyle, ile robi połowa wody z obiegu, podnosi ciśnienie o 2,7 bar. Przedział reaktora na okręcie jest przyjęty jako 2,5 raza ciaśniejszy na megawat. Liczy się wolna przestrzeń, czyli obudowa bez zbiorników, które w niej stoją, na megawat mocy reaktora (`Spec::house`, w gotowym projekcie 1). Ta sama para i ten sam wodór w dwa razy mniejszej przestrzeni podnoszą ciśnienie dwa razy bardziej. To, co przyjmuje ciepło na dole, zajmuje stałą część obudowy, więc w mniejszej jest go mniej i szybciej się grzeje. W BWR jest to woda w basenie, a w PWR beton i stal, które mają w modelu taką samą pojemność cieplną jak dawny basen. Dzięki temu szczyt ciśnienia po urwaniu rury się nie zmienił. W PWR wodór zapala się przy tym samym stężeniu, czyli w ciasnej obudowie wcześniej.
 - **Pokrywa**: unosi się, gdy siła od ciśnienia pokona jej ciężar i śruby.
 
 ## Siatka rdzenia
@@ -112,6 +112,28 @@ Stąd granice, od których Sprawdzenie projektu ostrzega, a miasto odmawia odbio
 
 Gotowy PWR z prądem dochodzi po urwaniu głównej rury do ok. 3,6 bar po półtorej minuty, a mały wyciek do 1,5–2,2 bar. Próba z pękniętą rurą ma dziurę 30 razy mniejszą, więc o wielkości obudowy decyduje Sprawdzenie projektu, a nie ona.
 
+## Zbiornik zrzutowy PWR
+
+Kod: `src/quench.rs` (model) i `src/scene_quench.rs` (rysunek).
+
+Zawór stabilizatora nie wypuszcza pary wprost do obudowy, tylko do leżącego na podłodze zbiornika z chłodną wodą i azotem. Para wpada pod wodę przez dziurki w rurze i się skrapla. Zbiornik mieści jeden krótki zrzut. Gdy zawór nie zamknie się dłużej, woda się grzeje, jej poziom rośnie i ściska azot, aż pęka membrana. Od tej chwili para i woda idą do obudowy, tak jak w Three Mile Island.
+
+| Co | W grze (blok 2772 MW) | Skąd |
+|---|---|---|
+| Objętość | 51 m³, w innych blokach proporcjonalnie do obiegu | 1800 stóp sześciennych, [podręcznik NRC o blokach Westinghouse](https://www.nrc.gov/docs/ML1122/ML11223A213.pdf), s. 3.2-11 i 3.2-30 |
+| Woda | 75% objętości, 40 °C | tamże: zwykle trzy czwarte, najwyżej 120 °F (49 °C) |
+| Azot nad wodą | 1,2 bar | tamże: 3 psi ponad ciśnienie powietrza |
+| Membrana | pęka, gdy w środku jest o 6,9 bar więcej niż w obudowie | tamże: 100 psi |
+| Zrzut, na który jest obliczony | 1,1 objętości pary ze stabilizatora (4,3 t): woda dochodzi do 107 °C, ciśnienie do 3,9 bar, a membrana wytrzymuje | tamże: 110% pary, najwyżej 200 °F (93 °C) i 50 psi (4,5 bar razem z ciśnieniem powietrza) |
+| Chłodzenie po takim zrzucie | po godzinie 49 °C, gdy jest prąd | tamże: natrysk schładza do 120 °F (49 °C) w ok. godziny |
+| Lampka gorącej wody | 46 °C (tylko w widoku 3D) | tamże: alarm przy 114 °F |
+
+**Dlaczego nie jest osobnym elementem.** Należy do obudowy PWR i stoi tam, gdzie kończy się rura z zaworu stabilizatora. Nie ma na nim czego wybierać, a nowy element trzeba by było podłączać i opłacać. Dzięki temu dostają go też dawne projekty, bez zmiany wersji zapisu: rura, która kończyła się w wodzie na dnie, kończy się teraz w zbiorniku. Chwila zapisana w dawnej wersji wczytuje się z suchym dnem i nowym zbiornikiem.
+
+**Układ gotowego projektu.** Rura zrzutowa schodzi między stabilizatorem a wytwornicą do zbiornika przy ścianie od strony turbiny. Droga paliwa z reaktora do basenu, po drugiej stronie, jest wolna. Zapisany gotowiec, w którym gracz niczego nie przesunął ani nie dorysował w obudowie, dostaje ten układ przy wczytaniu (`reroute` w `src/plan_water.rs`). W innych projektach rury zostają tam, gdzie poprowadził je gracz.
+
+Uproszczenia: zbiornik nie ma własnego zaworu bezpieczeństwa, który w TMI-2 otworzył się przed membraną. Woda ma jedną temperaturę, a para skrapla się w niej cała. Po pęknięciu woda, która się nie mieści, przelewa się na podłogę, a przegrzana odparowuje w kilkanaście sekund.
+
 ## Pręty w rękach gracza i zabezpieczenia reaktora
 
 Kod: `Plant::haul`, `Plant::block` i `Plant::control` w `src/plant.rs`. „Automat” reguluje moc, poziom i ciśnienie. „Zabezpieczenia” to osobny przełącznik: widać go po wyłączeniu automatu i na początku jest włączony. Dopiero gdy oba są wyłączone, SCRAM od przyrządów nie zadziała. Lekcje, które same każą wyłączyć automat, wyłączają od razu jedno i drugie, bo pokazują reaktor bez ochrony.
@@ -133,7 +155,7 @@ Kod: `src/backup.rs` (urządzenia) i `src/trial.rs` (próby).
 - **Zawory spuszczające ciśnienie** otwierają się same, gdy w BWR jest mało wody, a zbiornik pod azotem albo mocne pompy mogą ją uzupełnić. Bez tego woda nie przepchnęłaby się do reaktora. RBMK ma zawory wbudowane, jak w prawdziwych blokach, gdzie nadmiar pary uchodził do basenu pod reaktorem. Tu otwiera je tylko obsługa (przyjęte), więc próbę bez głównego wtrysku zdaje tam drugi wtrysk, a zbiornik pod azotem nie.
 - **Wtrysk** to zbiornik z zimną wodą (32 °C), pompa i zawór na jednej rurze. Bez pompy albo zaworu woda nie płynie. Zawór jest potrzebny, bo w reaktorze ciśnienie jest o wiele większe niż w zbiorniku i gorąca woda cofałaby się rurą. Otwiera się razem z pompą.
 - **Zapas wtrysku** wynosi 450 kg na megawat ciepła: 1250 t w PWR i 1770 t w BWR. Woda, która dopływa do reaktora, ubywa ze zbiornika. W spoczynku zapas uzupełnia stacja uzdatniania, o ile jest prąd z sieci: pusty zbiornik napełnia się dobę.
-- **Woda z dna obudowy.** Gdy w zbiorniku zostanie 1% wody, pompa bierze wodę z basenu na dnie obudowy, do którego spływa też wyciek. [Tak samo przełącza się pompy w elektrowniach Westinghouse](https://www.nrc.gov/docs/ml1122/ML11223A220.pdf), zanim w zbiorniku zrobi się wir i pompa złapie powietrze. Ostatnia jedna piąta basenu zostaje pod wylotem rury. Gdy nad nim jest mniej niż 15 kg na megawat, wydatek spada w proporcji do wody. Bez obudowy (RBMK) pompa zasysa powietrze i staje dopływ. Woda w basenie jest od początku, także w PWR, gdzie prawdziwe bloki mają zwykle suchą podłogę.
+- **Woda z dna obudowy.** Gdy w zbiorniku zostanie 1% wody, pompa bierze wodę z dna obudowy, na które spływa też wyciek. [Tak samo przełącza się pompy w elektrowniach Westinghouse](https://www.nrc.gov/docs/ml1122/ML11223A220.pdf), zanim w zbiorniku zrobi się wir i pompa złapie powietrze. W BWR ostatnia jedna piąta basenu zostaje pod wylotem rury. W PWR jest na dnie tylko to, co wyciekło, i pompa bierze wodę dopiero spod ok. 36 kg na megawat (100 t, kilkanaście centymetrów na podłodze; wartość przyjęta). Kto przełączy się za wcześnie, złapie powietrze. Gdy nad nim jest mniej niż 15 kg na megawat, wydatek spada w proporcji do wody. Bez obudowy (RBMK) pompa zasysa powietrze i staje dopływ.
 - **Drugi wtrysk** działa niezależnie od pierwszego i ma własny zbiornik. Obie pompy naraz nie dają więcej wody niż jedna, ale starcza jej na dwa razy dłużej.
 - **Zawór zbiornika pod azotem** jest zawsze otwarty i zamyka go przycisk. Bez niego wody nie da się zatrzymać, ale zbiornik działa.
 - **Filtr upustu** otwiera się przy 3,8 bar w obudowie i przepuszcza jedną tysięczną lotnych produktów rozpadu.
@@ -217,7 +239,7 @@ W BWR rdzeń bez wody daje ponad 3 t wodoru, a obudowa jest ciasna, więc filtra
 
 W wolnym projekcie nowe próby dochodzą dopiero po wybraniu wyposażenia, a budżet rośnie wtedy o 180 mln zł. Pięć dawnych prób i zlecenia mają te same progi i ceny. Obie próby sprawdza też zlecenie dodatkowe „Uzdrowisko”.
 
-Uproszczenia: dysze nigdy się nie zatykają, woda z natrysku nie ma dodatków wiążących jod, misa nie ma własnego chłodzenia wodą od spodu, a stop zawsze leży pod wodą z dna obudowy. Woda z wężownicy wraca do reaktora sama i bez zaworów.
+Uproszczenia: dysze nigdy się nie zatykają, woda z natrysku nie ma dodatków wiążących jod, misa nie ma własnego chłodzenia wodą od spodu, a stop leży pod wodą tylko wtedy, gdy jest ona na dnie: w PWR potrzeba do tego 50 t, a przy mniejszej ilości działa proporcjonalnie słabiej. Woda z wężownicy wraca do reaktora sama i bez zaworów.
 
 ## Pompy, które zasysają parę
 
@@ -411,11 +433,14 @@ PWR jest wzorowany na bloku TMI-2 (2772 MW ciepła). Dane pochodzą z [artykułu
 |---|---|---|
 | Moc elektryczna | ok. 900 MW | 963 MW |
 | SCRAM od wysokiego ciśnienia | 8 s | ok. 21 s |
+| Pęka membrana zbiornika zrzutowego | 14 min 50 s ([oś czasu GPU](https://www.nrc.gov/docs/ML1924/ML19246A357.pdf)) | ok. 2 min |
 | Odsłania się góra rdzenia | niedługo po 2 h | ok. 1 h 45 min |
 | Ile wody uciekło | ok. 120 m³ | ok. 103 t w chwili odsłonięcia |
 | Wodór | ok. 460 kg | do ok. 760 kg, jeśli nikt nie zareaguje |
 | Stopiony rdzeń | co najmniej 45% | ok. 79%, jeśli nikt nie zareaguje |
 | Spalenie wodoru | 9 h 50 min, skok o ok. 2 bar | ok. 3 h 2 min, wyraźnie słabsze |
+
+Membrana pęka w grze za wcześnie. Prawdziwy zbiornik miał jeszcze własny zawór, który otworzył się po 3 min 12 s, gdy ciśnienie w środku przekroczyło otaczające o 8,3 bar (120 psi), i przez kolejne minuty odciążał membranę. W modelu tego zaworu nie ma. Skutek jest ten sam: ciśnienie w zbiorniku zdradzało otwarty zawór, ale jego wskaźnik był z tyłu pulpitu i nikt na niego nie patrzył.
 
 Pole zaworu, objętość obiegu i chwila zatrzymania pomp są dobrane tak, żeby rdzeń odsłaniał się po około dwóch godzinach. Zgodność tego czasu nie jest więc niezależnym sprawdzianem. Potem model idzie dalej niż rzeczywistość: w TMI operatorzy zamknęli zawór i wrócili do chłodzenia, a w modelu robi to gracz.
 

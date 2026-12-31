@@ -151,6 +151,7 @@ impl App {
                     };
                     // Gotowa regule widac dopiero po drugiej porazce, a przy pelnej mocy mowi sie, co nie nadazylo.
                     let help = match t.case {
+                        _ if d.split && t.plant.spec.dry() => tr("Większa ma więcej miejsca na parę, a jej beton i stal przyjmują więcej ciepła.").into(),
                         _ if d.split => tr("Większa ma więcej miejsca na parę i więcej wody na dnie.").into(),
                         Case::Full if short.is_some() => short.clone().unwrap(),
                         Case::Full if d.mw > 0.0 && self.twin.is_some() => self.order.map_or(String::new(), |n| self.quota(n)),

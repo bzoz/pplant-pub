@@ -78,7 +78,7 @@ pub const KEEPER: Course = Course {
     rough: false,
     steps: &[
         s("Postaw stabilizator ciśnienia", "To PWR. Woda w reaktorze ma ponad 300 °C i nie może wrzeć, więc musi ją ściskać ogromne ciśnienie. Pilnuje go stabilizator: na dole ma wodę i grzałki, a u góry poduszkę pary.", Place(Kind::Pressurizer)),
-        s("Połącz go z gorącą rurą", "Wystarczy jedna odnoga od gorącej rury. Wody prawie nie da się ścisnąć, a parę tak, więc poduszka pary działa jak sprężyna i naciska na wodę w całym obiegu. Rura do zaworu bezpieczeństwa podłączyła się sama.", Fork(Role::Surge, Role::HotLeg, [330.0, 290.0], (Kind::Pressurizer, 0), &[[330.0, 250.0]])),
+        s("Połącz go z gorącą rurą", "Wystarczy jedna odnoga od gorącej rury. Wody prawie nie da się ścisnąć, a parę tak, więc poduszka pary działa jak sprężyna i naciska na wodę w całym obiegu. Rura do zaworu bezpieczeństwa podłączyła się sama.", Fork(Role::Surge, Role::HotLeg, [295.0, 290.0], (Kind::Pressurizer, 0), &[[295.0, 250.0]])),
         s("Uruchom elektrownię", "Na początku stabilizatora pilnuje automat.", Start),
         s("Wyłącz automat stabilizatora", "Automat trzyma 150 barów, a wodę na 60% wysokości. Teraz ty go zastąpisz.", Do(AUTO, |a| plant(a, |p| !p.keeper.auto))).show(pair).needs(&[TRIPPED]),
         s("Włącz grzałki", "Zrobią więcej pary, a zbiornik się nie powiększy. Zgadnij, co stanie się z ciśnieniem.", Do("Grzałki", |a| plant(a, |p| p.keeper.heat))).show(pair).needs(&[TRIPPED]),

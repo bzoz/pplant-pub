@@ -12,7 +12,7 @@ const EN = {
   'Mała moc i zatruty rdzeń. Teraz naciśnij SCRAM.': 'Low power and a poisoned core. Now press SCRAM.', 'Z tego nie da się już wyjść. „Od nowa” stawia elektrownię od początku.': 'There is no way back from this. “Start over” rebuilds the plant.',
   'Dzień': 'Day', 'Zmierzch': 'Dusk', 'Noc': 'Night', 'Dźwięk: tak': 'Sound: on', 'Dźwięk: nie': 'Sound: off',
   'Czas': 'Time', 'Pauza': 'Pause', 'kl/s': 'fps', 'Przywróć położenie': 'Reset position', 'Postaw na stole': 'Place on a table', 'Twoje projekty': 'Your projects', 'Zaliczone zlecenia': 'Completed orders', 'niezapisany': 'unsaved', 'Wczytaj plik z gry': 'Load a file from the game', 'Hala paliwa': 'Fuel hall',
-  'Gogle VR': 'VR headset', 'Wyjdź': 'Exit', 'Gra': 'Game',
+  'Naciśnij Wstecz jeszcze raz, żeby wyjść.': 'Press Back again to leave.', 'Gogle VR': 'VR headset', 'Wyjdź': 'Exit', 'Gra': 'Game',
   'Budynek reaktora': 'Reactor building', 'Hala maszyn': 'Turbine hall', 'Budynek pomocniczy': 'Auxiliary building', 'Zdejmij ściany przełącznikiem, żeby zajrzeć do środka.': 'Use the switch to remove the walls and look inside.',
   'Tego pliku nie da się wczytać.': 'This file cannot be loaded.', 'Nie ma tu tej elektrowni. Strona widzi tylko gry z tej samej przeglądarki.': 'This plant is not here. The page sees only games played in the same browser.', 'Upuść tu plik elektrowni': 'Drop a plant file here',
   'Przeciągnij, żeby obrócić, prawym przyciskiem przesuń. Kółko przybliża. Kliknij element, żeby zobaczyć liczby, a dwa razy, żeby podejść.': 'Drag to rotate, right-drag to move. Scroll to zoom. Click a part to see its numbers, double-click to walk up to it.',
@@ -64,7 +64,7 @@ const EN = {
   'Regulator poziomu': 'Level controller', 'Regulator wytwornicy': 'Steam generator controller', 'Puste okienka czekają na nowe obwody': 'Blank windows are waiting for new circuits',
   'Pulpit rezerwowy: działa bez komputerów': 'Backup panel: works without computers', 'Pulpit ciężkiej awarii': 'Severe accident panel', 'Próba lamp i brzęczyka': 'Test the lamps and the buzzer',
   'Przyrządy': 'Instruments', 'Przekazanie zmiany': 'Shift handover', 'Olej': 'Oil', 'Najważniejsze liczby': 'Key figures', 'Nadzorca zmiany': 'Shift supervisor',
-  'Cisza na stanowisku': 'Quiet at the controls', 'AUTOMAT': 'AUTO', 'Zbiornik zrzutowy': 'Relief tank', 'Zawór wodoru': 'Hydrogen valve', 'Zawory bezpieczeństwa': 'Safety valves',
+  'Cisza na stanowisku': 'Quiet at the controls', 'AUTOMAT': 'AUTO', 'Zbiornik zrzutowy': 'Relief tank', 'Przy zbiorniku zrzutowym': 'Next to the relief tank', 'Zawór wodoru': 'Hydrogen valve', 'Zawory bezpieczeństwa': 'Safety valves',
   'Wymiennik ciepła': 'Heat exchanger', 'Wtrysk i obudowa': 'Injection and containment', 'Woda w basenie': 'Pool water', 'Temperatury': 'Temperatures',
   'Pręty: 0 kroków na dole, 228 u góry': 'Rods: step 0 at the bottom, 228 at the top', 'Krzyżaki: 00 na dole, 48 u góry': 'Control blades: 00 at the bottom, 48 at the top',
   'Przepływ wodoru': 'Hydrogen flow', 'Pompa basenu': 'Pool pump', 'Obieg w zbiorniku': 'Flow inside the vessel', 'Obieg helu': 'Helium loop', 'Obieg basenu': 'Pool loop', 'Morze': 'Sea',
@@ -77,3 +77,5 @@ export const dopisz = d => { Object.assign(EN, d); };
 export const setEnglish = v => { on = v; };
 export const isEnglish = () => on;
 export const tr = s => on ? EN[s] ?? s : s;
+/** Angielski napis niezaleznie od wybranego jezyka: tabliczka musi pomiescic oba. */
+export const poAngielsku = s => EN[s] ?? s;

@@ -124,6 +124,8 @@ const GAS: [f64; 2] = [45.0, 0.35];
 pub const STOCK: [f64; 2] = [450.0, 32.0];
 /// Tyle wody na dnie obudowy [kg na megawat] wystarcza, zeby pompa nie zasysala powietrza.
 const PUDDLE: f64 = 15.0;
+/// Tyle wody na megawat zostaje na podlodze PWR: ok. 100 t, czyli kilkanascie centymetrow.
+const SHALLOW: f64 = 36.0;
 /// Czesc zapasu tuz nad wylotem, przy ktorej pompa zaczyna lapac powietrze.
 const VORTEX: f64 = 0.01;
 /// Silnik pompy drugiego wtrysku: temperatura spoczynkowa, ta, przy ktorej sie pali, i ile minut pracy bez chlodzenia je dzieli.
@@ -292,10 +294,11 @@ impl Plant {
         else if b.sump { "bierze wodę z dna obudowy" }
         else { "pracuje" }
     }
-    /// Woda na dnie obudowy, ktorej siegaja pompy [kg]. Ostatnia jedna piata zostaje, bo wylot jest nad dnem.
+    /// Woda na dnie obudowy, ktorej siegaja pompy [kg]. Z basenu ostatnia jedna piata zostaje, bo wylot jest nad dnem.
+    /// W PWR jest tylko to, co wycieklo, bez kilkunastu centymetrow na podlodze: studzienka zaczyna zasysac dopiero spod nich.
     pub fn bilge(&self) -> f64 {
         let k = &self.spec;
-        if k.contained { (self.pool_mass - 0.2 * k.sump).max(0.0) } else { 0.0 }
+        if !k.contained { 0.0 } else if k.dry() { (self.spilt() - SHALLOW * k.rated).max(0.0) } else { (self.pool_mass - 0.2 * k.sump).max(0.0) }
     }
     /// Pompy wtrysku tlocza `want` [kg/s], o ile maja skad: najpierw ze zbiornikow, a potem z dna obudowy.
     pub(super) fn draw(&mut self, want: f64, dt: f64) -> f64 {
@@ -350,7 +353,7 @@ impl Plant {
     pub(super) fn upkeep(&mut self, dt: f64) {
         self.backup.aux = 0.0;
         if !self.lost || self.spec.open { return }
-        if self.ac() { self.pool -= self.might() * 0.01 * self.spec.rated * ((self.pool - 25.0) / 65.0).max(0.0) * 1000.0 / (self.pool_mass * CP) * dt }
+        if self.ac() { self.pool -= self.might() * 0.01 * self.spec.rated * ((self.pool - 25.0) / 65.0).max(0.0) * 1000.0 / (self.heft() * CP) * dt }
         if self.spec.primary.is_some() && self.dc() && (self.vessel.s.p > 8.0 || self.ac()) {
             self.backup.aux = 0.04 * self.spec.steam * ((self.spec.level - self.level()) / (0.02 * self.spec.level)).clamp(0.0, 1.0);
             self.vessel.add(self.backup.aux, CP * 40.0, dt);
@@ -447,15 +450,17 @@ mod tests {
         for f in [Fuel::Bwr, Fuel::Pwr] {
             let mut p = broken(f);
             let (full, floor) = (STOCK[0] * p.spec.rated, p.pool_mass);
-            p.backup.lines[0].left = 0.05;
+            // Suche dno PWR musi najpierw zebrac wode z wycieku, wiec zbiornik oddaje jej tam wiecej.
+            let left = if p.spec.dry() { 0.3 } else { 0.05 };
+            p.backup.lines[0].left = left;
             let mut out = 0.0;
-            for _ in 0..200_000 {
+            for _ in 0..600_000 {
                 if !p.backup.lines[0].wet() { break }
                 p.step();
                 out += (p.injection - p.backup.gush) * 0.01;
             }
             // Ile ubylo ze zbiornika, tyle doplynelo do reaktora.
-            let want = (0.05 - VORTEX) * full;
+            let want = (left - VORTEX) * full;
             assert!((out / want - 1.0).abs() < 0.02, "{f:?} {out:.0} z {want:.0}");
             assert!(p.pool_mass >= floor, "{f:?}: z dna nic jeszcze nie ubywa");
             let (mut low, mut sump) = (f64::MAX, false);

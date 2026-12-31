@@ -149,7 +149,9 @@ varying vec3 vN, vV; void main() { vec3 n = normalize(vN); float r = pow(1. - ma
   }
   _stick(a, dt) {
     if (this.app.walk?.on) return this.app.walk.rece.galka(a, dt); const g = a.source.gamepad; if (!g || a.bare) return; const x = g.axes[2] ?? 0, y = g.axes[3] ?? 0, app = this.app, dead = v => Math.abs(v) < 0.2 ? 0 : v;
-    if (dead(x) || dead(y)) { app.turn(-dead(x) * dt * 1.5, Math.exp(-dead(y) * dt * 1.1)); this.want = null; this._baseline(); }
+    // Lewa galka obraca i powieksza, a prawa obraca i zmienia wysokosc oczu: swiat opada, gdy gracz sie wznosi. W AR makieta stoi na prawdziwym stole.
+    const wznosi = this.mode === 'vr' && a.source.handedness === 'right'; if (wznosi && dead(y) && Math.abs(y) > Math.abs(x)) { app.plant.root.position.y += dead(y) * dt * 0.9; this.want = null; this._baseline(); }
+    if (dead(x) || dead(y) && !wznosi) { app.turn(-dead(x) * dt * 1.5, wznosi ? 1 : Math.exp(-dead(y) * dt * 1.1)); this.want = null; this._baseline(); }
     const b = [4, 5].map(k => !!g.buttons[k]?.pressed); if (b[0] && !a.b?.[0]) { app.summon(V().setFromMatrixPosition(this.renderer.xr.getCamera().matrixWorld), a); a.buzz(); } if (b[1] && !a.b?.[1]) { app.reset(); this._baseline(); a.buzz(); } a.b = b;
   }
 

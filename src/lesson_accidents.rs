@@ -136,14 +136,14 @@ pub const TMI: Course = Course {
         s("Znajdź wskaźnik załogi", "Stabilizator to zbiornik połączony z reaktorem. Żaden wskaźnik nie mówił, ile wody jest w samym reaktorze, więc załoga patrzyła na ten.", Do("Woda w stabilizatorze", |a| a.topic == 7)),
         s("Patrz tak, jak załoga", "Stabilizator jest pełny, więc załoga uznała, że wody jest za dużo, i prawie wyłączyła wtrysk awaryjny. Nic nie ruszaj i patrz na ciśnienie.", Do("60×", |a| plant(a, |p| p.time > 900.0))).show(panel),
         s("Znajdź wyciek", "Wskaźnik pokazuje pełno, a ciśnienie spadło o połowę i w reaktorze jest para. Woda gdzieś ucieka. Znajdź to miejsce i je zamknij.", Try(|a| plant(a, |p| !p.relief_ok)))
-            .hint("Zawór bezpieczeństwa", "Ten zawór otworzył się i już nie zamknął. Lampka mówi co innego, ale na rysunku ucieka nim para.")
-            .show(|r| vec![("Woda w stabilizatorze", percent(r.plant.primary.level)), ("Para w wodzie reaktora", percent(r.plant.primary.void))]),
+            .hint("Zawór bezpieczeństwa", "Ten zawór otworzył się i już nie zamknął. Lampka mówi co innego, ale zbiornik zrzutowy pod nim ma pękniętą membranę. Pękła, bo wpadło tam za dużo pary i wody.")
+            .show(|r| vec![("Woda w stabilizatorze", percent(r.plant.primary.level)), ("Para w wodzie reaktora", percent(r.plant.primary.void)), ("Zbiornik zrzutowy", tr(if r.plant.quench.burst { "pęknięta membrana" } else { "cały" }).into())]),
         s("Włącz wtrysk", "Nic już nie ucieka, ale stracona woda sama nie wróci.", Do("Wtrysk awaryjny", |a| plant(a, |p| p.injection_ok))).hold(1).show(inner),
         s("Poczekaj, aż para zniknie", "Zimna woda wypełnia reaktor. Zobacz, co robi przy tym stabilizator.", Do("60×", |a| plant(a, |p| !p.primary.boiling && p.primary.void < 0.01))).hold(2).show(inner),
         s("Porównaj z 1979 rokiem", "Rdzeń jest cały. Prawdziwa załoga odcięła wyciek dopiero po mniej więcej dwóch godzinach, a potem stopiła się prawie połowa rdzenia.", Read)
             .show(|r| vec![("Rdzeń pod wodą", percent(1.0 - r.plant.bare()))]),
     ],
-    end: "Wskaźnik nie był zepsuty. Stabilizator naprawdę był pełny, bo para w reaktorze wypchnęła do niego wodę. Dlatego jeden wskaźnik to za mało. W zwykłej grze włącz tę awarię jeszcze raz, zostaw zawór otwarty i zobacz, kiedy odsłoni się rdzeń.",
+    end: "Wskaźnik nie był zepsuty. Stabilizator naprawdę był pełny, bo para w reaktorze wypchnęła do niego wodę. Dlatego jeden wskaźnik to za mało. Wyciek zdradzał też zbiornik zrzutowy, ale jego wskaźnik był z tyłu pulpitu. W zwykłej grze włącz tę awarię jeszcze raz, zostaw zawór otwarty i zobacz, kiedy odsłoni się rdzeń.",
 };
 
 pub const WAVE: Course = Course {

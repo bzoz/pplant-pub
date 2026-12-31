@@ -5,9 +5,11 @@ import { GROUP as G, paint } from './solid.js';
 import { C } from './parts.js';
 import { zywe } from './otuliny.js';
 import { szczegoly } from './szczegoly.js';
+import { opisy } from './opisy.js';
 import { chlodnia } from './chlodnia.js';
 import { przyBloku } from './uklad-rbmk.js';
 import { isBlock } from './rbmk.js';
+import { gora, pomostGorny } from './pomost-gorny.js';
 import { Budowa, POL, WYS, GR, LUKA, BELKA, clamp, od, bez } from './pomosty.js';
 
 /** Obrot, przy ktorym z (x, z) patrzy sie na (tx, tz). */
@@ -48,15 +50,15 @@ function wObudowie(b, przod) {
   // Szyb: przy zamknietym reaktorze schodzi sie do samej pokrywy; gdy rusza wymiana paliwa, szyb zalewa woda i drabina jest zamknieta.
   const sucho = S => !h.open(S) && S[h.at + 3] < 0.01, zk = h.wglab - 2; b.podlogi.push({ x0: h.cavity[0] + 1, x1: h.cavity[1] - 1, z0: -zk, z1: zk, y: h.flange, poza: { x: v.cx, r: v.hw + 6 }, gdy: sucho }, { x0: xk - LUKA / 2, x1: xk + LUKA / 2, z0: h.wglab - 3, z1: Z2 + 2, y: P2 });
   b.s.box([xk - LUKA / 2, P2 - 2, h.wglab + 8], [xk + LUKA / 2, P2, Z2 + 1], C.dark); b.drabina({ x: xk, z: h.wglab - 2.5, y0: h.flange, y1: P2, kier: -1, gdy: sucho }); b.tablica('Pokrywa reaktora', xk + d * (LUKA / 2 + 17), P2 + 9.6, Z2 + 4.6, { w: 30, h: 6.4, styl: 'drzwi' }); { const [a, q] = h.cavity, y0 = h.flange - 6, y1 = P2 - 8; b.mur(a - 8, a, y0, y1, -zk, zk); b.mur(q, q + 8, y0, y1, -zk, zk); b.mur(a, q, y0, y1, zk, zk + 8); b.mur(a, q, y0, y1, -zk - 8, -zk); b.mury.push({ x: v.cx, z: 0, r: v.hw + 7, y0, y1: h.flange + 60 }); }
-  // Pomost serwisowy miedzy szczytem stabilizatora i wytwornicy.
+  // Pomost serwisowy miedzy szczytem stabilizatora i wytwornicy. Gdy schodzi tamtedy rura zrzutowa, konczy sie przed nia.
   if (taras) {
-    const { x0, x1, y } = taras, zt = Z2 + 3, zb = -Math.min(44, sg.hw - 12), m = (x0 + x1) / 2; b.pomost([{ x0, x1, z0: zb, z1: zt }], y, { belka: 7 }); b.barierka(y, [[x0 + 1, zt - 1], [x0 + 1, zb + 1], [x1 - 1, zb + 1], [x1 - 1, zt - 1]]);
+    const { x0, x1, y } = taras, zt = Z2 + 3, rura = M.pipes.filter(p => p.pts.some(([a, h], k) => a > x0 - 6 && a < x1 + 6 && h < y && k && p.pts[k - 1][1] > y)).map(p => p.w / 2 + 14), zb = Math.max(-Math.min(44, sg.hw - 12), ...rura), m = (x0 + x1) / 2; b.pomost([{ x0, x1, z0: zb, z1: zt }], y, { belka: 7 }); b.barierka(y, [[x0 + 1, zt - 1], [x0 + 1, zb + 1], [x1 - 1, zb + 1], [x1 - 1, zt - 1]]);
     for (const x of [x0 + 3, x1 - 3]) b.s.box([x - 2, P2, zt - 5], [x + 2, y - GR, zt - 1], BELKA); b.mur(x0, x1, P2, y - 6, zt - 5, zt - 1, { b: 1 }); b.drabina({ x: m, z: zt + 1.5, y0: P2, y1: y, kier: 1 }); b.tablica('Góra wytwornicy i stabilizatora', m, P2 + 15, zt + 2.6, { w: 40, h: 6.2, styl: 'drzwi' });
-    for (const [i, x, k] of [[pz, pz.cx < m ? x0 : x1, pz.cx < m ? -1 : 1], [sg, sg.cx < m ? x0 : x1, sg.cx < m ? -1 : 1]]) for (const z of [-0.3 * i.hw, 0.3 * i.hw]) b.s.bar([x, y - 6, z], [x + k * 12, Math.min(y - 16, i.y1 - 30), z * 0.9], 4, BELKA);
+    for (const [i, x, k] of [[pz, pz.cx < m ? x0 : x1, pz.cx < m ? -1 : 1], [sg, sg.cx < m ? x0 : x1, sg.cx < m ? -1 : 1]]) for (const z of rura.length ? [zb + 4] : [-0.3 * i.hw, 0.3 * i.hw]) b.s.bar([x, y - 6, z], [x + k * (rura.length ? 20 : 12), Math.min(y - 16, i.y1 - 30), z * 0.9], 4, BELKA);
     b.miejsce('szczyt', 'Góra wytwornicy pary', 'Reaktor', m, y, 66, { yaw: sg.cx > m ? -0.5 : 0.5, pitch: -0.12 });
   }
   // Schody stoja przy przedniej scianie hali paliwa, tuz obok obudowy.
-  const k = b.klatka({ x: cx + e * (Rz + 15), kier: e, z1: dom.D - T - 12, poziomy: [1.6, P0, P1, P2], dno: 1.6 }), [s0, s1] = k.w, xs = e < 0 ? s0 - 14 : s1 + 14, xq = cx + e * 0.8 * Rz, sciana = e < 0 ? dom.x0 + T : dom.x1 - T, wej = e < 0 ? s0 : s1, dal = e < 0 ? s1 : s0;
+  const k = b.klatka({ x: cx + e * (Rz + 15), kier: e, z1: dom.D - T - 12, poziomy: [1.6, P0, P1, P2, ...(b.gora ? [b.gora.y] : [])], dno: 1.6 }), [s0, s1] = k.w, xs = e < 0 ? s0 - 14 : s1 + 14, xq = cx + e * 0.8 * Rz, sciana = e < 0 ? dom.x0 + T : dom.x1 - T, wej = e < 0 ? s0 : s1, dal = e < 0 ? s1 : s0;
   /** Pomost przy schodach, od przejscia w obudowie; `lewy` to koniec galerii, ktora biegnie dalej wzdluz basenu, `zt` jej tyl. */
   const przedsionek = (y, z, lewy = xs, zt = k.z0, mur = false, nad = null) => {
     const bi = xs - d, xo = xq + d, zo = Math.sqrt(Rz * Rz - (xo - cx) ** 2); b.pomost([R(xs, xq, z, k.z0)], y, { poza }); // Sciana basenu sama jest chodnikiem az do lustra wody, wiec pomost zaczyna sie dopiero za nia.
@@ -80,13 +82,15 @@ function wObudowie(b, przod) {
     b.tablica('Hala turbin', sc + (d > 0 ? -3 : T + 3), y2 + WYS + 9, m, { yaw: -d * Math.PI / 2, w: 56, styl: 'drzwi' }); b.tablica('Reaktor', sc + (d > 0 ? T + 3 : -3), y2 + WYS + 9, m, { yaw: d * Math.PI / 2, w: 44, styl: 'drzwi' }); b.tablica('Hala turbin', xz(dc[1], d, Rw) - d * 4, P2 + WYS + 9, mc, { yaw: -d * Math.PI / 2, w: 56, styl: 'drzwi' }); b.tablica('Obudowa reaktora', xz(dc[0], d) + d * 3, P2 + WYS + 9, mc, { yaw: d * Math.PI / 2, w: 74, styl: 'drzwi' });
     zawor = (([x0, x1]) => ({ y: P2, x0, x1, z: ZA + 3 }))(od(xz(ZA + 3, d, Rz + 1), kon2));
   }
+  // Nad dachem obudowy idzie pomost, wiec jej mur konczy sie pod nim.
   b.walec(cx, Rw, Rz, con.y0 - 4, con.y1); b.mury.push({ x: cx, z: 0, r: Rz + 14, y0: -20, y1: con.y0 + 1 }); b.strefy.unshift({ kolo: { x: cx, r: Rz }, y0: con.y0, y1: con.y1, obudowa: true });
   // Tablice na barierkach: najpierw to, co stoi w obudowie, potem reszta.
   b.wskazniki([w0, w1, w2, g0, g1, g2, ...(zawor ? [zawor] : [])], przod);
   b.miejsce('reaktor', 'Przed reaktorem', 'Reaktor', v.cx, P1, Z1 + 56, { pitch: 0.12 }); b.miejsce('wytwornica', 'Przed wytwornicą pary', 'Reaktor', sg.cx - 0.2 * sg.hw, P1, Math.min(Z1 + 56, cieciwa(0, Rw - 20)), { pitch: 0.3 });
   b.miejsce('szyb', 'Nad reaktorem', 'Reaktor', xk + d * 26, P2, Z2 + 22, { yaw: d * 0.62, pitch: -0.4 }); b.miejsce('pokrywa', 'Przy pokrywie reaktora', 'Reaktor', xk, h.flange, 0.3 * zk, { yaw: d * (Math.PI / 2 - 0.3), pitch: -0.02 }); if (wysoko) b.miejsce('rura', 'Przy gorącej rurze', 'Reaktor', xm - 20, PR, ZR + 22, { pitch: 0 });
-  const po = M.items.find(i => i.kind === 'pump' && i.x0 > con.x0 && i.x1 < con.x1 && i.y1 < P1 + 40); b.miejsce('dno', 'Pod reaktorem, przy pompie obiegowej', 'Reaktor', po ? po.cx + 14 : xm, P0, Z0 + 74, { pitch: 0.1 }); if (zawor) b.miejsce('zawory', 'Główny zawór pary', 'Reaktor', (zawor.x0 + zawor.x1) / 2, P2, 96, { pitch: 0.2 });
+  const po = M.items.find(i => i.kind === 'pump' && i.x0 > con.x0 && i.x1 < con.x1 && i.y1 < P1 + 40); b.miejsce('dno', 'Pod reaktorem, przy pompie obiegowej', 'Reaktor', po ? po.cx + 14 : xm, P0, Z0 + 74, { pitch: 0.1 }); const zr = M.find('quench'); if (zr) { const x = zr.cx - Math.sign(zr.cx - cx) * 0.9 * zr.hw, z = Z0 + 66; b.miejsce('zrzut', 'Przy zbiorniku zrzutowym', 'Reaktor', x, P0, z, { yaw: ku(x, z, zr.cx, 0), pitch: -0.2 }); } if (zawor) b.miejsce('zawory', 'Główny zawór pary', 'Reaktor', (zawor.x0 + zawor.x1) / 2, P2, 96, { pitch: 0.2 });
   b.miejsce('basen', 'Na brzegu basenu', 'Hala paliwa', basen.cx + d * 0.3 * basen.hw, P2, ZB + 9.5, { yaw: d * 0.3, pitch: -0.72 }); const s = M.find('supply'); if (s) b.miejsce('dostawa', 'Dostawa paliwa', 'Hala paliwa', s.cx + d * 60, 1.6, Math.min(200, dom.D - T - 40), { pitch: 0.12 });
+  return k;
 }
 
 /** Hala turbin: stropy juz w niej sa, brakuje schodow, tablic i drabiny na skraplacz. */
@@ -117,9 +121,11 @@ function maszynownia(b, h, przod) {
 }
 
 /** Wszystko, po czym chodzi sie w tej elektrowni; `null`, gdy nie ma w niej po czym. */
-export function pomosty(c) {
+export function pomosty(c) { const g = kroki(c); for (;;) { const r = g.next(); if (r.done) return r.value; } }
+/** To samo po kawalku, zeby miedzy kawalkami mozna bylo oddac watek. */
+export function* kroki(c) {
   if (!c.zgodna || !c.houses.length) return null; const b = new Budowa(c), hala = c.houses.find(h => h.kind === 'hall'), con = c.hala && c.M.find('containment'), przod = przody(c);
   for (const h of c.houses) if (!h.low) { b.dom(h); b.brama(h); }
-  if (con) wObudowie(b, przod); else if (c.hala && isBlock(c.M.find('vessel'))) przyBloku(b, przod); if (hala) maszynownia(b, hala, przod); chlodnia(b, c);
-  zywe(c, b, przod); szczegoly(b, c); return b.gotowe();
+  b.gora = gora(c); const schody = con ? wObudowie(b, przod) : c.hala && isBlock(c.M.find('vessel')) ? przyBloku(b, przod) : null; if (hala) maszynownia(b, hala, przod); if (b.gora && schody) pomostGorny(b, schody); chlodnia(b, c);
+  zywe(c, b, przod); szczegoly(b, c); yield; yield* opisy(b, c); return b.gotowe();
 }

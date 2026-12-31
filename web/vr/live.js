@@ -123,10 +123,10 @@ export class Live extends Stage {
     const t = performance.now(), dt = Math.min(0.1, Math.max(0, (t - (this.then ?? t)) / 1000)); this.then = t; if (this.inner) { this._lens(said); return; } this.view.tick(dt); this._lens(said);
     const k = this.dpi, h = x > -1e5 ? this.aimAt(x / k, y / k) : null; this.under = h; if (h) this._tell(said, h);
   }
-  /** Kolektor CANDU i rura w basenie naleza do reaktora. */
-  _id(id) { const M = this.plant.c.M; return id > 1e9 ? (M.find('vessel') ?? M.find('pool'))?.id ?? null : id; }
+  /** Kolektor CANDU i rura w basenie naleza do reaktora, a zbiornik zrzutowy PWR do obudowy. */
+  _id(id) { const M = this.plant.c.M; return id > 1e9 ? (M.find('quench')?.id === id ? M.find('containment') : M.find('vessel') ?? M.find('pool'))?.id ?? null : id; }
   _tell(said, h) { const { M } = this.plant.c, id = this._id(h.target.id); said[12] = id === null ? 2 : 1; said[13] = h.at[0] + M.shift; said[14] = M.floor - h.at[1]; said[15] = id ?? 0; }
-  info(t) { return super.info({ ...t, id: this._id(t.id) }); }
+  info(t) { return super.info(this.plant.c.M.find('quench')?.id === t.id ? t : { ...t, id: this._id(t.id) }); }
   /** Gra ma nowa chwile: `post` niesie jej stan i to, jak patrzy gracz. */
   show() {
     const m = this.post.meta; if (m[15] > 0.5 !== isEnglish()) setEnglish(m[15] > 0.5); this._place();

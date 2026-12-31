@@ -30,9 +30,9 @@ fn podpisy_nie_nachodza_na_siebie() {
                     if whole && f == Fuel::Sub { continue }
                     // Zaden podpis nie znikl.
                     let all = a.plan.items.iter().filter(|i| !i.kind.fitting() && !matches!(i.kind, Kind::Core | Kind::Lid | Kind::Vessel | Kind::Wall)).count();
-                    // Walczak i basen pod blokiem sa czescia reaktora RBMK. Napis na basenie pojawia sie tylko wtedy, gdy sie w nim miesci.
+                    // Zbiornik zrzutowy jest czescia obudowy PWR, a walczak i basen pod blokiem czescia reaktora RBMK. Napis na basenie pojawia sie tylko wtedy, gdy sie w nim miesci.
                     let pool = names.iter().filter(|n| f == Fuel::Rbmk && n.1 == elektrownia::tr::tr("Basen pod reaktorem")).count();
-                    assert_eq!(names.len() - pool, all + match f { Fuel::Sub => 3, Fuel::Rbmk => 1, _ => 0 }, "{what}: {names:?}");
+                    assert_eq!(names.len() - pool, all + match f { Fuel::Sub => 3, Fuel::Rbmk | Fuel::Pwr => 1, _ => 0 }, "{what}: {names:?}");
                 }
             }
         }
@@ -232,7 +232,7 @@ fn podpisy_wielkiej_elektrowni_sa_czytelne() {
                     frames(&mut a, 3, w, h);
                     let what = format!("{f:?} {w}x{h} praca {run} realistyczny {real} angielski {english}");
                     let names = a.paint().names.clone();
-                    let all = a.plan.items.iter().filter(|i| !i.kind.fitting() && !matches!(i.kind, Kind::Core | Kind::Lid | Kind::Vessel | Kind::Wall)).count();
+                    let all = a.plan.items.iter().filter(|i| !i.kind.fitting() && !matches!(i.kind, Kind::Core | Kind::Lid | Kind::Vessel | Kind::Wall)).count() + (f == Fuel::Pwr) as usize;
                     if names.len() != all { bad.push(format!("{what}: {} z {all}", names.len())) }
                     for (n, p) in names.iter().enumerate() { for q in &names[n + 1..] { if part(p.0, q.0) > 0.0 { bad.push(format!("{what}: {} na {}", p.1, q.1)) } } }
                     let badges = a.paint().busy.clone();

@@ -225,6 +225,22 @@ export const PARTS = {
     const pts = []; for (let k = 0; k <= 28; k++) { const q = Math.PI * (1 + k / 28); pts.push([i.cx + (rk - 25) * Math.cos(q), (rk - 25) * Math.sin(q)]); }
     rail(c, yk, pts, w(C.rail, g)); equip(c, i);
   },
+  /** Zbiornik zrzutowy PWR: lezy na podlodze obudowy. Rura z zaworu stabilizatora wchodzi od gory i konczy sie dziurkami pod woda, a obok jest krociec z membrana. */
+  quench(c, i) {
+    const s = c.s, g = G.gear, R = i.hh, T = i.skin, L = i.x1 - i.x0, r = R * 0.62, o = [0, i.cy, 0], X = x => x - c.M.shift, Y = y => c.M.floor - y, base = c.under(i.cx, i.y0);
+    shell(s, half(R, i.x0, i.x1, r, 8), half(R - T, i.x0 + T, i.x1 - T, r - T, 8), w(C.clad, g), w(C.inside, g), { o, axis: 'x', n: 56, step: 30 });
+    for (const t of [0.22, 0.78]) { const x = i.x0 + L * t; s.revolve(ring(R - 1, R + 2.5, x - 4, x + 4), w(C.steel, g), { o, axis: 'x', n: 52 }); s.box([x - 8, base, -R * 0.72], [x + 8, i.y0 + R * 0.34, R * 0.72], w(C.concrete, g)); }
+    // Rura w srodku: dziurkami w dol i na boki, zeby para nie bila w sciane.
+    const [a, , b] = i.sparger.map(X), y = Y(i.mouth[1]), x = X(i.mouth[0]), d = X(i.disc[0]); s.cyl([a, y, 0], [b, y, 0], 5, w(C.steel, g), { n: 14 });
+    for (let q = a + 7; q < b - 4; q += 9) for (const e of [-1, 1]) s.cyl([q, y - 2.6, e * 3.2], [q, y - 4.4, e * 4.6], 1.3, w(C.black, g), { n: 6 });
+    s.cyl([x, i.y1 - 4, 0], [x, i.y1 + 6, 0], 13, w(C.steel, g), { n: 24 });
+    // Membrana: cienka blacha w kolnierzu. Gdy peknie, zostaje sam kolnierz.
+    const m = c.m; s.revolve(ring(7, 9, i.y1 - 4, i.y1 + 9), w(C.clad, g), { o: [d, 0, 0], n: 24 }); s.revolve(ring(9, 12, i.y1 + 6, i.y1 + 9), w(C.steel, g), { o: [d, 0, 0], n: 24 }); s.cyl([d, i.y1 - 3, 0], [d, i.y1 - 1, 0], 7, w(C.black, g), { n: 20 });
+    while (c.drives.length % 4) c.drive(() => 0); m.aim(0, 0, 5, c.drive(() => 0)); c.drive(() => 0); c.drive(S => S[i.at + 5] > 2.5 ? 0 : 1); m.cyl([d, i.y1 + 9, 0], [d, i.y1 + 11, 0], 9.5, w(C.copper, g), { n: 20 });
+    c.led([i.x0 + L * 0.5, i.y1 + 6, R * 0.35], i.at + 5);
+    c.water({ shape: 2, x: i.cx, y0: i.y0 + T, y1: i.y1 - T, R: i.hw - T, D: R - T, r: r - T, at: i.at, group: g });
+    i.disk = [d, i.y1 + 12, 0]; i.dysza = [x, y, b - a]; i.deep = R;
+  },
   pressurizer(c, i) {
     const s = c.s, g = G.gear, R = i.hw, T = 9, H = i.y1 - i.y0, o = [i.cx, i.y0, 0];
     shell(s, half(R, 0, H, i.r, 8), half(R - T, T, H - T, i.r - T, 8), w(C.vessel, g), w(C.inside, g), { o, n: 40, step: 24 });

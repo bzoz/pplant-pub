@@ -101,7 +101,13 @@ pub fn spread(p: &mut Plant, dt: f64) {
         if k.gas.is_none() && !matches!(p.hole, Some(Break::Steam(_))) { d.wet += 0.9 * hole }
     } else { d.house += hole }
     if k.contained { d.house += open } else { air += open }
-    d.house += washed;
+    // Zbiornik zrzutowy PWR trzyma jod w wodzie, dopoki nie peknie jego membrana.
+    let q = &mut p.quench;
+    if q.size > 0.0 && !q.burst { q.iodine += washed } else {
+        let old = q.iodine * (dt / 60.0).min(1.0);
+        q.iodine -= old;
+        d.house += washed + old;
+    }
     // Pekniete rurki wytwornicy: gaz wychodzi razem z powietrzem ze skraplacza albo zaworami w pole.
     d.side += into;
     let blown = d.side * ((0.3 * p.steam + 0.5 * p.vent) / p.vessel.m.max(1000.0) * dt).min(1.0);

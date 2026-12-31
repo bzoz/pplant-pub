@@ -12,7 +12,7 @@ import { partTable, Havoc } from './havoc.js';
 import { makeShelter } from './shelter.js';
 import { makeBlask } from './paliwo.js';
 import { przeszkody } from './pomosty.js';
-import { pomosty } from './uklad.js';
+import { kroki, pomosty } from './uklad.js';
 import { wnetrzeChlodni } from './komin.js';
 import { znaczniki, materialSpaceru } from './otuliny.js';
 import { makeRibbons, makeWater, makeCore, makePlume, makeDrops, makeLeds, makeFlame } from './fluid.js';
@@ -43,7 +43,7 @@ export class Plant {
    * z pytaniem, czy ja zamknac. `set` i `pomosty` biora gotowe, jezeli uklad jest ten sam, a bez tego licza same.
    */
   async gotuj(tekst) { const c = build(JSON.parse(tekst)); await oddech(); const k = c.s.chunks(tier.cell, this.sito?.dla(c).klucz); await oddech(); this.zapas = { tekst, c, k, grunt: this.world.grunt(c) }; await oddech(); }
-  async gotujPomosty() { const { c } = this; if (this.kladki !== undefined) return; const k = pomosty(c); this.zapasPomostow = { c, k }; await oddech(); }
+  async gotujPomosty() { const { c } = this; if (this.kladki !== undefined) return; const g = kroki(c); for (;;) { const r = g.next(); await oddech(); if (r.done) { this.zapasPomostow = { c, k: r.value }; return; } if (this.c !== c) return; } }
   /** Zamienia elektrownie; `model` to program z gry, a jego `read` przepisuje stan do podanej tablicy. */
   set(model) {
     // Materialy starej elektrowni ida do kosza po pierwszym obrazie nowej, zeby karta nie kompilowala tych samych programow od nowa.

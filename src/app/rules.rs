@@ -282,6 +282,8 @@ impl App {
         let s = self.scale * if self.small { 0.8 } else { 1.0 };
         let to = |q: V2| self.on(org, q);
         let mut found = None;
+        // Palec wybiera to, co lezy blizej: stukniecie w srodek zaworu nie otwiera czujnika, ktory wisi tuz obok.
+        let gear = if k.i.touch { self.plan.items.iter().filter(|i| i.kind.fitting() && i.kind != Kind::Joint).map(|i| { let c = to(i.center()); (k.i.mouse[0] - c[0]).hypot(k.i.mouse[1] - c[1]) }).fold(f32::MAX, f32::min) } else { f32::MAX };
         for q in Sensor::ALL.into_iter().filter(|q| q.fits(&spec)) {
             let mine: Vec<usize> = (0..p.rules.len()).filter(|&n| p.rules[n].on && p.rules[n].sensor == q && p.rules[n].act.fits(&spec, &self.check)).collect();
             if mine.is_empty() { continue }
@@ -291,7 +293,7 @@ impl App {
             let (from, c) = (to(at), roomy(&k.p.busy, to(at), r + 2.0 * s));
             let live = mine.iter().any(|&n| p.acts.get(n).is_some_and(|a| *a > 0.0));
             let reach = if k.i.touch { 22.0 * s } else { 14.0 * s };
-            let over = inside && (k.i.mouse[0] - c[0]).hypot(k.i.mouse[1] - c[1]) < reach;
+            let over = inside && (k.i.mouse[0] - c[0]).hypot(k.i.mouse[1] - c[1]) < reach.min(gear);
             for &n in &mine {
                 let on = p.acts.get(n).is_some_and(|a| *a > 0.0);
                 if !(over || on) { continue }

@@ -245,7 +245,7 @@ impl Kind {
         match self {
             Vessel => "Stalowy zbiornik na rdzeń, wodę i parę. Im większy, tym wolniej wszystko się dzieje.",
             Pool => "Otwarty basen. Ciśnienie jest zawsze atmosferyczne, więc nie ma co wybuchnąć.",
-            Containment => "Szczelny budynek z basenem na dnie. Zatrzymuje parę z wycieku. W małym ciśnienie rośnie szybciej.",
+            Containment => "Szczelny budynek. Zatrzymuje parę z wycieku. W małym ciśnienie rośnie szybciej. BWR ma tu basen na dnie, a PWR suchą podłogę.",
             Lid => "Ciężka pokrywa na reaktorze. Trzyma ciśnienie, dopóki ciśnienie jej nie podniesie.",
             Core => "Paliwo i pręty sterujące. Pręty pochłaniają neutrony i hamują reakcję.",
             Pump => "Tłoczy wodę w stronę strzałki.",
@@ -691,6 +691,8 @@ impl Check {
         p.backup.units = self.units.clone();
         p.backup.spare = self.spare;
         p.shelter.kit = self.extra;
+        // Bez rury z zaworem stabilizator nie ma gdzie zrzucac i ukryty zawor wypuszcza pare prosto do obudowy.
+        if !self.relief { p.quench = Default::default() }
         p.backup.lines = self.lines.clone();
         if let Some(r) = &self.rules { p.rules = r.clone() }
         Some(p)
@@ -2245,6 +2247,7 @@ impl Plan {
         if p.age < 3 { p.charge() }
         crate::header::renew(&mut p);
         if p.age < 5 { p.lift() }
+        p.reroute();
         p.age = AGE;
         Ok(p)
     }

@@ -249,7 +249,7 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 })();
 </script>
 <script type="module">
-import init, { pulse, element, hidden, shown } from './elektrownia.js';
+import init, { pulse, element, hidden, shown, wstecz } from './elektrownia.js';
 // Drzwi do widoku 3D. Bez nich gra dziala, tylko nie ma przelacznika.
 try { await import('./bryla.js'); window.bryla.post.game = { pulse, element }; } catch (e) { console.error(e); }
 const box = document.getElementById('stan');
@@ -393,6 +393,8 @@ new MutationObserver((_, o) => {
 }).observe(document.body, { childList: true });
 try {
   await init();
+  // Przycisk Wstecz telefonu: najpierw zamyka edytor programu i spacer, a potem cofa w grze.
+  import('./vr/wstecz.js').then(m => m.wstecz(() => { if (!panel.hidden) { close(); return true; } return m.zeSpaceru(window.bryla?.world) || wstecz(); }), console.error);
   // Telefon ma miejsce na jeden obraz z karty naraz: gra w tle oddaje swoj widokowi 3D z karty obok (web/vr/main.js), a po powrocie bierze go znowu.
   const line = new BroadcastChannel('elektrownia-karta');
   line.onmessage = () => { if (document.hidden) hidden(true); };

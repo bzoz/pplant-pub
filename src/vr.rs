@@ -3,7 +3,7 @@
 //! Uklad (`Vr::layout`) idzie raz jako JSON, a stan (`Vr::state`) w kazdej klatce jako jedna tablica f32.
 //! Kolejnosc liczb w tablicy: `HEAD` liczb wspolnych, po `PART` na element, po `TUBE` na rure, a na koncu siatka rdzenia:
 //! po `CELL` na komorke (kolumnami od lewej, w kolumnie od dolu) i glebokosc preta w kazdej kolumnie. Za nimi, od miejsca
-//! podzielnego przez cztery, lezy hala paliwa (`vr_hall`).
+//! podzielnego przez cztery, lezy hala paliwa (`vr_hall`), a po niej przeplyw [kg/s] w kazdej rurze i w obiegu reaktora.
 
 use crate::app::{num, pump_name, role_about, role_name};
 use crate::flow::Sight;
@@ -11,6 +11,7 @@ use crate::fluid::{Fill, Flow, DRY, SHUT};
 use crate::fx::Fx;
 use crate::order::ORDERS;
 use crate::plan::{Check, Fuel, Item, Kind, Pipe, Plan, Role, V2};
+use crate::plant::quench::{Quench, WARM};
 use crate::plant::{Break, Circle, Extra, Plant, Ruin, Source, Trip, Wires, STREETS};
 use crate::run::Run;
 use crate::scene::{bends, bore, casing, curve, drip, ducts, mouth, reach, separator, sump, warmth, width, SKIN};
@@ -19,10 +20,13 @@ use serde_json::{json, Value};
 use Kind::*;
 
 /// Karta czyta stan po cztery liczby naraz, wiec kazdy kawalek tablicy zaczyna sie w miejscu podzielnym przez cztery; za ostatnia wspolna liczba zostaje zapas.
-pub const HEAD: usize = 92;
+pub const HEAD: usize = 100;
 const _: () = assert!(HEAD % 4 == 0 && PART % 4 == 0 && TUBE % 4 == 0 && CELL == 4);
 pub const PART: usize = 8;
 pub const TUBE: usize = 12;
+/// Zbiornik zrzutowy PWR nie jest elementem projektu, ale makieta, karta i tablica widza go jak element. Jego stan lezy na koncu wspolnych liczb.
+const TUB: u32 = u32::MAX - 70;
+const TUB_AT: usize = HEAD - PART;
 /// Numer goracego kolektora CANDU w makiecie; zimny ma o jeden mniejszy.
 const HEADER: u32 = u32::MAX - 40;
 /// Czesci bloku RBMK, ktore w makiecie maja wlasne liczby: walczak, pompa obiegowa, basen i zawor.
@@ -359,25 +363,35 @@ impl View<'_> {
     pub fn layout(&self) -> Value {
         let (plan, p) = (self.plan, &self.run.plant);
         let k = &p.spec;
-        let items: Vec<Value> = plan.items.iter().enumerate().map(|(n, i)| self.item(n, i)).collect();
+        let mut items: Vec<Value> = plan.items.iter().enumerate().map(|(n, i)| self.item(n, i)).collect();
+        items.extend(self.tub().map(|c| json!({
+            "id": TUB, "kind": "quench", "name": tr("Zbiornik zrzutowy"), "b": c.b, "size": [c.b[2] - c.b[0], c.b[3] - c.b[1]], "rot": 0, "flip": false,
+            "r": c.round(), "number": 0, "hot": false, "at": TUB_AT, "sockets": [], "ducts": [], "forward": true, "role": "none",
+            "skin": crate::scene::tub::SKIN, "mouth": c.mouth, "disc": c.disc, "sparger": c.sparger(),
+        })));
         let mut pipes: Vec<Value> = plan.pipes.iter().enumerate().map(|(n, q)| self.pipe(n, q)).collect();
         // Kolektory CANDU sa dla makiety dwiema krotkimi rurami. Cienkich rurek do kanalow makieta jeszcze nie ma.
         for (k, (v, pts, w, _)) in self.heads(&self.sight()).into_iter().enumerate() {
             // Rura w basenie nalezy do powrotu, a nie do obiegu pierwotnego.
             let (role, far) = if p.spec.open { (Role::PoolIn, 1) } else { ([Role::HotLeg, Role::ColdLeg][k], 2) };
-            pipes.push(json!({ "id": HEADER - k as u32, "name": tr(role_name(role)), "role": role_key(role), "w": w, "pts": pts, "ends": [[v, 1], [v, far]], "necks": [0.0, 0.0], "len": bends(&pts, w).1, "at": HEAD + PART * plan.items.len() + TUBE * (plan.pipes.len() + k) }));
+            pipes.push(json!({ "flow": null, "id": HEADER - k as u32, "name": tr(role_name(role)), "role": role_key(role), "w": w, "pts": pts, "ends": [[v, 1], [v, far]], "necks": [0.0, 0.0], "len": bends(&pts, w).1, "at": HEAD + PART * plan.items.len() + TUBE * (plan.pipes.len() + k) }));
         }
         let core = plan.first(Core);
         let grid = self.grid();
         json!({
             "name": tr(&plan.name), "unit": plan.unit, "floor": plan.floor(), "extent": plan.extent(), "reach": plan.reach(),
             "still": self.lacks(), "hull": plan.hull, "shaft": plan.shaft(), "fuel": core.map(|c| c.fuel), "homely": plan.homely(),
+            "around": { "flow": self.flow_at() + plan.pipes.len(), "top": k.core_flow },
             "below": k.below, "gas": k.gas.is_some(), "heavy": k.heavy, "primary": k.primary.is_some(), "open": k.open, "engine": k.engine.is_some(),
             "items": items, "pipes": pipes,
             "alarms": crate::alarm::ALARMS.iter().enumerate().map(|(n, a)| json!({ "key": a.key, "name": tr(a.name), "about": tr(crate::alarm::about(n, k)) })).collect::<Vec<_>>(),
             "head": HEAD, "part": PART, "tube": TUBE, "cell": CELL,
             "grid": grid, "cells": self.cells(), "len": self.len(), "hala": crate::vr_hall::layout(plan, self.run, self.hall_at()),
         })
+    }
+    /// Zbiornik zrzutowy PWR: stoi tam, gdzie konczy sie rura z zaworu stabilizatora.
+    fn tub(&self) -> Option<crate::scene::tub::Tub> {
+        crate::scene::tub(self.plan, self.check)
     }
     fn grid(&self) -> [usize; 2] {
         [self.run.plant.core.nx, self.run.plant.core.nz]
@@ -458,7 +472,9 @@ impl View<'_> {
         // Tyle rury lezy jeszcze za przylaczem, w otworze sciany.
         let necks = ends.map(|e| plan.item(e.0).map_or(0.0, |i| if i.kind.fitting() { 0.0 } else { reach(plan, i, e.1, w) }));
         let len = bends(&pts, w).1;
-        json!({ "id": q.id, "name": tr(role_name(role)), "role": role_key(role), "w": w, "pts": pts, "ends": ends, "necks": necks, "len": len, "at": HEAD + PART * plan.items.len() + TUBE * n })
+        // Miejsce w stanie, gdzie jest przeplyw, i przeplyw przy pelnej mocy; bez nich model go nie liczy.
+        let top = self.rush(role).map(|r| r[1]);
+        json!({ "flow": top.map(|_| self.flow_at() + n), "top": top, "id": q.id, "name": tr(role_name(role)), "role": role_key(role), "w": w, "pts": pts, "ends": ends, "necks": necks, "len": len, "at": HEAD + PART * plan.items.len() + TUBE * n })
     }
 
     /// Gdzie zaczyna sie stan hali paliwa.
@@ -466,8 +482,53 @@ impl View<'_> {
         let [nx, nz] = self.grid();
         (self.cells() + CELL * nx * nz + nx).next_multiple_of(4)
     }
-    fn len(&self) -> usize {
+    /// Gdzie zaczynaja sie przeplywy rur.
+    fn flow_at(&self) -> usize {
         self.hall_at() + crate::vr_hall::HALL
+    }
+    fn len(&self) -> usize {
+        (self.flow_at() + self.plan.pipes.len() + 1).next_multiple_of(4)
+    }
+    /// Przeplyw w rurze o tej roli [kg/s]: teraz i przy pelnej mocy.
+    fn rush(&self, role: Role) -> Option<[f64; 2]> {
+        let (p, k) = (&self.run.plant, &self.run.plant.spec);
+        let gas = p.steam - p.around;
+        let bled = self.tapped().0;
+        Some(match role {
+            Role::Main => [gas, k.steam],
+            Role::Exhaust | Role::Cross => [gas - bled, k.steam],
+            Role::Feed => [p.feed, k.steam],
+            Role::Hot | Role::Cold => [k.coolant * p.cooling, k.coolant],
+            Role::Bypass => [p.around, k.steam],
+            Role::Bleed => [if p.wet.shell >= 1.0 { p.wet.back } else { bled }, 0.3 * k.steam],
+            Role::HotLeg | Role::ColdLeg => [k.core_flow * (p.ring() + (1.0 - p.ring()) * k.natural), k.core_flow],
+            // Wszystkie pompy wtrysku przy niskim cisnieniu.
+            Role::Injection | Role::Reserve => [p.injection, if k.primary.is_some() { k.rated / 2772.0 * 470.0 } else { k.rated / 3926.0 * 798.0 }],
+            Role::Suction | Role::Propellant | Role::Drive | Role::Spent => [p.rocket.flow, p.rocket.flow],
+            _ => return None,
+        })
+    }
+    /// Przeplyw w tej rurze [kg/s]; ujemny plynie pod prad. Zero, gdy droge zamyka zawor albo pompa nie ma czego tloczyc.
+    fn through(&self, q: &Pipe) -> f64 {
+        let role = self.check.role(q.id).0;
+        let Some([now, _]) = self.rush(role) else { return 0.0 };
+        // Liczy sie sam znak predkosci, a ta w pauzie jest zerem.
+        let mut s = self.sight();
+        s.m.speed = [100.0; 9];
+        let v = s.flow(q.id).v;
+        // Przed rozgalezieniem plynie takze para, ktora za nim omija turbine.
+        let both = role == Role::Main && self.check.chains.iter().any(|c| c.role == Role::Bypass && c.pipes.iter().any(|x| x.0 == q.id));
+        if v == 0.0 { 0.0 } else { v.signum() as f64 * if both { self.run.plant.steam } else { now } }
+    }
+    /// Przeplyw w obiegu reaktora [kg/s]. W bloku RBMK bez wody w walczaku pompa nie ma czego tloczyc.
+    fn orbit(&self) -> f64 {
+        let mut s = self.sight();
+        s.m.speed = [100.0; 9];
+        let live = match self.reeds() {
+            (Some(i), all) => all.first().is_some_and(|r| s.reed(i, r.part).v != 0.0),
+            _ => true,
+        };
+        if live { self.rush(Role::HotLeg).map_or(0.0, |r| r[0]) } else { 0.0 }
     }
     /// Zapisuje stan do tablicy.
     pub fn fill(&self, out: &mut Vec<f32>) {
@@ -512,7 +573,9 @@ impl View<'_> {
         out.push(self.run.shift.as_ref().and_then(|s| s.storm.as_ref()).map_or(0.0, |s| gale(s.told, s.at, p.time)));
         // 89: ktore alarmy sie pala (bit to numer w `alarm::ALARMS`), 90: od ktorego zaczela sie seria, liczac od jednego, albo 0.
         out.extend([p.alarms.lit as f32, p.alarms.first.map_or(0.0, |n| n as f32 + 1.0)]);
-        out.resize(HEAD, 0.0);
+        out.resize(TUB_AT, 0.0);
+        // 92: zbiornik zrzutowy, w tej samej kolejnosci co element: lustro, cieplo, wrzenie, para, ile wpada, lampka (zielona, zolta goracy, czerwona pekla membrana), ile ucieka do obudowy.
+        out.extend(self.tub().map_or([0.0; PART], |c| self.quench(&c)));
         for i in &self.plan.items { out.extend(self.part(&s, i)) }
         for q in &self.plan.pipes { out.extend(self.tube(&s, q)) }
         for (_, pts, w, f) in self.heads(&s) { out.extend(self.strip(f, &pts, w)) }
@@ -528,6 +591,12 @@ impl View<'_> {
         if self.still { self.chill(out) }
         out.resize(self.hall_at(), 0.0);
         crate::vr_hall::fill(self.run, out);
+        // Przeplywy na koncu, zeby zadne miejsce przed nimi sie nie przesunelo.
+        if !self.still {
+            out.extend(self.plan.pipes.iter().map(|q| self.through(q) as f32));
+            out.push(self.orbit() as f32);
+        }
+        out.resize(self.len(), 0.0);
         // Strona dostaje same zwykle liczby, chocby model sie rozsypal.
         for v in out.iter_mut() { if !v.is_finite() { *v = 0.0 } }
     }
@@ -539,6 +608,7 @@ impl View<'_> {
         head.fill(0.0);
         // Cisnienie, prety, paliwo i basen w stopniach, moderator i obudowa.
         for (n, v) in [(4, 1.0), (7, 1.0), (11, 25.0), (12, 25.0), (13, 0.02), (14, 0.02), (20, 1.0), (30, 1.0)] { head[n] = v }
+        if let Some(c) = self.tub() { (head[TUB_AT], head[TUB_AT + 1]) = (c.brim(&Quench::new(1.0)), cold) }
         let (parts, rest) = rest.split_at_mut(PART * self.plan.items.len());
         for v in parts.chunks_exact_mut(PART) { (v[1], v[6]) = (cold, 1.0); v[2..6].fill(0.0); v[7] = 0.0; }
         let (tubes, core) = rest.split_at_mut(self.cells() - HEAD - PART * self.plan.items.len());
@@ -578,6 +648,13 @@ impl View<'_> {
             return [x as f64, y as f64, side as f64, 0.0, push, 1.0, wet as u8 as f64];
         }
         [0.0; 7]
+    }
+
+    fn quench(&self, c: &crate::scene::tub::Tub) -> [f32; PART] {
+        let (q, full) = (&self.run.plant.quench, 0.01 * self.run.plant.spec.rated);
+        let hot = ((q.t - 60.0) / 40.0).clamp(0.0, 1.0) as f32;
+        let (into, out) = ((q.into / full).clamp(0.0, 1.0) as f32, if q.burst { (q.out / full).clamp(0.0, 1.0) as f32 } else { 0.0 });
+        [c.brim(q), crate::scene::tub::chill(q), into.sqrt() * (0.25 + 0.35 * hot), 0.7 * hot, into, if q.burst { 3.0 } else if q.t > WARM { 2.0 } else { 1.0 }, out, 0.0]
     }
 
     /// Lustro wody, cieplo wody, udzial pecherzy, gestosc pary, ruch albo otwarcie, lampka (0 brak, 1 zielona, 2 zolta, 3 czerwona) i ile zostalo zapasu.
@@ -689,32 +766,32 @@ impl View<'_> {
         let boil = |p: f64| crate::steam::at_p(p).t;
         if let Some(q) = self.plan.pipes.iter().find(|q| q.id == id) {
             let role = self.check.role(q.id).0;
-            let around = p.around;
-            let cool = p.spec.coolant * p.cooling;
+            // Te sama liczbe pokazuje przeplywomierz w spacerze.
+            let flow = || row("Przepływ", kgs(self.through(q)));
             let rows = match role {
-                Role::Main => vec![row("Przepływ", kgs(p.steam - around)), row("Ciśnienie", bar(p.vessel.s.p)), row("Temperatura", deg(p.steam_t()))],
-                Role::Exhaust => vec![row("Przepływ", kgs(p.steam - around - bled)), row("Ciśnienie", bar(p.back())), row("Temperatura", deg(p.condenser.s.t))],
-                Role::Feed => vec![row("Przepływ", kgs(p.feed)), row("Temperatura", deg(p.feed_temp))],
-                Role::Hot => vec![row("Przepływ", kgs(cool)), row("Temperatura", deg(p.outlet()))],
-                Role::Cold => vec![row("Przepływ", kgs(cool)), row("Temperatura", deg(p.basin))],
-                Role::Bypass => vec![row("Przepływ", kgs(around)), row("Otwarcie", part(p.bypass)), row("Ciśnienie", bar(p.vessel.s.p))],
+                Role::Main => vec![flow(), row("Ciśnienie", bar(p.vessel.s.p)), row("Temperatura", deg(p.steam_t()))],
+                Role::Exhaust => vec![flow(), row("Ciśnienie", bar(p.back())), row("Temperatura", deg(p.condenser.s.t))],
+                Role::Feed => vec![flow(), row("Temperatura", deg(p.feed_temp))],
+                Role::Hot => vec![flow(), row("Temperatura", deg(p.outlet()))],
+                Role::Cold => vec![flow(), row("Temperatura", deg(p.basin))],
+                Role::Bypass => vec![flow(), row("Otwarcie", part(p.bypass)), row("Ciśnienie", bar(p.vessel.s.p))],
                 Role::Relief => vec![row("Otwarcie", part(p.relief)), row("Ciśnienie", bar(p.pressure()))],
                 Role::HotLeg | Role::ColdLeg | Role::Surge => {
                     let gas = p.spec.gas.is_some();
-                    let flow = p.spec.core_flow * (p.ring() + (1.0 - p.ring()) * p.spec.natural);
-                    let half = (p.primary.given.max(0.0) * 1000.0 / (flow.max(1.0e-3) * 5.7) / 2.0).min(40.0);
+                    let around = self.rush(Role::HotLeg).map_or(0.0, |r| r[0]);
+                    let half = (p.primary.given.max(0.0) * 1000.0 / (around.max(1.0e-3) * 5.7) / 2.0).min(40.0);
                     let hot = role != Role::ColdLeg;
                     let t = if gas { if hot { p.bed.hot } else { p.bed.cold } } else { p.primary.t + if hot { half } else { -half } };
                     let mut v = vec![row("Temperatura", deg(t)), row("Ciśnienie", bar(p.primary.p))];
-                    if role != Role::Surge { v.insert(0, row("Przepływ", kgs(flow))) }
+                    if role != Role::Surge { v.insert(0, flow()) }
                     v
                 }
-                Role::Injection | Role::Reserve => vec![row("Przepływ", kgs(p.injection))],
+                Role::Injection | Role::Reserve => vec![flow()],
                 Role::PoolOut => vec![row("Temperatura", deg(p.vessel.s.t)), row("Wydajność", part(p.circling))],
                 Role::PoolIn => vec![row("Temperatura", deg(p.coil)), row("Wydajność", part(p.circling))],
                 Role::Suction | Role::Propellant | Role::Drive | Role::Spent => vec![row("Przepływ", kgs(p.rocket.flow))],
-                Role::Bleed => vec![row("Przepływ", kgs(bled)), row("Ciśnienie", bar(if p.regen.tap > 0.0 { crate::steam::at_t(p.regen.tap).p } else { p.back() })), row("Temperatura", deg(if p.regen.tap > 0.0 { p.regen.tap } else { p.condenser.s.t }))],
-                Role::Cross => vec![row("Przepływ", kgs(p.steam - around - bled)), row("Ciśnienie", bar(mid)), row("Temperatura", deg(boil(mid)))],
+                Role::Bleed => vec![flow(), row("Ciśnienie", bar(if p.regen.tap > 0.0 { crate::steam::at_t(p.regen.tap).p } else { p.back() })), row("Temperatura", deg(if p.regen.tap > 0.0 { p.regen.tap } else { p.condenser.s.t }))],
+                Role::Cross => vec![flow(), row("Ciśnienie", bar(mid)), row("Temperatura", deg(boil(mid)))],
                 Role::None => vec![],
             };
             return Some(json!({ "id": id, "name": tr(role_name(role)), "about": tr(role_about(role)), "rows": rows }));
@@ -727,6 +804,12 @@ impl View<'_> {
                 _ => vec![row("Otwarcie", part(p.relief))],
             };
             return Some(json!({ "id": id, "name": tr(name), "about": tr(about), "rows": rows }));
+        }
+        if id == TUB {
+            let q = &p.quench;
+            // Tablica w spacerze pokazuje trzy pierwsze wiersze.
+            let rows = vec![row("Temperatura wody", deg(q.t)), row("Ciśnienie", bar(q.pressure(p.containment))), row("Membrana", tr(if q.burst { "pęknięta" } else { "cała" }).into()), row("Poziom wody", part(q.level()))];
+            return self.tub().map(|_| json!({ "id": id, "name": tr("Zbiornik zrzutowy"), "about": tr("Para z zaworu stabilizatora wpada tu dziurkami pod chłodną wodę i się skrapla. Zbiornik mieści jeden krótki zrzut. Po dłuższym pęka jego membrana i para idzie do obudowy."), "rows": rows }));
         }
         let i = self.plan.item(id)?;
         let rows = match i.kind {
@@ -744,6 +827,8 @@ impl View<'_> {
                 v
             }
             Core => vec![row("Moc", mw(p.power())), row("Temperatura paliwa", deg(p.fuel)), row("Pręty wsunięte", part(p.rods)), row("Para w rdzeniu", part(p.void))].into_iter().take(if p.spec.gas.is_some() || p.spec.open { 3 } else { 4 }).collect(),
+            // Suche dno PWR nie ma temperatury wody, dopoki woda sie na nim nie zbierze.
+            Containment if p.spec.dry() => vec![row("Ciśnienie", bar(p.containment)), row("Woda na dnie", format!("{} t", num(p.spilt() / 1000.0, 0)))],
             Containment => vec![row("Ciśnienie", bar(p.containment)), row("Woda na dnie", deg(p.pool))],
             Turbine => vec![row("Obroty", format!("{} {}", num(3000.0 * p.speed, 0), tr("obr./min"))), row("Para", kgs(p.steam - p.around)), row("Ciśnienie na wlocie", bar(p.vessel.s.p)), row("Ciśnienie na wylocie", bar(if p.spec.split { mid } else { p.back() }))],
             LowTurbine => vec![row("Obroty", format!("{} {}", num(3000.0 * p.speed, 0), tr("obr./min"))), row("Para", kgs(p.steam - p.around - bled)), row("Ciśnienie na wlocie", bar(mid)), row("Woda w parze", part(p.dampness()))],
@@ -852,7 +937,7 @@ mod tests {
         let l = v.layout();
         assert_eq!(l["len"].as_u64().unwrap() as usize, v.state().len(), "{name}");
         let [nx, nz] = v.view().grid();
-        assert_eq!(v.state().len(), (v.view().cells() + CELL * nx * nz + nx).next_multiple_of(4) + crate::vr_hall::HALL, "{name}");
+        assert_eq!(v.state().len(), (v.view().cells() + CELL * nx * nz + nx).next_multiple_of(4) + crate::vr_hall::HALL + (v.plan.pipes.len() + 1).next_multiple_of(4), "{name}");
         assert!(v.state().iter().all(|x| x.is_finite()), "{name}");
         // W JSON nieskonczonosc i NaN staja sie nullem, a strona liczy na liczby.
         for i in l["items"].as_array().unwrap() {
@@ -1182,6 +1267,28 @@ mod tests {
         assert!(feed[0] > 10.0 && feed[10] == 1.0 && (feed[6] >= len - 0.1 || feed[8] >= len - 0.1), "{feed:?} {len}");
         let (main, _) = state("main");
         assert!(main[0] > 10.0 && main[3] > 0.5 && main[6] == 0.0 && main[8] == 0.0, "{main:?}");
+    }
+
+    /// Przeplywomierz: przy pelnej mocy pokazuje tyle, ile plynie, a po zatrzymaniu pomp i turbiny spada.
+    #[test]
+    fn przeplyw_w_rurach() {
+        for n in [1, 2] {
+            let mut v = Vr::ready(n, false).unwrap();
+            for _ in 0..60 { v.step(1.0 / 60.0) }
+            let l = v.layout();
+            let at = |role: &str| { let q = l["pipes"].as_array().unwrap().iter().rev().find(|q| q["role"] == role).unwrap(); (q["flow"].as_u64().unwrap() as usize, q["top"].as_f64().unwrap() as f32) };
+            let orbit = (l["around"]["flow"].as_u64().unwrap() as usize, l["around"]["top"].as_f64().unwrap() as f32);
+            for (k, top) in ["main", "exhaust", "feed", "hot", "cold"].map(at).into_iter().chain([orbit]) { assert!((0.8..1.1).contains(&(v.state()[k] / top)), "{n}: {} z {top}", v.state()[k]) }
+            assert_eq!(v.state()[at("bypass").0], 0.0);
+            // Pauza niczego nie zatrzymuje.
+            v.step(0.0);
+            assert!(v.state()[at("feed").0] > 0.8 * at("feed").1);
+            v.act("blackout");
+            for _ in 0..600 { v.step(0.1) }
+            for r in ["main", "exhaust", "feed", "cold"] { let (k, top) = at(r); assert!(v.state()[k].abs() < 0.1 * top, "{n} {r}: {} z {top}", v.state()[k]) }
+            // Zostaje sam obieg naturalny.
+            assert!(v.state()[orbit.0] < 0.5 * orbit.1, "{n}: {}", v.state()[orbit.0]);
+        }
     }
 
     /// Pole 88: burza nadciaga od zapowiedzi, a po godzinie od zerwania linii mija.

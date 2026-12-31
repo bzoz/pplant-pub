@@ -1,5 +1,5 @@
-// To, po czym w spacerze poznaje sie urzadzenia, choc sa zamkniete: rury w barwie tego, co w nich plynie, ze strzalkami, ktore jada tak szybko jak woda,
-// wodowskazy z lustrem z modelu i kontrolki. Barwa bierze sie ze stanu modelu tak samo jak w wodzie i parze na przekroju. Wszystko lezy w siatce pomostow.
+// To, po czym w spacerze poznaje sie urzadzenia, choc sa zamkniete: rury w barwie tego, co w nich plynie, wodowskazy z lustrem z modelu i kontrolki.
+// Co to za rura i jak szybko w niej plynie, mowia tabliczki i przeplywomierze z `opisy.js`; ich wskazowki i wirniki tez rusza ten material. Barwa bierze sie ze stanu modelu tak samo jak w wodzie i parze na przekroju. Wszystko lezy w siatce pomostow.
 import * as THREE from 'three';
 import { solidMaterial, STATE } from './look.js';
 import { sciete, GROUP as G, TEX, paint } from './solid.js';
@@ -8,7 +8,8 @@ import { HEAD } from './fluid.js';
 import { BELKA } from './pomosty.js';
 
 const FARBA = paint(0xffffff, { rough: 0.5, tex: TEX.smooth }), SZKLO = paint(0xdfeaf2, { rough: 0.3, tex: TEX.smooth }), OPRAWA = paint(0x2b3743, { rough: 0.5, metal: 0.3 });
-/** Bryly z `f` dostaja znacznik `z` = [rodzaj, miejsce w stanie, ...]: dodatni rodzaj to promien rury, -1 wodowskaz, -2 kontrolka, -3 wieszak u kopuly, ktory znika razem z nia. */
+/** Bryly z `f` dostaja znacznik `z` = [rodzaj, miejsce w stanie, ...]: dodatni rodzaj to promien rury, -1 wodowskaz, -2 kontrolka, -3 wieszak u kopuly, ktory znika razem z nia,
+ * -4 wskazowka albo wirnik: [-4, miejsce kata w stanie, u, v], gdzie (u, v) to odsuniecie od osi obrotu, a cwiartka dodana do miejsca znaczy tarcze odwrocona tylem. */
 export const znak = (b, z, f) => { const a = b.s.n; f(); b.zywe.push([a, b.s.n, z]); };
 
 function rury(b, c) {
@@ -34,22 +35,18 @@ const wstaw = (s, a, b) => { if (!s.includes(a)) throw new Error('otuliny: w sha
 /** Material bryl, ktory umie tez pokazac rure z plynem, wodowskaz i kontrolke. `telefon`: w low-poly to material z `soft.js`, bo zwykly czyta wypieki, ktorych telefon nie ma. */
 export function materialSpaceru(podloga, telefon = null) {
   // Sterowniki Adreno zle czytaja wektor pod numerem ze zmiennej, wiec telefon wybiera liczbe iloczynem.
-  const m = telefon ?? solidMaterial(), faza = telefon ? 'dot(state(f), vec4(equal(ivec4(0, 1, 2, 3), ivec4(f & 3))))' : 'state(f)[f & 3]', heat = HEAD.match(/vec3 heat\(float t\) \{[^\n]*\}/)[0]; m.uniforms = { ...m.uniforms, uPodl: { value: podloga } };
+  const m = telefon ?? solidMaterial(), jedna = telefon ? 'dot(state(o), vec4(equal(ivec4(0, 1, 2, 3), ivec4(o & 3))))' : 'state(o)[o & 3]', heat = HEAD.match(/vec3 heat\(float t\) \{[^\n]*\}/)[0]; m.uniforms = { ...m.uniforms, uPodl: { value: podloga } };
   let v = wstaw(m.vertexShader, 'void main() {', `attribute vec4 aZyw; varying vec4 vZyw; uniform float uPodl;${telefon ? '' : ' uniform float uJasno;'}\n#ifndef MOVING\n${STATE}\n#endif\n${heat}\nvoid main() {`);
   v = wstaw(v, 'vTint.rgb *= mix(1., .58, flown);', /* glsl */`vTint.rgb *= mix(1., .58, flown); vZyw = vec4(0.);
   if (aZyw.x > .5) {
-    int o = int(aZyw.y + .5), f = int(aZyw.z + .5); vec4 a = state(o), b = state(o + 4), d = state(o + 8); float s = aUv.y, len = aZyw.w, e = clamp(s, .01, len - .01), y = uPodl - P.y;
+    int o = int(aZyw.y + .5); vec4 a = state(o), b = state(o + 4), d = state(o + 8); float s = aUv.y, len = aZyw.w, e = clamp(s, .01, len - .01), y = uPodl - P.y;
     bool wet = d.z > .5 && ((e < b.z && y > b.w) || (e > len - d.x && y > d.y)); vec3 para = pow(mix(vec3(.66, .70, .73), vec3(.80, .72, .56), clamp(b.x, 0., 1.)), vec3(2.2));
-    vTint.rgb = wet ? heat(mix(a.y, a.z, clamp(s / len, 0., 1.))) : mix(pow(vec3(.36, .41, .46), vec3(2.2)), para, clamp(a.w * 1.3, 0., 1.)); vZyw = vec4(1., s - ${faza}, aUv.x / aZyw.x, a.x);
+    vTint.rgb = wet ? heat(mix(a.y, a.z, clamp(s / len, 0., 1.))) : mix(pow(vec3(.36, .41, .46), vec3(2.2)), para, clamp(a.w * 1.3, 0., 1.));
     if (d.w > 1.5) P = vec3(0., -1e5, 0.);
-  } else if (aZyw.x < -2.5) { if (state(16).y > .5) P = vec3(0., -1e5, 0.); }
+  } else if (aZyw.x < -3.5) { int o = int(aZyw.y + .1); float q = ${jedna}, c = cos(q), d = sin(q); vec2 e = vec2(c * aZyw.z - d * aZyw.w, d * aZyw.z + c * aZyw.w) - aZyw.zw; if (fract(aZyw.y) > .1) e.x = -e.x; P.xy += e; }
+  else if (aZyw.x < -2.5) { if (state(16).y > .5) P = vec3(0., -1e5, 0.); }
   else if (aZyw.x < -1.5) { float l = state(int(aZyw.y + .5) + 4).y; vTint = l < .5 ? vec4(.02, .025, .03, 0.) : vec4(l < 1.5 ? vec3(.05, .62, .16) : l < 2.5 ? vec3(.95, .60, .04) : vec3(.90, .05, .03), 1.); }
   else if (aZyw.x < -.5) { vec4 a = state(int(aZyw.y + .5)); vTint.rgb = heat(a.y); vZyw = vec4(2., uPodl - a.x, P.y, 0.); }`); m.vertexShader = v;
   m.fragmentShader = wstaw(wstaw(m.fragmentShader, 'void main() {', 'varying vec4 vZyw;\nvoid main() {'), 'float dead = 0.;', /* glsl */`if (vZyw.x > 1.5) { col = vZyw.z < vZyw.y ? vTint.rgb : vec3(.62, .68, .72); if (abs(vZyw.z - vZyw.y) < .8) col = vec3(.95); }
-  else if (vZyw.x > .5) {
-    // Strzalki dookola rury: zeby o czubkach w strone przeplywu, zeby bylo je widac z kazdej strony.
-    float t = abs(fract(vZyw.z * .63662 + .5) - .5) * 2., k = vZyw.w < 0. ? -1. : 1., q = mod(vZyw.y + k * t * 11., 76.), w = max(fwidth(vZyw.y), .2), l = dot(col, vec3(.3, .6, .1)), a = smoothstep(0., w, q) * smoothstep(8. + w, 8., q) * (abs(vZyw.w) > .5 ? .92 : .30);
-    col = mix(col, l > .42 ? vec3(.22, .16, .10) : vec3(.92), a);
-  }
   float dead = 0.;`); return m;
 }

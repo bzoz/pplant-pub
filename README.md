@@ -120,7 +120,7 @@ Pompy tłoczą wodę, a nie parę. Gdy reaktor traci wodę i zaczyna wrzeć, prz
 
 ## Stabilizator ciśnienia
 
-W reaktorach PWR, CANDU i na okręcie kliknij stabilizator na rysunku. Zwykle pilnuje go automat. Możesz też przejąć go sam: grzałki podnoszą ciśnienie, prysznic je obniża, a dwa zawory dopuszczają albo upuszczają wodę. Upuszczona woda jest promieniotwórcza, dlatego idzie do oczyszczania i wraca do obiegu. Para z zaworu bezpieczeństwa trafia do basenu na dnie szczelnej obudowy. Najłatwiej nauczyć się tego w lekcji **Stabilizator ciśnienia**.
+W reaktorach PWR, CANDU i na okręcie kliknij stabilizator na rysunku. Zwykle pilnuje go automat. Możesz też przejąć go sam: grzałki podnoszą ciśnienie, prysznic je obniża, a dwa zawory dopuszczają albo upuszczają wodę. Upuszczona woda jest promieniotwórcza, dlatego idzie do oczyszczania i wraca do obiegu. Para z zaworu bezpieczeństwa skrapla się w PWR w zbiorniku zrzutowym na podłodze obudowy, a w CANDU i na okręcie w basenie na jej dnie. Najłatwiej nauczyć się tego w lekcji **Stabilizator ciśnienia**.
 
 ## Okręt podwodny
 

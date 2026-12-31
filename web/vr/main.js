@@ -14,6 +14,7 @@ import { tr, setEnglish, isEnglish } from './words.js';
 import { STYL } from './styl.js';
 import { WYGLADY, zapamietaj } from './wybor.js';
 import { zHala } from './zgodnie.js';
+import { wstecz, zeSpaceru } from './wstecz.js';
 
 const plants = () => JSON.parse(names());
 const $ = q => document.querySelector(q), query = new URLSearchParams(location.search);
@@ -135,6 +136,11 @@ function page(app) {
   const modes = async () => { const can = await Xr.modes(); $('#ar').hidden = !can.ar || mobile; $('#vr').hidden = !can.vr || mobile; }; modes(); navigator.xr?.addEventListener?.('devicechange', modes);
   for (const [q, k] of [['#vr', 'vr'], ['#ar', 'ar']]) $(q).onclick = () => app.xr.enter(k).catch(e => { console.error(e); app.xr.mode = null; note(tr('Nie udało się wejść do gogli.')); });
   $('#wejdz').onclick = e => { e.currentTarget.blur(); app.inside(); };
+  // Przycisk Wstecz telefonu: ze spaceru do widoku z zewnatrz, potem zamyka karte i panel, a na koncu wraca do gry.
+  wstecz(() => {
+    if (zeSpaceru(app)) return true; if (app.xr.mode) { app.leave(); return true; } if (app.focus) { app.select(null); return true; } if (tier.phone && !document.body.classList.contains('zwiniete')) { fold(true); return true; }
+    if (opener && !opener.closed) { opener.focus(); close(); return true; } note(tr('Naciśnij Wstecz jeszcze raz, żeby wyjść.')); return false;
+  });
   // Program na komputerze jest osobnym oknem. Z gry w przegladarce wraca sie do jej karty, zamiast otwierac druga gre.
   $('#gra').hidden = query.has('okno'); $('#gra').onclick = e => { if (opener && !opener.closed) { e.preventDefault(); opener.focus(); close(); } };
 }

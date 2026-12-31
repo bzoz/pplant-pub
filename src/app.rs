@@ -32,6 +32,7 @@ pub mod growth;
 mod hall;
 mod keep;
 mod note;
+mod onestep;
 mod onward;
 mod program;
 pub mod reach;
@@ -423,6 +424,8 @@ pub struct App {
     pub whole: bool,
     pub fit: bool,
     pub menu: bool,
+    /// Lista projektow otwarta przyciskiem, na wierzchu projektu.
+    over: bool,
     /// Czekamy na klikniecie rury do rozerwania.
     pub breaking: bool,
     pub topic: usize,
@@ -610,6 +613,7 @@ impl App {
             whole: false,
             fit: true,
             menu: true,
+            over: false,
             breaking: false,
             topic: 0,
             keeper: false,
@@ -2826,6 +2830,14 @@ impl App {
         let z = self.grain();
         let chips = k.p.busy.len();
         let ruin = self.ruin(org);
+        // Zbiornik zrzutowy PWR: napis stoi obok niego, nad pusta podloga.
+        let tub = crate::scene::tub(&self.plan, &self.check).filter(|_| p.holed == 0.0).map(|c| {
+            let (q, bar) = (&p.quench, p.quench.pressure(p.containment));
+            let t = if q.burst { tr("pęknięta membrana").into() } else if q.into > 0.5 || bar > 2.0 { format!("{} °C, {} bar", num(q.t, 0), num(bar, 1)) } else { format!("{} °C", num(q.t, 0)) };
+            let s = self.scale * if self.small { 0.72 } else { 1.0 };
+            let half = (k.p.width(&t, 18.0 * s, Bold) / 2.0 + 21.0 * s) / z;
+            ([if c.left(&self.plan) { c.b[0] - half } else { c.b[2] + half }, c.b[3] - 17.0 * s / z], t, q.burst || q.t > 60.0)
+        });
         let mut tag = |at: V2, t: String, hot: bool| {
             let s = self.scale * if self.small { 0.72 } else { 1.0 };
             let w = k.p.width(&t, 18.0 * s, Bold) + 26.0 * s;
@@ -2839,6 +2851,7 @@ impl App {
             k.p.frame(x, y, w, 34.0 * s, 6.0 * s, 1.5 * s, if hot { RED } else { WORK.edge });
             k.p.center(x + w / 2.0, y + 23.5 * s, &t, 18.0 * s, Bold, LINE);
         };
+        if let Some((at, t, hot)) = tub { tag(at, t, hot) }
         if let Some(b) = self.plan.drive() { tag([(b[0] + b[2]) / 2.0, b[3] + 42.0], format!("{} MW", num(p.thrust, if p.thrust < 9.95 { 1 } else { 0 })), false) }
         for i in &self.plan.items {
             let c = i.center();
@@ -2951,7 +2964,9 @@ impl App {
         let slack = if k.i.touch { 20.0 * self.scale / self.grain() } else { 0.0 };
         if self.flying() { return self.rocket_touch(k, m, slack) }
         let inside = self.check.pumps.iter().find(|p| p.inside && self.chip_at(p.id).is_some_and(|c| (c[0] - m[0]).abs() < 24.0 + slack && (c[1] - m[1]).abs() < 18.0 + slack)).map(|p| p.id);
-        let gear = self.gear_at(m, slack).filter(|i| i.kind != Kind::Joint).cloned();
+        // Palec w stabilizatorze otwiera jego karte, a nie blokuje zaworu, ktory stoi tuz obok.
+        let keep = self.plan.first(Kind::Pressurizer).is_some_and(|i| i.holds(m)) && self.run.as_ref().is_some_and(|r| r.plant.spec.primary.is_some() && r.plant.spec.gas.is_none());
+        let gear = self.gear_at(m, if keep { 0.0 } else { slack }).filter(|i| i.kind != Kind::Joint).cloned();
         let id = inside.or(gear.as_ref().filter(|i| i.kind == Kind::Pump).map(|i| i.id));
         if let (Some(id), Some(r)) = (id, &mut self.run) {
             let p = &mut r.plant;
@@ -2976,7 +2991,7 @@ impl App {
                 return self.tip(k, tr("Kran"), tr(if on { "Kliknij, aby zakręcić wodę." } else { "Kliknij, aby puścić wodę." }), false);
             }
         }
-        if gear.is_none() && self.plan.first(Kind::Pressurizer).is_some_and(|i| i.holds(m)) && self.run.as_ref().is_some_and(|r| r.plant.spec.primary.is_some() && r.plant.spec.gas.is_none()) {
+        if gear.is_none() && keep {
             if click {
                 // Na telefonie karta zabiera pol ekranu, wiec widok przesuwa sie obok niej.
                 (self.keeper, self.fit) = (!self.keeper, self.fit || self.small);
@@ -3203,6 +3218,7 @@ impl App {
         }
         if k.button([end + 24.0 * s, 17.0 * s, 120.0 * s, 38.0 * s], tr("Projekty"), self.menu) {
             self.menu = !self.menu;
+            self.over = self.menu;
         }
         // Przy dlugiej nazwie projektu nie ma na niego miejsca, ale zostaje klawisz F9.
         let at = self.view_button(k, end + 152.0 * s, cx - tw - 10.0 * s);
@@ -3686,6 +3702,7 @@ impl App {
         let (y, tall) = (15.0 * s, 42.0 * s);
         if k.button([10.0 * s, y, 104.0 * s, tall], tr("Projekty"), self.menu) {
             self.menu = !self.menu;
+            self.over = self.menu;
             self.drawer = None;
         }
         let (x, half) = (122.0 * s, if self.full.is_some() { 84.0 } else { 96.0 } * s);
@@ -5152,7 +5169,7 @@ pub(crate) fn role_name(r: Role) -> &'static str {
         Role::Feed => "Woda zasilająca",
         Role::Hot => "Ciepła woda do chłodni",
         Role::Cold => "Zimna woda z chłodni",
-        Role::Relief => "Zrzut pary do basenu",
+        Role::Relief => "Zrzut pary do wody",
         Role::Bypass => "Obejście turbiny",
         Role::Injection => "Woda awaryjna",
         Role::Reserve => "Woda spod azotu",
@@ -5488,7 +5505,9 @@ fn story_pwr(p: &Plant) -> Option<&'static str> {
     } else if p.stuck && p.relief > 0.02 && p.scram.is_some() {
         "Reaktor się wyłączył, a ciśnienie wciąż spada. Zawór na stabilizatorze otworzył się i już się nie zamknął."
     } else if p.relief > 0.02 {
-        "Ciśnienie było za duże, więc stabilizator wypuszcza parę do basenu."
+        if p.quench.burst { "Zrzut trwał za długo. Woda w zbiorniku zrzutowym przestała skraplać parę i pękła jego membrana. Teraz wszystko, co wypuszcza zawór, trafia do obudowy." }
+        else if p.quench.size > 0.0 { "Ciśnienie było za duże, więc stabilizator wypuszcza parę do zbiornika zrzutowego. Tam wpada ona pod zimną wodę i się skrapla." }
+        else { "Ciśnienie było za duże, więc stabilizator wypuszcza parę do basenu." }
     } else if p.leak > 5.0 && c.boiling {
         "Woda ucieka z obiegu pierwotnego. Ciśnienie spadło tak bardzo, że reszta zaczęła wrzeć. Wtrysk musi dolewać szybciej, niż ubywa."
     } else if p.tube {

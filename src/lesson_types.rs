@@ -24,11 +24,11 @@ pub const TWO_LOOPS: Course = Course {
     rough: false,
     steps: &[
         s("Postaw wytwornicę pary", "Reaktor i maszynownia już stoją. W PWR woda z reaktora nie idzie do turbiny. W wytwornicy odda ciepło drugiej wodzie i dopiero ta zamieni się w parę. Rury do turbiny podłączą się same.", Place(Kind::Boiler)),
-        s("Wyprowadź gorącą wodę", "Ta woda dotyka paliwa, więc jest trochę promieniotwórcza. Będzie krążyć tylko wewnątrz obudowy.", Join(Role::HotLeg, (Kind::Vessel, 1), (Kind::Boiler, 3), &[[355.0, 290.0], [355.0, 410.0]])),
-        s("Zamknij pierwszy obieg", "Ochłodzona woda wraca pod rdzeń.", Join(Role::ColdLeg, (Kind::Boiler, 4), (Kind::Vessel, 2), &[[250.0, 500.0]])),
+        s("Wyprowadź gorącą wodę", "Ta woda dotyka paliwa, więc jest trochę promieniotwórcza. Będzie krążyć tylko wewnątrz obudowy.", Join(Role::HotLeg, (Kind::Vessel, 1), (Kind::Boiler, 3), &[[330.0, 290.0], [330.0, 410.0]])),
+        s("Zamknij pierwszy obieg", "Ochłodzona woda wraca pod rdzeń.", Join(Role::ColdLeg, (Kind::Boiler, 4), (Kind::Vessel, 2), &[[230.0, 500.0]])),
         s("Wstaw pompę obiegową", "Przepchnie przez rdzeń ponad 17 ton wody na sekundę.", Gear(Kind::Pump, Role::ColdLeg)),
         s("Postaw stabilizator ciśnienia", "Woda w tym obiegu ma mieć ponad 300 °C i nie wrzeć, więc potrzebuje ogromnego ciśnienia. Pilnuje go ten zbiornik: na dole ma wodę, a u góry poduszkę pary.", Place(Kind::Pressurizer)),
-        s("Połącz go z gorącą rurą", "Wystarczy jedna odnoga od rury między reaktorem a wytwornicą. Jakie ciśnienie będzie w stabilizatorze, takie będzie w całym obiegu.", Fork(Role::Surge, Role::HotLeg, [330.0, 290.0], (Kind::Pressurizer, 0), &[[330.0, 250.0]])),
+        s("Połącz go z gorącą rurą", "Wystarczy jedna odnoga od rury między reaktorem a wytwornicą. Jakie ciśnienie będzie w stabilizatorze, takie będzie w całym obiegu.", Fork(Role::Surge, Role::HotLeg, [295.0, 290.0], (Kind::Pressurizer, 0), &[[295.0, 250.0]])),
         s("Uruchom elektrownię", "Dwa obiegi są gotowe. Rozdzielają je tylko cienkie ścianki rurek w wytwornicy.", Start),
         s("Zgadnij, czy woda wrze", "W czajniku woda wrzała w 100 °C, a w tym reaktorze jest trzy razy gorętsza. Kliknij ciśnienie i przeczytaj wzór pod wskaźnikami.", Do("Ciśnienie w reaktorze", |a| a.topic == 2)),
         s("Porównaj oba obiegi", "Pod ciśnieniem 150 barów woda wrze dopiero w 342 °C, dlatego w reaktorze pozostaje cieczą. W drugim obiegu ciśnienie jest ponad dwa razy mniejsze i tam woda wrze.", Read)

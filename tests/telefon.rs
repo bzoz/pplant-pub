@@ -333,3 +333,80 @@ fn alarmy_nie_zaslaniaja_schematu() {
         assert!(a.siren.is_none(), "{f:?}: tablica na menu");
     }
 }
+
+/// Palec w stabilizatorze otwiera jego karte, a zawor bezpieczenstwa, ktory stoi tuz obok, zostaje w spokoju. Sam zawor dalej daje sie nacisnac.
+#[test]
+fn palec_trafia_w_to_co_wskazuje() {
+    use elektrownia::plan::{Kind, Role};
+    for f in [Fuel::Pwr, Fuel::Heavy] {
+        for size in [[1080.0, 1848.0], [2340.0, 1080.0], [750.0, 1334.0]] {
+            let dpi = if size[0] == 750.0 { 2.0 } else { TALL[2] };
+            let mut a = phone(&format!("trafia-{f:?}-{}", size[0]));
+            a.dpi = dpi;
+            let go = |a: &mut App, i: Input| { a.frame(&Input { touch: true, ..i }, size[0], size[1], 1.0 / 60.0); };
+            let rest = |a: &mut App, n: usize| for _ in 0..n { go(a, Input { mouse: AWAY, ..Default::default() }) };
+            let tap = |a: &mut App, at: [f32; 2]| {
+                let p = a.screen(at, size[0], size[1]);
+                go(a, Input { mouse: p, pressed: true, left: true, ..Default::default() });
+                go(a, Input { mouse: p, released: true, tap: true, ..Default::default() });
+                rest(a, 90);
+            };
+            a.open(Plan::ready(f));
+            a.start();
+            rest(&mut a, 60);
+            let b = a.plan.first(Kind::Pressurizer).unwrap().bounds();
+            for (u, v) in [(0.5, 0.5), (0.85, 0.5), (0.15, 0.5), (0.5, 0.85), (0.85, 0.35)] {
+                let at = [b[0] + u * (b[2] - b[0]), b[1] + v * (b[3] - b[1])];
+                tap(&mut a, at);
+                assert!(a.held.is_some() && a.run.as_ref().unwrap().plant.relief_ok, "{f:?} {size:?} {u} {v}: karta {:?}", a.held);
+                tap(&mut a, at);
+                assert!(a.held.is_none(), "{f:?} {size:?} {u} {v}: karta sie nie zamyka");
+            }
+            if f != Fuel::Pwr { continue }
+            // Kazda pompa i kazdy zawor PWR reaguje na stukniecie w swoj srodek, a sasiad stoi.
+            let see = |a: &App| { let p = &a.run.as_ref().unwrap().plant; let mut v = vec![p.relief_ok, p.injection_ok, p.isolate, p.bypass_auto, a.held.is_some()]; v.extend(p.pumps.iter().map(|x| x.on)); v };
+            for i in a.plan.items.clone().into_iter().filter(|i| matches!(i.kind, Kind::Relief | Kind::Pump | Kind::Valve)) {
+                // Stojacy telefon pokazuje kawalek elektrowni, a reszte sie przesuwa.
+                let at = a.screen(i.center(), size[0], size[1]);
+                if at[0] < 0.0 || at[0] > size[0] { continue }
+                let was = see(&a);
+                tap(&mut a, i.center());
+                let new = see(&a);
+                let changed: Vec<usize> = (0..was.len()).filter(|&n| was[n] != new[n]).collect();
+                let want = match (i.kind, a.check.gear(i.id).0) { (Kind::Relief, _) => 0, (_, Role::Injection) => 1, (Kind::Valve, Role::Main) => 2, (Kind::Valve, _) => 3, _ => 5 + a.run.as_ref().unwrap().plant.pumps.iter().position(|x| x.id == i.id).unwrap() };
+                assert_eq!(changed, [want], "{size:?} {:?} {:?}", i.kind, a.check.gear(i.id).0);
+                // Od nowa, zeby skutki poprzedniego stukniecia nie mieszaly sie z nastepnym.
+                a.start();
+                rest(&mut a, 60);
+            }
+        }
+    }
+}
+
+/// Przycisk Wstecz telefonu zdejmuje po jednej rzeczy i dopiero z listy projektow wychodzi z gry.
+#[test]
+fn wstecz_cofa_po_kroku() {
+    let mut a = phone("wstecz");
+    assert!(!a.step_back(), "na starcie nie ma dokad wracac");
+    a.open(Plan::ready(Fuel::Bwr));
+    a.start();
+    idle(&mut a, 2);
+    drawer(&mut a, false);
+    assert!(a.step_back() && !a.drawn() && a.run.is_some(), "najpierw szuflada");
+    assert!(a.step_back() && a.run.is_none() && !a.menu, "potem praca");
+    assert!(a.step_back() && a.menu, "potem lista");
+    assert!(!a.step_back() && a.menu, "z listy wychodzi sie z gry");
+    // Lista otwarta przyciskiem lezy na projekcie.
+    a.menu = false;
+    idle(&mut a, 2);
+    let skala = a.scale;
+    finger(&mut a, [60.0 * skala, 36.0 * skala], &[]);
+    assert!(a.menu, "przycisk Projekty");
+    assert!(a.step_back() && !a.menu, "powrot do projektu");
+    // Lekcja nie przepada.
+    a.learn(0);
+    idle(&mut a, 2);
+    for _ in 0..4 { if a.menu { break } assert!(a.step_back()) }
+    assert!(a.menu && a.lesson.is_some());
+    std::fs::remove_dir_all(&a.folder).unwrap();
+}

@@ -22,6 +22,9 @@ mod header_view;
 #[path = "scene_shelter.rs"]
 mod shelter;
 pub use shelter::pond;
+#[path = "scene_quench.rs"]
+pub mod tub;
+pub use tub::tub;
 #[path = "scene_shallow.rs"]
 mod shallow;
 #[path = "scene_dip.rs"]
@@ -913,6 +916,7 @@ impl Scene<'_> {
             self.containment(i);
             self.fittings(i);
         }
+        self.tub();
         self.wetwell();
         self.shafts();
         self.necks();
@@ -1144,6 +1148,7 @@ impl Scene<'_> {
         let lost = self.blown().is_some();
         list.extend(self.plan.items.iter().filter(|i| !(lost && matches!(i.kind, Core | Reflector | Nozzle | Turbopump))).filter_map(|i| self.label(i)));
         list.extend(self.part_labels());
+        list.extend(self.tub_label());
         let gap = 3.0 * self.ui;
         let wide: Vec<f32> = list.iter().map(|l| self.p.width(l.text, px, Weight::Medium)).collect();
         // Od gory liter do dolu ogonkow.
@@ -1636,12 +1641,14 @@ impl Scene<'_> {
         if let Some((p, _)) = self.run {
             let level = crate::flow::pond(i, self.plan, p);
             self.haze(i, inner, 24.0);
+            let dry = level >= inner[3];
             let warm = ((p.pool - 25.0) / 90.0).clamp(0.0, 1.0) as f32;
             if let Some((mat, at)) = self.vat(i.id) {
                 let from = self.fluid.map_or(level, |f| f.tanks[&(i.id, 0)].at[1]);
                 self.block(inner, 24.0, 0.0, from.max(open), [1.0; 4], mat, at);
-            } else { self.block(inner, 24.0, 0.0, level, [1.0; 4], [WATER, warm, 0.0, 0.0], [0.0; 2]) }
-        } else {
+            } else if !dry { self.block(inner, 24.0, 0.0, level, [1.0; 4], [WATER, warm, 0.0, 0.0], [0.0; 2]) }
+        } else if self.check.spec.is_none_or(|k| !k.dry()) {
+            // Basen jest czescia obudowy tylko tam, gdzie reaktor go potrzebuje.
             self.dashed([inner[0], top], [inner[2], top], LINE);
         }
         if self.run.is_some_and(|r| r.0.exploded && r.0.spec.primary.is_some()) { return self.torn_dome(i, w) }
@@ -2769,7 +2776,9 @@ impl Scene<'_> {
                 self.port(id, m, start, w, mat, steam)
             }
         }
+        let tub = tub(self.plan, self.check).filter(|_| role == Role::Relief);
         if !self.real() {
+            if let Some(c) = tub { self.dribble(&c, w) }
             return;
         }
         self.aside(first);
@@ -2787,12 +2796,13 @@ impl Scene<'_> {
         let ends = self.plan.pipes.iter().find(|q| q.id == id).map_or([Pump; 2], |q| [q.from, q.to].map(|e| self.plan.item(e.0).map_or(Pump, |i| i.kind)));
         let [start, stop] = if fwd { ends } else { [ends[1], ends[0]] };
         for (a, b, k) in [(pts[0], pts[1], start), (pts[pts.len() - 1], pts[pts.len() - 2], stop)] {
-            if k == Joint { continue }
+            if k == Joint || k == Containment && tub.is_some() { continue }
             let len = (a[0] - b[0]).abs() + (a[1] - b[1]).abs();
             let d = [(b[0] - a[0]) / len.max(0.1), (b[1] - a[1]) / len.max(0.1)];
             self.flange([a[0] + d[0] * 2.5, a[1] + d[1] * 2.5], d, w);
         }
-        if role == Role::Relief && stop == Containment {
+        if let Some(c) = tub.filter(|_| stop == Containment) { self.dribble(&c, w) }
+        else if role == Role::Relief && stop == Containment {
             // Bełkotka w basenie: para wychodzi szeroko, wiec skrapla sie w wodzie.
             let q = pts[pts.len() - 1];
             self.slab([q[0] - 26.0, q[1] - 4.0, q[0] + 26.0, q[1] + 5.0], 4.0, hex(0x9AA5B0), BEHIND);

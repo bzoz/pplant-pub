@@ -979,6 +979,17 @@ pub fn pulse(x: f32, y: f32, phase: u32) {
         g.redraw();
     }
 }
+/// Gracz nacisnal Wstecz w telefonie. Zwraca, czy gra miala dokad sie cofnac.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn wstecz() -> bool {
+    let Some(game) = GAME.with(|g| g.borrow().clone()) else { return false };
+    let free = game.try_borrow_mut();
+    let Ok(mut g) = free else { return true };
+    let was = g.app.step_back();
+    if let Some(w) = &g.window { w.request_redraw() }
+    was
+}
 /// Strona zniknela z ekranu. Gdy gracz poszedl ogladac 3D w karcie obok (albo `other`: tamta karta sama o to prosi), telefon
 /// potrzebuje tam calej pamieci grafiki, wiec gra oddaje swoja karte.
 #[cfg(target_arch = "wasm32")]

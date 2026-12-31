@@ -10,6 +10,8 @@ pub use fuel::{Feed, MARGIN};
 mod backup;
 #[path = "shelter.rs"]
 mod shelter;
+#[path = "quench.rs"]
+pub mod quench;
 #[path = "pebble.rs"]
 mod pebble;
 #[path = "heavy.rs"]
@@ -34,6 +36,7 @@ use regen::WIDE;
 pub use pebble::{Bed, Gas, HOTTEST, LIMIT as TRISO};
 pub use rocket::{Engine, Rocket, ROCKET};
 pub use shelter::{Extra, Kit, Shelter, WASH};
+pub use quench::Quench;
 pub use backup::{bulk, Backup, Line, Source, Unit, HOT, HOURS, STOCK};
 
 use crate::clad::Clad;
@@ -119,7 +122,7 @@ pub struct Spec {
     pub contained: bool,
     /// Wolna przestrzen w obudowie na megawat mocy wzgledem gotowca: im mniej, tym szybciej rosnie cisnienie.
     pub house: f64,
-    /// Woda na dnie obudowy [kg].
+    /// Woda na dnie obudowy [kg]. PWR ma podloge sucha, a tyle samo ciepla przyjmuja w nim beton i stal (`dry`).
     pub sump: f64,
     /// Najwyzsza dozwolona moc wzgledna przed SCRAM.
     pub flux_trip: f64,
@@ -1126,6 +1129,9 @@ pub struct Plant {
     /// Natrysk, rekombinatory, misa pod rdzen i zbiornik na dachu.
     #[serde(default)]
     pub shelter: Shelter,
+    /// Zbiornik zrzutowy PWR.
+    #[serde(default)]
+    pub quench: Quench,
     /// Reaktor z kulami: grafit, stal i hel.
     pub bed: Bed,
     /// Ani siec, ani diesle nie daja pradu, wiec pompy nie rusza.
@@ -1371,7 +1377,7 @@ impl Plant {
     }
 
     /// Obieg pierwotny. `heat` to cieplo z paliwa [MW]. Zwraca, co wpadlo do obudowy: pare i wode [kg/s] oraz ich energie [kW].
-    fn circuit(&mut self, heat: f64, inject: f64, dt: f64) -> [f64; 3] {
+    fn circuit(&mut self, heat: f64, inject: f64, dt: f64) -> [f64; 2] {
         let k = self.spec;
         let l = k.primary.unwrap();
         let sg = self.vessel.s;
@@ -1494,8 +1500,9 @@ impl Plant {
         if c.boiling { (hand.heating, hand.spraying) = (0.0, 0.0) }
         self.keeper = hand;
         self.primary = c;
-        let steam = relief * gas;
-        [steam, relief - steam + hole + spill, relief * hr + hole * hh + spill * sat.hf]
+        // Zawor stabilizatora zrzuca do zbiornika z woda, a z peknietej rury leci prosto na podloge.
+        let [out, energy] = self.quench(relief + spill, relief * hr + spill * sat.hf, dt);
+        [out + hole, energy + hole * hh]
     }
 
     fn splash(&mut self, mj: f64) {
@@ -1740,6 +1747,7 @@ impl Plant {
             blast: 0.0,
             backup: Backup::default(),
             shelter: Shelter::default(),
+            quench: if k.dry() { Quench::new(k.primary.map_or(0.0, |l| l.scale)) } else { Quench::default() },
             bed: Bed::default(),
             dark: false,
             lost: false,
@@ -1800,7 +1808,7 @@ impl Plant {
             coil,
             basin,
             pool: 32.0,
-            pool_mass: k.sump,
+            pool_mass: if k.dry() { 0.0 } else { k.sump },
             knots: if k.ship { KNOTS } else { 0.0 },
             thrust: 0.0,
             containment: 1.013,
@@ -2042,6 +2050,7 @@ impl Plant {
     pub fn cool_down(&mut self) {
         let k = self.spec;
         self.alarms = Default::default();
+        self.swab();
         if k.engine.is_some() {
             self.ignite(true);
             (self.scram, self.time, self.peak, self.racing) = (None, 0.0, 0.0, 0.0);
@@ -3052,7 +3061,7 @@ impl Plant {
         let inside = !self.fallen;
         // Na ile stop jest pod woda.
         let wet = if !inside {
-            if k.contained { 1.0 } else { (self.puddle / (2.0 * k.area * 1000.0)).min(1.0) }
+            if k.contained { self.pit() } else { (self.puddle / (2.0 * k.area * 1000.0)).min(1.0) }
         } else if let Some(l) = k.primary {
             ((self.primary.water - 0.1 * l.bare[1]) / (0.3 * l.bare[1])).clamp(0.0, 1.0).max(if k.heavy { (self.bath.level / 0.1).min(1.0) } else { 0.0 })
         } else {
@@ -3099,13 +3108,14 @@ impl Plant {
                 self.log("Stopiony rdzeń przetapia dno zbiornika");
                 // Stop wpada do wody pod reaktorem: gwaltowna para.
                 if k.contained {
-                    self.containment += 1.2 * size / k.house;
-                    self.log("Stopione paliwo wpada do wody: wybuch pary");
+                    let wet = self.pit();
+                    self.containment += 1.2 * size * wet / k.house;
+                    self.log(if wet > 0.2 { "Stopione paliwo wpada do wody: wybuch pary" } else { "Stopione paliwo spada na suchy beton" });
                 }
             }
             return q;
         }
-        if k.contained { self.pool += q * 1000.0 / (self.pool_mass * CP) * dt }
+        if k.contained { self.pool += q * 1000.0 / (self.heft() * CP) * dt }
         // Beton topi sie od ok. 1300 C i oddaje wode, z ktorej metal robi wodor.
         let bite = ((self.slag_t - 1300.0) / 1200.0).max(0.0) * size * 0.6 / 3600.0 * dt;
         if k.ship {
@@ -3278,12 +3288,12 @@ impl Plant {
             // Hel nie skrapla sie, tylko miesza z powietrzem w budynku.
             self.helium_loop(dt);
         } else if k.primary.is_some() {
-            let [steam, water, energy] = self.circuit(heat, self.injection, dt);
-            caught += steam + water;
+            let [mass, energy] = self.circuit(heat, self.injection, dt);
+            caught += mass;
             into += energy;
-            vapour += ((energy - (steam + water) * 440.0) / 2250.0).max(0.0);
+            vapour += ((energy - mass * 440.0) / 2250.0).max(0.0);
         }
-        self.pool += (into - caught * CP * self.pool) / (self.pool_mass * CP) * dt;
+        self.pool += (into - caught * CP * self.pool) / (self.heft() * CP) * dt;
         self.pool_mass += caught * dt;
         // Ta sama para i ten sam wodor w dwa razy mniejszej obudowie podnosza cisnienie dwa razy bardziej.
         let [veil, drops] = self.protect(dt);

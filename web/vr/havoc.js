@@ -331,7 +331,7 @@ const POUR = 7, SPLASH = [[0.4, 1], [1.3, 0.55], [2.3, 0.85], [3.6, 0.5], [5, 0.
 export class Havoc {
   constructor(c, open) {
     this.c = c; const M = c.M; this.puffs = new Puffs(); this.puffs.mesh.material.uniforms.uFloor.value = M.floor;
-    this.home = M.find('vessel') ?? M.find('pool'); this.con = M.hull ? null : M.find('containment');
+    this.home = M.find('vessel') ?? M.find('pool'); this.con = M.hull ? null : M.find('containment'); this.zrzut = M.find('quench');
     const T = 16, con = this.con, cages = this.puffs.cages;
     if (con) cages.push({ x: con.cx, R: con.hw - T - 2, y0: con.y0 + T + 1, y1: con.y1 + (c.domeRise(con) + 40) * 0.62 - 40, group: G.containment });
     cages.push(...c.body?.cages ?? []);
@@ -346,6 +346,12 @@ export class Havoc {
     this.settle(open);
     const relief = M.pipes.filter(p => p.role === 'relief').flatMap(p => [p.pts[0], p.pts.at(-1)]).filter(p => con && Math.abs(p[0] - con.cx) < con.hw && p[1] > con.y0 && p[1] < con.y1).sort((a, b) => a[1] - b[1]); this.mouth = relief[0];
     this.clear();
+  }
+  /** Zbiornik zrzutowy PWR: bable przy dziurkach rury pod woda, a po peknieciu membrany slup pary z krocca. */
+  _zrzut(S, i, rate) {
+    const p = this.puffs, k = S[i.at + 4], out = S[i.at + 6], line = this.c.M.floor - S[i.at], [x, y, wide] = i.dysza, [a, b, z] = i.disk;
+    if (k > 0.02 && line > y) p.puff(BUBBLE, rate(90 * Math.min(1, k + 0.3)), { at: [x, y - 5, -4], wide: wide * 0.45, high: 2, deep: 6, v: [0, -14, 4], spread: 12, size: 2.6, life: 1.6, cage: 0, top: line - 1 });
+    if (out > 0.01) p.puff(STEAM, rate(70 * Math.min(1, out + 0.25)), { at: [a, b, z], wide: 5, high: 1, v: [0, 150, 0], spread: 34, size: 9, life: 2.6, cage: 0 });
   }
   /** Kiedy ktory kawalek uderza w ziemie: wtedy wzbija kurz. Na dworze (`open`) lot trwa dluzej niz na stole. */
   settle(open) {
@@ -422,8 +428,9 @@ export class Havoc {
     if (!hole) this.mist = 0; this._melt(S, dt, slow);
     // Woda w obudowie: babelki z rury zaworu bezpieczenstwa i para znad lustra, gdy wrze nad stopem.
     if (con) {
-      const line = Math.min(con.y1, M.floor - S[con.at]), wet = S[con.at] < 1e5 && line > con.y0 + 20, k = S[59], m = this.mouth;
-      if (m && k > 0.02) {
+      const line = Math.min(con.y1, M.floor - S[con.at]), wet = S[con.at] < 1e5 && line > con.y0 + 20, k = S[59], m = this.mouth, z = this.zrzut;
+      if (z) this._zrzut(S, z, rate);
+      else if (m && k > 0.02) {
         if (wet && m[1] < line - 4) { p.puff(BUBBLE, rate(120 * Math.min(1, k + 0.3)), { at: [m[0], m[1] - 2, -3], wide: 8, high: 3, v: [0, -46, 6], spread: 78, size: 3.6, life: 3, cage: 0, top: line - 1 }); p.puff(STEAM, rate(12), { at: [m[0], line + 4, -8], wide: 34, high: 1, v: [0, 26, 0], spread: 16, size: 11, life: 2.4, cage: 0 }); }
         else p.puff(STEAM, rate(60 * Math.min(1, k + 0.2)), { at: [m[0], m[1], -4], wide: 3, v: [0, -110, 0], spread: 60, size: 9, life: 2, cage: 0 });
       }

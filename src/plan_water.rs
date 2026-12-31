@@ -116,23 +116,25 @@ impl Plan {
 }
 
 /// PWR jak naprawde: stabilizator stoi miedzy reaktorem a wytwornica i laczy sie z goraca rura, a obejscie turbiny odchodzi za zaworem.
+/// Szczelina miedzy nimi jest tak szeroka, zeby rura zrzutowa zmiescila sie takze w najwiekszym zleceniu.
 pub(super) fn pwr() -> Plan {
     let mut p = Plan { name: "PWR, wodny ciśnieniowy".into(), unit: 20.0, ..Default::default() };
     let b = p.put(Containment, -50.0, 0.0, 610.0, 640.0);
-    let v = p.put(Vessel, 80.0, 210.0, 130.0, 330.0);
-    let core = p.put(Core, 100.0, 400.0, 90.0, 80.0);
+    let v = p.put(Vessel, 60.0, 210.0, 130.0, 330.0);
+    let core = p.put(Core, 80.0, 400.0, 90.0, 80.0);
     p.item_mut(core).unwrap().fuel = Fuel::Pwr;
-    let z = p.put(Pressurizer, 295.0, 60.0, 70.0, 170.0);
+    let z = p.put(Pressurizer, 260.0, 60.0, 70.0, 170.0);
+    p.item_mut(z).unwrap().flip = true;
     let g = p.put(Boiler, 400.0, 100.0, 120.0, 350.0);
     let (t, c) = machines(&mut p, 730.0, 10.0);
-    let hot = p.join((v, 1), (g, 3), &[[355.0, 290.0], [355.0, 410.0]]);
-    let j = p.gear(Joint, 330.0, 290.0, hot);
-    let cold = p.join((g, 4), (v, 2), &[[250.0, 500.0]]);
-    p.gear(Pump, 380.0, 500.0, cold);
+    let hot = p.join((v, 1), (g, 3), &[[330.0, 290.0], [330.0, 410.0]]);
+    let j = p.gear(Joint, 295.0, 290.0, hot);
+    let cold = p.join((g, 4), (v, 2), &[[230.0, 500.0]]);
+    p.gear(Pump, 290.0, 500.0, cold);
     p.join((z, 0), (j, 3), &[]);
-    // Zawor bezpieczenstwa stoi przy samym stabilizatorze, a zrzut idzie gora nad reaktorem i pod wode na dnie obudowy.
-    let relief = p.join((z, 1), (b, 1), &[[-20.0, 80.0], [-20.0, 560.0]]);
-    p.gear(Relief, 95.0, 80.0, relief);
+    // Zrzut idzie w dol miedzy stabilizatorem a wytwornica, do zbiornika na podlodze. Droga paliwa z reaktora do basenu, po lewej, jest wolna.
+    let relief = p.join((z, 1), (b, 0), &[[365.0, 80.0], [365.0, 540.0], [470.0, 540.0]]);
+    p.gear(Relief, 365.0, 150.0, relief);
     let main = p.join((g, 0), (t, 0), &[[460.0, 70.0]]);
     p.gear(Valve, 590.0, 70.0, main);
     let main = p.pipes.last().unwrap().id;
@@ -140,12 +142,48 @@ pub(super) fn pwr() -> Plan {
     p.gear(Valve, 720.0, 200.0, by);
     let feed = p.join((c, 1), (g, 2), &[[590.0, 420.0], [590.0, 280.0]]);
     p.gear(Pump, 730.0, 420.0, feed);
-    p.inject(v, [-200.0, 320.0], 530.0, 15.0);
+    p.inject(v, [-220.0, 320.0], 530.0, -5.0);
     p.put(Diesel, 850.0, 570.0, 100.0, 70.0);
     p
 }
 
+/// O ile czesci gotowca PWR staly dawniej w prawo: przed zbiornikiem zrzutowym rura z zaworu stabilizatora szla gora nad reaktorem.
+const MOVED: [(u32, V2); 9] = [(2, [20.0, 0.0]), (3, [20.0, 0.0]), (44, [20.0, 0.0]), (46, [20.0, 0.0]), (49, [20.0, 0.0]), (4, [35.0, 0.0]), (17, [35.0, 0.0]), (21, [90.0, 0.0]), (26, [-270.0, -70.0])];
+/// Zalamania rur, ktore sie wtedy zmienily.
+const BENT: [(u32, &[V2]); 7] = [
+    (19, &[[355.0, 290.0], [355.0, 420.0]]),
+    (23, &[[230.0, 500.0], [230.0, 360.0]]),
+    (27, &[]),
+    (28, &[[-20.0, 80.0], [-20.0, 581.6], [40.0, 581.6]]),
+    (47, &[[-80.0, 410.0]]),
+    (50, &[[-80.0, 530.0]]),
+    (51, &[[60.0, 530.0], [60.0, 360.0]]),
+];
+
 impl Plan {
+    /// Gotowiec PWR z rura zrzutowa w poprzek drogi paliwa. Kto nic w nim nie przesunal, dostaje dzisiejszy uklad razem z hala paliwa,
+    /// a moc pomp, automatyka i program zostaja jego.
+    pub(super) fn reroute(&mut self) {
+        if self.item(26).is_none_or(|i| i.kind != Relief || i.at != [70.0, 65.0]) || self.hull.is_some() { return }
+        let new = pwr();
+        let hall = |k: Kind| matches!(k, Store | Crane | Supply | Yard);
+        let house = self.first(Containment).map_or([0.0; 4], |h| h.bounds());
+        let same = new.items.iter().all(|n| {
+            let d = MOVED.iter().find(|m| m.0 == n.id).map_or([0.0; 2], |m| m.1);
+            self.item(n.id).is_some_and(|i| (i.kind, i.size, i.at) == (n.kind, n.size, [n.at[0] + d[0], n.at[1] + d[1]]))
+        }) && self.items.iter().filter(|i| new.item(i.id).is_none() && !hall(i.kind)).all(|i| {
+            let b = i.bounds();
+            b[2] < house[0] || b[0] > house[2] || b[3] < house[1] || b[1] > house[3]
+        }) && self.pipes.len() == new.pipes.len() && new.pipes.iter().all(|n| {
+            let via = BENT.iter().find(|b| b.0 == n.id).map_or(&n.via[..], |b| b.1);
+            self.pipes.iter().any(|q| q.id == n.id && q.via == via)
+        });
+        if !same { return }
+        for i in &mut self.items {
+            if let Some(n) = new.item(i.id) { (i.at, i.flip, i.rot) = (n.at, n.flip, n.rot) } else if hall(i.kind) { i.at[0] -= 20.0 }
+        }
+        self.pipes = new.pipes;
+    }
     /// Gotowiec sprzed przerobki rur: obejscie wychodzi prosto z reaktora albo z wytwornicy, a stabilizator laczy sie ze zbiornikiem.
     /// Takie elektrownie sa w starych zapisach graczy i maja dalej dzialac.
     #[doc(hidden)]
@@ -254,6 +292,29 @@ mod tests {
                 println!("{f:?} {:?}: {way:?}", c.role(q.id).0);
                 assert!(way.windows(2).all(|s| (s[0][0] - s[1][0]).abs() < 0.5 || (s[0][1] - s[1][1]).abs() < 0.5));
             }
+        }
+    }
+    /// Dawny gotowiec PWR po wczytaniu wyglada jak dzisiejszy, a przesuniety przez gracza zostaje tam, gdzie byl, i tez dziala.
+    #[test]
+    fn dawny_pwr_dostaje_nowa_rure_zrzutowa() {
+        const OLD: &str = include_str!("../tests/pwr-stary.json");
+        let (raw, new): (Plan, _) = (serde_json::from_str(OLD).unwrap(), Plan::ready(Fuel::Pwr));
+        let sort = |p: &Plan| { let mut v = p.items.clone(); v.sort_by_key(|i| i.id); v };
+        let old = Plan::load(OLD).unwrap();
+        assert_ne!(sort(&raw), sort(&new));
+        assert_eq!((sort(&old), &old.pipes), (sort(&new), &new.pipes));
+        assert_eq!(old, Plan::load(&old.save()).unwrap());
+        // Moc pompy ustawiona przez gracza zostaje.
+        let mut own = raw.clone();
+        own.item_mut(21).unwrap().power = 1.2;
+        let back = Plan::load(&serde_json::to_string(&own).unwrap()).unwrap();
+        assert!(back.item(21).unwrap().power == 1.2 && back.item(26) == new.item(26));
+        for id in [5, 26, 44] {
+            let mut own = raw.clone();
+            own.item_mut(id).unwrap().at[0] += 5.0;
+            let back = Plan::load(&serde_json::to_string(&own).unwrap()).unwrap();
+            assert_eq!((back.items, back.pipes), (own.items.clone(), own.pipes.clone()));
+            assert!(own.check().ready() && own.check().relief, "{id}");
         }
     }
     /// Pekniecie jednej rury wtrysku zostawia drugi, bo wchodzi z innej strony.
