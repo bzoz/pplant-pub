@@ -209,7 +209,12 @@ fn widok_3d_dostaje_rysunek() {
         a.idle(2);
         let (_, at, _) = button(&mut a).unwrap();
         a.click(at);
-        assert!(a.visit.take().is_some() && a.run.is_some() && drawn(&a).items == a.plan.items, "{screen:?}");
+        assert!(a.visit.take().is_some_and(|v| !v.contains("awaria")) && a.run.is_some() && drawn(&a).items == a.plan.items, "{screen:?}");
+        // Druga strona rusza od nowa, wiec w czasie awarii mowi, ze ta czeka w grze.
+        a.run.as_mut().unwrap().plant.trip(elektrownia::plant::Trip::Manual);
+        a.idle(1);
+        a.click(at);
+        assert!(a.visit.take().unwrap().ends_with("&awaria"), "{screen:?}");
         a.click([if small { 160.0 * a.scale } else { screen[0] / 2.0 - 75.0 * a.scale }, 36.0 * a.scale]);
         assert!(a.run.is_none(), "{screen:?}");
         // Pusta kartka: nie ma czego pokazac.

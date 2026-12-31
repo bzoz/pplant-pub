@@ -1,9 +1,9 @@
-// Gogle w czasie spaceru: teleport lukiem, plynny ruch galka, obrot skokowy i winieta. Swiat przesuwa sie wokol gracza, a kamera nigdy nie drga.
+// Gogle w czasie spaceru: teleport lukiem, plynny ruch i obrot galka (albo obrot skokowy) i winieta. Swiat przesuwa sie wokol gracza, a kamera nigdy nie drga.
 import * as THREE from 'three';
 import { Shader } from '../tier.js';
 import { tr } from '../words.js';
 import { Panel } from '../panel.js';
-const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), UP = V(0, 1, 0), N = 40, SKOK = Math.PI / 6;
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), UP = V(0, 1, 0), N = 40, SKOK = Math.PI / 6, KRECI = 1.9, CHOD = 2.6;
 
 /** Tablica z miejscami: w grze stoi obok tabletu, bo na tablecie jest sama gra. */
 class Tablica extends Panel {
@@ -44,7 +44,7 @@ export class Rece {
     const s = this.sp, a = s.app; this._glowa(); s.yaw0 ??= 0; if (!this.gotowe && this.glowa.y > 0.2) { this.gotowe = true; this.stoi(); if (a.panel.point) this.tablica(true); } const g = this.glowa.clone().setY(0).applyAxisAngle(UP, s.yaw0).add(this.srodek), dx = g.x - s.p.x, dz = g.z - s.p.z;
     // Prawdziwy krok gracza przez sciane nie przechodzi: sala zostaje, a on staje przed nia.
     if (Math.hypot(dx, dz) > 0.002) { s.przesun(dx, dz); if (Math.hypot(g.x - s.p.x, g.z - s.p.z) > 0.35) this._zszyj(); } this.srodek.y += (s.p.y - this.srodek.y) * (1 - Math.exp(-dt * 12)); const d = V(0, 0, -1).transformDirection(s.renderer.xr.getCamera().matrixWorld); s.yaw = Math.atan2(-d.x, -d.z) + s.yaw0;
-    this.ruch.set(0, 0, 0); if (s.opcje.plynnie && this.galki) { const [x, y] = this.galki; if (x || y) { const l = Math.min(1, Math.hypot(x, y)); this.ruch.set(x, 0, y).applyAxisAngle(UP, s.yaw).setLength(2.2 * l * (s.tu === 'teren' ? 2.2 : 1)); } } this.galki = null; const w = s.opcje.winieta && s.v.lengthSq() > 0.09 ? 1 : 0; this.wokol += (w - this.wokol) * (1 - Math.exp(-dt * 9)); this.mrok += (this.ciemno - this.mrok) * (1 - Math.exp(-dt * (this.wolno ? 4 : 18))); this.w.uWokol.value = this.wokol; this.w.uMrok.value = this.mrok > 0.98 ? 1 : this.mrok; this._celuj(); this.przenies(true); this._tablica(); this._palce(); if (this.gotowe && (this.spij = (this.spij ?? 0) - dt) < 0) { this.spij = 0.5; if (this.widzi(this.tab?.mesh)) this.tab.draw(); }
+    this.ruch.set(0, 0, 0); if (s.opcje.plynnie && this.galki) { const [x, y] = this.galki; if (x || y) { const l = Math.min(1, Math.hypot(x, y)); this.ruch.set(x, 0, y).applyAxisAngle(UP, s.yaw).setLength(CHOD * l * (s.tu === 'teren' ? s.teren.tempo : 1) * (this.biegnie ? 1.8 : 1)); } } this.galki = null; const w = s.opcje.winieta && (s.v.lengthSq() > 0.09 || this.kreci) ? 1 : 0; this.kreci = false; this.wokol += (w - this.wokol) * (1 - Math.exp(-dt * 9)); this.mrok += (this.ciemno - this.mrok) * (1 - Math.exp(-dt * (this.wolno ? 4 : 18))); this.w.uWokol.value = this.wokol; this.w.uMrok.value = this.mrok > 0.98 ? 1 : this.mrok; this._celuj(); this.przenies(true); this._tablica(); this._palce(); if (this.gotowe && (this.spij = (this.spij ?? 0) - dt) < 0) { this.spij = 0.5; if (this.widzi(this.tab?.mesh)) this.tab.draw(); }
   }
   /** Pokazuje albo chowa tablice z miejscami, po prawej od tego, na co gracz patrzy. */
   tablica(v = !this.tab?.mesh.visible) {
@@ -65,9 +65,9 @@ export class Rece {
   swiat(o) { const y = this.sp.yaw0 ?? 0; o.rotation.set(0, -y, 0); o.position.copy(this.srodek).negate().applyAxisAngle(UP, -y); }
   teren(r, k) { r.scale.setScalar(k); this.swiat(r); const c = this.sp.app.camera; if (c.near !== 0.08 || c.far !== 14000) { c.near = 0.08; c.far = 14000; c.updateProjectionMatrix(); } }
   // ---- Kontrolery (wola je `xr.js`) --------------------------------------------------------------------------------
-  /** Lewa galka chodzi, prawa obraca skokiem, a wychylona do przodu celuje teleportem. */
+  /** Lewa galka chodzi (wcisnieta: biegnie), prawa obraca plynnie albo skokiem, a wychylona do przodu celuje teleportem. */
   galka(a, dt) {
-    const g = a.source.gamepad; if (!g || a.bare) return; const x = g.axes[2] ?? 0, y = g.axes[3] ?? 0, m = v => Math.abs(v) < 0.18 ? 0 : v, lewa = a.source.handedness === 'left'; if (lewa && this.sp.opcje.plynnie) { if (m(x) || m(y)) this.galki = [m(x), m(y)]; } else { if (Math.abs(x) > 0.7 && !a.skok && Math.abs(y) < 0.7) { a.skok = true; this.obroc(-Math.sign(x) * SKOK); a.buzz(0.2, 12); } else if (Math.abs(x) < 0.4) a.skok = false; if (y < -0.7) this.celuje = a; else if (this.celuje === a && !a.trzyma && y > -0.35) this._skok(a); }
+    const g = a.source.gamepad; if (!g || a.bare) return; const x = g.axes[2] ?? 0, y = g.axes[3] ?? 0, m = v => Math.abs(v) < 0.18 ? 0 : v, lewa = a.source.handedness === 'left'; if (lewa && this.sp.opcje.plynnie) { if (m(x) || m(y)) { this.galki = [m(x), m(y)]; if (g.buttons[3]?.pressed) this.biegnie = true; } else this.biegnie = false; } else { if (this.sp.opcje.obrot) { if (m(x) && Math.abs(y) < 0.7) { this.obroc(-Math.sign(x) * ((Math.abs(x) - 0.18) / 0.82) ** 1.4 * KRECI * Math.min(dt, 0.05)); this.kreci = true; } } else if (Math.abs(x) > 0.7 && !a.skok && Math.abs(y) < 0.7) { a.skok = true; this.obroc(-Math.sign(x) * SKOK); a.buzz(0.2, 12); } else if (Math.abs(x) < 0.4) a.skok = false; if (y < -0.7) this.celuje = a; else if (this.celuje === a && !a.trzyma && y > -0.35) this._skok(a); }
     const b = [4, 5].map(k => !!g.buttons[k]?.pressed); if (b[0] && !a.b?.[0]) { this.sp.app.summon(this._glowa().clone(), a); a.buzz(); } if (b[1] && !a.b?.[1]) { this.hudVr(); a.buzz(); } a.b = b;
   }
   /** Spust: naciska to, na co wskazuje promien, a gdy nic tam nie ma, celuje teleportem. Dlon bez kontrolera tak samo, szczypiac. */
@@ -82,6 +82,6 @@ export class Rece {
   async _skok(a) { this.celuje = null; const c = this.cel; if (!c) return; a.buzz(0.4, 24); const s = this.sp; await s.mrok(1); const q = c.clone(); s._pchnij(q); const h = s.podloga(q.x, q.z, q.y + 0.1); if (h !== null) { s.p.set(q.x, h, q.z); s.v.set(0, 0, 0); this._glowa(); this._zszyj(); this.srodek.y = h; } s.mrok(0); }
   /** Przyciski na panelu w goglach: [rodzaj, napis, stan, dzialanie]. */
   widgety(P, W, y) {
-    const s = this.sp, l = [], w = (W - 12) / 2, spis = s.lista().slice(0, 20), co = !!s.pokoj?.pokaz, r = Math.min(82, ((y < 200 ? 1186 : 1026) - y - 178) / (Math.ceil(spis.length / 2) + co)); /* Na panelu jest mniej miejsca niz na osobnej tablicy. */ spis.forEach(([k, m, n], i) => l.push({ kind: 'button', x: P + (i & 1) * (w + 12), y: y + (i >> 1) * r, w, h: r - 8, label: tr(n), on: false, act: () => s.skocz(k, m) })); y += Math.ceil(spis.length / 2) * r; if (co) { l.push({ kind: 'button', x: P, y, w: W, h: r - 8, label: tr('Pokaż, co działa'), on: false, act: () => s.pokoj.pokaz(12) }); y += r; } y += 6; const ust = (k, n) => { l.push({ kind: 'switch', x: P, y, w: W, h: 78, label: tr(n), on: s.opcje[k], act: () => { s.opcje[k] = !s.opcje[k]; try { localStorage.setItem('elektrownia-spacer', JSON.stringify(s.opcje)); } catch {} } }); y += 86; }; ust('plynnie', 'Płynny ruch lewą gałką'); ust('winieta', 'Przyciemnianie boków w ruchu'); return l;
+    const s = this.sp, l = [], w = (W - 12) / 2, spis = s.lista().slice(0, 20), co = !!s.pokoj?.pokaz, r = Math.min(82, ((y < 200 ? 1186 : 1026) - y - 178) / (Math.ceil(spis.length / 2) + co)); /* Na panelu jest mniej miejsca niz na osobnej tablicy. */ spis.forEach(([k, m, n], i) => l.push({ kind: 'button', x: P + (i & 1) * (w + 12), y: y + (i >> 1) * r, w, h: r - 8, label: tr(n), on: false, act: () => s.skocz(k, m) })); y += Math.ceil(spis.length / 2) * r; if (co) { l.push({ kind: 'button', x: P, y, w: W, h: r - 8, label: tr('Pokaż, co działa'), on: false, act: () => s.pokoj.pokaz(12) }); y += r; } y += 6; const ust = (k, n, x = P, szer = W) => { l.push({ kind: 'switch', x, y, w: szer, h: 78, label: tr(n), on: s.opcje[k], act: () => { s.opcje[k] = !s.opcje[k]; try { localStorage.setItem('elektrownia-spacer', JSON.stringify(s.opcje)); } catch {} } }); y += 86; }; ust('plynnie', 'Płynny ruch', P, w); y -= 86; ust('obrot', 'Płynny obrót', P + w + 12, w); ust('winieta', 'Przyciemnianie boków w ruchu'); return l;
   }
 }

@@ -220,8 +220,8 @@ Własny projekt gracza dostaje sale według rodzaju reaktora, a ich wielkość w
 | Esc | puszcza mysz, a drugi raz wychodzi |
 | dotyk | przeciąganie rozgląda, stuknięcie w podłogę prowadzi w to miejsce |
 | gogle: spust albo gałka w przód | łuk teleportu |
-| gogle: lewa gałka | płynny ruch; można go wyłączyć |
-| gogle: prawa gałka w bok | obrót o 30° |
+| gogle: lewa gałka | płynny ruch, wciśnięta: bieg; można go wyłączyć |
+| gogle: prawa gałka w bok | płynny obrót; na tablicy z miejscami można włączyć zamiast niego skok o 30° |
 | gogle: palec albo koniec kontrolera | naciska przyrządy w nastawni |
 | gogle: B albo Y | tablica z miejscami i ustawieniami |
 

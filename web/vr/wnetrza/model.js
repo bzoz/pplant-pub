@@ -64,7 +64,7 @@ export class Model extends Teren {
   _gdzie(p = this.sp.p) { const U = this.U, x = p.x * U, y = p.y * U, z = p.z * U; return this.kladki && !this.ruina ? this.kladki.strefy.find(s => (s.skala ?? 1) === this.skala && y >= s.y0 - 2 && y < s.y1 && (s.kolo ? Math.hypot(x - s.kolo.x, z) < s.kolo.r : x > s.x0 && x < s.x1 && z > s.z0 && z < s.z1)) ?? null : null; }
   get sala() { const s = this.strefa; return !s ? 'teren' : s.obudowa ? 'pompy' : s.dom ? s.dom.kind === 'hall' ? 'maszynownia' : 'reaktor' : s.sala ?? 'teren'; }
   get nazwa() { const s = this.strefa; return !s ? 'Na zewnątrz' : s.nazwa ?? (s.obudowa ? 'Obudowa reaktora' : s.dom.kind === 'hall' ? 'Hala turbin' : 'Hala paliwa'); }
-  get tempo() { return this.strefa ? 1.15 : 1.6; }
+  get tempo() { return this.strefa ? 1.9 : 2.6; }
   get krata() { return !!this.strefa && this.sp.p.y > 0.5; }
   /** Ustawia przekroj i widocznosc pomostow do miejsca, w ktorym stoi gracz. */
   _tryb(zaraz) {

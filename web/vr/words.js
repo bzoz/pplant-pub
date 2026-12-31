@@ -7,6 +7,7 @@ const EN = {
   'Wszystko całe': 'All whole', 'Wszystko w przekroju': 'All cut open', 'Miejsce cięcia': 'Cut position', 'Środek': 'Centre',
   'Sterowanie': 'Controls', 'SCRAM': 'SCRAM', 'Pręty w rdzeniu': 'Rods are in the core', 'Moc zadana': 'Power setting', 'jest': 'now', 'teraz': 'now', 'Wywołaj awarię': 'Cause an accident', 'Od nowa': 'Start over',
   'Moc wymknęła się spod kontroli i para zerwała pokrywę reaktora. „Od nowa” stawia elektrownię od początku.': 'Power ran out of control and steam tore off the reactor lid. “Start over” rebuilds the plant.',
+  'Tu elektrownia pracuje od nowa, bez awarii. Twoja awaria czeka w grze.': 'Here the plant starts fresh, with no accident. Your accident is waiting in the game.',
   'To jest twoja elektrownia do zwiedzania. Dyżur czeka w grze.': 'This is your plant to look around. Your shift is waiting in the game.',
   'Mała moc i zatruty rdzeń. Teraz naciśnij SCRAM.': 'Low power and a poisoned core. Now press SCRAM.', 'Z tego nie da się już wyjść. „Od nowa” stawia elektrownię od początku.': 'There is no way back from this. “Start over” rebuilds the plant.',
   'Dzień': 'Day', 'Zmierzch': 'Dusk', 'Noc': 'Night', 'Dźwięk: tak': 'Sound: on', 'Dźwięk: nie': 'Sound: off',

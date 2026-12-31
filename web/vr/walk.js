@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { tr, isEnglish } from './words.js';
 import { tier } from './tier.js';
 import { powod } from './stage.js';
-import { shared } from './look.js';
+import { shared, brew } from './look.js';
 import { K, klatka } from './styl.js';
 import { faktury, stan, material, ukos, odmiany, zawczasu } from './wnetrza/wyglad.js';
 import { Pokoj } from './wnetrza/pokoj.js';
@@ -37,7 +37,7 @@ const HALE = new Set(['reaktor', 'basen']), LAMPY = { day: [1, 1], dusk: [0.8, 0
 export class Spacer {
   constructor(app) {
     this.app = app; this.on = false; this.sale = new Map(); this.scena = new THREE.Scene(); this.swiat = new THREE.Group(); this.scena.add(this.swiat); this.kamera = new THREE.PerspectiveCamera(66, 1, 0.06, 260); this.kamera.rotation.order = 'YXZ';
-    this.p = V(); this.pochyl = V(); this.nad = null; this.yaw = 0; this.pitch = 0; this.v = V(); this.klatka = 0; this.lampy = new Lampy(); this.klawisze = new Set(); this.drzwi = new Map(); this.opcje = { winieta: true, plynnie: true, ...JSON.parse(localStorage.getItem('elektrownia-spacer') ?? '{}') };
+    this.p = V(); this.pochyl = V(); this.nad = null; this.yaw = 0; this.pitch = 0; this.v = V(); this.klatka = 0; this.lampy = new Lampy(); this.klawisze = new Set(); this.drzwi = new Map(); this.opcje = { winieta: true, plynnie: true, obrot: true, ...JSON.parse(localStorage.getItem('elektrownia-spacer') ?? '{}') };
     this.hud = new Hud(this); this.rece = new Rece(this); this.szum = new Szum(this); this.teren = this.ziemia = new Teren(this); this.skutki = new Skutki(this); this.okno = new Okno(this); this.wstrzas = new Wstrzas(this);
   }
   get vr() { return !!this.app.xr?.mode; }
@@ -53,7 +53,7 @@ export class Spacer {
     if (this.wchodzi) return; const p = powod(this.app); if (p) { this.hud.uwaga(tr(p)); return false; } this.wchodzi = true;
     try {
       this.hud.zaslona(tr('Otwieram elektrownię…'), 0); const L = this.app.plant.layout, id = `${L.name}|${L.fuel}|${zgodna(L)}`; if (this.id !== id || this.dla !== this.renderer) { this._wyrzuc(); this.id = id; this.dla = this.renderer; }
-      this.dane ??= this._dane(); this.jezyk ??= isEnglish(); this._teren(); const po = this.teren.model; this.plan ??= (p => po ? this.teren.plan(p) : p)(plan(this.dane.kind, this.dane.moc, this.dane.turbina, this.dane.strona)); cel ??= po ? this.teren.start : start(this.plan); if (!this.plan[cel[0]] && cel[0] !== 'teren') cel = [Object.keys(this.plan)[0], 'wejscie'];
+      this.dane ??= this._dane(); this.jezyk ??= isEnglish(); this._teren(); const po = this.teren.model; if (po) await this._zagotuj(this.app.scene); this.plan ??= (p => po ? this.teren.plan(p) : p)(plan(this.dane.kind, this.dane.moc, this.dane.turbina, this.dane.strona)); cel ??= po ? this.teren.start : start(this.plan); if (!this.plan[cel[0]] && cel[0] !== 'teren') cel = [Object.keys(this.plan)[0], 'wejscie'];
       await this._czcionki(); if (!po) await faktury(this.renderer, q => this.hud.zaslona(null, 0.4 * q)); if (this.wrak()) cel = ['teren', 'brama']; if (cel[0] !== 'teren') await this.sala(cel[0]); this.hud.zaslona(null, 0.7);
       if (!tier.light && !po) { const l = Object.keys(this.plan); let k = 0; for (const s of l) { await this.sala(s).catch(e => console.error(s, e)); this.hud.zaslona(null, 0.7 + 0.3 * ++k / l.length); } }
       if (!this.on) this._wlacz(); this._stan(0); this.skocz(cel[0], cel[1], true); this.hud.zaslona(''); return true;
@@ -78,9 +78,11 @@ export class Spacer {
   /** Sala o tym kluczu, wczytana. */
   async sala(k) {
     const s = this.sale.get(k); if (s) return s.obietnica; const q = this.plan[k]; if (!q) throw new Error(`nie ma sali ${k}`);
-    const o = { obietnica: (async () => { await faktury(this.renderer); const p = q.obcy ? await Obcy.wczytaj(this, q, this.dane.kind) : await new Pokoj(this.renderer, k, (await import(`./wnetrza/${q.plik}.js`))[q.fn], q.o, { mapa: q.mapa, dane: this.dane, odbita: q.odbita }).wczytaj(); p.klucz = k; this.sale.set(k, p); p.obietnica = Promise.resolve(p); this.swiat.add(p.root); p.root.visible = false; if (p.odbij) { this._stan(10); p.odbij(); } return p; })() }; this.sale.set(k, o);
+    const o = { obietnica: (async () => { await faktury(this.renderer); const p = q.obcy ? await Obcy.wczytaj(this, q, this.dane.kind) : await new Pokoj(this.renderer, k, (await import(`./wnetrza/${q.plik}.js`))[q.fn], q.o, { mapa: q.mapa, dane: this.dane, odbita: q.odbita }).wczytaj(); p.klucz = k; this.sale.set(k, p); p.obietnica = Promise.resolve(p); this.swiat.add(p.root); p.root.visible = false; if (p.odbij) { this._stan(10); await this._zagotuj(p.root); p.odbij(); } return p; })() }; this.sale.set(k, o);
     try { return await o.obietnica; } catch (e) { this.sale.delete(k); throw e; }
   }
+  /** Shadery sali albo calej elektrowni skladaja sie w tle, zanim cokolwiek z nich trzeba narysowac. */
+  async _zagotuj(root) { if (tier.phone) return; const l = []; root.traverse(o => { if ((o.isMesh || o.isLine || o.isPoints) && !Array.isArray(o.material)) l.push(o); }); await brew(this.renderer, l, this.kamera, root === this.app.scene ? root : this.scena).catch(e => console.error(e)); }
   get pokoj() { return this.sale.get(this.tu); }
   /** Zostaja najwyzej trzy sale, gdy karta ma malo pamieci. */
   _porzadek() { if (!tier.light) return; const zostaw = new Set([this.tu, ...Object.keys(this.pokoj?.d?.drzwi ?? {})]); for (const [k, s] of this.sale) if (s.ready && !zostaw.has(k)) { this.swiat.remove(s.root); s.dispose?.(); this.sale.delete(k); } }

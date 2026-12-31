@@ -1,6 +1,6 @@
 // Swiat 3D bez strony wokol niego: elektrownia, kamera, gogle i dzwieki. Uzywa go strona widoku (`main.js`) i sama gra (`live.js`).
 import * as THREE from 'three';
-import { makeDetail, prepare, shared, base } from './look.js';
+import { makeDetail, prepare, shared, base, brew } from './look.js';
 import { makeNoise } from './fluid.js';
 import { Plant, CUTS } from './plant.js';
 import { World, sheets } from './world.js';
@@ -45,7 +45,7 @@ export class Stage {
   async wake(tick) {
     if (tier.phone) return first(this, tick);
     const r = this.renderer, gl = r.getContext(), l = [], draw = () => { r.info.reset(); r.render(this.scene, this.camera); }, wait = async () => { if (!await settled(gl)) throw new Error('obraz zgubiony przy rysowaniu'); };
-    this.plant.tick(0, 0); this.plant.aim(); const back = this.plant.havoc.rig(); this.scene.traverseVisible(o => { if (o.isMesh || o.isLine || o.isPoints) l.push(o); }); for (const o of l) o.visible = false;
+    this.plant.tick(0, 0); this.plant.aim(); const back = this.plant.havoc.rig(); this.scene.traverseVisible(o => { if (o.isMesh || o.isLine || o.isPoints) l.push(o); }); await brew(r, l, this.camera, this.scene, tier.light ? [false] : [false, true]); await wait(); for (const o of l) o.visible = false;
     try { for (let k = 0; k < l.length; k++) { l[k].visible = true; draw(); l[k].visible = false; await wait(); tick?.(k / l.length); } } finally { for (const o of l) o.visible = true; back(); }
     while (this.plant.light.todo) { this.plant.light.run(tier.burst); await wait(); } this.plant.warm(draw); await wait(); this._check();
   }

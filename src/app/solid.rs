@@ -37,13 +37,17 @@ impl App {
         if self.viewable() && self.deep.there { return self.eye_switch(k, r) }
         if self.viewable() && k.button(r, tr(if self.upright { "3D" } else { "Widok 3D" }), false) { self.view() }
     }
+    /// Czy w grze trwa cos, czego nie bedzie na osobnej stronie: tam elektrownia rusza od nowa.
+    fn troubled(&self) -> bool {
+        self.run.as_ref().is_some_and(|r| r.plant.scram.is_some() || r.plant.alarms.lit != 0 || !r.plant.whole())
+    }
     /// Otwiera to, co jest teraz na rysunku: takze niezapisane, niegotowe i z lekcji.
     pub(super) fn view(&mut self) {
         if self.plan.items.is_empty() { return self.say(tr("Na rysunku nic jeszcze nie ma.")) }
         if self.dimmed() { return }
         match store::write(&self.folder.join(DRAWN), &self.plan.save()) {
-            // W trakcie dyzuru druga strona pokazuje te sama pore dnia i mowi, ze sam dyzur zostal w grze.
-            Ok(()) => self.visit = Some(address(DRAWN) + self.duty_hour().map_or("", |h| ["&dyzur&pora=dzien", "&dyzur&pora=zmierzch", "&dyzur&pora=noc"][h])),
+            // W trakcie dyzuru druga strona pokazuje te sama pore dnia i mowi, ze sam dyzur zostal w grze. O awarii mowi to samo.
+            Ok(()) => self.visit = Some(address(DRAWN) + self.duty_hour().map_or("", |h| ["&dyzur&pora=dzien", "&dyzur&pora=zmierzch", "&dyzur&pora=noc"][h]) + if self.troubled() { "&awaria" } else { "" }),
             Err(e) => self.say(format!("{} {e}", tr("Nie udało się zapisać:"))),
         }
     }

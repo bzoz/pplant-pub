@@ -598,12 +598,26 @@ void main() {
   gl_FragColor = vec4(clamp(c.y * .5, 0., 1.), clamp(.5 + c.z, 0., 1.), clamp(.5 - x * .35, 0., 1.), clamp(.5 - y * .35, 0., 1.));
 }`;
 
+const KARTKA = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }', malarz = layer => new Shader({ uniforms: { uLayer: layer }, vertexShader: KARTKA, fragmentShader: PAINT, depthTest: false, depthWrite: false });
+/**
+ * Kompiluje shadery siatek w tle i czeka na nie bez zatrzymywania strony. Rysowanie materialu, ktorego karta jeszcze nie skonczyla, blokuje watek na sekundy:
+ * w goglach nie ma wtedy klatek, a przegladarka pisze, ze strona nie odpowiada. Na ekran, do gogli i do tekstury to dla karty dwa rozne programy.
+ */
+export async function brew(renderer, list, camera, scene, textured = [false, true]) {
+  const gl = renderer.getContext(), wait = new Set(), some = { traverse: f => list.forEach(f), traverseVisible() {} }, to = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
+  const go = () => { for (const m of renderer.compile(some, camera, scene)) { const p = renderer.properties.get(m).currentProgram; if (p) wait.add(p); } };
+  try { for (const t of textured) if (t) offscreen(renderer, to, go); else go(); } finally { to.dispose(); }
+  for (const from = performance.now(); performance.now() - from < 30000 && !gl.isContextLost();) { for (const p of wait) if (p.isReady()) wait.delete(p); if (!wait.size) return; await new Promise(f => setTimeout(f, 8)); }
+}
+/** Shader faktur sklada sie najdluzej ze wszystkich. Zwraca to, co `makeDetail` ma po sobie sprzatnac. */
+export async function readyDetail(renderer) { const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), malarz({ value: 0 })); await brew(renderer, [q], new THREE.Camera(), new THREE.Scene(), [true]); return () => { q.geometry.dispose(); q.material.dispose(); }; }
+
 /** Zdjecia materialow (`sheets`: numer faktury -> arkusz) zastepuja faktury liczone; arkusz ma cztery pola: jasnosc, chropowatosc i nachylenia. */
 export function makeDetail(renderer, sheets = {}) {
   const n = tier.detail, t = new THREE.WebGLArrayRenderTarget(n, n, 14, { depthBuffer: false });
   Object.assign(t.texture, { wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true, anisotropy: Math.min(tier.light ? 2 : 8, renderer.capabilities.getMaxAnisotropy()) });
   const layer = { value: 0 };
-  const m = new Shader({ uniforms: { uLayer: layer }, vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }', fragmentShader: PAINT, depthTest: false, depthWrite: false });
+  const m = malarz(layer);
   const photo = new Shader({ uniforms: { uSheet: { value: null }, uEdge: { value: 0 } }, vertexShader: m.vertexShader, fragmentShader: `uniform sampler2D uSheet; uniform float uEdge; varying vec2 vUv;
 void main() { vec2 q = clamp(vUv, uEdge, 1. - uEdge) * .5; gl_FragColor = vec4(textureLod(uSheet, q + vec2(0., .5), 0.).r, textureLod(uSheet, q + .5, 0.).r, textureLod(uSheet, q, 0.).r, textureLod(uSheet, q + vec2(.5, 0.), 0.).r); }`, depthTest: false, depthWrite: false });
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m), camera = new THREE.Camera();
