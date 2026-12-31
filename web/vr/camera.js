@@ -11,6 +11,8 @@ const SHOTS = {
   reactor: { name: 'Reaktor', side: -16, up: 10, fov: 34, room: 1.16, open: ['walls', 'containment', 'vessel'] },
   turbine: { name: 'Maszynownia', side: 18, up: 14, fov: 34, room: 1.1, open: ['walls', 'gear'] },
 };
+/** Kadr obslugi paliwa: gra podaje prostokat z rysunku, a kamera patrzy na niego z gory i lekko z boku. */
+const HALL = { side: -14, up: 20, fov: 34, room: 1.02, open: ['walls', 'containment'] };
 const PARTS = { reactor: ['vessel', 'pool', 'core', 'boiler', 'pressurizer', 'nozzle', 'reflector'], turbine: ['turbine', 'low_turbine', 'generator', 'condenser'] };
 /** Ile sekund trwa odjazd po wybuchu. */
 const LONG = 9;
@@ -89,11 +91,12 @@ export class Camera {
     const { P, yaw, up, go, fov } = best; return { mid: V(P.x - Math.sin(yaw) * go, P.y + Math.tan(up) * go, P.z - Math.cos(yaw) * go).multiplyScalar(U), a: yaw, up: -up, d: go / Math.cos(up) * U, fov };
   }
   /** Przelot do ujecia; `at` to pojedynczy element zamiast nazwy ujecia. */
-  go(k, now = false, at = null) {
+  go(k, now = false, at = null, shut = false) {
     if (!this.app.plant.layout || this.app.xr.mode) return;
-    const s = at ? { side: -14, up: 12, fov: 34, room: 1.0 } : this.shot(k), l = at ? [at] : PARTS[k] ? this.parts(k) : this.app.list; if (!l.length) return this.go('whole', now);
+    if (k === 'hall' && !this.rect) k = 'whole';
+    const s = at ? { side: -14, up: 12, fov: 34, room: 1.0 } : k === 'hall' ? HALL : this.shot(k), l = at ? [at] : k === 'hall' ? [this.rect] : PARTS[k] ? this.parts(k) : this.app.list; if (!l.length) return this.go('whole', now);
     const b = this.box(l); if (at) b.expandByScalar(Math.max(20, b.getSize(V()).length() * 0.3));
-    if (s.open && !now) for (const c of s.open) this.app.plant.on[c] = true;
+    if (s.open && !now && !shut) for (const c of s.open) this.app.plant.on[c] = true;
     const { m, k: scale } = this.frame(), q = k === 'ground' && this.app.world.kind === 'land' ? this.spot(b, s) : this.clear(b, s), to = { t: q.mid.applyMatrix4(m), a: q.a, up: q.up, d: q.d * scale, fov: q.fov };
     this.now = at ? null : k; this.orbit.autoRotate = false;
     // Ujecie wybrane w czasie wybuchu tez odjezdza, od nowa; po zmianie okna odjazd trwa dalej.
@@ -101,6 +104,13 @@ export class Camera {
     if (now || calm.matches) { this.trip = null; this._set(to); this.orbit.autoRotate = !!s.fly && !calm.matches; }
     else this._fly(to, !!s.fly);
     this.app._page();
+  }
+  /** Gra pokazuje obsluge paliwa: `rect` to [x0, y0, x1, y1] na rysunku, a bez niego kamera wraca do calosci. Bez `press` kadr idzie za hakiem tylko dopoki gracz sam nie ruszyl kamery. */
+  frameHall(press, rect) {
+    if (!rect) { if (this.now === 'hall') this.go('whole'); return; }
+    const { M } = this.app.plant.c, [x0, y0, x1, y1] = rect; this.rect = { lo: [x0 - M.shift, M.floor - y1, -70], hi: [x1 - M.shift, M.floor - y0, 70] };
+    // Gdy to tylko dalszy ciag, przekroje zostaja takie, jakie ustawil gracz.
+    if (press || this.now === 'hall') this.go('hall', false, null, !press);
   }
   _here() { const o = V().subVectors(this.eye.position, this.orbit.target), d = o.length(); return { t: this.orbit.target.clone(), a: Math.atan2(o.x, o.z), up: Math.asin(o.y / d), d, fov: this.eye.fov }; }
   /** Oko i cel w ukladzie elektrowni, do odtworzenia w drugim wygladzie. */

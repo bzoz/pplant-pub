@@ -140,18 +140,27 @@ fn znaczki_na_telefonie_nie_nachodza_na_siebie() {
     }
 }
 
-/// W czasie pracy widac caly basen i suwnice, karta rdzenia ich nie zaslania, a pod ziemia nie ma pustego pasa.
+/// Praca na komputerze zaczyna od samej elektrowni, wiekszej niz z basenem. Przycisk pokazuje caly basen i suwnice,
+/// karta rdzenia ich nie zaslania, a pod ziemia nie ma pustego pasa.
 #[test]
 fn basen_i_suwnica_w_kadrze() {
     for f in [Fuel::Bwr, Fuel::Pwr, Fuel::Rbmk] {
         for (w, h, dpi) in [(1920.0, 1080.0, 1.0), (1600.0, 900.0, 1.0), (2560.0, 1440.0, 1.0), (2340.0, 1080.0, 3.0)] {
             for real in [false, true] {
                 let mut a = fresh(dpi);
-                a.open(Plan::preset(f));
+                a.open(Plan::ready(f));
                 a.start();
                 a.real = real;
                 frames(&mut a, 3, w, h);
                 let s = a.scale;
+                if dpi == 1.0 {
+                    let (own, near) = (seen(&a, a.plan.extent(), w, h), a.zoom);
+                    assert!(own[0] > 300.0 * s && own[2] < w - 370.0 * s && own[1] > 72.0 * s && own[3] < h && h - own[3] < 0.3 * h, "{f:?} {w}x{h}: sama elektrownia {own:?}");
+                    a.whole = true;
+                    frames(&mut a, 100, w, h);
+                    // Kadr BWR ogranicza wysokosc, a nie szerokosc, wiec basen miesci sie obok bez zmniejszania.
+                    assert!(near >= a.zoom && (f != Fuel::Rbmk || near > 1.15 * a.zoom), "{f:?} {w}x{h}: {near} i {}", a.zoom);
+                }
                 let (left, right, top) = if dpi > 1.0 { (0.0, w, 72.0 * s) } else { (300.0 * s, w - 370.0 * s, 72.0 * s) };
                 let e = seen(&a, a.plan.reach(), w, h);
                 assert!(e[0] > left && e[2] < right && e[1] > top && e[3] < h, "{f:?} {w}x{h} {real}: {e:?}");
@@ -355,14 +364,14 @@ fn podpisy_na_poczatku_dyzuru() {
 /// Na lezacym telefonie karta lekcji zaslaniala podpis chlodni, a w malym reaktorze podpis wytwornicy lezal na scianie szybu.
 #[test]
 fn podpis_nie_chowa_sie_pod_karta_ani_na_scianie() {
-    let last = elektrownia::lesson::CHAPTERS.iter().flat_map(|c| c.1).count() - 1;
+    let little = elektrownia::lesson::COURSES.iter().position(|c| c.name == "Dwa małe zamiast jednego").unwrap();
     for (w, h, dpi) in [(1080.0, 1848.0, 2.8125), (2081.0, 928.0, 2.8125)] {
-        for n in [last, 9, 14] {
+        for n in [little, 9, 14] {
             let mut a = fresh(dpi);
             a.learn(n);
             frames(&mut a, 60, w, h);
             let c = a.lesson.as_ref().unwrap().card;
-            assert!(n != last || a.plan.first(Kind::Core).unwrap().fuel == Fuel::Pebble, "to nie jest lekcja o malych reaktorach");
+            assert!(n != little || a.plan.first(Kind::Core).unwrap().fuel == Fuel::Pebble, "to nie jest lekcja o malych reaktorach");
             let wall: Vec<[f32; 4]> = a.plan.first(Kind::Containment).map(|i| seen(&a, i.bounds(), w, h)).into_iter().flat_map(|b| [[b[0] - 2.0, b[1], b[0] + 2.0, b[3]], [b[2] - 2.0, b[1], b[2] + 2.0, b[3]]]).collect();
             for (r, t) in &a.paint().names.clone() {
                 assert!(part(*r, [c[0], c[1], c[0] + c[2], c[1] + c[3]]) < 0.05, "{w} lekcja {n}: {t} pod karta");

@@ -215,7 +215,7 @@ pub const DRILL: Course = Course {
         s("Pilnuj dalej", "Prąd wrócił. Druga usterka jest podstępna, bo prądu nie rusza. Patrz na wodę w zbiorniku.", Do("600×", |a| duty(a, |d, p| p.drift > 1.5 || d.fixed.is_some()))).show(gauge),
         s("Znajdź drugą usterkę", "Miasto dostaje swój prąd, a jednak coś jest nie tak. Porównaj rysunek ze wskaźnikami i wyślij ekipę.", Try(|a| duty(a, |d, _| sent(d, Spot::Gauge) || d.fixed.is_some())))
             .hint("Czujnik poziomu wody", "Na rysunku wody w zbiorniku ubyło, a wskaźnik stoi w miejscu.").show(gauge),
-        s("Poczekaj na naprawę", "Automat wierzy czujnikowi i dolewa za mało wody. Gdyby nikt tego nie zauważył, po kilku godzinach odsłoniłby się rdzeń.", Do("60×", |a| duty(a, |d, _| d.fixed.is_some()))).hold(1).show(gauge),
+        s("Poczekaj na naprawę", "Automat wierzy czujnikowi i dolewa za mało wody. Gdyby nikt tego nie zauważył, po kilku godzinach zabezpieczenia wyłączyłyby reaktor.", Do("60×", |a| duty(a, |d, _| d.fixed.is_some()))).hold(1).show(gauge),
         s("Patrz, jak wraca woda", "Czujnik znów mówi prawdę, więc automat dolewa to, czego brakowało.", Read).show(gauge),
     ],
     end: "Na dyżurze usterka jest jedna, ale nie wiadomo, kiedy przyjdzie. Może to być też słabnąca pompa chłodząca: poznasz ją po coraz gorszej próżni w skraplaczu. Dyżur zaczyna się z ekranu Projekty.",

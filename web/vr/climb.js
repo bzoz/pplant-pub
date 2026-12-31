@@ -7,13 +7,14 @@ import { gauge } from './gauge.js';
 import { files, fill, hollow } from './world.js';
 import { own } from './fluid.js';
 import { shared } from './look.js';
-import { solid, plain, blank, detail, noise } from './soft.js';
+import { solid, plain, blank, detail, pogoda, plamy, noise } from './soft.js';
 import { tr } from './words.js';
+import { materialSpaceru } from './otuliny.js';
 import { K } from './styl.js';
 
 const wait = ms => new Promise(f => setTimeout(f, ms)), fault = (text, more) => Object.assign(new Error(text), more), DAY = 864e5, KEY = 'elektrownia-3d-stopnie';
 /** Zmiana numeru kasuje zakazy: po poprawce w kodzie warto sprobowac jeszcze raz. */
-const VERSION = 1, CHROME = /Chrome\/(\d+)/.exec(navigator.userAgent)?.[1] ?? '';
+const VERSION = 2, CHROME = /Chrome\/(\d+)/.exec(navigator.userAgent)?.[1] ?? '';
 /** Tyle spokoju potwierdza nowy i znany stopien, tyle trwa przerwa miedzy nowymi i tyle po utracie strona nie probuje niczego nowego: Chrome po dwoch utratach w dwie minuty wylacza grafike 3D calej domenie. */
 const CALM = 3000, KNOWN = 250, REST = 500, QUIET = 130e3;
 
@@ -70,11 +71,16 @@ const haze = w => w.sky.material.uniforms.uHaze;
 function ground(w, k, full) { const m = w[k], q = m.userData; q.full ??= m.material; if (k === 'sky' && w.kind === 'land' && full) return q.photo ??= plain('photo', q.full); return full ? q.full : q.plain ??= plain(k === 'slope' ? 'land' : k, q.full); }
 const LANDS = [['niebo', 'sky'], ['ziemia', 'land'], ['skarpa', 'slope'], ['wykop', 'pit']];
 
+/** Pomosty i rury spaceru w low-poly ida za stopniami tak jak bryly. Zwykly wyglad zostaje przy materiale z `otuliny.js`. */
+export const skoraPomostow = p => (tier.phone && K ? materialSpaceru(p.c.M.floor, solid(false, on, haze(p.world))) : null);
+const pomosty = p => (K && p.kladka ? [['pomosty', p.kladka]] : []);
+
 /** Nowa elektrownia dostaje materialy i warstwy wedlug stopni, ktore juz dzialaja. */
 export function dress(p) {
   if (!tier.phone) return; const w = p.world, full = on.has('teren');
   for (const [, k] of LANDS) { w[k].material = ground(w, k, full); show(w[k], on.has('bryla')); } show(w.bed, full); for (const m of [...w.dry.slice(3), w.motes]) show(m, on.has('okolica'));
   for (const [, m, moving] of [...solids(p), ...p.extra.filter(e => e && !e.mesh.visible).map(e => ['', e.mesh, false])]) { m.material.dispose(); m.material = solid(moving, on, haze(w)); show(m, on.has('bryla')); }
+  for (const [, m] of pomosty(p)) { m.material.dispose(); m.material = skoraPomostow(p); }
   for (const [, m] of wet(p)) show(m, on.has('plyny')); for (const [, m] of smoke(p)) show(m, on.has('dym')); if (on.has('cienie')) p.light.shine(true);
 }
 
@@ -97,18 +103,18 @@ async function reveal(a, step, part, m, material = m.material) {
   const done = draw(a, step, part); m.visible = seen; if (none) g.instanceCount = 0; await done; if (put && was !== m.userData.full && was !== m.userData.plain) was.dispose();
 }
 async function pictures(a, step, list) { for (const f of list) { mark(step, f, 'pobieranie'); await fill([f], false); const t = files[f]; t.dispose(); t.needsUpdate = true; mark(step, f, 'obrazek'); a.renderer.initTexture(t); if (!await settled(a.renderer.getContext())) throw fault('obraz zgubiony przy wysyłaniu obrazka'); } }
-const redo = async (a, step) => { for (const [n, m, moving] of solids(a.plant)) await reveal(a, step, n, m, solid(moving, on, haze(a.world))); };
+const redo = async (a, step) => { for (const [n, m, moving] of solids(a.plant)) await reveal(a, step, n, m, solid(moving, on, haze(a.world))); for (const [n, m] of pomosty(a.plant)) await reveal(a, step, n, m, skoraPomostow(a.plant)); };
 
 /** Kolejnosc od rzeczy najbezpieczniejszych. Kazdy stopien umie sie sam cofnac, bo po utracie swiat wstaje od nowa bez niego. */
 const STEPS = {
   async ruch(a) { await redo(a, 'ruch'); },
-  async faktury(a) { mark('faktury', '', 'pobieranie'); const t = await detail(); mark('faktury', '', 'obrazek'); a.renderer.initTexture(t); if (!await settled(a.renderer.getContext())) throw fault('obraz zgubiony przy wysyłaniu faktur'); shared.uDetail.value = t; await redo(a, 'faktury'); },
+  async faktury(a) { mark('faktury', '', 'pobieranie'); const t = K ? pogoda() : await detail(); mark('faktury', '', 'obrazek'); a.renderer.initTexture(t); if (K) a.renderer.initTexture(plamy()); if (!await settled(a.renderer.getContext())) throw fault('obraz zgubiony przy wysyłaniu faktur'); shared.uDetail.value = t; await redo(a, 'faktury'); },
   async teren(a) {
-    const w = a.world; await pictures(a, 'teren', ['niebo-dzien', 'niebo-zmierzch', 'mapa', 'trawa', 'laka']);
+    const w = a.world; await pictures(a, 'teren', K ? ['mapa'] : ['niebo-dzien', 'niebo-zmierzch', 'mapa', 'trawa', 'laka']); // Niebo, trawe i drzewa w low-poly rysuja same shadery.
     for (const [n, k] of LANDS) { const m = ground(w, k, true); if (m.uniforms.uFine) m.uniforms.uFine.value = Math.log2(shared.uDetail.value.image.width); await reveal(a, 'teren', n, w[k], m); } if (w.kind === 'sea') await reveal(a, 'teren', 'dno', w.bed); show(w.bed, true);
   },
   async plyny(a) { noisy.value ??= noise(); for (const [n, m] of wet(a.plant)) await reveal(a, 'plyny', n, m); },
-  async okolica(a) { const w = a.world; await pictures(a, 'okolica', ['drzewa', 'drzewa-n']); for (const [n, m] of around(w)) await reveal(a, 'okolica', n, m); for (const m of [...w.dry.slice(3), w.motes]) show(m, true); },
+  async okolica(a) { const w = a.world; if (!K) await pictures(a, 'okolica', ['drzewa', 'drzewa-n']); for (const [n, m] of around(w)) await reveal(a, 'okolica', n, m); for (const m of [...w.dry.slice(3), w.motes]) show(m, true); },
   async cienie(a) { mark('cienie', 'mapa cienia', 'rysowanie'); a.plant.light.shine(true); await draw(a, 'cienie', 'mapa cienia'); await redo(a, 'cienie'); },
   async dym(a) { noisy.value ??= noise(); const back = a.plant.havoc.rig(); back(); for (const [n, m] of smoke(a.plant)) await reveal(a, 'dym', n, m); },
   async ostrosc(a) { mark('ostrosc', '', 'rysowanie'); tier.ratio = SHARP; a.sharp = null; a._size(); await draw(a, 'ostrosc', 'obraz'); },

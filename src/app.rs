@@ -44,6 +44,7 @@ mod trials;
 mod wet;
 mod contest;
 mod storm;
+mod town;
 mod orders;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -455,6 +456,8 @@ pub struct App {
     pub bubble: Option<R>,
     /// Gdzie lezy tablica alarmow i czy jest rozwinieta.
     pub siren: Option<R>,
+    /// Gdzie narysowano miasto w burzy.
+    pub town: Option<R>,
     pub alarmed: bool,
     /// Tyle miejsca na dole otwartej strony albo szuflady zajmuje komunikat.
     tray: f32,
@@ -633,6 +636,7 @@ impl App {
             message: None,
             bubble: None,
             siren: None,
+            town: None,
             alarmed: false,
             tray: 0.0,
             time: 0.0,
@@ -1308,7 +1312,9 @@ impl App {
         let (s, f, c) = (self.scale, self.field(w, h), self.clear(w, h));
         // Na stojacym telefonie z basenem wszystko byloby o jedna trzecia mniejsze.
         // Tak samo na lezacym w czasie dyzuru, bo polowe wysokosci zabiera pasek.
-        let mut e = if self.small && (self.upright || self.helm(w, h).is_some()) { self.plan.extent() } else { self.plan.reach() };
+        // Na komputerze najpierw widac sama elektrownie, a basen i suwnice pokazuje przycisk obok „Wymiana paliwa”.
+        let alone = if self.small { self.upright || self.helm(w, h).is_some() } else { !self.whole };
+        let mut e = if alone { self.plan.extent() } else { self.plan.reach() };
         // Miejsce na pare nad chlodnia i na miernik dawki pod ziemia.
         if let Some(t) = self.plan.first(Kind::Tower) { e[1] = e[1].min(t.at[1] - 100.0) }
         e[3] += 70.0;
@@ -1333,13 +1339,15 @@ impl App {
         let wide = e[2] - e[0] + 2.0 * pad;
         // Na lezacym telefonie komunikat i rada staja obok elektrowni, bo nad nia nie ma miejsca.
         let aloud = self.small && !self.upright && (talks || !self.map && self.lifeline().is_some());
-        let room = c[2] - if aloud { 250.0 * s } else { 0.0 };
+        // Obok stoi tam tez miasto w burzy.
+        let town = self.town_card(w, h).map_or(0.0, |r| r[2] + 18.0 * s);
+        let room = c[2] - town.max(if aloud { 250.0 * s } else { 0.0 });
         let tall = (c[3] - (top + low) * s) / (e[3] - e[1]);
         self.zoom = (room / wide).min(tall).max(0.05);
         // Na stojacym telefonie szeroka elektrownia bylaby malym paskiem, wiec jest wieksza, a widok przesuwa sie w bok.
         let own = self.plan.extent();
         if self.small && self.upright { self.zoom = self.zoom.max((STAND * f[3] / (own[3] - own[1])).min(tall)) }
-        self.column = if aloud { c[2] - wide * self.zoom } else { 0.0 };
+        self.column = if aloud || town > 0.0 { c[2] - wide * self.zoom } else { 0.0 };
         // Po rozruchu kadr jest gotowy od razu, a pozniej kamera odjezdza plynnie.
         let shy = aloud || self.small && self.upright && talks;
         if self.aloud.replace(shy).is_some_and(|a| a != shy) { self.glide = refuel::GLIDE }
@@ -1533,7 +1541,7 @@ impl App {
             let c = l.card;
             i.mouse[0] > c[0] && i.mouse[0] < c[0] + c[2] && i.mouse[1] > c[1] && i.mouse[1] < c[1] + c[3]
         });
-        let inside = inside && !self.deep_over(i.mouse) && !self.siren.is_some_and(|c| i.mouse[0] > c[0] && i.mouse[1] > c[1] && i.mouse[0] < c[0] + c[2] && i.mouse[1] < c[1] + c[3]);
+        let inside = inside && !self.deep_over(i.mouse) && ![self.siren, self.town_card(w, h)].into_iter().flatten().any(|c| i.mouse[0] > c[0] && i.mouse[1] > c[1] && i.mouse[0] < c[0] + c[2] && i.mouse[1] < c[1] + c[3]);
         let hall = self.in_hall();
         if inside && !deep && !self.menu && (!hall || { let a = self.stage(w, h).0; i.mouse[0] > a[0] && i.mouse[0] < a[0] + a[2] && i.mouse[1] > a[1] && i.mouse[1] < a[1] + a[3] }) {
             self.navigate(i, w, h);
@@ -1689,7 +1697,8 @@ impl App {
         let near = Input { reach: self.deep_reach(), ..i.clone() };
         ink.i = &near;
         self.alarm_board(&mut ink, w, h);
-        if let Some(c) = self.siren { ink.p.busy.push([c[0], c[1], c[0] + c[2], c[1] + c[3]]) }
+        self.town = None;
+        for c in [self.siren, self.town_card(w, h)].into_iter().flatten() { ink.p.busy.push([c[0], c[1], c[0] + c[2], c[1] + c[3]]) }
         if !remote && !deep && (!hall || self.dock.is_none()) {
             // Podpisy omijaja plakietki, ale leza pod nimi i pod dymkami.
             let seen = ink.p.shapes.len();
@@ -1929,15 +1938,16 @@ impl App {
                 }
             }
             Drag::Size(id, corner) => {
-                if let Some(i) = self.plan.item_mut(id) {
+                // Liczy sie od rysunku sprzed ciagniecia, wiec sasiedzi wracaja, gdy element znowu maleje.
+                if let Some((from, i)) = self.undo.last().and_then(|p| Some((p.clone(), p.item(id)?.clone()))) {
                     let (x, y) = (snap(m[0]), snap(m[1]));
                     let (x0, y0, x1, y1) = (i.at[0], i.at[1], i.at[0] + i.size[0], i.at[1] + i.size[1]);
                     let least = match i.kind { Kind::Wall => 10.0, Kind::Lid => 20.0, _ => 40.0 };
                     let (nx0, nx1) = if corner % 2 == 0 { (x.min(x1 - least), x1) } else { (x0, x.max(x0 + least)) };
                     let (ny0, ny1) = if corner < 2 { (y.min(y1 - least), y1) } else { (y0, y.max(y0 + least)) };
-                    i.at = [nx0, ny0];
-                    i.size = [nx1 - nx0, ny1 - ny0];
-                    self.check = self.plan.check();
+                    let was = self.swap(from);
+                    if [nx0, ny0, nx1, ny1] != [x0, y0, x1, y1] { self.plan.stretch(id, [nx0, ny0], [nx1 - nx0, ny1 - ny0]) }
+                    if self.plan != was { self.check = self.plan.check() }
                 }
             }
             Drag::Bend(id) => {
@@ -2456,7 +2466,9 @@ impl App {
         let clash = self.plan.items.iter().any(|o| {
             let c = o.bounds();
             let holds = matches!(o.kind, Kind::Containment | Kind::Vessel | Kind::Pool | Kind::Wall) || matches!(kind, Kind::Containment | Kind::Vessel | Kind::Pool | Kind::Lid);
-            !holds && !o.kind.fitting() && b[0] < c[2] && b[2] > c[0] && b[1] < c[3] && b[3] > c[1]
+            // Czesc stoi cala w obudowie albo cala poza nia.
+            let wall = o.kind == Kind::Containment && !matches!(kind, Kind::Containment | Kind::Vessel | Kind::Lid) && !(b[0] >= c[0] && b[1] >= c[1] && b[2] <= c[2] && b[3] <= c[3]);
+            (wall || !holds) && !o.kind.fitting() && b[0] < c[2] && b[2] > c[0] && b[1] < c[3] && b[3] > c[1]
         });
         // Obok reaktora RBMK stoi jeszcze walczak z pompa, a pod nim jest basen.
         let clash = clash || !matches!(kind, Kind::Containment | Kind::Vessel | Kind::Core | Kind::Lid) && crate::rbmk::annex(&self.plan).any(|(_, c)| b[0] < c[2] && b[2] > c[0] && b[1] < c[3] && b[3] > c[1]);
@@ -2519,7 +2531,8 @@ impl App {
             let id = self.plan.add(kind, at);
             let i = self.plan.item_mut(id).unwrap();
             (i.size, i.fuel, i.flip, i.drum) = (size, fuel, flip, kind == Kind::Vessel && fuel == Fuel::Rbmk);
-            if kind == Kind::Heater { self.plan.thread(id); }
+            // W lekcji rysunek ma zostac taki, jak we wzorze.
+            if kind == Kind::Heater && self.plan.thread(id) && self.lesson.is_none() { self.plan.ease(id) }
             if kind == Kind::LowTurbine { self.plan.mount(id); }
             if let Some(l) = &self.lesson { l.wire(&mut self.plan) } else if kind == Kind::Injection { self.plan.outfit(id) }
             self.chosen = Some(id);
@@ -3473,7 +3486,11 @@ impl App {
             if new != i || size.is_some() {
                 if !matches!(self.drag, Drag::Slider(_)) || !std::mem::replace(&mut self.marked, true) { self.mark() }
                 *self.plan.item_mut(i.id).unwrap() = new;
-                if let Some((n, v)) = size { self.plan.resize(i.id, n, v) }
+                if let Some((n, v)) = size {
+                    // Tak samo: suwak cofniety w tym samym ruchu cofa tez to, co sie przez niego odsunelo.
+                    if let Some(p) = self.undo.last().filter(|p| p.item(i.id).is_some() && matches!(self.drag, Drag::Slider(_))).cloned() { self.swap(p); }
+                    self.plan.resize(i.id, n, v)
+                }
                 self.saved = false;
                 self.changed();
             }
@@ -3855,7 +3872,8 @@ impl App {
         let tall = k.p.wrap(0.0, -1.0e5, wide - 24.0 * s, tr(t), 16.5 * s, LINE) + 1.0e5 + 34.0 * s;
         // Na lezacym telefonie z lewej sa mierniki dawki i zbiornik wtrysku, wiec rada lezy przy prawej krawedzi.
         let x = if self.upright { 10.0 * s } else { w - wide - 10.0 * s };
-        let y = h - self.bars().1 - 42.0 * s - tall;
+        // W widoku 3D w prawym dolnym rogu stoi przycisk „Widok”.
+        let y = h - self.bars().1 - if self.deep() { 92.0 } else { 42.0 } * s - tall;
         k.p.rect(x, y, wide, tall, 9.0 * s, alpha(INK, 0.94));
         k.p.frame(x, y, wide, tall, 9.0 * s, 1.5 * s, alpha(GREEN, 0.7));
         k.text(x + 12.0 * s, y + 24.0 * s, tr("Co zrobić"), 17.0, Bold, GREEN);
@@ -4125,14 +4143,14 @@ impl App {
                 p.target = snug("Moc zadana", (v as f64).max(0.05));
                 seize |= flies;
             }
-            if p.streams() && !self.small && self.lesson.is_none() && shift.as_ref().is_some_and(|d| d.loose) {
+            if p.streams() && self.lesson.as_ref().map_or(!self.small && shift.as_ref().is_some_and(|d| d.loose), |l| l.course().uses("Przepływ")) {
                 y += 58.0 * s;
                 k.text(x, y, tr("Mocą steruje"), 16.0, Medium, k.l.sub);
                 k.p.right(x + wide, y, &if p.by_flow { format!("{} {}%", tr("przepływ"), num(p.recirc * 100.0, 0)) } else { format!("{} {}%", tr("pręty wsunięte"), num(p.rods * 100.0, 0)) }, 16.0 * s, Bold, LINE);
                 y += 12.0 * s;
                 let half = (wide - 8.0 * s) * 0.5;
                 for (n, name) in ["Pręty", "Przepływ"].into_iter().enumerate() {
-                    if k.button([x + n as f32 * (half + 8.0 * s), y, half, 40.0 * s], tr(name), p.by_flow == (n == 1)) { (flowed, p.by_flow) = (n == 1 && !p.by_flow, n == 1) }
+                    if k.button([x + n as f32 * (half + 8.0 * s), y, half, 40.0 * s], tr(name), p.by_flow == (n == 1)) { (flowed, p.by_flow) = (p.by_flow != (n == 1), n == 1) }
                 }
                 y += 22.0 * s;
             }
@@ -4282,7 +4300,11 @@ impl App {
         let (door, busy) = (self.fuel_door(), self.run.as_ref().is_some_and(|r| r.plant.outage));
         if self.small && door { y += 50.0 * s }
         let end = y;
-        if door && k.button([14.0 * s, h - 116.0 * s, 272.0 * s, 44.0 * s], tr(FUEL), busy) {
+        let pool = self.pool_switch();
+        if pool && k.button(if door { [154.0 * s, h - 116.0 * s, 132.0 * s, 44.0 * s] } else { [14.0 * s, h - 116.0 * s, 272.0 * s, 44.0 * s] }, tr(if self.whole { "Ukryj basen" } else { "Pokaż basen" }), false) {
+            (self.whole, self.fit, self.glide) = (!self.whole, true, refuel::GLIDE);
+        }
+        if door && k.button([14.0 * s, h - 116.0 * s, if pool { 132.0 } else { 272.0 } * s, 44.0 * s], tr(FUEL), busy) {
             self.open_fuel();
             return end;
         }
@@ -4411,7 +4433,9 @@ impl App {
     fn map_card(&self, h: f32) -> Option<R> {
         let r = self.run.as_ref().filter(|r| self.map && !self.rules && !self.in_hall() && !r.plant.spec.magic)?;
         let (s, more) = (self.scale, if self.refuels() { 52.0 } else { 0.0 });
-        let [x, y] = if self.small { [10.0 * s, (h - (if r.steps.is_some() { 520.0 } else { 390.0 } + more) * s).max(self.bars().0 + 6.0 * s)] } else { [316.0 * s, 88.0 * s + self.strip()] };
+        // Na stojacym telefonie karta konczy sie nad paskiem dyzuru; na lezacym nie ma na to wysokosci.
+        let low = self.helm(0.0, h).filter(|_| self.upright).map_or(f32::MAX, |b| b[1] - (280.0 + more) * s);
+        let [x, y] = if self.small { [10.0 * s, (h - (if r.steps.is_some() { 520.0 } else { 390.0 } + more) * s).min(low).max(self.bars().0 + 6.0 * s)] } else { [316.0 * s, 88.0 * s + self.strip()] };
         Some([x, y, 332.0 * s, (272.0 + more) * s])
     }
     /// Przekroj rdzenia: kazda komorka siatki osobno.
@@ -5269,6 +5293,8 @@ fn story(p: &Plant) -> &'static str {
         else if p.outside && k.contained { "Rura pękła poza obudową, więc para i woda uciekają do hali. Trzeba odciąć rurę zaworem i dolewać wody." }
         else if k.contained { "Z pękniętej rury ucieka para i woda. Obudowa ją zatrzymuje. To wyciek, nie wybuch: groźnie będzie dopiero, gdy zabraknie wody." }
         else { "Z pękniętej rury ucieka para i woda. Bez obudowy wszystko leci na zewnątrz." }
+    } else if p.relief > 0.02 && p.backup.drop {
+        "W reaktorze jest za mało wody, więc automat otworzył zawory. Ciśnienie spada, żeby wtrysk mógł jej dolać."
     } else if p.relief > 0.02 && p.blow {
         "Zawory są otwarte, więc para uchodzi z reaktora do basenu i tam się skrapla. Ciśnienie spada."
     } else if p.relief > 0.02 {

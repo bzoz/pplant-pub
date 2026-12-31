@@ -48,7 +48,7 @@ export function przyBloku(b, przod) {
   { const A = B.drum, r = (A.y1 - A.y0) / 2, [px, py] = B.pump, [vx, vy] = B.valve; pulpit(B.ids?.[0], 'Walczak', (A.x0 + A.x1) / 2 - 0.14 * (A.x1 - A.x0), A.y0 + 1.1 * r, r + 5, r - 8); pulpit(B.ids?.[1], 'Pompa obiegowa', px, py + 66, 24, 12, 50); pulpit(B.ids?.[3], 'Zawór bezpieczeństwa', vx - e * 34, vy - 40, 6, -20, 50); }
   // Z poczatku spaceru widac tablice, napedy pretow i dach walczaka.
   const start = { x: v.cx - e * 0.85 * RC, z: Math.min(przodem + 106, D - 30) }; b.miejsca.unshift({ k: 'reaktor', nazwa: 'Hala reaktora', grupa: 'Reaktor', x: start.x, y: P2, z: start.z, yaw: ku(start.x, start.z, v.cx + e * 0.15 * RC, 0), pitch: -0.1, ukryte: false });
-  b.miejsce('dach', 'Nad walczakiem', 'Reaktor', X(0.3 * daleko), dach, 90, { yaw: ku(X(0.3 * daleko), 90, v.cx - e * 60, 0), pitch: -0.2 }); if (P1) b.miejsce('wtrysk', 'Wtrysk awaryjny', 'Reaktor', wtrysk.cx + e * 34, P1, 150, { pitch: 0.1 });
+  b.miejsce('naddach', 'Nad walczakiem', 'Reaktor', X(0.3 * daleko), dach, 90, { yaw: ku(X(0.3 * daleko), 90, v.cx - e * 60, 0), pitch: -0.2 }); if (P1) b.miejsce('wtrysk', 'Wtrysk awaryjny', 'Reaktor', wtrysk.cx + e * 34, P1, 150, { pitch: 0.1 });
   b.miejsce('basen', 'Na brzegu basenu', 'Hala paliwa', basen.cx + e * 0.3 * basen.hw, PB, zr + 6.5, { yaw: e * 0.3, pitch: -0.72 }); const s = M.find('supply'); if (s) b.miejsce('dostawa', 'Dostawa paliwa', 'Hala paliwa', s.cx + e * 60, 1.6, Math.min(200, D - 40), { pitch: 0.12 });
   b.wskazniki([...wskaz, { y: 1.6, x0: dom.x0 + T, x1: lewy, z: 0, stoi: 1 }], przod);
 }

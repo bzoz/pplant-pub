@@ -43,6 +43,7 @@ impl App {
         if !check.ready() { return Some("Projekt jest niepełny") }
         // Hel nie rozsadzi budynku, a promieniotworczosc trzymaja same kule. RBMK nigdy nie mial pelnej obudowy i miasto o tym wie.
         if !check.spec.is_some_and(|s| s.contained || s.gas.is_some() || s.tips > 0.0) { return Some("Miasto wymaga szczelnej obudowy wokół całego zbiornika.") }
+        if plan.pinched() { return Some("Zbiornik jest za wąski na ten rdzeń. Zostaw po metrze z każdej strony, żeby woda miała którędy opadać.") }
         if check.spec.is_some_and(|s| s.cramped()) { return Some("Obudowa jest za mała na ten rdzeń. Miasto chce takiej, której ciśnienie nie rozszczelni.") }
         let fuel = self.order.map_or(Fuel::Bwr, |n| ORDERS[n].fuel);
         plan.first(Kind::Core).is_some_and(|c| c.fuel != fuel).then_some("Miasto zamówiło inny rodzaj reaktora.")

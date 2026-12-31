@@ -13,6 +13,8 @@ mod rocket;
 mod water;
 #[path = "plan_grow.rs"]
 mod grow;
+#[path = "plan_room.rs"]
+mod room;
 
 pub type V2 = [f32; 2];
 pub const SNAP: f32 = 10.0;
@@ -1140,6 +1142,12 @@ impl Plan {
         self.join((id, right as usize), q.to, &second);
         true
     }
+    /// Robi miejsce wokol czesci, ktora wlasnie stanela w rurze: wysokosc wyznacza jej rura, wiec sasiedzi rozsuwaja sie w poziomie.
+    pub fn ease(&mut self, id: u32) {
+        let mut was = self.clone();
+        was.items.retain(|i| i.id != id);
+        self.part(&was, id);
+    }
     pub fn remove(&mut self, id: u32) {
         let kind = self.item(id).map(|i| i.kind);
         // Wyjecie pompy z rury zostawia cala rure. Z rozgalezienia zostaje ta, ktora idzie prosto.
@@ -1783,6 +1791,7 @@ impl Plan {
                 if c.chains.iter().filter(|x| x.role == Role::Relief).flat_map(|x| &x.gear).any(|g| self.item(g.0).is_some_and(|i| i.kind == Relief && !i.within(b))) { notes.push((Warn, "Zawór bezpieczeństwa stoi poza obudową, więc para z reaktora przechodzi przez halę. Postaw go w środku")) }
                 if k.cramped() { notes.push((Warn, if k.primary.is_some() { "Obudowa za mała dla tego rdzenia: gdy pęknie główna rura, ciśnienie może ją rozszczelnić" } else { "Obudowa za mała dla tego rdzenia: gdy urwie się gruba rura, ciśnienie ją rozszczelni" })) }
             }
+            if self.pinched() { notes.push((Warn, "Zbiornik jest za wąski: obok rdzenia potrzeba po metrze z każdej strony, żeby woda miała którędy opadać")) }
             if k.gas.is_some() && !k.contained { notes.push((Good, "Promieniotwórczość trzymają same kule, więc szczelna obudowa nie jest konieczna")) }
             if !k.contained && !magic && k.gas.is_none() { notes.push((Warn, if self.first(Containment).is_some() { "Obudowa nie obejmuje całego zbiornika, więc wyciek trafi na zewnątrz" } else if k.tips > 0.0 { "RBMK nie ma obudowy, tylko szczelne pomieszczenia na rury: gdy pęknie reaktor, wyciek trafi na zewnątrz" } else { "Brak obudowy: wyciek trafi na zewnątrz" })) }
             match self.first(Lid) {
@@ -1936,6 +1945,14 @@ impl Plan {
     }
     /// Modul postawiony przy koncu turbiny staje na jej wale: generator odsuwa sie za niego, a wylot turbiny idzie teraz przez modul.
     pub fn mount(&mut self, id: u32) -> bool {
+        // Generator, ktory zrobil miejsce modulowi, nie wjezdza na chlodnie.
+        let mut was = self.clone();
+        was.items.retain(|i| i.id != id);
+        let done = self.seat(id);
+        if done { self.part(&was, id) }
+        done
+    }
+    fn seat(&mut self, id: u32) -> bool {
         let Some(m) = self.item(id).filter(|i| i.kind == LowTurbine && self.arms(id).is_empty()).cloned() else { return false };
         let (Some((at, flip)), Some(t)) = (self.berth(m.size, m.bounds(), Some(id)), self.first(Turbine).cloned()) else { return false };
         let g = self.first(Generator).filter(|g| follows(&t, g, flip)).map(|g| g.id);
@@ -2091,6 +2108,10 @@ impl Plan {
     pub fn heat(&self) -> f64 {
         self.first(Core).map_or(0.0, |i| self.bulk(i) * i.fuel.spec().rated / match i.fuel { Fuel::Heavy => 3.549, Fuel::Pebble => 2.173, _ => 1.0 })
     }
+    /// Czy w BWR obok rdzenia brakuje miejsca, ktorym woda opada pod niego: po metrze z kazdej strony, jak w ABWR (zbiornik 7,1 m, rdzen 5,2 m).
+    pub fn pinched(&self) -> bool {
+        self.first(Core).filter(|c| c.fuel == Fuel::Bwr).zip(self.first(Vessel)).is_some_and(|(c, v)| v.size[0] - c.size[0] < 40.0 - 0.1)
+    }
     pub fn preset(f: Fuel) -> Plan {
         match f {
             Fuel::Pool => pool(),
@@ -2112,7 +2133,9 @@ impl Plan {
         p
     }
     /// Dostawia do takiej elektrowni jak gotowiec podgrzewacz wody wielkosci `size` razem z rurami.
-    pub fn warm(&mut self, size: V2) {
+    pub fn warm(&mut self, size: V2) { self.warm_at(size, false) }
+    /// `clear`: pompa i podgrzewacz odsuwaja sie sprzed skraplacza, ktory siega nad pompe.
+    fn warm_at(&mut self, size: V2, clear: bool) {
         let c = self.check();
         let Some(t) = self.first(Turbine).cloned() else { return };
         let Some(pump) = self.items.iter().find(|i| i.kind == Pump && c.gear(i.id).0 == Role::Feed).map(|i| i.id) else { return };
@@ -2120,7 +2143,10 @@ impl Plan {
         let i = self.item_mut(pump).unwrap();
         let y = i.center()[1];
         i.at[0] = t.at[0] + 80.0 - i.size[0] / 2.0;
-        let h = self.add(Heater, [t.at[0] - 20.0 - size[0] / 2.0, y - size[1] / 2.0]);
+        let own = i.bounds();
+        let back = self.first(Condenser).map(|c| c.bounds()).filter(|c| clear && touch(own, *c)).map_or(0.0, |c| ((own[2] - c[0]) / SNAP).ceil() * SNAP);
+        self.item_mut(pump).unwrap().at[0] -= back;
+        let h = self.add(Heater, [t.at[0] - back - 20.0 - size[0] / 2.0, y - size[1] / 2.0]);
         self.item_mut(h).unwrap().size = size;
         self.thread(h);
         let (a, b) = (t.socket(2).at[0], self.item(h).unwrap().socket(2).at[0]);
@@ -2128,6 +2154,12 @@ impl Plan {
         let past = self.pipes.iter().filter(|q| c.role(q.id).0 == Role::Bypass).flat_map(|q| self.path(q).windows(2).map(|s| [s[0], s[1]]).collect::<Vec<_>>());
         let low = past.filter(|s| (s[0][1] - s[1][1]).abs() < 0.5 && s[0][0].min(s[1][0]) < a && s[0][0].max(s[1][0]) > b && c.cut[0]).map(|s| s[0][1] + 24.0).fold(t.bounds()[3] + 40.0, f32::max);
         self.join((t.id, 2), (h, 2), &[[a, low], [b, low]]);
+    }
+    /// Podgrzewacz jak w `warm` z zaworem na upuscie, a potem rozsuwa sie to, na co wszedl. Gotowiec i lekcje stoja na stalych miejscach, wiec biora samo `warm`.
+    pub fn warm_up(&mut self, size: V2) {
+        self.warm_at(size, true);
+        self.bolt();
+        if let Some(h) = self.first(Heater).map(|h| h.id) { self.ease(h) }
     }
     /// Wstawia zawor na rurze upustu, tuz nad podgrzewaczem. Woda z peknietej rurki nie wroci wtedy do turbiny.
     pub fn bolt(&mut self) {
@@ -2487,7 +2519,9 @@ fn rbmk() -> Plan {
     let mut p = Plan { name: "RBMK, reaktor grafitowy".into(), unit: 20.0, ..Default::default() };
     let v = p.put(Vessel, 60.0, 140.0, 280.0, 340.0);
     p.item_mut(v).unwrap().drum = true;
-    p.put(Core, 100.0, 270.0, 200.0, 170.0);
+    // Paliwo od razu, bo od niego zalezy, na jakiej wysokosci rury wchodza do reaktora.
+    let core = p.put(Core, 100.0, 270.0, 200.0, 170.0);
+    p.item_mut(core).unwrap().fuel = Fuel::Rbmk;
     p.put(Lid, 80.0, 200.0, 240.0, crate::rbmk::PLATE);
     let (t, c) = machines(&mut p, 730.0, 40.0);
     // Obejscie pod spodem: na wspolnym odcinku widac rure glowna.
@@ -2499,9 +2533,6 @@ fn rbmk() -> Plan {
     p.gear(Pump, 690.0, 480.0, feed);
     p.inject(v, [-170.0, 300.0], 510.0, -15.0);
     p.put(Diesel, 860.0, 520.0, 100.0, 70.0);
-    for i in &mut p.items {
-        if i.kind == Core { i.fuel = Fuel::Rbmk }
-    }
     p
 }
 

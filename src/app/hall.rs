@@ -169,7 +169,7 @@ impl App {
         if taught && matches!(act, Do::Grab | Do::Boron | Do::Cask) { r.paused = false }
         let said = match act {
             Do::Leave => return self.enter(false),
-            Do::View(n) => { self.bay = n; return }
+            Do::View(n) => { self.bay = n; self.deep_look(); return }
             Do::Grab => return h.press(),
             Do::Open => {
                 // Wylaczenie i pierwsza minuta stygniecia mieszcza sie w jednym przycisku.

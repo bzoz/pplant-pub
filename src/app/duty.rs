@@ -114,7 +114,7 @@ impl App {
         let exam = self.small && self.lesson.is_none() && !self.keeper && self.examined() && !self.graded();
         // Lezacy telefon jest niski, wiec wszystko stoi obok siebie.
         let hard = self.run.as_ref().and_then(|r| r.shift.as_ref()).is_some_and(|d| d.board());
-        let tall = if self.stormy() { if self.upright { 264.0 } else { 104.0 } } else if self.upright { if hard { 264.0 } else { 208.0 } } else if hard { 104.0 } else { 92.0 } * s;
+        let tall = if self.stormy() { if self.upright { 230.0 + town::TOWER } else { 104.0 } } else if self.upright { if hard { 264.0 } else { 208.0 } } else if hard { 104.0 } else { 92.0 } * s;
         (on || exam).then(|| [10.0 * s, h - 82.0 * s - tall, w - 20.0 * s, tall])
     }
     /// Suwak mocy tego bloku i przycisk ekipy na pasku dyzuru.
@@ -129,10 +129,20 @@ impl App {
         let (mut seize, mut flowed) = (false, false);
         if p.auto && p.scram.is_none() {
             let flies = p.pilot.as_ref().is_some_and(|q| q.flies());
-            let value = format!("{}{}%", if flies { tr("program: ") } else { "" }, num(p.target * 100.0, 0));
-            // Na telefonie nazwa suwaka jest zarazem przelacznikiem: prety albo przeplyw.
+            let mut value = format!("{}{}%", if flies { tr("program: ") } else { "" }, num(p.target * 100.0, 0));
+            // Na telefonie zamiast nazwy suwaka stoja dwa pola obok siebie; podswietlone jest to, co teraz steruje moca.
             let loose = d.loose && p.streams();
-            if loose && k.button([x - 6.0 * s, y - 27.0 * s, 134.0 * s, 36.0 * s], &if p.by_flow { format!("{} {}%", tr("Przepływ"), num(p.recirc * 100.0, 0)) } else { tr("Moc: pręty").into() }, p.by_flow) { p.by_flow = !p.by_flow; flowed = p.by_flow }
+            if loose {
+                // Miejsce liczy sie dla 100%, zeby pola nie skakaly razem z liczba.
+                let free = |k: &mut Ink, t: &str| room - k.p.width(t, 18.5 * s, Bold) - 4.0 * s;
+                let full = free(k, &format!("{} 100%", tr("Moc")));
+                let free = if flies { free(k, &value) } else if full >= 186.0 * s { value = format!("{} {value}", tr("Moc")); full } else { free(k, "100%") }.min(226.0 * s);
+                let one = (free - 4.0 * s) * 0.36;
+                let flow = if p.by_flow && free >= 186.0 * s { format!("{} {}%", tr("Przepływ"), num(p.recirc * 100.0, 0)) } else { tr("Przepływ").into() };
+                for (left, wide, name, by) in [(0.0, one, tr("Pręty"), false), (one + 4.0 * s, free - one - 4.0 * s, &flow, true)] {
+                    if k.button([x - 6.0 * s + left, y - 27.0 * s, wide, 36.0 * s], name, p.by_flow == by) { (flowed, p.by_flow) = (p.by_flow != by, by) }
+                }
+            }
             if let Some(v) = k.slider(20, &mut self.drag, x, y, room, if loose { "" } else { tr(name) }, &value, p.target as f32) {
                 p.target = (v as f64).max(0.05);
                 seize = flies;
@@ -158,12 +168,12 @@ impl App {
         let helm = self.helm(w, h);
         if self.run.as_ref().and_then(|r| r.shift.as_ref()).is_some_and(|d| d.board()) { return self.board(k, w, h, helm) }
         let storm = self.stormy();
-        if storm { self.storm_board(k, w, h, helm) } else { self.chart(k, w, h, helm) }
+        if storm { self.storm_board(k, w, h, helm) } else { self.town = self.chart(k, w, h, helm) }
         // Pod otwarta szuflada suwak jest w niej.
         let Some(b) = helm.filter(|_| self.drawer.is_none()) else { return };
         let s = self.scale;
         if self.upright {
-            self.steer_duty(k, b[0] + 18.0 * s, b[1] + if storm { 218.0 } else { 164.0 } * s, b[2] - 32.0 * s);
+            self.steer_duty(k, b[0] + 18.0 * s, b[1] + if storm { 184.0 + town::TOWER } else { 164.0 } * s, b[2] - 32.0 * s);
         } else {
             let x = b[0] + b[2] * if storm { 0.64 } else { 0.52 };
             self.steer_duty(k, x, b[1] + 38.0 * s, b[0] + b[2] - 14.0 * s - x);
@@ -247,10 +257,11 @@ impl App {
         };
         Some(serde_json::json!({ "want": (!d.excused()).then(|| d.demand(p.time).round()), "given": d.given(p).round(), "both": d.pair.is_some(), "say": say, "tone": tone, "done": d.done }))
     }
-    fn chart(&self, k: &mut Ink, w: f32, h: f32, helm: Option<R>) {
+    /// Wykres doby. Gdy blok zgasl w burzy, stoi zamiast niego ciemne miasto: zwraca, gdzie.
+    fn chart(&self, k: &mut Ink, w: f32, h: f32, helm: Option<R>) -> Option<R> {
         let s = self.scale;
-        let Some(r) = &self.run else { return };
-        let Some(d) = &r.shift else { return };
+        let r = self.run.as_ref()?;
+        let d = r.shift.as_ref()?;
         let p = &r.plant;
         // Na lezacym telefonie wykres konczy sie przed karta lekcji; zaraz po obroceniu karta ma jeszcze stare miejsce.
         let edge = self.lesson.as_ref().filter(|l| !self.upright && l.card[2] > 0.0).map_or(w, |l| l.card[0].max(w * 0.5));
@@ -277,6 +288,11 @@ impl App {
         if d.heat.is_some() { k.p.right(x + side - 14.0 * s, y0 + (first + 2.0 * gap_y + if flat { 4.0 } else { 0.0 }) * s, &format!("{} °C", num(p.outdoor, 0)), 17.0 * s, Bold, if p.outdoor > 28.0 { ACCENT } else { WORK.sub }) }
         // --- wykres calej doby ---
         let (gx, gw, top, low) = (x + side + 8.0 * s, x1 - 18.0 * s - x - side - 8.0 * s, y0 + if flat { 10.0 } else { 16.0 } * s, y0 + if flat { 62.0 } else { 108.0 } * s);
+        if d.storm.as_ref().is_some_and(|q| q.phase == crate::storm::Phase::Lost) {
+            let r = [gx, top, gw.min(760.0 * s), low + 26.0 * s - top];
+            town::Town::of(d, p).draw(k.p, s, r);
+            return Some(r);
+        }
         let foot = if d.quiet() { 0.0 } else { 0.4 };
         let at = |t: f64, v: f64| [gx + gw * (t / DAY).clamp(0.0, 1.0) as f32, low - (low - top) * ((v - foot) / (1.05 - foot)).clamp(0.0, 1.0) as f32];
         for n in 0..=4 {
@@ -307,6 +323,7 @@ impl App {
         }
         let q = at(p.time, given / d.full);
         k.p.disc(q[0], q[1], 6.0 * s, if far { RED } else { LINE });
+        None
     }
 
     /// Ocena: za co odjeto punkty i co sie naprawde zepsulo.

@@ -43,6 +43,15 @@ void main() {
   vBake = vec4(aBake.rgb * aBake.rgb * ${RANGE.sky.toFixed(1)} * uAmb + aLamp.rgb * aLamp.rgb * ${RANGE.lamp.toFixed(1)} * uLamps, aLamp.a); vCut = vec2(cut, aBake.a);
   vEye = (uInv * vec4(cameraPosition, 1.)).xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4(P, 1.);
 }`;
+const cien = odczyt => /* glsl */`#ifdef SHADE
+uniform highp sampler2DShadow uShade; uniform mat4 uShadeM; uniform float uTexel;
+float sunlit(vec3 P, vec3 N) {
+  vec3 c = (uShadeM * vec4(P + N * 2.6, 1.)).xyz; if (max(abs(c.x - .5), abs(c.y - .5)) > .5) return 1.; c.z = min(c.z - .0012, .9999);
+  return ${odczyt};
+}
+#endif`;
+/** Zwykly wyglad ma miekki brzeg cienia z dwoch odczytow, a low-poly ostry z jednego. */
+const CIEN = cien('.5 * (texture(uShade, c + vec3(.45 * uTexel, .25 * uTexel, 0.)) + texture(uShade, c - vec3(.45 * uTexel, .25 * uTexel, 0.)))');
 const FRAG = () => /* glsl */`
 uniform vec3 uSun, uSunC, uFill, uGlow, uFireC, uFlash, uHaze, uGround; uniform vec4 uFire, uVeil; uniform vec2 uFireIn; uniform float uLamps, uUnit;
 varying vec3 vP, vN, vEye; varying vec2 vUv; varying vec4 vTint, vBake, vSkin; varying vec2 vCut;
@@ -50,13 +59,7 @@ varying vec3 vP, vN, vEye; varying vec2 vUv; varying vec4 vTint, vBake, vSkin; v
 precision highp sampler2DArray; uniform sampler2DArray uDetail; uniform vec4 uBurn;
 float tile(int t) { return t < 5 ? (t < 2 ? (t == 0 ? 96. : 72.) : t == 2 ? 46. : t == 3 ? 120. : 150.) : t < 9 ? (t == 5 ? 90. : t == 6 ? 110. : t == 7 ? 190. : 90.) : t == 9 ? 60. : t == 10 ? 80. : t == 11 ? 48. : 60.; }
 #endif
-#ifdef SHADE
-uniform highp sampler2DShadow uShade; uniform mat4 uShadeM; uniform float uTexel;
-float sunlit(vec3 P, vec3 N) {
-  vec3 c = (uShadeM * vec4(P + N * 2.6, 1.)).xyz; if (max(abs(c.x - .5), abs(c.y - .5)) > .5) return 1.; c.z = min(c.z - .0012, .9999);
-  return .5 * (texture(uShade, c + vec3(.45 * uTexel, .25 * uTexel, 0.)) + texture(uShade, c - vec3(.45 * uTexel, .25 * uTexel, 0.)));
-}
-#endif
+${CIEN}
 ${DZIURY}
 // Czolo ciecia ma barwy muzealnego przekroju, takie same jak na komputerze.
 vec3 section(int tex, vec3 col) { return tex == 1 || tex == 10 || tex == 11 ? vec3(.50, .44, .355) : tex == 2 || tex == 8 ? vec3(.42, .34, .20) : tex == 9 ? vec3(.16, .17, .19) : tex == 3 ? vec3(.20, .060, .046) : col; }
@@ -99,8 +102,8 @@ void main() {
 
 /** Material bryl w telefonie; `on` mowi, ktore stopnie juz dzialaja (`climb.js`). */
 export function solid(moving, on, haze) {
-  const defines = { ...(on.has('ruch') && { PARTS: 1, ...(moving && { MOVING: 1 }) }), ...(on.has('faktury') && { TEX: 1 }), ...(on.has('cienie') && { SHADE: 1 }), ...(dziury.sa && { OTWORY }) };
-  const m = new Shader({ vertexShader: VERT(), fragmentShader: FRAG(), side: THREE.DoubleSide, defines, uniforms: { ...shared, uHaze: haze, uBase: { value: 0 } } }); m.defaultAttributeValues = { ...m.defaultAttributeValues, aMove: [0, 0, -1, 0] }; return m;
+  const defines = { ...(on.has('ruch') && { PARTS: 1, ...(moving && { MOVING: 1 }) }), ...(on.has('faktury') && (K ? { FARBA: 1 } : { TEX: 1 })), ...(on.has('cienie') && { SHADE: 1 }), ...(dziury.sa && { OTWORY }) };
+  const m = new Shader({ vertexShader: K ? K.cienie.wierzcholkiTelefonu(VERT()) : VERT(), fragmentShader: K ? K.cienie.brylaTelefonu(cien('texture(uShade, c)'), DZIURY, FINISH) : FRAG(), side: THREE.DoubleSide, defines, uniforms: { ...shared, ...K?.latarnie, ...(K && { uPlamy }), uHaze: haze, uBase: { value: 0 } } }); m.defaultAttributeValues = { ...m.defaultAttributeValues, aMove: [0, 0, -1, 0] }; return m;
 }
 
 /** Bufory mniejsze i o jeden wierzcholek dluzsze: sterowniki Xclipse zle czytaja sam koniec bufora (Mozilla, blad 1983036). */
@@ -155,14 +158,14 @@ void main() {
 /** Prosty odpowiednik materialu swiata: te same liczby, zadnych obrazkow. */
 export function plain(kind, full) {
   // Wykop kladzie wierzcholki tak samo, jak pelny material.
-  const { vertexShader = full.vertexShader, fragmentShader } = K && kind === 'photo' ? { ...PLAIN.photo, fragmentShader: K.cienie.nieboTelefonu(FINISH) } : PLAIN[kind];
+  const { vertexShader = full.vertexShader, fragmentShader } = K ? { ...PLAIN[kind], fragmentShader: (kind === 'photo' ? K.cienie.nieboTelefonu : K.cienie.prosto[kind])(FINISH) } : PLAIN[kind];
   return new Shader({ side: full.side, depthWrite: full.depthWrite, polygonOffset: full.polygonOffset, polygonOffsetFactor: full.polygonOffsetFactor, polygonOffsetUnits: full.polygonOffsetUnits, uniforms: full.uniforms, vertexShader, fragmentShader });
 }
 
 // ---- Faktury ---------------------------------------------------------------------------------------------------
 
 const LAYERS = 14;
-const array = (levels, n, o) => Object.assign(new THREE.CompressedArrayTexture(levels, n, n, LAYERS, THREE.RGBAFormat, THREE.UnsignedByteType), { wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, magFilter: THREE.LinearFilter, needsUpdate: true, ...o });
+const array = (levels, n, o, layers = LAYERS) => Object.assign(new THREE.CompressedArrayTexture(levels, n, n, layers, THREE.RGBAFormat, THREE.UnsignedByteType), { wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, magFilter: THREE.LinearFilter, needsUpdate: true, ...o });
 /** Szara, gladka faktura, zanim wczyta sie prawdziwa. */
 export const blank = () => array([{ data: new Uint8Array(4 * LAYERS).fill(128), width: 1, height: 1 }], 1, { minFilter: THREE.LinearFilter });
 const picture = async file => { const i = new Image(); i.src = new URL(`./swiat/lekki/${file}`, import.meta.url).href; await i.decode().catch(() => { throw Object.assign(new Error(`obrazy: ${file}`), { net: true }); }); return i; };
@@ -173,6 +176,19 @@ export async function detail() {
   const levels = [{ data: base, width: n, height: n }];
   for (let m = n / 2; m >= 1; m /= 2) { const a = levels.at(-1).data, w = 2 * m, b = new Uint8Array(LAYERS * 4 * m * m); for (let l = 0; l < LAYERS; l++) for (let y = 0; y < m; y++) for (let x = 0; x < m; x++) for (let k = 0; k < 4; k++) { const p = 4 * (l * w * w + 2 * y * w + 2 * x) + k; b[4 * (l * m * m + y * m + x) + k] = (a[p] + a[p + 4] + a[p + 4 * w] + a[p + 4 * w + 4] + 2) >> 2; } levels.push({ data: b, width: m, height: m }); }
   return array(levels, n, { minFilter: THREE.LinearMipmapLinearFilter, anisotropy: 2 });
+}
+
+/** Low-poly nie ma faktur. Z tablicy zostaje sam szum pogody, bo czytaja go burza, morze i dno: jedna warstwa, a prosba o kazda inna trafia w nia. */
+export function pogoda() { const t = noise(); for (const { data: d } of t.mipmaps) for (let i = 0; i < d.length; i += 4) d[i + 2] = d[i + 3]; return array(t.mipmaps, t.image.width, { minFilter: THREE.LinearMipmapLinearFilter }, 1); }
+
+const uPlamy = { value: null };
+/** Dwa szumy z siatki trojkatow w jednym obrazku (`kszum2` w `lowpoly/cienie.js`): karta telefonu czyta go raz, zamiast liczyc szesc liczb losowych w kazdym punkcie. */
+export function plamy() {
+  if (uPlamy.value) return uPlamy.value; const { k, n } = K.cienie.PLAMY, z = n / k, d = new Uint8Array(2 * n * n), w = new Float32Array(2 * k * k); let r = 20260729; for (let i = 0; i < w.length; i++) { r = (Math.imul(r, 1664525) + 1013904223) >>> 0; w[i] = 255 * r / 4294967296; }
+  const at = (x, y, c) => w[2 * ((y % k) * k + x % k) + c];
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const i = Math.floor(x / z), j = Math.floor(y / z), f = x / z - i, g = y / z - j, a = Math.max(f, g), b = Math.min(f, g), e = f > g ? 1 : 0; for (let c = 0; c < 2; c++) d[2 * (y * n + x) + c] = at(i, j, c) * (1 - a) + at(i + e, j + 1 - e, c) * (a - b) + at(i + 1, j + 1, c) * b + .5; }
+  const mipmaps = [{ data: d, width: n, height: n }]; for (let m = n / 2; m >= 1; m /= 2) { const a = mipmaps.at(-1).data, q = 2 * m, b = new Uint8Array(2 * m * m); for (let y = 0; y < m; y++) for (let x = 0; x < m; x++) for (let c = 0; c < 2; c++) { const p = 2 * (2 * y * q + 2 * x) + c; b[2 * (y * m + x) + c] = (a[p] + a[p + 2] + a[p + 2 * q] + a[p + 2 * q + 2] + 2) >> 2; } mipmaps.push({ data: b, width: m, height: m }); }
+  return uPlamy.value = Object.assign(new THREE.DataTexture(d, n, n, THREE.RGFormat, THREE.UnsignedByteType), { mipmaps, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, magFilter: THREE.LinearFilter, minFilter: THREE.LinearMipmapNearestFilter, needsUpdate: true });
 }
 
 /** Szum dla wody, pary i dymu: ten sam, co w `fluid.js`, tylko liczony na procesorze. */

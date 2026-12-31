@@ -1,7 +1,7 @@
 // To, co w elektrowni zyje: woda i para w rurach i zbiornikach, rdzen z pretami, para nad chlodnia, krople i lampki.
 // Wszystko czyta stan modelu z jednej tekstury, wiec w kazdej klatce wysyla sie na karte tylko te jedna tablice.
 import * as THREE from 'three';
-import { Shader } from './tier.js';
+import { Shader, tier } from './tier.js';
 import { shared, LIGHT, STATE, FINISH, WYPALENIE, offscreen } from './look.js';
 import { K } from './styl.js';
 import { Solid, TAU, paint, GROUP as G } from './solid.js';
@@ -128,7 +128,7 @@ void main() {
   else { P.x += position.x * R; P.z = position.y * D; P.y = vL; if (vL < low + .5 || vL > top - .3) P = vec3(0., -1e5, 0.); }
   vP = P; vA = aA; vB = aB; vD = aD; vC = cut; vCher = state(24).z * max(aD.z, 0.); vEye = (uInv * vec4(cameraPosition, 1.)).xyz;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(P, 1.);
-}`, fragmentShader: (K ? K.cienie.zbiornik : f => f)(/* glsl */`
+}`, fragmentShader: (K ? f => K.cienie.zbiornik(f, tier.phone) : f => f)(/* glsl */`
 ${HEAD}${LIGHT} uniform vec4 uCore, uFire; uniform vec3 uFireC; uniform vec2 uFireIn;
 varying vec3 vP; flat varying vec4 vA, vB, vD, vS; flat varying float vL, vC, vCher; flat varying vec3 vEye;
 bool inside(vec3 p) {

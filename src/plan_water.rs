@@ -78,6 +78,10 @@ impl Plan {
                 if let Some(i) = self.item_mut(g.0).filter(|i| i.kind == Pump && (i.center()[1] - a.at[1]).abs() < 6.0) { i.at[1] += d }
             }
         }
+        self.elbows(was);
+    }
+    /// Zakrety rur ida za przylaczami, ktore zmienily miejsce.
+    pub(super) fn elbows(&mut self, was: &Plan) {
         let moved: Vec<(End, V2, V2, usize)> = was.pipes.iter().flat_map(|p| [p.from, p.to]).filter_map(|e| {
             let (a, b) = (was.end(e)?, self.end(e)?);
             Some((e, a.at, b.at, if a.dir[0] != 0.0 { 1 } else { 0 }))

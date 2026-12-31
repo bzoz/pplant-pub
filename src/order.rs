@@ -525,7 +525,7 @@ pub fn around(fuel: Fuel, core: [f32; 2], cases: &[Case], big: bool) -> Plan {
     }
     p.settle(&Plan::preset(fuel));
     crate::rbmk::cover(&mut p);
-    if big { low(&mut p, [up(110.0 * r / crate::plan::AHEAD as f32), 150.0]); p.warm([120.0, up(80.0 * r)]); p.bolt(); }
+    if big { low(&mut p, [up(110.0 * r / crate::plan::AHEAD as f32), 150.0]); p.warm_up([120.0, up(80.0 * r)]); }
     let asks = |c: Case| cases.contains(&c) && !htr;
     if asks(Case::Jam) {
         let mut r = defaults(&fuel.spec());
@@ -592,7 +592,7 @@ pub(crate) mod tests {
     /// Dostawia czesci, ktorych nie bylo w malej elektrowni, takie same jak w `to`: turbine niskoprezna i podgrzewacz wody.
     fn extend(p: &mut Plan, to: &Plan) {
         if let Some(m) = to.first(Kind::LowTurbine) { low(p, m.size) }
-        if let Some(h) = to.first(Kind::Heater) { p.warm(h.size); p.bolt() }
+        if let Some(h) = to.first(Kind::Heater) { p.warm_up(h.size) }
     }
     /// Tyle pradu ma dac jeden blok, gdy oba sa takie same [MW].
     fn each(n: usize) -> f64 { ORDERS[n].mw / ORDERS[n].blocks as f64 }
@@ -671,6 +671,21 @@ pub(crate) mod tests {
             t.spawn(|| { let s = pair_duty(METRO, base, Place::Bypass, 0.0); assert!(s.fixed.is_none() && s.score() < PASS, "wcale: {}", s.score()) });
         });
     }
+    /// Pierwsze zlecenie, zepsuty czujnik wody i gracz, ktory nic nie zauwazyl: dyzur stracony, ale rdzen caly.
+    #[test]
+    fn w_pierwszym_dyzurze_czujnik_nie_topi_rdzenia() {
+        use crate::shift::{Place, Shift};
+        let mut p = solved(TOWN).check().plant().unwrap();
+        let mut s = Shift::new(7, ORDERS[TOWN].mw);
+        (s.fault, s.from) = (Place::Gauge, 3600.0);
+        while !s.done && s.wreck.is_none() {
+            if p.scram.is_none() && (p.time * 100.0).round() as u64 % 6000 == 0 { p.target = (p.target + 0.5 * (s.demand(p.time) - p.electric) / s.full).clamp(0.05, 1.0) }
+            p.step();
+            s.step(&mut p, 0.01);
+        }
+        println!("{} pkt {:?} {:?} {:?} drift {} poziom {} z {} t {}", s.score(), s.lines(), s.wreck, p.events, p.drift, p.level(), p.spec.level, p.time);
+        assert!(s.wreck.is_none() && p.scram.is_some() && p.melted() == 0.0 && s.score() < PASS, "{} {:?} {}", s.score(), s.wreck, p.melted());
+    }
     /// To samo w dwoch reaktorach z kulami: kazda ich usterke da sie przeczekac do nocy i zaliczyc dyzur.
     #[test]
     fn dwa_male_htr_daja_rade() {
@@ -721,6 +736,25 @@ pub(crate) mod tests {
         let all: Vec<_> = (0..ORDERS.len()).map(prior).collect();
         assert_eq!(all, [None, None, None, None, None, Some(TOWN), Some(4), Some(3), Some(CITY), None, None]);
         for n in 0..ORDERS.len() { assert_eq!(ORDERS[n].grow > 0.0, prior(n).is_some()) }
+    }
+    /// Zbiornik zwezony do rdzenia byl najtanszym sposobem na duze zlecenie: wystarczala polowa ceny z wzoru. Miasto takiego nie przyjmie,
+    /// a najwezszy dozwolony nie zostawia w budzecie wiecej niz jedna piata.
+    #[test]
+    fn waski_zbiornik_nie_omija_budzetu() {
+        for n in [CITY, CAPITAL] {
+            let was = solved(prior(n).unwrap());
+            let mut p = grown(&was, n);
+            let core = p.first(Kind::Core).unwrap().size[0];
+            let v = p.first(Kind::Vessel).unwrap().size;
+            assert!(!p.pinched());
+            resize(&mut p, Kind::Vessel, [core + 40.0, v[1]]);
+            let left = growth(&was, &p) / ORDERS[n].grow;
+            println!("{n}: {left:.3}");
+            assert!(!p.pinched() && p.check().ready() && left > 0.8, "{n}: {left}");
+            resize(&mut p, Kind::Vessel, [core + 30.0, v[1]]);
+            assert!(p.pinched() && p.check().notes.iter().any(|q| q.1.starts_with("Zbiornik jest za wąski")));
+        }
+        for n in 0..ORDERS.len() { assert!(!begin(n).pinched() && !solved(n).pinched(), "{n}") }
     }
     /// Najwieksze zlecenia chca czesci, ktorych male nie potrzebuja: bez nich ta sama elektrownia nie miesci sie w pieniadzach na zadnej z obu drog.
     #[test]

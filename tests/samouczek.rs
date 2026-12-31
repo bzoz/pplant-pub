@@ -387,7 +387,7 @@ fn act(a: &mut Bot) {
         }
         Goal::Set(..) => {
             // Suwak ma sam doskoczyc do celu, wiec wystarczy trafic obok.
-            let k = match name { "Wysuń pręty" => 0.39, "Dodaj boru" => 0.355, "Nastaw 90 °C" => 0.37, "Nastaw 120 °C" => 0.53, "Nastaw 2 kW" => 0.70, "Zmniejsz moc" => 0.29, "Osusz parę bez ekipy" => 0.22, "Zmniejsz ciąg" | "Przymknij gaz do turbiny" | "Spróbuj oszczędzać" => 0.43, "Zejdź za miastem" => 0.33, "Ratuj poranek" | "Obudź reaktor" => 0.97, "Ustaw moc dla miasta" => 0.81, "Zamknij obejście" => 0.02, "Otwórz obejście" => 0.9, _ => panic!("{name}") };
+            let k = match name { "Wysuń pręty" => 0.39, "Dodaj boru" => 0.355, "Nastaw 90 °C" => 0.37, "Nastaw 120 °C" => 0.53, "Nastaw 2 kW" => 0.70, "Zmniejsz moc" => 0.29, "Osusz parę bez ekipy" => 0.22, "Zmniejsz ciąg" | "Przymknij gaz do turbiny" | "Spróbuj oszczędzać" => 0.43, "Zejdź za miastem" => 0.33, "Ratuj poranek" | "Obudź reaktor" | "Wróć do pełnej mocy" => 0.97, "Zejdź do połowy mocy" => 0.51, "Ustaw moc dla miasta" | "Zmniejsz moc do 80%" => 0.81, "Zamknij obejście" => 0.02, "Otwórz obejście" => 0.9, _ => panic!("{name}") };
             let r = lit(a, name);
             if r[2] > 0.0 { click(a, [r[0] + k * r[2], r[1] + r[3] / 2.0]) }
         }
@@ -1483,11 +1483,12 @@ fn awarie_wybaczaja_pomylki() {
             wait(&mut b, "powrot ekipy", |b| b.run.as_ref().unwrap().shift.as_ref().unwrap().team.is_none());
             assert_eq!(title(&b), "Znajdź usterkę");
             until(&mut b, "Znajdź drugą usterkę");
-            // Nikt nie szuka, az rdzen wyschnie: ocena dyzuru sie nie pokazuje, a lekcja prosi o nowy poczatek.
+            // Nikt nie szuka, az zabraknie wody i zawory wylacza reaktor: ocena dyzuru sie nie pokazuje, a lekcja prosi o nowy poczatek.
             b.run.as_mut().unwrap().speed = 60.0;
-            wait(&mut b, "suchy rdzen", slip);
-            assert!(plant(&mut b).bare() > 0.0);
+            wait(&mut b, "malo wody", slip);
+            assert!(matches!(plant(&mut b).scram, Some((Trip::LevelLow, _))));
             frames(&mut b, 900);
+            assert!(plant(&mut b).melted() == 0.0);
             assert!(!b.run.as_ref().unwrap().shift.as_ref().unwrap().done);
             fix(&mut b);
             assert_eq!(title(&b), "Ustaw moc dla miasta");
@@ -6663,4 +6664,90 @@ fn lekcja_o_wlasnej_probie_wybacza_pomylki() {
             assert!(b.run.is_none() && b.trials.is_some());
         });
     });
+}
+
+const STREAM: &str = "Pręty czy przepływ";
+
+/// Krotkie czekanie w lekcji o przeplywie.
+#[test]
+fn w_lekcji_o_przeplywie_nie_czeka_sie_dlugo() {
+    clocked(STREAM);
+}
+
+/// Pompy zmniejszaja moc bez pretow, ale tylko do 45% przeplywu, a same prety przy tej samej mocy mocniej grzeja paliwo.
+#[test]
+fn lekcja_o_przeplywie_mowi_prawde() {
+    use elektrownia::{lattice::most, plant::Plant};
+    fn part(p: &Plant) -> f64 { p.power() / p.spec.rated }
+    fn hot(p: &Plant) -> f64 { most(&p.core.fuel) }
+    honest(STREAM, &[
+        ("Przełącz moc na przepływ", "Na razie moc zmieniają pręty", |p| p.streams() && !p.by_flow && p.recirc > 0.99 && hot(p) < 1100.0),
+        // Pary jest wiecej mimo mniejszej mocy, a prety nie ruszyly sie ani troche.
+        ("Wróć do pełnej mocy", "więc jest jej w rdzeniu więcej", |p| { let q = Plant::bwr(); part(p) < 0.83 && p.void > q.void + 0.01 && (p.rods - q.rods).abs() < 0.005 }),
+        ("Zejdź do połowy mocy", "a prętów nikt nie ruszał", |p| { let q = Plant::bwr(); part(p) > 0.97 && (p.rods - q.rods).abs() < 0.005 && p.recirc > 0.8 }),
+        // Granica przeplywu i moc, do ktorej same pompy wystarczaja.
+        ("Zrób to samo prętami", "poniżej 45%. To wystarcza mniej więcej do 75% mocy", |p| {
+            let mut q = Plant::bwr();
+            let rods = q.rods;
+            (q.by_flow, q.target) = (true, 0.76);
+            q.run(900.0);
+            let alone = (part(&q) - 0.76).abs() < 0.01 && (q.rods - rods).abs() < 0.005;
+            q.target = 0.72;
+            q.run(900.0);
+            alone && (part(&q) - 0.72).abs() < 0.01 && q.rods > rods + 0.04 && (p.recirc - 0.45).abs() < 0.01 && p.rods > 0.4
+        }),
+        ("Zrób to samo prętami", "nie ma teraz nawet 700 °C", |p| { let mut q = p.clone(); q.run(1800.0); hot(p).max(hot(&q)) < 700.0 && (part(&q) - 0.5).abs() < 0.02 }),
+    ]);
+    // Koniec: ta sama moc z samych pretow, wiecej pradu na pompy i przeplyw, ktory nie wyciaga juz wsunietych pretow.
+    let mut b = typ(STREAM, "koniec", 0);
+    until(&mut b, "Patrz na najgorętsze paliwo");
+    let own = plant(&mut b).own_use();
+    finish(&mut b, "koniec");
+    let p = plant(&mut b);
+    assert!((part(p) - 0.5).abs() < 0.03 && hot(p) > 1100.0 && p.own_use() > own + 5.0, "{} {} {} {own}", part(p), hot(p), p.own_use());
+    let full = hot(&Plant::bwr());
+    p.run(600.0);
+    let deep = p.rods;
+    let (nx, nz) = (p.core.nx, p.core.nz);
+    let top: f64 = (0..nx * nz).filter(|i| i % nz >= nz / 2).map(|i| p.core.flux[i]).sum::<f64>() / p.core.flux.iter().sum::<f64>();
+    assert!(hot(p) > 1100.0 && full < 1050.0 && deep > 0.8 && top > 0.9, "{} {full} {deep} {top}", hot(p));
+    p.by_flow = true;
+    p.run(600.0);
+    assert!((p.rods - deep).abs() < 0.02 && hot(p) > 1100.0, "{} {deep}", p.rods);
+}
+
+/// Pomylki: kazda da sie naprawic tym, co podswietla karta.
+#[test]
+fn lekcja_o_przeplywie_wybacza_pomylki() {
+    use elektrownia::plant::{Circle, Trip};
+    fn halt(b: &mut Bot) { let p = plant(b); for n in 0..p.pumps.len() { if p.pumps[n].of == Circle::Recirc { p.press(n) } } assert!(!p.recirc_on) }
+    forgiven(STREAM, &[
+        ("Przełącz moc na przepływ", |b| plant(b).trip(Trip::Manual)),
+        ("Przełącz moc na przepływ", |b| { plant(b).target = 0.5; plant(b).run(300.0) }),
+        ("Zmniejsz moc do 80%", |b| plant(b).by_flow = false),
+        ("Zmniejsz moc do 80%", |b| plant(b).auto = false),
+        ("Patrz na pompy", |b| { plant(b).by_flow = false; plant(b).run(120.0) }),
+        ("Patrz na pompy", |b| plant(b).target = 0.3),
+        ("Patrz na pompy", halt),
+        ("Wróć do pełnej mocy", |b| { plant(b).by_flow = false; plant(b).run(120.0) }),
+        ("Wróć do pełnej mocy", |b| plant(b).turbine_on = false),
+        ("Wróć do pełnej mocy", |b| { plant(b).target = 0.5; plant(b).run(300.0) }),
+        ("Patrz, jak moc wraca", |b| { plant(b).by_flow = false; plant(b).target = 0.6; plant(b).run(200.0) }),
+        ("Zejdź do połowy mocy", |b| { plant(b).target = 0.4; plant(b).run(200.0) }),
+        ("Zejdź do połowy mocy", |b| plant(b).auto = false),
+        ("Znajdź granicę", |b| { plant(b).by_flow = false; plant(b).run(200.0) }),
+        ("Znajdź granicę", |b| plant(b).target = 1.0),
+        ("Znajdź granicę", halt),
+        ("Zrób to samo prętami", |b| { plant(b).target = 1.0; plant(b).run(300.0) }),
+        ("Patrz na najgorętsze paliwo", |b| { plant(b).target = 1.0; plant(b).run(300.0) }),
+        ("Patrz na najgorętsze paliwo", |b| plant(b).by_flow = true),
+        ("Patrz na najgorętsze paliwo", |b| plant(b).trip(Trip::Manual)),
+        ("Patrz na najgorętsze paliwo", halt),
+    ]);
+}
+
+/// Przelacznik jest tylko w tej lekcji: w innych BWR prowadza prety.
+#[test]
+fn przeplyw_wlacza_sie_tylko_w_swojej_lekcji() {
+    for (n, c) in COURSES.iter().enumerate() { assert_eq!(c.uses("Przepływ"), n == called(STREAM), "{}", c.name) }
 }

@@ -152,7 +152,7 @@ export class Live extends Stage {
   order(text) {
     const [what, a, b] = text.split(' '); if (what === 'hour') this.hour = a; if (!this.ready) return;
     if (what === 'cut') this.toggle(a, b === '1'); else if (what === 'all') this.plant.all(a === '1'); else if (what === 'slide') this.setSlide(+a);
-    else if (what === 'shot') this.view.go(a); else if (what === 'leave') this.leave(); else if (what === 'inside') this.inside();
+    else if (what === 'shot') this.view.go(a); else if (what === 'frame') this.view.frameHall(a === '1', a === 'off' ? null : text.split(' ').slice(2).map(Number)); else if (what === 'leave') this.leave(); else if (what === 'inside') this.inside();
   }
   toggle(k, v) { this.plant.toggle(k, v); }
   /** Lista dla gry, gdy cos sie w niej zmienilo. */

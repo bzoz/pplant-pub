@@ -1172,12 +1172,17 @@ impl Scene<'_> {
         // Element, ktorego srodek widac, ma na ekranie caly podpis.
         let seen: Vec<bool> = list.iter().map(|l| { let c = [(l.body[0] + l.body[2]) / 2.0, (l.body[1] + l.body[3]) / 2.0]; c[0] > field[0] && c[0] < field[2] && c[1] > field[1] && c[1] < field[3] }).collect();
         let cut = |r: [f32; 4]| r[0] < field[0] || r[2] > field[2];
-        let calm = |n: usize| !(seen[n] && cut(usual[n])) && piped(usual[n]) < 0.08 && !busy.iter().any(|b| hides(usual[n], *b).is_some()) && !(0..usual.len()).any(|m| m != n && near(usual[n], usual[m]));
-        let mut order: Vec<usize> = (0..list.len()).collect();
-        order.sort_by_key(|&n| !calm(n));
-        let mut bodies: Vec<[f32; 4]> = self.plan.items.iter().filter(|i| !matches!(i.kind, Containment | Wall)).map(|i| self.frame(i.bounds())).collect();
+        // Czesci na ekranie razem z ich wlascicielami. Obudowa trzyma w sobie reszte, wiec tekst moze lezec na jej tle.
+        let mut bodies: Vec<(Option<Kind>, [f32; 4])> = self.plan.items.iter().filter(|i| !matches!(i.kind, Containment | Wall)).map(|i| (Some(i.kind), self.frame(i.bounds()))).collect();
+        bodies.extend(crate::rbmk::annex(self.plan).map(|a| (None, self.frame(a.1))));
         // Pod turbina napedowa stoi jej skraplacz.
-        bodies.extend(self.plan.drive().map(|b| self.frame([b[0], b[1], b[2], b[3] + 1.7 * (b[3] - b[1])])));
+        bodies.extend(self.plan.drive().map(|b| (None, self.frame([b[0], b[1], b[2], b[3] + 1.7 * (b[3] - b[1])]))));
+        // Na zwyklym miejscu przeszkadza tylko cudza czesc, a przesuniety podpis omija takze swoja.
+        let foreign = |n: usize, r: [f32; 4]| if list[n].kind.is_none() { 0.0 } else { bodies.iter().filter(|b| b.1 != list[n].body).map(|b| over(r, b.1)).sum::<f32>() };
+        let calm = |n: usize| foreign(n, usual[n]) < 0.05 && !(seen[n] && cut(usual[n])) && piped(usual[n]) < 0.08 && !busy.iter().any(|b| hides(usual[n], *b).is_some()) && !(0..usual.len()).any(|m| m != n && near(usual[n], usual[m]));
+        let mut order: Vec<usize> = (0..list.len()).collect();
+        // Gdy miejsca nie starcza dla wszystkich, wybiera wazniejszy.
+        order.sort_by_key(|&n| (!calm(n), rank(list[n].kind)));
         for n in order {
             let (l, w) = (&list[n], wide[n]);
             let b = l.body;
@@ -1197,16 +1202,21 @@ impl Scene<'_> {
                 if let Some(r) = roof.filter(|_| matches!(list[n].kind, Some(Turbine | LowTurbine | Generator))) { spots.push([b[0].min(field[2] - w - gap), self.at([0.0, r[1] - 16.0])[1]]) }
                 spots.retain(|q| q[1] - px > field[1] && q[1] + 0.3 * px < field[3]);
             }
+            // W ostatecznosci podpis stoi w srodku swojej czesci, jesli sie w niej miesci.
+            let inner = [(b[0] + b[2] - w) / 2.0, b[1] + 0.3 * (b[3] - b[1])];
+            if w + 4.0 * gap < b[2] - b[0] && 3.0 * px < b[3] - b[1] && matches!(l.kind, Some(Boiler | Injection | Store | Tower)) && (!seen[n] || !cut(room(inner, w))) { spots.push(inner) }
             let above_roof = |at: V2| roof.is_some_and(|r| at[1] < self.at([0.0, r[1] - 10.0])[1]);
             let cost = |(k, &at): (usize, &V2)| {
                 let r = room(at, w);
                 if self.p.names.iter().any(|q| near(r, q.0)) { return None }
                 let badge = busy.iter().filter_map(|b| hides(r, *b)).map(|v| 1.0 + 3.0 * v).sum::<f32>() + funnels.iter().filter(|b| over(r, **b) > 0.0).count() as f32;
-                let part = 3.0 * piped(r) + if at == l.at { 0.0 } else { bodies.iter().map(|b| over(r, *b)).sum::<f32>() + if above_roof(at) { 0.3 } else { 0.05 * k as f32 } };
+                let part = 3.0 * piped(r) + if at == l.at { foreign(n, r) } else if at == inner { 0.15 + foreign(n, r) } else { bodies.iter().map(|b| over(r, b.1)).sum::<f32>() + if above_roof(at) { 0.3 } else { 0.05 * k as f32 } };
                 Some((badge + part, at))
             };
             let Some((bad, at)) = spots.iter().enumerate().filter_map(cost).min_by(|a, b| a.0.total_cmp(&b.0)) else { continue };
             if bad > most { continue }
+            // Lepiej bez podpisu niz z podpisem na cudzej czesci, chyba ze to jedna z najwazniejszych.
+            if rank(l.kind) > 0 && foreign(n, room(at, w)) > 0.3 { continue }
             self.p.names.push((room(at, w), l.text));
             // Obciety podpis czegos, co i tak jest za brzegiem, tylko by smiecil.
             if !seen[n] && cut(room(at, w)) { continue }
@@ -3194,5 +3204,15 @@ impl Scene<'_> {
             Look::Blocks => NIGHT,
             Look::Real => DARK,
         }
+    }
+}
+
+/// Ktory podpis jest wazniejszy: najpierw to, co robi prad, potem zabezpieczenia, a na koncu wymiana paliwa.
+fn rank(k: Option<Kind>) -> u8 {
+    match k {
+        None | Some(Containment | Turbine | LowTurbine | Generator | Boiler) => 0,
+        Some(Store | Crane | Supply | Yard) => 3,
+        Some(Injection | Accumulator | Diesel | Battery | Filter) => 2,
+        _ => 1,
     }
 }

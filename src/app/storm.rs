@@ -34,13 +34,18 @@ impl App {
         let finger = self.small || self.touched;
         let (tower, flat) = (helm.is_some() && self.upright, helm.is_some() && !self.upright);
         let [x0, y0, wide, tall] = helm.unwrap_or(if self.small { [10.0 * s, h - 224.0 * s, w - 20.0 * s, 142.0 * s] } else { [324.0 * s, h - 270.0 * s, w - 718.0 * s, 142.0 * s] });
+        // Poswiata okien nie moze lezec na polach tablicy, wiec miasto rysuje sie przed nimi.
+        if flat { self.town(k, w, h) }
         k.p.rect(x0, y0, wide, tall, 10.0 * s, WORK.panel);
+        if !flat { self.town(k, w, h) }
+        let town = self.town;
         let Some(r) = &mut self.run else { return };
         let p = &mut r.plant;
         let Some(d) = &mut r.shift else { return };
         let team = d.team;
         let Some(q) = &d.storm else { return };
         let told = q.phase == Phase::Told;
+        let whole = p.streets.len() == STREETS;
         let mins = |t: f64| num((t / 60.0).max(0.0).ceil(), 0);
         let mw = |v: f64| format!("{} MW", num(v, 0));
         // Nowa dzielnica bierze na poczatku duzo wiecej niz potem.
@@ -48,7 +53,9 @@ impl App {
         let head = match (told, p.wires) {
             (true, _) => format!("{} {} min", tr("Burza za"), mins(q.at - p.time)),
             (_, Wires::Down) => format!("{} {} min", tr("Linie zerwane, naprawa za"), mins(q.mended() - p.time)),
-            _ => format!("{} {} / {STREETS}", tr("Dzielnice z prądem:"), p.streets.len()),
+            // Ile dzielnic swieci, widac na rysunku miasta. Liczba zostaje tam, gdzie na rysunek nie ma miejsca.
+            _ if town.is_none() => format!("{} {} / {STREETS}", tr("Dzielnice z prądem:"), p.streets.len()),
+            _ => tr(if whole { "Całe miasto ma prąd" } else { "Obudź miasto" }).into(),
         };
         let cells = if told {
             let test = |n: usize| {
@@ -69,21 +76,21 @@ impl App {
             v.extend((0..q.places().len()).map(test));
             v
         } else {
-            let ready = p.wires == Wires::Dead && p.steady_spin();
-            let short = p.wires == Wires::Dead && spare < next;
+            let ready = p.wires == Wires::Dead && p.steady_spin() && !whole;
+            let short = p.wires == Wires::Dead && spare < next && !whole;
             vec![
                 Cell { name: "Obroty turbiny", rows: [format!("{}%", num(100.0 * p.speed, 1)), tr(if p.speed < 0.985 { "za mało pary!" } else { "mają być blisko 100%" }).into()], tint: if p.speed < 0.985 { RED } else { WORK.sub }, on: false, live: false, warn: false },
                 Cell { name: "Zapas pary", rows: [format!("{} {}", tr("na"), mw(spare)), tr(if short { "za mały: podnieś moc" } else { "idzie obejściem" }).into()], tint: if short { RED } else { GREEN }, on: false, live: false, warn: false },
-                Cell { name: "Przyłącz dzielnicę", rows: [format!("{} {}", tr("na początku chce"), mw(next)), tr(if ready { if finger { "Stuknij, aby dać jej prąd" } else { "Kliknij, aby dać jej prąd" } } else if p.wires == Wires::Down { "czekaj na naprawę linii" } else { "czekaj na równe obroty" }).into()], tint: if ready { LINE } else { WORK.sub }, on: ready && !short, live: ready, warn: false },
+                Cell { name: "Przyłącz dzielnicę", rows: [if whole { tr("wszystkie mają już prąd").into() } else { format!("{} {}", tr("na początku chce"), mw(next)) }, tr(if whole { "zaraz wróci zwykła sieć" } else if ready { if finger { "Stuknij, aby dać jej prąd" } else { "Kliknij, aby dać jej prąd" } } else if p.wires == Wires::Down { "czekaj na naprawę linii" } else { "czekaj na równe obroty" }).into()], tint: if ready { LINE } else { WORK.sub }, on: ready && !short, live: ready, warn: false },
             ]
         };
         // Na lezacym telefonie tablica zajmuje lewa czesc, a po prawej jest suwak.
-        let room = if flat { 0.62 * wide } else { wide };
-        let top = if flat { 26.0 } else if tower { 34.0 } else { 38.0 } * s;
-        k.name(x0 + 14.0 * s, y0 + if flat { 19.0 } else if tower { 24.0 } else { 26.0 } * s, &head, if flat { 16.0 } else { 20.0 }, room - if tower || flat { 28.0 } else { 260.0 } * s, ACCENT);
+        let room = if flat { 0.62 * wide } else { town.filter(|_| !tower).map_or(wide, |t| t[0] - x0) };
+        let top = if flat { 26.0 } else if tower { town::TOWER } else { 38.0 } * s;
+        k.name(x0 + 14.0 * s, y0 + if flat { 19.0 } else if tower { 24.0 } else { 26.0 } * s, &head, if flat { 16.0 } else { 20.0 }, room - if tower { 110.0 } else if flat { 28.0 } else { 120.0 } * s, ACCENT);
         if !tower && !flat {
             let c = Shift::clock(p.time);
-            k.p.right(x0 + wide - 14.0 * s, y0 + 27.0 * s, &c, 22.0 * s, Bold, LINE);
+            k.p.right(x0 + room - 14.0 * s, y0 + 27.0 * s, &c, 22.0 * s, Bold, LINE);
         }
         let gap = 6.0 * s;
         let (cols, rows) = if tower { (1, cells.len()) } else { (cells.len(), 1) };
@@ -130,9 +137,11 @@ impl App {
     pub(super) fn why_dark(d: Option<&Shift>, p: &Plant) -> Option<&'static str> {
         d.and_then(|d| d.storm.as_ref()).filter(|q| q.phase == Phase::Lost && p.scram.is_some() && p.hole.is_none() && p.bare() < 0.02 && p.wet.ruin.is_none())?.why.map(Why::text)
     }
-    /// Po co przelacza sie moc na przeplyw. Mowi to po przelaczeniu.
+    /// Co zmienia przelaczenie mocy miedzy pretami a przeplywem. W lekcji mowi to karta.
     pub(super) fn flowing(&mut self) {
-        self.message = Some((tr("Przepływ równiej grzeje rdzeń i zużywa mniej prądu na pompy niż pręty, ale działa tylko w górnej części mocy.").into(), 10.0));
+        let Some(r) = self.run.as_ref().filter(|_| self.lesson.is_none()) else { return };
+        let t = if r.plant.by_flow { "Moc zmieniają teraz pompy. Tak rdzeń grzeje się równiej, a pompy zużywają mniej prądu. Poniżej ok. 75% mocy pomagają pręty." } else { "Moc zmieniają teraz same pręty, a pompy wracają do pełnego przepływu." };
+        self.message = Some((tr(t).into(), 10.0));
     }
     /// Co gra mowi o upale i o przeplywie na poczatku dyzuru.
     pub(super) fn swelter(&mut self) {

@@ -1956,7 +1956,7 @@ impl Plant {
         (self.vessel.water() + self.void * k.riser * (self.vessel.water() / (0.7 * k.level * k.area)).min(1.0)) / k.area
     }
 
-    /// Poziom, jaki pokazuje czujnik. Automat i zabezpieczenia znaja tylko ten.
+    /// Poziom, jaki pokazuje czujnik. Zna go regulator i SCRAM; zawory, ktore spuszczaja cisnienie, maja wlasne czujniki (`backup.rs`).
     pub fn gauge(&self) -> f64 {
         self.level() + self.drift
     }
@@ -3336,7 +3336,8 @@ impl Plant {
                 if inject > 0.0 { self.murmur("Rusza wtrysk awaryjny") }
             } else { self.draw(0.0, dt); }
             inject += self.gush(now, !cool && !self.starting && (self.primary.boiling || self.primary.level < 0.3), dt);
-        } else if (motor || turbo && v.p > 8.0) && wants(self, Act::Inject) > 0.0 {
+        } else if (motor || turbo && v.p > 8.0) && (wants(self, Act::Inject) > 0.0 || self.backup.drop) {
+            // Ten sam sygnal, ktory otwiera zawory (`supply`), uruchamia wtrysk, chocby czujnik automatu klamal.
             // Male cisnienie: dochodza mocne pompy na prad. Bez pradu zostaje pompa, ktora napedza para.
             let want = k.rated / 3926.0 * if v.p > 12.0 || !motor { 36.3 } else { 36.3 + 253.8 * 3.0 * self.might() };
             inject = self.draw(want, dt);

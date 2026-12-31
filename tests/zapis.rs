@@ -123,7 +123,7 @@ fn wlasny_program_czeka_na_nastepny_dyzur() {
     a.idle(3);
     assert!(a.run.as_ref().unwrap().shift.as_ref().unwrap().done);
     // Zakoncz, a potem znowu karta dyzuru.
-    let leave = a.boxes(46.0).into_iter().filter(|r| r[0] > 500.0).min_by(|a, b| a[0].total_cmp(&b[0])).unwrap();
+    let leave = a.boxes(46.0).into_iter().filter(|r| r[0] > 500.0 && r[2] - r[0] > 60.0).min_by(|a, b| a[0].total_cmp(&b[0])).unwrap();
     a.click([leave[0] + 20.0, leave[1] + 10.0]);
     assert!(a.run.is_none() && a.menu);
     // Nad zleceniami stoi jeszcze karta nowego gracza.

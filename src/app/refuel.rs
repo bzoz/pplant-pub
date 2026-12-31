@@ -52,11 +52,11 @@ impl App {
     fn spot_box(h: &Hall, q: Spot) -> R4 {
         h.bounds(q).map(|v| v * h.site.u)
     }
-    /// Srodek i skala kadru, do ktorego jedzie kamera w czasie obslugi paliwa.
-    pub(super) fn crane_eye(&self, w: f32, h: f32) -> Option<[f32; 3]> {
+    /// Czesc rysunku, ktora w czasie obslugi paliwa ma byc w kadrze: w 2D i w 3D.
+    pub(super) fn crane_part(&self) -> Option<[f32; 4]> {
         let r = self.run.as_ref()?;
         let hall = r.hall.as_ref().filter(|h| h.inside)?;
-        let (q, u, s) = (&hall.site, hall.site.u, self.scale);
+        let q = &hall.site;
         let v = views(self.yard().0, hall);
         let aim = self.target().map(|q| Self::spot_box(hall, q));
         let fits = |r: &R4| aim.is_none_or(|b| holds(r, &b));
@@ -71,7 +71,14 @@ impl App {
             _ => v.fuel,
         };
         // Miejsce z lekcji musi byc w kadrze, takze gdy gracz wybral inny widok.
-        let part = if fits(&part) { part } else { [v.heart, v.fuel, v.yard].into_iter().find(fits).unwrap_or(v.all) };
+        Some(if fits(&part) { part } else { [v.heart, v.fuel, v.yard].into_iter().find(fits).unwrap_or(v.all) })
+    }
+    /// Srodek i skala kadru, do ktorego jedzie kamera w czasie obslugi paliwa.
+    pub(super) fn crane_eye(&self, w: f32, h: f32) -> Option<[f32; 3]> {
+        let part = self.crane_part()?;
+        let hall = self.run.as_ref()?.hall.as_ref()?;
+        let (q, u, s) = (&hall.site, hall.site.u, self.scale);
+        let aim = self.target().map(|q| Self::spot_box(hall, q));
         let a = self.clean(w, h);
         let (wide, tall) = (part[2] - part[0], part[3] - part[1]);
         let whole = (a[2] / wide).min(a[3] / tall);
@@ -180,6 +187,11 @@ impl App {
         // W zleceniu na stojacym telefonie u gory stoi powod braku mocy, wiec przycisk schodzi pod elektrownie, obok strzalek.
         if self.small && self.upright && self.order.is_some() { return Some([f[0] + 10.0 * s, self.lower_row(w, h), (w - 148.0 * s).min(250.0 * s), 44.0 * s]) }
         Some([f[0] + 12.0 * s, f[1] + 12.0 * s, 250.0 * s, 42.0 * s])
+    }
+    /// To samo w czasie pracy na komputerze. Na telefonie widok przesuwa sie palcem, a w lekcji kadr wybiera lekcja.
+    pub(super) fn pool_switch(&self) -> bool {
+        !self.small && !self.in_hall() && !self.deep() && self.lesson.is_none() && self.rig().is_none() && self.plan.hull.is_none() && self.run.as_ref().is_some_and(|r| !r.plant.outage)
+            && self.plan.items.iter().any(|i| KINDS.contains(&i.kind))
     }
     pub(super) fn far_button(&mut self, k: &mut Ink, r: R) {
         if k.button(r, tr(if self.whole { "Pokaż samą elektrownię" } else { "Pokaż basen i suwnicę" }), false) {

@@ -30,7 +30,7 @@ cargo run --release
 
 ## Od czego zacząć
 
-Najlepiej od **samouczka** na ekranie startowym. Dziewięćdziesiąt cztery krótkie lekcje podświetlają, co kliknąć, i od razu pokazują skutek. Są w czternastu rozdziałach:
+Najlepiej od **samouczka** na ekranie startowym. Dziewięćdziesiąt pięć krótkich lekcji podświetla, co kliknąć, i od razu pokazuje skutek. Są w czternastu rozdziałach:
 
 - **Od czajnika do prądu**: zaczynasz od magicznego źródła ciepła, a kończysz na całej elektrowni i rozruchu od zera.
 - **Części elektrowni**: obudowa bezpieczeństwa, generator i sieć, zawory, zasilanie awaryjne, pompy, zapasowa pompa, próby awarii, próba przechodzona samodzielnie i własne reguły automatyki.
@@ -42,7 +42,7 @@ Najlepiej od **samouczka** na ekranie startowym. Dziewięćdziesiąt cztery kró
 - **Awarie**: po czym poznać awarię i co zrobić po kolei. Ratowanie rdzenia, skraplacz bez próżni, pęknięta rura chłodząca i za turbiną, PWR bez prądu, stopiony rdzeń, wyciek na okręcie, woda z podgrzewacza, która niszczy turbinę, i łopatki starte przez krople.
 - **Pręty**: wyrwany pręt w PWR, BWR, CANDU i HTR, a na okręcie jeszcze pęknięta rurka.
 - **Wtrysk i pompy**: zepsuta pompa wtrysku awaryjnego, pompa, która wciąga parę zamiast wody, oraz zapas wody, który się kończy, i woda z dna obudowy.
-- **Praca dla miasta**: pierwsze zlecenie z ceną i odbiorem, większe z surowszymi próbami, noc, w której miasto prawie nie chce prądu, ćwiczenia przed dyżurem, dyżury przy kulach, przy PWR i w CANDU oraz naprawa jednego z dwóch bloków w porze, gdy miasto obejdzie się bez niego.
+- **Praca dla miasta**: pierwsze zlecenie z ceną i odbiorem, większe z surowszymi próbami, noc, w której miasto prawie nie chce prądu, moc BWR zmieniana prętami albo przepływem wody, ćwiczenia przed dyżurem, dyżury przy kulach, przy PWR i w CANDU oraz naprawa jednego z dwóch bloków w porze, gdy miasto obejdzie się bez niego.
 - **Programowanie**: pierwszy program w Pythonie, potem program, który prowadzi moc za miastem, pilnuje skraplacza, rozpoznaje usterki i wzywa ekipę. Na końcu program z pamięcią zostaje sam na całą noc.
 - **Wielkie wypadki**: Three Mile Island, Fukushima, ta sama awaria w dwóch elektrowniach, wybuch wodoru, Czarnobyl oraz brak prądu w RBMK i na okręcie.
 - **Kosmos**: silnik jądrowy statku. Uruchamiasz go, składasz z części, a potem psuje się turbopompa, zacina się bęben i zawór, ucieka wodór i pęka za szybko grzane paliwo.

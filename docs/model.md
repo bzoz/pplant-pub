@@ -108,6 +108,8 @@ Stopiony rdzeń w PWR bez prądu i bez filtra rozrywa obudowę każdej wielkośc
 
 Stąd granice, od których Sprawdzenie projektu ostrzega, a miasto odmawia odbioru: 0,58 w BWR i 0,7 w gotowym PWR i CANDU (`Spec::snug`). Pilnuje ich test w `tests/siatka.rs`. W PWR o ciśnieniu decyduje ilość wody w obiegu, a nie moc, więc granica rośnie z wodą, a maleje z mocą. Dla CANDU granicy nie sprawdzono osobno.
 
+**Szerokość zbiornika BWR.** Obok rdzenia musi zostać po metrze z każdej strony, bo tamtędy woda opada pod rdzeń (ABWR: zbiornik 7,1 m, rdzeń 5,2 m). Od tej granicy Sprawdzenie projektu ostrzega, a miasto odmawia odbioru (`Plan::pinched`). Bez niej zbiornik na 1350 MW kosztował 136 zamiast ok. 280 mln zł i z budżetu 1790 mln zł zostawało ponad 400.
+
 Gotowy PWR z prądem dochodzi po urwaniu głównej rury do ok. 3,6 bar po półtorej minuty, a mały wyciek do 1,5–2,2 bar. Próba z pękniętą rurą ma dziurę 30 razy mniejszą, więc o wielkości obudowy decyduje Sprawdzenie projektu, a nie ona.
 
 ## Pręty w rękach gracza i zabezpieczenia reaktora
@@ -154,7 +156,7 @@ Ceny, budżet, pojemności, wydajności i skuteczność filtra są przyjęte dla
 
 ## Alarmy
 
-Model liczy jedną listę 16 alarmów (`src/alarm.rs`), dziesięć razy na sekundę modelu. Z niej biorą i tablica na schemacie (`src/app/alarms.rs`), i okienka [nastawni 3D](vr.md#nastawnia), więc zawsze pokazują to samo. SCRAM do niej nie należy, bo to stan reaktora. Alarm, który nie dotyczy danej elektrowni, się nie pojawia. Każdy gaśnie przy innej wartości, niż się zapala, żeby nie migał na granicy.
+Model liczy jedną listę 16 alarmów (`src/alarm.rs`), dziesięć razy na sekundę modelu. Z niej biorą i tablica na schemacie, która wisi też nad widokiem 3D (`src/app/alarms.rs`), i okienka [nastawni 3D](vr.md#nastawnia), więc zawsze pokazują to samo. SCRAM do niej nie należy, bo to stan reaktora. Alarm, który nie dotyczy danej elektrowni, się nie pojawia. Każdy gaśnie przy innej wartości, niż się zapala, żeby nie migał na granicy.
 
 | Alarm, od najważniejszego | Zapala się | Gaśnie |
 | --- | --- | --- |
@@ -458,7 +460,7 @@ W lekcjach awaria jest prostsza: psuje się tylko diesel albo wtrysk, a naprawa 
 
 Kod: `src/shift.rs`. Każda narasta powoli i zmienia model, a nie tylko obraz:
 
-- **Czujnik poziomu** zawyża do 5,8 m w ciągu 5 godzin. Regulator wody i zabezpieczenia znają tylko jego wskazanie, więc wody naprawdę ubywa i nic nie wyłącza reaktora.
+- **Czujnik poziomu** zawyża do 5,8 m w ciągu 5 godzin. Regulator wody i SCRAM od poziomu znają tylko jego wskazanie, więc wody naprawdę ubywa. Dopiero przy 72% zwykłego poziomu własne czujniki zaworów wyłączają reaktor, spuszczają ciśnienie i uruchamiają wtrysk. Dyżur jest wtedy stracony, ale rdzeń zostaje cały.
 - **Zawór obejścia** nie domyka się do 30% w ciągu półtorej godziny. Para omija turbinę.
 - **Pompa chłodząca** (każdy reaktor) traci do 75% wydajności w ciągu 3 godzin. Psuje się próżnia, a przy dużej mocy automat odcina turbinę.
 
@@ -531,6 +533,8 @@ Za obudzone miasto jest 10 punktów, więc odrabia ono drobne braki, a w zleceni
 
 Od zapowiedzi burzy gra sprawdza na kopii elektrowni (150 s modelu), czy przy tej mocy blok przetrwałby utratę sieci ze sprawnymi zaworami (`Storm::foresee`). Gdy nie, tablica mówi, co zmienić, a podsumowanie podaje ten sam powód (`Why`). Zostały dwa takie projekty: zbiornik tak wąski jak rdzeń przy pełnej mocy (skok mocy) i chłodnia o połowę za mała (znika próżnia).
 
+Od zapowiedzi do końca burzy na ekranie stoi miasto z sześcioma dzielnicami (`src/app/town.rs`): na stojącym telefonie u góry tablicy, na leżącym nad nią, na komputerze w jej prawej części, a po zgaśnięciu bloku w miejscu wykresu. Ile dzielnic świeci, mówi `Shift::awake`, liczone z tej samej wartości co okna miasta w widoku 3D. Zapalają się od lewej, zaczynając od szpitala. Świeżo przyłączona dzielnica świeci mocniej, tak jak maleje jej nadmiar poboru, a okna ciemnieją, gdy turbina zwalnia. Gdy przed burzą gracz mocno zmniejszy moc, część dzielnic też gaśnie.
+
 To wyniki testu `burza_nagradza_przygotowanie_a_nie_szczescie`. Naprawdę zacięte zawory są bardzo rzadkie, a linie naprawia się dłużej niż pół godziny.
 
 ## Upał na dyżurze
@@ -571,9 +575,14 @@ BWR z podręcznika po 10 minutach (test `przeplyw_prowadzi_moc_bwr`):
 |---|---|---|---|---|---|
 | 80% | pręty | 100% | 19% | 1,76× | 67,5 MW |
 | 80% | przepływ | 54% | 0% | 1,60× | 59,2 MW |
+| 50% | pręty | 100% | 58% | 3,91× | 67,5 MW |
 | 50% | przepływ, potem pręty | 46% | 24% | 1,77× | 58,7 MW |
 
-Zysk jest niewielki: równiejszy rdzeń i mniej prądu na pompy (przyjęte 0,25% mocy reaktora przy pełnym przepływie, dalej z sześcianem obrotów). Gra nie liczy niestabilności przy małym przepływie i dużej mocy, dlatego automat ma dolną granicę.
+Przy 80% mocy zysk jest niewielki: równiejszy rdzeń i mniej prądu na pompy (przyjęte 0,25% mocy reaktora przy pełnym przepływie, dalej z sześcianem obrotów). Przy 50% jest wyraźny. Pręty wsunięte od dołu ściskają całą moc u góry rdzenia i najgorętsze paliwo ma tam 1130 °C, a z przepływem 680 °C. Przy pełnej mocy ma 1030 °C.
+
+Sam przepływ wystarcza do ok. 75% mocy. Nie jest szybszy od prętów: do 80% schodzi w półtorej minuty, a pręty w pół. Na ksenon nie wpływa. Pary w rdzeniu jest przy 80% trochę więcej niż przy pełnej mocy (43% zamiast 41%), a gdy tę samą moc ustawią pręty, jest jej tylko 30%. Pręty, które już się wsunęły, przepływ zostawia na miejscu, więc najlepiej przełączać go przy pełnej mocy. Uczy tego lekcja „Pręty czy przepływ” (`src/lesson_flow.rs`).
+
+Gra nie liczy niestabilności przy małym przepływie i dużej mocy, dlatego automat ma dolną granicę.
 
 ## Promieniotwórczość
 

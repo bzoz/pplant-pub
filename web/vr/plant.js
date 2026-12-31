@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { shared, fate, solidMaterial, clipped, Light, OTWORY } from './look.js';
 import { tier } from './tier.js';
 import { Soft } from './soft.js';
-import { dress } from './climb.js';
+import { dress, skoraPomostow } from './climb.js';
 import { build } from './build.js';
 import { GROUP } from './solid.js';
 import { Chunks, LIMIT, many } from './chunks.js';
@@ -148,7 +148,7 @@ export class Plant {
   // ---- Spacer po modelu ------------------------------------------------------------------------------------------
   /** Pomosty, schody i mury dla spaceru; powstaja raz, przy pierwszym wejsciu. Swiatlo na nie pada, ale same cienia nie rzucaja, bo z zewnatrz ich nie ma. */
   pomosty() {
-    if (this.kladki !== undefined) return this.kladki; const k = this.kladki = pomosty(this.c); if (!k) return null; przeszkody(this.c, k); const m = this.kladka = new THREE.Mesh(znaczniki(k, k.s.geometry()), materialSpaceru(this.c.M.floor)); k.s = null; m.userData.bezCienia = true; clipped(m); this.doklej(m); if (k.chlodnia) for (const q of wnetrzeChlodni(this.c, k.chlodnia)) { q.userData.wieza = true; this.doklej(q); q.visible = false; } this.relight(); return k;
+    if (this.kladki !== undefined) return this.kladki; const k = this.kladki = pomosty(this.c); if (!k) return null; przeszkody(this.c, k); const m = this.kladka = new THREE.Mesh(znaczniki(k, k.s.geometry()), skoraPomostow(this) ?? materialSpaceru(this.c.M.floor)); k.s = null; m.userData.bezCienia = true; clipped(m); this.doklej(m); if (k.chlodnia) for (const q of wnetrzeChlodni(this.c, k.chlodnia)) { q.userData.wieza = true; this.doklej(q); q.visible = false; } this.relight(); return k;
   }
   /** To, co widac tylko w spacerze. */
   doklej(m) { m.frustumCulled = false; m.matrixAutoUpdate = false; m.visible = !!this.tryb; this.wSpacerze.push(m); this.body.add(m); }

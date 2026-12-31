@@ -873,6 +873,10 @@ impl Shift {
         (3.0 * self.lack(p)).max(self.storm.as_ref().map_or(0.0, |s| 1.0 - s.lit(p))).min(1.0)
     }
 
+    /// Ile z szesciu dzielnic swieci na rysunku miasta: ta sama liczba co okna w widoku 3D.
+    pub fn awake(&self, p: &Plant) -> usize {
+        ((1.0 - self.gloom(p)) * crate::plant::STREETS as f64).round() as usize
+    }
     pub fn send(&mut self, to: Place, now: f64) {
         // Ekipa, ktora znalazla usterke, czeka z naprawa na postoj bloku.
         if self.done || self.mending().is_some() { return }
@@ -1201,6 +1205,13 @@ mod tests {
     }
 
     /// Naprawa czujnika w wiekszym rdzeniu wywolywala SCRAM, bo wskazanie wracalo jednym skokiem.
+    /// Nieznaleziony czujnik kosztuje dyzur, ale nie reaktor: zawory maja wlasne czujniki i razem z nimi staje reaktor.
+    #[test]
+    fn klamiacy_czujnik_nie_topi_rdzenia() {
+        let r = play(Place::Gauge, None);
+        assert!(r.shift.as_ref().unwrap().wreck.is_none() && r.plant.melted() == 0.0 && r.plant.dry < 1200.0, "{:?} {} {}", r.shift.as_ref().unwrap().wreck, r.plant.melted(), r.plant.dry);
+        assert!(r.shift.unwrap().score() < crate::order::PASS);
+    }
     #[test]
     fn naprawa_czujnika_nie_wylacza_reaktora() {
         std::thread::scope(|t| {

@@ -127,6 +127,9 @@ pub struct Deep {
     picked: Option<Hit>,
     /// Bez plakietek z liczbami.
     plain: bool,
+    /// Gracz wlasnie nacisnal przycisk widoku przy wymianie paliwa; i kadr, ktory swiat ostatnio dostal.
+    looked: bool,
+    framed: Option<[f32; 4]>,
     /// Guziki z nastawni w swiecie 3D.
     pub(super) room: super::reach::Room,
 }
@@ -259,6 +262,8 @@ impl App {
     /// ile czasu minelo, ktore to uruchomienie, pora dnia z dyzuru (-1, gdy wybiera gracz), czy swiat jest teraz zasloniety, jezyk, ile bylo komunikatow i czy trwa awaria, ktora zdarzyla sie w nocy.
     pub fn deep_meta(&self, w: f32, h: f32, dt: f32) -> [f32; META] {
         let (f, mut c) = (self.field(w, h), self.clear(w, h));
+        // Na telefonie panel suwnicy zaslania dol swiata, wiec kamera kadruje to, co zostaje nad nim.
+        if self.small && self.in_hall() { c = self.stage(w, h).0 }
         // Elektrownia ma stac nad paskiem dyzuru i osia czasu, a nie za nimi.
         c[3] = (self.deep_foot(w, h) - c[1]).max(0.35 * f[3]).min(c[3]);
         let hour = self.duty_hour().map_or(-1.0, |h| h as f32);
@@ -278,6 +283,24 @@ impl App {
         // Czarnobyl i Three Mile Island zaczely sie przed switem.
         m[17] = self.run.as_ref().is_some_and(|r| r.before_dawn()) as u8 as f32;
         m
+    }
+    /// Przycisk widoku przy wymianie paliwa rusza tez kamere 3D.
+    pub(super) fn deep_look(&mut self) {
+        self.deep.looked = true;
+    }
+    /// Kamera 3D pokazuje to samo, co kadr w 2D, i tak jak on idzie za hakiem, dopoki gracz sam jej nie ruszy.
+    fn deep_crane(&mut self) {
+        let looked = std::mem::take(&mut self.deep.looked);
+        if !self.in_hall() {
+            if self.deep.framed.take().is_some() { self.deep.orders.push("frame off".into()) }
+            return;
+        }
+        // Okret w suchym doku ma inny rysunek niz ten, ktory widac w 3D.
+        if !self.deep() || self.dock.is_some() || !looked && self.deep.framed.is_none() { return }
+        let Some(p) = self.crane_part() else { return };
+        if !looked && self.deep.framed.is_some_and(|q| (0..4).all(|n| (p[n] - q[n]).abs() < 30.0)) { return }
+        self.deep.framed = Some(p);
+        self.deep.orders.push(format!("frame {} {} {} {} {}", looked as u8, p[0], p[1], p[2], p[3]));
     }
     /// Zegary zdarzen ida takze w 2D, zeby swiat otwarty w trakcie wybuchu pokazal te sama jego chwile.
     pub(super) fn deep_tend(&mut self, dt: f32) {
@@ -299,6 +322,7 @@ impl App {
             self.deep.news += !text.is_empty() as u32;
             self.deep.told = text;
         }
+        self.deep_crane();
         let deep = self.deep();
         // Rura, ktora ma peknac, nie moze sie chowac za sciana.
         if std::mem::replace(&mut self.deep.aiming, deep && self.breaking) != (deep && self.breaking) && self.deep.aiming {
@@ -457,6 +481,14 @@ impl App {
             k.p.center(x + wide / 2.0, y + 34.0 * s, t, 21.0 * s, Bold, ACCENT);
         }
         if self.flat_step() && !worn { self.flat_bar(k, c, foot) }
+    }
+    /// Czy w 3D otwarta karta zajmuje miejsce, w ktorym stalaby lista alarmow.
+    pub(super) fn deep_carded(&self) -> bool {
+        self.deep() && (self.deep.open.is_some() || self.deep.picked.is_some() || self.stunned())
+    }
+    /// To, do czego siega lista alarmow nad swiatem: pod nia zostaja przyciski widoku i pasek o kroku lekcji.
+    pub(super) fn deep_floor(&self, w: f32, h: f32) -> f32 {
+        self.deep_foot(w, h) - if self.flat_step() { 130.0 } else { 80.0 } * self.scale
     }
     /// Dolna krawedz swiata, ktorej nie zaslania pasek dyzuru ani os czasu.
     fn deep_foot(&self, w: f32, h: f32) -> f32 {

@@ -271,10 +271,10 @@ fn tablica_burzy() {
         assert!(a.run.as_ref().unwrap().speed == 1.0 && a.message.as_ref().unwrap().0.starts_with("Idzie burza"), "{what}: {:?}", a.message);
         // Trzy pola tablicy, od lewej albo od gory.
         let s = a.scale;
-        let tall = if h > w { 264.0 } else { 104.0 };
+        let tall = if h > w { 318.0 } else { 104.0 };
         let (x0, y0) = if touch { (10.0 * s, h - (82.0 + tall) * s) } else { (324.0 * s, h - 270.0 * s) };
         let cells = |a: &mut App| {
-            let mut all: Vec<[f32; 4]> = a.paint().shapes.iter().filter(|q| q.geo[0] == 0.0).map(|q| q.ab).filter(|r| (r[0] - x0 - 6.0 * s).abs() < 1.0 && r[1] > y0 + 20.0 * s && r[3] < y0 + if h > w { 215.0 } else { 142.0 } * s).collect();
+            let mut all: Vec<[f32; 4]> = a.paint().shapes.iter().filter(|q| q.geo[0] == 0.0).map(|q| q.ab).filter(|r| (r[0] - x0 - 6.0 * s).abs() < 1.0 && r[1] > y0 + 20.0 * s && r[3] < y0 + if h > w { 255.0 } else { 142.0 } * s).collect();
             if h < w {
                 let first = all[0];
                 all = (0..3).map(|n| { let d = n as f32 * (first[2] - first[0] + 6.0 * s); [first[0] + d, first[1], first[2] + d, first[3]] }).collect();
@@ -309,13 +309,97 @@ fn tablica_burzy() {
         assert!(r.plant.streets.len() == 1 && r.shift.as_ref().unwrap().gloom(&r.plant) < 0.9, "{what}");
         // Na telefonie suwak mocy stoi na tym samym pasku.
         if touch {
-            let y = y0 + if h > w { 242.0 } else { 62.0 } * s;
+            let y = y0 + if h > w { 296.0 } else { 62.0 } * s;
             let x = if h > w { x0 + 60.0 * s } else { x0 + 0.64 * (w - 20.0 * s) + 20.0 * s };
             let was = a.run.as_ref().unwrap().plant.target;
             tap(&mut a, [x, y]);
             assert!(a.run.as_ref().unwrap().plant.target < was - 0.1, "{what}: {was} {}", a.run.as_ref().unwrap().plant.target);
         }
     }
+}
+
+/// Miasto w burzy: na kazdym ekranie widac je od zapowiedzi do konca, swieci w nim tyle dzielnic, ile ma prad w modelu,
+/// a nie nachodzi na elektrownie, pola tablicy, przyciski, komunikat ani alarmy.
+#[test]
+fn miasto_w_burzy() {
+    use elektrownia::{plan::{Fuel, Plan}, plant::Wires, storm::Phase};
+    let screens = [(1600.0, 900.0, 1.0), (1280.0, 720.0, 1.0), (720.0, 1560.0, 2.0), (1560.0, 720.0, 2.0), (720.0, 1280.0, 2.0), (1280.0, 720.0, 2.0)];
+    std::thread::scope(|all| for (w, h, dpi) in screens { for fuel in [Fuel::Bwr, Fuel::Pwr, Fuel::Rbmk] { all.spawn(move || {
+        let touch = dpi > 1.0;
+        let mut a = App::new();
+        a.dpi = dpi;
+        a.open(Plan::ready(fuel));
+        a.menu = false;
+        a.start();
+        let r = a.run.as_mut().unwrap();
+        r.shift = Some(elektrownia::shift::Shift::new(3, r.plant.electric).blown([0.0, 0.0, 0.0, 0.5], true));
+        r.speed = 0.0;
+        let what = format!("{w}x{h} {fuel:?}");
+        let idle = |a: &mut App, n: usize| for _ in 0..n { a.frame(&Input { touch, mouse: [-1.0e6; 2], ..Default::default() }, w, h, 1.0 / 60.0); };
+        let meet = |a: [f32; 4], b: [f32; 4]| a[0] < b[0] + b[2] - 1.0 && b[0] < a[0] + a[2] - 1.0 && a[1] < b[1] + b[3] - 1.0 && b[1] < a[1] + a[3] - 1.0;
+        idle(&mut a, 90);
+        assert!(a.town.is_none(), "{what}: miasto przed burza");
+        // Ile dzielnic swieci na rysunku: zolte okna w kolejnych szostych czesciach miasta, liczac od slupa.
+        let look = |a: &mut App, when: &str| {
+            for (n, talk) in [true, false].into_iter().enumerate() {
+                if !talk { a.message = None }
+                idle(a, if n == 0 { 2 } else { 90 });
+                let (r, s) = (a.town.unwrap_or_else(|| panic!("{what} {when}: nie ma miasta")), a.scale);
+                assert!(r[0] >= 0.0 && r[1] >= 72.0 * s && r[0] + r[2] <= w && r[1] + r[3] <= h && r[2] > 200.0 * s && r[3] > 50.0 * s, "{what} {when}: {r:?}");
+                for b in [a.bubble, a.siren].into_iter().flatten() { assert!(!meet(r, b), "{what} {when}: miasto {r:?} pod {b:?}") }
+                for i in &a.plan.items {
+                    let b = i.bounds();
+                    let (p, q) = (a.screen([b[0], b[1]], w, h), a.screen([b[2], b[3]], w, h));
+                    assert!(!meet(r, [p[0], p[1], q[0] - p[0], q[1] - p[1]]), "{what} {when}: miasto na {:?}", i.kind);
+                }
+                // Przyciski i pola tablicy maja ramke; miasto ma najwyzej wlasna, a budynki sa mniejsze od przyciskow.
+                for b in a.paint().shapes.iter().filter(|q| q.geo[0] == 0.0 && q.geo[2] > 0.0).map(|q| [q.ab[0], q.ab[1], q.ab[2] - q.ab[0], q.ab[3] - q.ab[1]]).filter(|b| b[2] > 90.0 * s && b[3] > 30.0 * s) {
+                    if (b[0] - r[0]).abs() < 1.0 && (b[1] - r[1]).abs() < 1.0 { continue }
+                    // Na stojacym telefonie miasto jest naglowkiem tablicy.
+                    assert!(!meet(r, b), "{what} {when}: {b:?} na miescie {r:?}");
+                }
+            }
+            let r = a.town.unwrap();
+            let lamps: Vec<[f32; 4]> = a.paint().shapes.iter().filter(|q| q.geo[0] == 0.0 && q.geo[2] == 0.0 && q.col[0] > 0.4 && q.col[0] > 1.4 * q.col[2] && q.col[1] > 0.4 * q.col[0]).map(|q| q.ab).filter(|b| b[0] > r[0] && b[2] < r[0] + r[2] && b[1] > r[1] && b[3] < r[1] + r[3]).collect();
+            let s = a.scale;
+            let side = if a.run.as_ref().unwrap().shift.as_ref().unwrap().storm.as_ref().unwrap().phase == Phase::Lost { 0.0 } else { 14.0 * s };
+            let (x, slot) = (r[0] + side + 34.0 * s, (r[2] - 2.0 * side - 34.0 * s) / 6.0);
+            let lit: Vec<bool> = (0..6).map(|n| lamps.iter().any(|b| (x + n as f32 * slot..x + (n + 1) as f32 * slot).contains(&((b[0] + b[2]) / 2.0)))).collect();
+            let run = a.run.as_ref().unwrap();
+            let want = run.shift.as_ref().unwrap().awake(&run.plant);
+            assert_eq!(lit, (0..6).map(|n| n < want).collect::<Vec<_>>(), "{what} {when}");
+            want
+        };
+        let r = a.run.as_mut().unwrap();
+        r.plant.house = true;
+        let q = r.shift.as_mut().unwrap().storm.as_mut().unwrap();
+        (q.phase, q.seen) = (Phase::Told, [true; 2]);
+        assert_eq!(look(&mut a, "przed burza"), 6);
+        let r = a.run.as_mut().unwrap();
+        r.plant.sever(Wires::Down);
+        r.shift.as_mut().unwrap().storm.as_mut().unwrap().phase = Phase::Dark;
+        assert_eq!(look(&mut a, "zerwane linie"), 0);
+        a.run.as_mut().unwrap().plant.wires = Wires::Dead;
+        for n in 1..=6 {
+            let p = &mut a.run.as_mut().unwrap().plant;
+            p.streets.push(p.time);
+            assert_eq!(look(&mut a, &format!("dzielnica {n}")), n);
+        }
+        // Blok gasnie, a miasto razem z nim.
+        let r = a.run.as_mut().unwrap();
+        r.plant.streets.clear();
+        r.plant.alone = None;
+        r.plant.blackout();
+        let now = r.plant.time;
+        let q = r.shift.as_mut().unwrap().storm.as_mut().unwrap();
+        (q.phase, q.end, q.tried) = (Phase::Lost, Some(now), true);
+        for _ in 0..200 { r.plant.step() }
+        assert_eq!(look(&mut a, "blok zgasl"), 0);
+        assert!(a.siren.is_some(), "{what}: bez alarmow");
+        a.run.as_mut().unwrap().shift.as_mut().unwrap().storm.as_mut().unwrap().phase = Phase::Woken;
+        idle(&mut a, 2);
+        assert!(a.town.is_none(), "{what}: miasto po burzy");
+    }); } });
 }
 
 /// Przelacznik "Pręty / Przepływ" jest tylko na dyzurze, ktory na to pozwala, i tylko w BWR.
@@ -336,8 +420,8 @@ fn przelacznik_przeplywu() {
         let find = |a: &mut App| {
             for _ in 0..3 { step(a, Input { mouse: [-1.0e6; 2], ..Default::default() }) }
             let s = a.scale;
-            // Na komputerze drugi z dwoch guzikow pod suwakiem, a na telefonie nazwa suwaka na pasku.
-            let (tall, wide, low) = if touch { (36.0 * s, 134.0 * s..135.0 * s, h) } else { (40.0 * s, 90.0 * s..140.0 * s, h - 76.0 * s) };
+            // Na komputerze drugi z dwoch guzikow pod suwakiem, a na telefonie drugie z dwoch pol nad suwakiem na pasku.
+            let (tall, wide, low) = if touch { (36.0 * s, 90.0 * s..150.0 * s, h) } else { (40.0 * s, 90.0 * s..140.0 * s, h - 76.0 * s) };
             let all: Vec<[f32; 4]> = a.paint().shapes.iter().filter(|q| q.geo[0] == 0.0).map(|q| q.ab).filter(|r| (r[3] - r[1] - tall).abs() < 1.0 && (wide.start - 1.0..wide.end).contains(&(r[2] - r[0])) && r[3] < low).filter(|r| touch || r[2] < 290.0 * s).collect();
             all.iter().map(|r| [(r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0]).max_by(|a, b| a[0].total_cmp(&b[0]))
         };

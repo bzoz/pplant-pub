@@ -33,7 +33,7 @@ Elektrownia z oszczędnych brył o płaskich ściankach, w kolorach i o zmierzch
 | `boki.js` | wybór punktów łuku, które zostają |
 | `paleta.js` | farby, pory dnia, barwy nieba, latarnie i lampy pod okapem, przepisane z `src/day.rs` i `src/real.wgsl` |
 | `obraz.js` | poświata wokół lamp |
-| `cienie.js` | shadery z zewnątrz: niebo (także telefonu), ziemia, woda, las, bryły; wspólny szum z trójkątów |
+| `cienie.js` | shadery z zewnątrz: niebo, ziemia, woda, las, bryły; wspólny szum z trójkątów; osobno bryły, niebo i ziemia telefonu (`brylaTelefonu`, `prosto`) |
 | `teren.js` | teren, skarpa, drzewa i para nad chłodnią |
 | `sale.js` | sale: rzadsza siatka, barwy (`BARWY`), farby, rdza, mgła i woda w basenie |
 | `sterownia.js` | ściany i meble sterowni |
@@ -87,7 +87,22 @@ Po dodaniu przełącznika porównany jeszcze raz, z gałęzią `noc-29` (0.4.2):
 ## Telefon i gogle
 
 - **Telefon** sprawdzony tylko jako udawany (`?tryb=telefon`, procesor zwolniony 4 razy): sale i widok z zewnątrz działają bez błędów, a niebo ma barwy stylu. Poświaty nie ma. Trójkąty: hala 155 → 115 tys., kopuła 150 → 107 tys., teren 177 → 189 tys.
-- Na pierwszych stopniach wczytywania makietę rysuje prosty shader z `soft.js`: nie ma tam wody w rurach, a przekroje są czerwone.
+- **Bryły telefonu** mają te same farby, słupy, lamperie, przekroje i rury w barwach mediów co komputer, ale rysuje je mały shader bez faktur (`brylaTelefonu`). Dotyczy to wszystkich stopni wczytywania, widoku z zewnątrz i spaceru po modelu razem z pomostami. Plamy farby i rdza są z jednego obrazka 256 × 256, który liczy procesor (`plamy` w `soft.js`).
+- **Nic nie jest czarne.** Spód belki, sufit i ściana bez lampy dostają stałe światło (`vBake` w `wierzcholkiTelefonu`), a jego siła zależy od tego, dokąd patrzy ścianka.
+- **Telefon nie wczytuje tego, czego low-poly nie pokazuje:** faktur betonu i blachy, zdjęć nieba, trawy i drzew, a w starych salach 15 z 16 arkuszy (zostaje krata).
+- **Na telefonie nie ma:** poświaty wokół lamp, winiety, jaśniejszej krawędzi przekroju i stożków światła pod lampami ściennymi w nocy. Kropel, iskier i kłębów pary jest mniej.
+- **Pułapka:** telefon miesza przezroczystość od razu w barwach ekranu, a komputer w świetle. Woda i para mają więc w `zbiornik` osobne zakończenie (`wprost`), bo bez niego rzadka para robi się biała.
+
+| Telefon udawany (Chrome 360 × 780, procesor zwolniony 4 razy) | przed | po |
+|---|---|---|
+| pamięć grafiki z zewnątrz, PWR | 57 MB | 29 MB |
+| pamięć grafiki w spacerze: PWR / RBMK / stare sale BWR | 70 / 67 / 128 MB | 42 / 39 / 79 MB |
+| tekstur z zewnątrz / w spacerze po PWR | 16 / 18 | 11 / 13 |
+| pobrane na starcie | 5,9 MB | 4,9 MB |
+| cała klatka, średnio z 8 miejsc PWR | 2,66 ms | 2,67 ms |
+| wejście do spaceru: PWR / stare sale BWR | 0,45 / 4,9 s | 0,45 / 3,7 s |
+
+Sama karta w obrazie 36 razy większym: od 25% szybciej (obudowa PWR) do 8% wolniej (beton z bliska, brama). To karta komputera, a nie telefonu.
 - **Gogle** nie były sprawdzane. Poświata jest w nich wyłączona.
 
 ## Spacer po modelu
@@ -102,5 +117,5 @@ PWR i RBMK mają w low-poly jaśniejsze barwy wody, pary, prętów i grafitu, do
 - Drzwi w korytarzu po zaniku zasilania są jaśniejsze od ścian, a ościeże drzwi wytwornicy pary jest kropkowane. Oba ślady są też w zwykłym wyglądzie i biorą się z wypieczonego światła.
 - W goglach nie ma przełącznika. Wygląd wybiera się przed ich założeniem.
 - Raz na kilkadziesiąt uruchomień próbnych padła karta Chrome z low-poly („Target crashed”), przy ruchu kamery na zewnątrz. W 68 następnych przebiegach już się to nie powtórzyło. Pamięć nie rośnie, w klatce nie powstają materiały ani tekstury, a przyczyna jest nieznana.
-- Niesprawdzone: prawdziwy telefon, gogle, słabsza karta, przeglądarki inne niż Chrome i gra rysowana przez WebGPU (sprawdzona na WebGL 2).
+- Niesprawdzone: prawdziwy telefon (także low-poly bez faktur), gogle, słabsza karta, przeglądarki inne niż Chrome i gra rysowana przez WebGPU (sprawdzona na WebGL 2).
 - Zdjęcia w `target/lowpoly-zdjecia/` (nie są w repozytorium): `porownanie-*.png` „zwykły | low-poly” sprzed rozjaśnienia, `jasnosc-*.png` „przed | po” i `przelacznik-*.png`.

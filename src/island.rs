@@ -88,9 +88,13 @@ impl Plant {
         self.towns = 0.0;
         self.streets.clear();
     }
+    /// O jaka czesc wiecej niz zwykle bierze dzielnica przylaczona w chwili `t`.
+    pub fn surge(&self, t: f64) -> f64 {
+        RUSH * (-(self.time - t) / EASE).exp()
+    }
     /// Ile pradu biora teraz obudzone dzielnice. Gdy swieci cale miasto, siec zyje i blok pracuje w niej jak zwykle.
     fn light(&mut self) {
-        self.towns = self.streets.iter().map(|t| self.street * (1.0 + RUSH * (-(self.time - t) / EASE).exp())).sum();
+        self.towns = self.streets.iter().map(|t| self.street * (1.0 + self.surge(*t))).sum();
         if self.streets.len() < STREETS || self.streets.last().is_none_or(|t| self.time - t < FIRM) { return }
         self.wires = Wires::Live;
         (self.grid, self.alone) = (true, None);

@@ -29,14 +29,14 @@ export async function zloz(renderer, url, o) {
 float z(float k) { return textureLod(uArk, vec2(vUv.x, (clamp(vUv.y, 3. * uK, 1. - 3. * uK) + k) / 3.), 0.).r; } void main() { gl_FragColor = vec4(z(0.), z(1.), z(2.), 1.); }`, depthTest: false, depthWrite: false }), q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m); q.frustumCulled = false; offscreen(renderer, t, () => renderer.render(q, new THREE.Camera())); a.dispose(); m.dispose(); q.geometry.dispose(); t.texture.dispose = () => t.dispose(); return t.texture;
 }
 
-/** Przepisuje arkusze do tablicy faktur. Raz na strone; po utracie karty od nowa. */
+/** Przepisuje arkusze do tablicy faktur. Raz na strone; po utracie karty od nowa. Low-poly czyta z niej sama krate, wiec telefon nie dostaje reszty: prosba o warstwe 13 trafia w jedyna, jaka jest. */
 export async function faktury(renderer, tick) {
-  if (stan.uFakt.value && stan.uFakt.value.userData.r === renderer) return; const n = tier.detail >= 1024 ? 1024 : 512, N = ARKUSZE.length, t = new THREE.WebGLArrayRenderTarget(n, n, N, { depthBuffer: false });
+  if (stan.uFakt.value && stan.uFakt.value.userData.r === renderer) return; const n = tier.detail >= 1024 ? 1024 : 512, lista = K && tier.phone ? ['krata'] : ARKUSZE, N = lista.length, t = new THREE.WebGLArrayRenderTarget(n, n, N, { depthBuffer: false });
   Object.assign(t.texture, { wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true, anisotropy: Math.min(tier.light ? 2 : 6, renderer.capabilities.getMaxAnisotropy()) });
   const m = new Shader({ uniforms: { uArk: { value: null }, uBrzeg: { value: 0 } }, vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }', fragmentShader: `uniform sampler2D uArk; uniform float uBrzeg; varying vec2 vUv;
 void main() { vec2 q = clamp(vUv, uBrzeg, 1. - uBrzeg) * .5; gl_FragColor = vec4(textureLod(uArk, q + vec2(0., .5), 0.).r, textureLod(uArk, q + .5, 0.).r, textureLod(uArk, q, 0.).r, textureLod(uArk, q + vec2(.5, 0.), 0.).r); }`, depthTest: false, depthWrite: false });
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m), camera = new THREE.Camera(); quad.frustumCulled = false; let k = 0;
-  await Promise.all(ARKUSZE.map(async (f, i) => { const a = await tekstura(skad(`./faktury/${f}.webp`, import.meta.url), { max: 2 * n }); m.uniforms.uArk.value = a; m.uniforms.uBrzeg.value = 1 / a.image.width; offscreen(renderer, null, () => { renderer.setRenderTarget(t, i); renderer.render(quad, camera); }); a.dispose(); tick?.(++k / N); }));
+  await Promise.all(lista.map(async (f, i) => { const a = await tekstura(skad(`./faktury/${f}.webp`, import.meta.url), { max: 2 * n }); m.uniforms.uArk.value = a; m.uniforms.uBrzeg.value = 1 / a.image.width; offscreen(renderer, null, () => { renderer.setRenderTarget(t, i); renderer.render(quad, camera); }); a.dispose(); tick?.(++k / N); }));
   quad.geometry.dispose(); m.dispose(); stan.uFakt.value?.dispose(); stan.uFakt.value = t.texture; t.texture.userData.r = renderer;
 }
 

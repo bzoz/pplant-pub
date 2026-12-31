@@ -261,6 +261,8 @@ impl Plant {
             // Mocne pompy i zbiornik pod azotem nie przepchna wody, dopoki w reaktorze jest wysokie cisnienie.
             let level = self.level() / self.spec.level;
             if !self.backup.drop && !self.backup.mute && self.guarded() && self.relief_ok && level < 0.72 && (self.backup.ready(Source::Tank) || self.trains().1) {
+                // Zawory maja wlasne czujniki, niezalezne od tego, ktoremu wierzy automat. Gdy one widza malo wody, reaktor tez ma stanac.
+                self.trip(crate::plant::Trip::LevelLow);
                 self.backup.drop = true;
                 self.log("Mało wody: zawory spuszczają ciśnienie, żeby można było jej dolać");
             }

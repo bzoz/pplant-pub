@@ -10,16 +10,27 @@ impl Plan {
     /// Zmienia szerokosc (0) albo wysokosc (1) elementu na `v`.
     pub fn resize(&mut self, id: u32, n: usize, v: f32) {
         let was = self.clone();
+        let shaft = self.item(id).and_then(|g| self.items.iter().filter(|t| matches!(t.kind, Turbine | LowTurbine)).find(|t| follows(t, g, t.flip)).map(|t| t.flip));
         let Some(i) = self.item_mut(id) else { return };
         // Rosnie od dolu i od srodka, zeby nie uciekal z miejsca.
         i.at[n] -= match i.kind {
             LowTurbine if n == 1 => AXLE * (v - i.size[1]),
             LowTurbine => if i.flip { v - i.size[0] } else { 0.0 },
             Turbine => (v - i.size[n]) / 2.0,
+            // Generator zostaje na wale tuz za turbina.
+            Generator if n == 1 && shaft.is_some() => (v - i.size[1]) / 2.0,
+            Generator if shaft.is_some() => if shaft == Some(true) { v - i.size[0] } else { 0.0 },
             _ if n == 1 => v - i.size[1],
             _ => ((v - i.size[n]) / 2.0 / SNAP).round() * SNAP,
         };
         i.size[n] = v;
+        self.follow(&was, id);
+    }
+    /// Zmienia element z rogu: nowe miejsce i wielkosc.
+    pub fn stretch(&mut self, id: u32, at: V2, size: V2) {
+        let was = self.clone();
+        let Some(i) = self.item_mut(id) else { return };
+        (i.at, i.size) = (at, size);
         self.follow(&was, id);
     }
     fn follow(&mut self, was: &Plan, id: u32) {
@@ -31,6 +42,7 @@ impl Plan {
         }
         self.trail(was);
         self.budge(was, &a, &b);
+        self.part(was, id);
         self.sink(was);
     }
     /// Wszystko, co stoi na wale dalej, zostaje na nim w tej samej odleglosci.
@@ -48,6 +60,8 @@ impl Plan {
     fn nest(&mut self, was: &Plan, a: &Item, b: &Item) {
         let (Some(c), Some(v)) = (self.first(Core).cloned(), self.first(Vessel).cloned()) else { return };
         if (was.first(Core).map_or(0.0, |c| c.center()[0]) - was.first(Vessel).map_or(0.0, |v| v.center()[0])).abs() <= SNAP { self.item_mut(c.id).unwrap().at[0] = v.center()[0] - c.size[0] / 2.0 }
+        // W RBMK gorna plyta lezy na samym graficie.
+        if b.kind == Core && v.drum { crate::rbmk::cover(self) }
         if b.kind == Vessel {
             let top = b.at[1] - a.at[1];
             for l in self.items.iter_mut().filter(|l| l.kind == Lid && (l.at[1] + l.size[1] - a.at[1]).abs() < NEAR && (l.center()[0] - a.center()[0]).abs() < NEAR) { l.at = [b.center()[0] - l.size[0] / 2.0, l.at[1] + top] }

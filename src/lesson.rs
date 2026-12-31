@@ -83,6 +83,8 @@ mod wet;
 mod solo;
 #[path = "lesson_small.rs"]
 mod small;
+#[path = "lesson_flow.rs"]
+mod stream;
 
 /// Przylacze w projekcie: rodzaj elementu i numer przylacza.
 pub type Spot = (Kind, usize);
@@ -419,7 +421,7 @@ pub const CHAPTERS: [(&str, &[usize]); 14] = [
     ("Awarie", &[4, 46, 78, 47, 51, 54, 90, 91]),
     ("Pręty", &[48, 69, 61, 62, 80]),
     ("Wtrysk i pompy", &[82, 84, 83]),
-    ("Praca dla miasta", &[55, 58, 56, 23, 63, 64, 68, 67]),
+    ("Praca dla miasta", &[55, 58, 56, 94, 23, 63, 64, 68, 67]),
     ("Programowanie", &[59, 60, 65, 66, 85, 86]),
     ("Wielkie wypadki", &[20, 21, 71, 29, 22, 79]),
     ("Kosmos", &[72, 73, 74, 75, 77, 76]),
@@ -429,7 +431,7 @@ pub fn order() -> impl Iterator<Item = usize> {
     CHAPTERS.iter().flat_map(|c| c.1.iter().copied())
 }
 
-pub static COURSES: [Course; 94] = [
+pub static COURSES: [Course; 95] = [
     Course {
         name: "Zbuduj pierwszy reaktor",
         about: "Od pustej kartki do działającego reaktora w basenie.",
@@ -850,6 +852,7 @@ pub static COURSES: [Course; 94] = [
     wet::SOAKED,
     solo::HAND,
     small::SMALL,
+    stream::FLOW,
 ];
 
 pub struct Lesson {

@@ -281,7 +281,16 @@ pub fn notes(plan: &Plan, k: &Spec) -> Vec<Lack> {
     let only = |text, brief| vec![lack(text, brief, &[])];
     if !suits(plan) { return if any { only("Ten reaktor wymienia paliwo inaczej: basen na paliwo i suwnica nic tu nie robią", "ten reaktor wymienia paliwo inaczej") } else { vec![] } }
     if !any { return only("Bez basenu na paliwo i suwnicy elektrownia pracuje, ale paliwa nie wymieni", "brak basenu i suwnicy") }
-    site(plan, k).err().unwrap_or_default()
+    site(plan, k).err().unwrap_or_else(|| if crowded(plan) { only("Basen na paliwo wchodzi na inne części elektrowni", "basen wchodzi na inne części") } else { vec![] })
+}
+/// Czy basen stoi na czyms innym. Paliwo da sie wtedy wymienic, ale na rysunku i w 3D jedno przechodzi przez drugie.
+/// Tak bylo, gdy obudowa rosla, a basen zostawal na miejscu.
+fn crowded(plan: &Plan) -> bool {
+    plan.clashes().into_iter().any(|(a, b)| {
+        let kind = |i: u32| plan.item(i).map(|i| i.kind);
+        let other = |i: u32| kind(i).is_some_and(|k| !KINDS.contains(&k));
+        kind(a) == Some(Store) && other(b) || kind(b) == Some(Store) && other(a)
+    })
 }
 
 type Box4 = [f32; 4];
@@ -292,7 +301,7 @@ fn meet(a: &Box4, b: &Box4) -> bool {
 /// niczego nie nasuwa na inne elementy ani rury, a poza ta czworka nie rusza niczego.
 /// Brak, gdy nic nie trzeba poprawiac albo ktoregos z tych elementow nie ma.
 pub fn fit(plan: &Plan, k: &Spec) -> Option<Plan> {
-    if !suits(plan) || site(plan, k).is_ok() { return None }
+    if !suits(plan) || site(plan, k).is_ok() && !crowded(plan) { return None }
     let h = heart(plan)?;
     let (store, crane, supply, yard) = (plan.first(Store)?.clone(), plan.first(Crane)?.clone(), plan.first(Supply)?.clone(), plan.first(Yard).cloned());
     let (q, tube, open) = (scale(h.core, k), tube(h.core.fuel), h.home.kind == Pool);

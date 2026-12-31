@@ -22,6 +22,7 @@ import { Szum } from './wnetrza/szum.js';
 import { Skutki } from './wnetrza/skutki.js';
 import { Okno } from './wnetrza/okno.js';
 import { Wstrzas } from './wnetrza/wstrzas.js';
+import { beat } from './havoc.js';
 import { swiat } from './wnetrza/wglad.js';
 import './wnetrza/slowa.js';
 
@@ -92,7 +93,7 @@ export class Spacer {
   /** Sciemnienie: na ekranie zaslona strony, a w goglach w samym obrazie. */
   mrok(v, ms = 170) { this.hud.mrok(v, ms); this.rece.ciemno = v; this.rece.wolno = ms > 300; return new Promise(r => setTimeout(r, v ? ms : 0)); }
   /** Czy reaktor rozerwal budynek: `sala` zawezza pytanie do hali reaktora. */
-  wrak(sala = 'reaktor') { const S = this.app.plant.S, k = this.dane?.kind; return (S[17] > 0.5 || S[31] > 0.5 && k !== 'pwr' || k === 'rbmk' && (S[19] > 0.02 || S[34] > 0.5)) && k !== 'sub' && sala === 'reaktor'; }
+  wrak(sala = 'reaktor') { const S = this.app.plant.S, k = this.dane?.kind; return (S[17] > 0.5 || S[31] > 0.5 && k !== 'pwr' || k === 'rbmk' && S[19] > 0.02 && S[34] > 0.5 && S[55] > beat.second + 0.5) && k !== 'sub' && sala === 'reaktor'; }
 
   // ---- Klatka ------------------------------------------------------------------------------------------------------
   tick(dt, frame, whole) {

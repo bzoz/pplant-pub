@@ -12,9 +12,9 @@ impl App {
         let Some(r) = &self.run else { return false };
         self.lesson.as_ref().is_some_and(|l| !l.asked && l.course().steps.iter().skip(l.at).take(if r.plant.bath.jammed { 9 } else { 1 }).any(|q| q.quiz()))
     }
-    /// Alarmy do pokazania. Pod menu, strona i szuflada nie ma na nie miejsca, a w widoku 3D pokazuje je nastawnia.
+    /// Alarmy do pokazania, na schemacie i w widoku 3D. Pod menu, strona, szuflada i karta widoku 3D nie ma na nie miejsca.
     fn ringing(&self) -> Vec<usize> {
-        let away = self.menu || self.rules || self.drawer.is_some() || self.deep() || self.in_hall() || self.rig().is_some() || self.judged() || self.graded() || self.tried() || self.riddle();
+        let away = self.menu || self.rules || self.drawer.is_some() || self.deep_carded() || self.in_hall() || self.rig().is_some() || self.judged() || self.graded() || self.tried() || self.riddle();
         // Gdy gracz ma wskazac rure, musi widziec wszystkie.
         let away = away || self.breaking;
         self.run.as_ref().filter(|_| !away).map_or(vec![], |r| r.plant.alarms.list().collect())
@@ -22,16 +22,20 @@ impl App {
     /// Lewy gorny rog listy, jej najwieksza szerokosc i to, do jakiej wysokosci nic pod nia nie lezy.
     fn alarm_room(&self, w: f32, h: f32, wide: f32) -> (V2, f32) {
         let (s, f, map) = (self.scale, self.clear(w, h), self.ship_map(w, h));
-        let mut busy: Vec<R> = [self.held, self.keeper_box(w, h), self.map_card(h), map].into_iter().flatten().collect();
+        let mut busy: Vec<R> = [self.held, self.keeper_box(w, h), self.map_card(h), map, self.town_card(w, h)].into_iter().flatten().collect();
         // Na komputerze to komunikat omija liste.
         if self.small { busy.extend(self.bubble) }
         if let Some(l) = &self.lesson { busy.push(l.card) }
-        for i in &self.plan.items {
+        // W 3D rysunek jest schowany, wiec nie ma czego omijac.
+        for i in self.plan.items.iter().filter(|_| !self.deep()) {
             let b = i.bounds();
             let (p, q) = (self.screen([b[0], b[1]], w, h), self.screen([b[2], b[3]], w, h));
             busy.push([p[0], p[1], q[0] - p[0], q[1] - p[1]]);
         }
         let edge = if self.small { 8.0 } else { 16.0 } * s;
+        // Na telefonie pole siega pod pasek dyzuru.
+        let floor = self.helm(w, h).map_or(f[1] + f[3], |b| b[1]);
+        let floor = if self.deep() { floor.min(self.deep_floor(w, h)) } else { floor };
         // Z lewej, a gdy tam jest ciasno, z prawej.
         let best = [f[0] + edge, f[0] + f[2] - edge - wide].into_iter().map(|mut x| {
             let mut y = f[1] + edge;
@@ -42,7 +46,7 @@ impl App {
                     if !self.small && r[0] + r[2] + 10.0 * s + wide < f[0] + 0.7 * f[2] { x = r[0] + r[2] + 10.0 * s } else if self.bubble == Some(*r) || self.small && map == Some(*r) { y = r[1] + r[3] + 8.0 * s }
                 }
             }
-            let low = busy.iter().filter(|r| r[2] > 0.0 && x < r[0] + r[2] && r[0] < x + wide && r[1] + r[3] > y).map(|r| r[1]).fold(f[1] + f[3], f32::min);
+            let low = busy.iter().filter(|r| r[2] > 0.0 && x < r[0] + r[2] && r[0] < x + wide && r[1] + r[3] > y).map(|r| r[1]).fold(floor, f32::min);
             ([x, y], low)
         });
         best.into_iter().reduce(|a, b| if b.1 - b.0[1] > a.1 - a.0[1] + ROW * s && a.1 - a.0[1] < 3.6 * ROW * s { b } else { a }).unwrap()
@@ -119,6 +123,7 @@ impl App {
         let ([x, y], _) = if self.small { ([f[0] + 8.0 * s, f[1] + 8.0 * s], 0.0) } else { self.alarm_room(w, h, wide) };
         // Paski na dole maja wlasne suwaki i przyciski.
         let end = [self.helm(w, h), self.map_card(h).filter(|_| self.small), self.keeper_box(w, h).filter(|_| self.small)].into_iter().flatten().map(|r| r[1]).fold(f[1] + f[3], f32::min) - 8.0 * s;
+        let end = if self.deep() { end.min(self.deep_floor(w, h)) } else { end };
         let inner = one - 46.0 * s;
         let head = 42.0 * s;
         // Najpierw poza ekranem, zeby poznac wysokosc.

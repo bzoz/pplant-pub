@@ -280,14 +280,16 @@ fn main() {
                 "motor" => app.run.as_mut().unwrap().plant.backup.motor = num(1) as f64,
                 "hits" => app.run.as_mut().unwrap().plant.wet.hits = num(1) as f64,
                 "blackout" => app.run.as_mut().unwrap().plant.blackout(),
-                // Burza na trwajacym dyzurze: za ile minut gra o niej powie, 0 zaciete zawory szybkie albo 1 obejscie. Potem "house": praca na wlasne potrzeby.
+                // Burza na trwajacym dyzurze, a po "start" takze w kazdej innej elektrowni: za ile minut gra o niej powie, 0 zaciete zawory szybkie albo 1 obejscie. Potem "house": praca na wlasne potrzeby.
                 "storm" => {
                     let r = app.run.as_mut().unwrap();
-                    let d = r.shift.take().unwrap().blown([0.0, 0.0, num(2) as f64, 0.5], true);
+                    let d = r.shift.take().unwrap_or_else(|| elektrownia::shift::Shift::new(3, r.plant.electric)).blown([0.0, 0.0, num(2) as f64, 0.5], true);
                     r.shift = Some(d);
                     let q = r.shift.as_mut().unwrap().storm.as_mut().unwrap();
                     (q.told, q.at) = (r.plant.time + 60.0 * num(1) as f64, r.plant.time + 60.0 * num(1) as f64 + 1560.0);
                 }
+                // Ekipa sprawdzila juz oba zawory.
+                "tested" => app.run.as_mut().unwrap().shift.as_mut().unwrap().storm.as_mut().unwrap().seen = [true; 2],
                 "hot" => app.run.as_mut().unwrap().shift.as_mut().unwrap().heat = Some(elektrownia::heat::Heat::new(num(1) as f64)),
                 "flow" => { let r = app.run.as_mut().unwrap(); r.plant.by_flow = num(1) > 0.0; if let Some(d) = &mut r.shift { d.loose = true } }
                 "house" => app.run.as_mut().unwrap().plant.house = true,

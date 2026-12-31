@@ -10,6 +10,8 @@ import { przyBloku } from './uklad-rbmk.js';
 import { isBlock } from './rbmk.js';
 import { Budowa, POL, WYS, GR, LUKA, BELKA, clamp, od, bez } from './pomosty.js';
 
+/** Obrot, przy ktorym z (x, z) patrzy sie na (tx, tz). */
+const ku = (x, z, tx, tz) => Math.atan2(x - tx, z - tz);
 const DRZWI = paint(0x2f6f9f, { rough: 0.45, metal: 0.2 }), SZYBKA = paint(0xbfe6ff, { rough: 0.2, glow: 0.2 });
 /** Jak daleko od plaszczyzny rysunku siega przod urzadzenia: z samej geometrii. */
 function przody(c) {
@@ -95,16 +97,23 @@ function maszynownia(b, h, przod) {
   let gal, yg = 0; if (k && s) {
     const pod = y.filter(q => q < s.cy).at(-1), nast = y.find(q => q > pod), wys = nast && (nast - pod) / (2 * Math.ceil((nast - pod) / 192)), prawo = k.kier > 0, x0 = prawo ? k.x1 : k.x0, z0 = Math.max(k.z0, przod(s) + 6), dalej = prawo ? Math.min(e - 12, s.x1 + 50) : Math.max(a + 12, s.x0 - 50); if (wys && Math.abs(dalej - x0) > 90 && z0 < k.z1 - 30) {
       yg = pod + wys; const [g0, g1] = od(x0, dalej), xd = dalej - k.kier * 20; b.pomost([{ x0: g0, x1: g1, z0, z1: k.z1 }], yg, { belka: 7 }); b.porecz(yg, g0, g1, z0 + 1, [xd]); b.barierka(yg, [[x0, k.z1 - 1], [dalej - k.kier, k.z1 - 1], [dalej - k.kier, z0 + 1]]); if (z0 > k.z0 + 1) b.barierka(yg, [[x0 + k.kier, k.z0], [x0 + k.kier, z0]]);
-      const n = Math.max(1, Math.round((g1 - g0) / 90)); for (let j = 0; j <= n; j++) for (const z of [z0 + 4, k.z1 - 4]) { const x = g0 + 5 + (g1 - g0 - 10) * j / n; if (Math.abs(x - xd) > 16) b.slup(x, z, pod, yg - GR, 3); } b.drabina({ x: xd, z: z0, y0: pod, y1: yg, kier: -1 }); gal = { y: yg, x0: g0, x1: g1, z: z0 + 1 }; b.miejsce('skraplacz', 'Skraplacz', 'Hala turbin', dalej - k.kier * 11, yg, k.z1 - 11, { yaw: 0.76 * k.kier });
+      const n = Math.max(1, Math.round((g1 - g0) / 90)); for (let j = 0; j <= n; j++) for (const z of [z0 + 4, k.z1 - 4]) { const x = g0 + 5 + (g1 - g0 - 10) * j / n; if (Math.abs(x - xd) > 16) b.slup(x, z, pod, yg - GR, 3); } b.drabina({ x: xd, z: z0, y0: pod, y1: yg, kier: -1 }); gal = { y: yg, x0: g0, x1: g1, z: z0 + 1 };
     }
   }
   if (k) b.klatka({ x: k.x, kier: k.kier, z1: k.z1, poziomy: y, plyty: false, bok: q => Math.abs(q - yg) < 1 });
   // Drzwi do nastawni sa na przedniej scianie, na poziomie turbiny.
   const xs = h.xs ?? [], prz = xs.slice(0, -1).map((x, n) => [x, xs[n + 1]]).filter(([p, q]) => !k || q < k.x0 - 10 || p > k.x1 + 10), okno = prz.at(k && k.kier < 0 ? 0 : -1) ?? [a, e], x = (okno[0] + okno[1]) / 2; { const s = b.s, z = z1; s.box([x - 17, nad, z - 2], [x + 17, nad + 44, z + 1], DRZWI); for (const d of [-19.5, 17]) s.box([x + d, nad, z - 4], [x + d + 2.5, nad + 47, z + 1], C.frame); s.box([x - 19.5, nad + 44, z - 4], [x + 19.5, nad + 47, z + 1], C.frame); s.box([x - 8, nad + 26, z - 2.6], [x + 8, nad + 38, z - 2], SZYBKA); s.box([x + 11, nad + 18, z - 4], [x + 14, nad + 21, z - 2], C.steel); }
-  b.wejscia.push({ x, y: nad, z: z1 - 3, dz: 1, r: 26, do: ['sterownia', 'wejscie'] }); b.tablica('Nastawnia', x, nad + 54, z1 - 5, { yaw: Math.PI, w: 50, styl: 'drzwi' }); b.miejsce('nastawnia', 'Drzwi do nastawni', 'Hala turbin', x, nad, z1 - 26, { yaw: Math.PI });
+  b.wejscia.push({ x, y: nad, z: z1 - 3, dz: 1, r: 26, do: ['sterownia', 'wejscie'] }); b.tablica('Nastawnia', x, nad + 54, z1 - 5, { yaw: Math.PI, w: 50, styl: 'drzwi' });
+  // Na drzwi patrzy sie z kilku krokow, od strony sciany szczytowej, zeby nie stac w maszynie.
+  { const px = clamp(x + (x > (a + e) / 2 ? 30 : -30), a + 10, e - 10), pz = z1 - 84; b.miejsce('nastawnia', 'Drzwi do nastawni', 'Hala turbin', px, nad, pz, { yaw: ku(px, pz, x, z1) }); }
   const podlogi = y.map(q => ({ y: q, x0: a, x1: e, z: 0, stoi: 1 })); b.wskazniki(gal ? [gal, ...podlogi] : podlogi, przod);
-  const zz = (x, z) => Math.min(z, z1 - 26, k && x > k.x0 - 8 && x < k.x1 + 8 ? k.z0 - 14 : 1e9), obok = (i, z) => zz(i.cx, przod(i) + z); const xt = t && (([x]) => ({ x, z: zz(x, przod(t) + 70) }))([k && k.kier > 0 ? Math.max(t.cx, k.x1 + 18) : k ? Math.min(t.cx, k.x0 - 18) : t.cx]); if (t) b.miejsce('turbina', 'Turbina', 'Hala turbin', xt.x, nad, xt.z, { yaw: Math.atan2(xt.x - t.cx, xt.z), pitch: 0.16 }); const g = M.find('generator'); if (g) b.miejsce('generator', 'Generator', 'Hala turbin', g.cx, nad, obok(g, 66), { yaw: 0.3, pitch: 0.06 });
-  if (s && !gal) { const l = y.filter(q => q < s.cy).at(-1); const x = Math.min(s.x1 + 34, e - 16); b.miejsce('skraplacz', 'Skraplacz', 'Hala turbin', x, l, zz(x, przod(s) + 66), { pitch: 0.2, yaw: 0.8 }); } const d = M.items.find(i => i.kind === 'diesel' && i.cx > a && i.cx < e); b.miejsce('dol', 'Pod turbiną', 'Hala turbin', d ? d.x1 : (a + e) / 2, 1.6, d ? obok(d, 62) : Math.min(z1 - 30, 110), { yaw: d ? 0.45 : 0, pitch: 0.12 });
+  const zz = (x, z) => Math.min(z, z1 - 26, k && x > k.x0 - 8 && x < k.x1 + 8 ? k.z0 - 14 : 1e9), obok = (i, z) => zz(i.cx, przod(i) + z);
+  // Turbine i generator oglada sie spod przedniej sciany i na ukos, od strony bez schodow: z przodu jest do nich za blisko, zeby zmiescily sie cale.
+  const strona = k && k.kier < 0 ? -1 : 1, ukos = (klucz, nazwa, i, bok) => { if (!i) return; const x = clamp(i.cx + strona * bok, a + 18, e - 18), z = z1 - 12; b.miejsce(klucz, nazwa, 'Hala turbin', x, nad, z, { yaw: ku(x, z, i.cx, 0), pitch: Math.atan2((i.y0 + i.y1) / 2 - nad - 34, Math.hypot(x - i.cx, z)) }); };
+  ukos('turbina', 'Turbina', t, 130); ukos('generator', 'Generator', M.find('generator'), 85);
+  // Od przodu do skraplacza jest na wyciagniecie reki, wiec caly widac dopiero z poziomu pod nim, z tylnego rogu hali.
+  if (s) { const l = y.filter(q => q < s.cy).at(-1), x = Math.max(s.x0 - (s.y0 - l < 30 ? 95 : 50), a + 12), z = 9 - z1; b.miejsce('skraplacz', 'Skraplacz', 'Hala turbin', x, l, z, { yaw: ku(x, z, s.cx + 15, 0), pitch: Math.atan2(s.cy + 30 - l - 34, Math.hypot(x - s.cx - 15, z)) }); }
+  const d = M.items.find(i => i.kind === 'diesel' && i.cx > a && i.cx < e); b.miejsce('dol', 'Pod turbiną', 'Hala turbin', d ? d.x1 : (a + e) / 2, 1.6, d ? obok(d, 62) : Math.min(z1 - 30, 110), { yaw: d ? 0.45 : 0, pitch: 0.12 });
 }
 
 /** Wszystko, po czym chodzi sie w tej elektrowni; `null`, gdy nie ma w niej po czym. */

@@ -119,6 +119,8 @@ Zakładka **Sterowanie** jest taka sama na ekranie i w goglach: SCRAM, moc zadan
 - **Czas.** Długie awarie same włączają 60× albo 600×, a przy ważnym zdarzeniu zwalniają na 4–13 s do 1×. Gdy urządzenie nie nadąża z liczeniem, tempo spada i zegar to pokazuje.
 - **Burza.** W „Pracy na własne potrzeby” i na dyżurze z burzą robi się ciemno, pada, a piorun trafia w słup linii w chwili, gdy sieć się urywa. Na stronie kończy ją „Od nowa”. W goglach i przy ustawieniu „mniej ruchu” nie ma błysku: chmury powoli jaśnieją.
 - **Przekroje** działają także podczas awarii i na ruinach.
+- **Alarmy w grze.** Lista palących się alarmów wisi nad widokiem 3D tak samo jak nad schematem. Znika, gdy otwarta jest karta **Widok**, **Przekroje**, **Kamera** albo karta elementu.
+- **Wymiana paliwa.** Przyciski widoku suwnicy (**Reaktor**, **Basen** i pozostałe) ruszają kamerę 3D na to samo, co kadr 2D, i zdejmują ściany. Kamera idzie dalej za hakiem, dopóki gracz sam jej nie ruszy, a po wyjściu z obsługi paliwa wraca do całości.
 - **Ekran.** Po wybuchu kamera lekko drży i przez 9 s odjeżdża, żeby było widać dym. Wybrane w tym czasie ujęcie też kończy się odjazdem. Z ziemi kamera cofa się tylko do płotu albo drzewa, a dalej poszerza kadr. Wystarczy ruszyć widokiem, a odjazd się kończy. Gdy system prosi o mniej ruchu, kamera stoi.
 - **Wygoda w goglach.** Kamera i panel stoją. Trzęsie się tylko elektrownia: zmniejszona najwyżej 2–3 mm, a w prawdziwej wielkości ok. 5 cm. Nie ma błysku, a blask narasta stopniowo i nie obejmuje całego widoku.
 
@@ -272,7 +274,8 @@ Od wersji 0.4.4 domyślnie, ale tylko w PWR i RBMK z halą paliwa (basen i suwni
 - **Dokąd można wejść.** PWR: cztery poziomy w obudowie, pokrywa reaktora, góra wytwornicy i stabilizatora, brzeg basenu, dostawa paliwa, hala turbin z galerią przy skraplaczu. RBMK: podłoga hali z napędami prętów, brzeg basenu, wtrysk, dach nad walczakiem, pokój walczaka i pompy, hala turbin. W obu: wnętrze chłodni kominowej i nastawnia, która jest dotychczasową salą.
 - **Chłodnia** jest na schemacie dużo mniejsza niż w rzeczywistości, więc w środku ma własną skalę: za drzwiami śluzy komin robi się cztery razy większy. Deszcz i para zależą od przepływu i ciepła z modelu.
 - **Drabiny**: W i S albo jedno stuknięcie. Skacząc po liście **Miejsca** można je ominąć.
-- **Wybuch** wyrzuca gracza na dwór, a ruiny ogląda się stamtąd. Kto stoi wtedy w chłodni, zostaje w niej.
+- **Turbina, generator i skraplacz** na liście **Miejsca** stawiają z boku, żeby było widać całą maszynę. Skraplacz ogląda się z poziomu pod nim, z tylnego rogu hali.
+- **Wybuch** wyrzuca gracza na dwór, gdy budynek już leci, a ruiny ogląda się stamtąd. Kto stoi wtedy w chłodni, zostaje w niej.
 
 | Plik | Rola |
 |---|---|
@@ -332,7 +335,7 @@ Najdłuższa klatka procesora w spokoju spadła z ok. 4 do ok. 1 ms. Burza dokł
 - **Skutki awarii mają osobną odmianę materiału.** Mokra posadzka, dym, para i ogień kosztowały ponad milisekundę także wtedy, gdy ich nie było. Teraz karta dostaje je dopiero w awarii (`odmiany` w `wyglad.js`).
 - **Awaria nie zatrzymuje obrazu.** Shadery kompilują się w tle po wejściu do sali (`zawczasu`), a dziury i gruz powstają po 3 ms na klatkę, gdy wał przyspiesza, rośnie moc albo zbiera się wodór (`szykuj` w `wyrwa.js`). Najdłuższa klatka w goglach: wybuch RBMK 637 → 86 ms, Fukushima 599 → 72 ms, rozerwana turbina 388 → 56 ms.
 
-Na telefonie sale mają małe faktury i mniejszy obraz. Start strony 3D się nie zmienił: przed wejściem do środka pobiera o 12 KB więcej (`shelter.js`) i rusza w tym samym czasie. Telefon, który zgłasza mniej niż 6 GB pamięci, i komputer w najlżejszym trybie nie mają spaceru, a przycisk mówi dlaczego.
+Na telefonie sale mają małe faktury i mniejszy obraz, a w low-poly z arkuszy zostaje sama krata. Start strony 3D się nie zmienił: przed wejściem do środka pobiera o 12 KB więcej (`shelter.js`) i rusza w tym samym czasie. Telefon, który zgłasza mniej niż 6 GB pamięci, i komputer w najlżejszym trybie nie mają spaceru, a przycisk mówi dlaczego.
 
 ## Gogle
 
@@ -505,8 +508,8 @@ Na prawdziwym telefonie (Samsung, Chrome) nie zadziałał ani pełny świat, ani
 |---|---|
 | `bryla` | niebo, ziemia i elektrownia w przekroju, bez obrazków i cieni |
 | `ruch` | wirniki, kawałki po wybuchu |
-| `faktury` | beton, blacha i stal z jednego małego obrazka |
-| `teren` | zdjęcie nieba, trawa, drogi |
+| `faktury` | beton, blacha i stal z jednego małego obrazka; w low-poly plamy farby, fugi i rdza, bez pobierania |
+| `teren` | zdjęcie nieba, trawa, drogi; w low-poly bez zdjęć, tylko z planem dróg |
 | `plyny` | woda i para w rurach, rdzeń |
 | `okolica` | rzeka, las, płot, linie |
 | `cienie` | mapa cienia 1024² |
@@ -519,7 +522,7 @@ Na prawdziwym telefonie (Samsung, Chrome) nie zadziałał ani pełny świat, ani
 - **Obrazy zamiast 3D.** 24 zdjęcia BWR w przekroju, obracane palcem, z wyjaśnieniem i przyciskami „Spróbuj ponownie” i „Otwórz grę 2D”. Pod spodem jest drobny druk: karta, ostatni krok, utraty, wyłączone stopnie i czasy. Zwykły zrzut wystarczy, nic nie jest wysyłane. To samo pokazuje `?diagnoza`.
 - **Czego telefon nie robi.** Karta nie liczy światła: niebo, słońce i lampy liczy procesor w osobnym wątku (ok. 0,25 s na komputerze). Nie ma celów rysowania float, wygładzania MSAA, `gl_ClipDistance`, `multi_draw`, generowania mipmap na karcie ani dużych shaderów z fakturami. Bufory wierzchołków mają zapas na końcu, bo sterownik Xclipse źle czyta ich koniec.
 
-Na końcu telefon ma ok. 75 MB pamięci grafiki, z czego bryła 19 MB, 34 programy i najwyżej 230 wywołań na klatkę.
+Na końcu telefon ma w zwykłym wyglądzie ok. 75 MB pamięci grafiki, z czego bryła 19 MB, 34 programy i najwyżej 230 wywołań na klatkę. W low-poly, czyli bez dopisku, ma ok. 30 MB, a w spacerze po modelu ok. 40 MB, bo nie wczytuje faktur ani zdjęć. Szczegóły w [styl-lowpoly.md](styl-lowpoly.md#telefon-i-gogle).
 
 #### Co mówią źródła
 

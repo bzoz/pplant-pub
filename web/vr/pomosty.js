@@ -140,6 +140,9 @@ export class Budowa {
   wskazniki(poziomy, przod) {
     const { M } = this.c, zajete = poziomy.map(() => []), pomin = new Set(['joint', 'containment', 'crane', 'yard', 'tower']), W = 44, H = 17.5;
     for (const i of M.items.filter(q => !pomin.has(q.kind) && q.name).sort((a, b) => (b.x1 - b.x0) * (b.y1 - b.y0) - (a.x1 - a.x0) * (a.y1 - a.y0))) {
+      // Rdzen siedzi w zbiorniku, wiec jego tablica wisi nad tablica zbiornika: obok zaslanialyby sie nawzajem.
+      const nad = i.kind === 'core' && this.pulpity.find(q => M.items.some(v => v.id === q.id && v.kind === 'vessel' && i.cx > v.x0 && i.cx < v.x1 && i.cy > v.y0 && i.cy < v.y1));
+      if (nad) { const y = nad.y + nad.h + 2; this.s.box([nad.x - nad.w / 2 - 0.8, y - nad.h / 2 - 0.8, nad.z - 1.6], [nad.x + nad.w / 2 + 0.8, y + nad.h / 2 + 0.8, nad.z - 0.4], C.dark); this.pulpity.push({ id: i.id, nazwa: i.name, x: nad.x, y, z: nad.z, w: nad.w, h: nad.h }); continue; }
       let best = null; poziomy.forEach((p, n) => { if (i.cx < p.x0 + 4 || i.cx > p.x1 - 4) return; const v = Math.abs(i.cy - p.y - 34) + (i.y1 < p.y + 6 ? 90 : 0) + (i.y0 > p.y + 150 ? 60 : 0); if (!best || v < best.v) best = { v, n, p }; }); if (!best) continue;
       const { p } = best, l = zajete[best.n]; let x = clamp(i.cx, p.x0 + W / 2 + 2, p.x1 - W / 2 - 2), stop = 0; while (stop++ < 8) { const q = l.find(q => Math.abs(q - x) < W + 3); if (q === undefined) break; x = q + (x < q || x === q && i.cx < (p.x0 + p.x1) / 2 ? -1 : 1) * (W + 4); } if (stop > 8 || x < p.x0 + W / 2 || x > p.x1 - W / 2) continue; l.push(x);
       if (!p.stoi) {
