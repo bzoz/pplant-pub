@@ -56,6 +56,7 @@ Do pracy nad samą stroną służy `python tools/vr.py`. Otwiera http://localhos
 | `?okno` | bez przycisku „Gra”; dopisuje go program na PC |
 | `?pomiar` | w panelu w goglach widać klatki na sekundę, wywołania i trójkąty |
 | `?ostrosc=0.8` | mniejszy obraz w goglach, gdyby brakowało szybkości (1 to normalny) |
+| `?sito` | wybieranie widocznych części z samodzielnych gogli włączone także gdzie indziej, do prób |
 | `?styl=lowpoly` | oszczędne bryły o płaskich ściankach w barwach rysunku 2D, opisane w [styl-lowpoly.md](styl-lowpoly.md); `zwykly` to wygląd zwykły. Bez dopisku i wyboru jest low-poly. Dopisek ma pierwszeństwo przed wyborem przyciskiem **Wygląd** |
 | `?wnetrze=sale` | stary spacer po osobnych salach także w PWR i RBMK; bez dopisku chodzi się w nich po modelu, który widać z zewnątrz, opis w [Spacer po tym samym modelu](#spacer-po-tym-samym-modelu). Skrypty, które wypiekają światło sal, biorą `sale` |
 | `?tryb=telefon` | na komputerze to samo co na telefonie: najpierw prosta bryła, potem kolejne stopnie |
@@ -272,7 +273,10 @@ Od wersji 0.4.4 domyślnie, ale tylko w PWR i RBMK z halą paliwa (basen i suwni
 
 - **Wszystko jest całe i zamknięte.** W spacerze nie ma przekrojów. Miejsce poznaje się po rurach w barwach ze schematu ze strzałkami przepływu, po napisach, wodowskazach i tablicach z liczbami z modelu. Wnętrze widać tylko tam, gdzie naprawdę jest otwarte: basen z góry, szyb przy wymianie paliwa, dziury po awarii.
 - **Dokąd można wejść.** PWR: cztery poziomy w obudowie, pokrywa reaktora, góra wytwornicy i stabilizatora, brzeg basenu, dostawa paliwa, hala turbin z galerią przy skraplaczu. RBMK: podłoga hali z napędami prętów, brzeg basenu, wtrysk, dach nad walczakiem, pokój walczaka i pompy, hala turbin. W obu: wnętrze chłodni kominowej i nastawnia, która jest dotychczasową salą.
-- **Chłodnia** jest na schemacie dużo mniejsza niż w rzeczywistości, więc w środku ma własną skalę: za drzwiami śluzy komin robi się cztery razy większy. Deszcz i para zależą od przepływu i ciepła z modelu.
+- **Chłodnia** jest na schemacie dużo mniejsza niż w rzeczywistości, więc w środku ma własną skalę: za drzwiami śluzy komin robi się cztery razy większy, do 90 m. Pierwszy krok stawia przy drzwiach, skąd widać naraz basen, pomost w snopie światła i wylot; kąt widzenia jest tu szerszy niż w innych miejscach. W goglach nikt nie pochyla głowy za gracza, więc wylot pokazuje się dopiero, gdy sam spojrzy w górę.
+  - **Woda i para** zależą od modelu: ulewa pada, dopóki płynie obieg, a pary jest tyle, ile ciepła oddaje chłodnia. Po wyłączeniu reaktora para znika i widać komin aż po wylot. Szum ulewy jest tak głośny jak turbina w swojej hali.
+  - **Zraszacz wisi nisko**, 10 m nad pomostem, a wyżej komin jest pusty, jak w prawdziwej chłodni. Na schemacie i w przekroju rury zraszające są wyżej, na wysokości wlotu; w środku tych rur nie widać (`Solid.osobno`), a ciepła woda schodzi od wlotu rurą po ścianie. Nad pomostem nic nie pada i nic nie zasłania wylotu.
+  - **Skalę** dają drabina z koszem i lampą co 9 m, galeria z drzwiami i człowiekiem oraz ptaki pod wylotem.
 - **Drabiny**: W i S albo jedno stuknięcie. Skacząc po liście **Miejsca** można je ominąć.
 - **Turbina, generator i skraplacz** na liście **Miejsca** stawiają z boku, żeby było widać całą maszynę. Skraplacz ogląda się z poziomu pod nim, z tylnego rogu hali.
 - **Wybuch** wyrzuca gracza na dwór, gdy budynek już leci, a ruiny ogląda się stamtąd. Kto stoi wtedy w chłodni, zostaje w niej.
@@ -281,12 +285,13 @@ Od wersji 0.4.4 domyślnie, ale tylko w PWR i RBMK z halą paliwa (basen i suwni
 |---|---|
 | `zgodnie.js` | jeden przełącznik: `DOMYSLNIE` włącza to wszystkim, `TYPY` mówi, którym elektrowniom |
 | `uklad.js`, `uklad-rbmk.js`, `chlodnia.js` | gdzie stoją pomosty, schody, drabiny, drzwi i tablice: obudowa PWR i hala turbin, blok RBMK, chłodnia |
+| `komin.js` | wnętrze chłodni: beton, światło z wylotu, woda, ulewa, para i ptaki, każde z własnym tanim shaderem |
 | `pomosty.js` | z czego się składają oraz mury, od których gracz się odbija; powstają z samej geometrii |
 | `otuliny.js`, `szczegoly.js` | rury w barwie tego, co w nich płynie, wodowskazy i kontrolki; podpory, korytka, lampy, gaśnice |
 | `paliwo.js` | hala paliwa jak na schemacie: basen, stojaki, suwnica albo maszyna, pojemniki, dostawa i plac |
 | `wnetrza/model.js`, `wnetrza/wskazniki.js` | chodzenie po modelu, miejsca, tablice z liczbami |
 
-Miary wynikają z układu elektrowni, a nie z liczb wpisanych pod jedną z nich. Kolejny typ wymaga własnej funkcji układu dla swojego reaktora, takiej jak `przyBloku`, i wpisu w `TYPY`; hala turbin, chłodnia, rury i tablice działają bez zmian. Pomosty powstają dopiero przy pierwszym wejściu. Klatka 1280 × 720 na mocnej karcie (RTX 5080) trwa 1,0 ms wobec 0,7 ms w dotychczasowym spacerze; na telefonie tego nie zmierzono.
+Miary wynikają z układu elektrowni, a nie z liczb wpisanych pod jedną z nich. Kolejny typ wymaga własnej funkcji układu dla swojego reaktora, takiej jak `przyBloku`, i wpisu w `TYPY`; hala turbin, chłodnia, rury i tablice działają bez zmian. Pomosty powstają dopiero przy pierwszym wejściu. Klatka 1280 × 720 na mocnej karcie (RTX 5080) trwa 1,0 ms wobec 0,7 ms w dotychczasowym spacerze; na telefonie tego nie zmierzono. Nowe wnętrze chłodni w trybie telefonu, na tej samej karcie i z czterokrotnie powiększonym bokiem obrazu, kosztuje w tych samych miejscach od połowy do 105% poprzedniego: beton zasłania droższą makietę, a zasłony ulewy i snop mają na telefonie połowę warstw. Prawdziwego telefonu i gogli nie zmierzono.
 
 ### Jak są zrobione sale
 
@@ -332,6 +337,26 @@ Gogle w emulatorze, dwoje oczu, 1600 × 800 na tej samej karcie, sam czas karty,
 
 Najdłuższa klatka procesora w spokoju spadła z ok. 4 do ok. 1 ms. Burza dokłada 0,1–0,2 ms. Prawdziwego Questa nikt z tym nie sprawdził. Wejście trwa 2–5 s.
 
+#### Samodzielne gogle
+
+Limit to 140 tys. trójkątów na oko. Licznik `?pomiar` i `renderer.info` podają oboje oczu razem, więc na oko wypada połowa. Przed zmianą spacer rysował 220–350 tys. na oko, z czego las 128 tys. zawsze, także zza ściany. Teraz (zmierzch, najgorszy z 24 kierunków w każdym miejscu, tysiące na oko):
+
+| Miejsca | PWR przed | PWR po | RBMK przed | RBMK po |
+|---|---|---|---|---|
+| przy reaktorze i obiegu | 268–281 | 51–103 | 259–274 | 65–86 |
+| basen i dostawa paliwa | 290–297 | 54–101 | 275–285 | 63–108 |
+| maszynownia | 291–304 | 40–67 | 275–290 | 52–76 |
+| na zewnątrz i na dachu | 300–350 | 94–119 | 286–338 | 103–129 |
+| w chłodni | 324 | 128 | 311 | 131 |
+| nastawnia (bez zmian) | 103–118 | 103–118 | 120–133 | 120–133 |
+
+- **Sito** (`sito.js`). Budynki i obudowa to komory, a otwory w ścianach to drzwi. Z komory rysuje się ją samą i to, co widać przez otwarte drzwi. Las, teren, słupy, pomosty i ruchome części są pocięte na kawałki i odpadają poza kadrem. Obraz jest ten sam: porównanie piksel po pikselu z sitem i bez niego, w miejscach z listy, w losowych punktach podłóg, w drzwiach, po wybuchach i podczas wymiany paliwa, nie znalazło różnic.
+- **Budżet makiety** to reszta z limitu po odjęciu świata, pomostów i wnętrza chłodni. W zasięgu gracza upraszcza coś tylko w chłodni: dalekie drobiazgi za ulewą i słupami.
+- **Światło na raty.** Po wyjściu na dwór i po wejściu światło rozproszone liczy się od nowa. W goglach każdy kierunek jest rozłożony na pięć klatek, więc światło dochodzi do siebie w kilka sekund zamiast w jedną.
+- **Ponad limit** wychodzą nadal: klatki, w których cień idzie za jadącą suwnicą (do 167 tys., co dwudziesta piąta), i wrak po wybuchu (do 163 tys. w PWR; RBMK zmierzony tylko bez limitu, 193 tys.).
+- **Piksele.** Przy obrazie 4000 × 2000 klatka na RTX 5080 jest krótsza o 3–28% w budynkach i o 3–17% na zewnątrz, a przy chłodni i w niej dłuższa o 2–10%. To koszt procesora: makieta ma 1164 kawałki zamiast 626. Przy procesorze spowolnionym sześć razy daje to 0,2–1,5 ms na klatkę. Jak te liczby mają się do karty w Queście, nie wiadomo.
+- **Zablokowany wątek** przy procesorze spowolnionym sześć razy, najdłuższe zadanie w śladzie przeglądarki: przy otwieraniu strony 2,4 → 0,8 s, przy wejściu na spacer 0,6 → 0,3 s. Budowa elektrowni, faktury i pomosty oddają wątek między krokami (`oddech` w `tier.js`). Wejście do nastawni zostało przy 0,4–0,5 s. `longtask` gubi najdłuższe z tych zadań, więc mierzy się je śladem (`RunTask`).
+
 - **Skutki awarii mają osobną odmianę materiału.** Mokra posadzka, dym, para i ogień kosztowały ponad milisekundę także wtedy, gdy ich nie było. Teraz karta dostaje je dopiero w awarii (`odmiany` w `wyglad.js`).
 - **Awaria nie zatrzymuje obrazu.** Shadery kompilują się w tle po wejściu do sali (`zawczasu`), a dziury i gruz powstają po 3 ms na klatkę, gdy wał przyspiesza, rośnie moc albo zbiera się wodór (`szykuj` w `wyrwa.js`). Najdłuższa klatka w goglach: wybuch RBMK 637 → 86 ms, Fukushima 599 → 72 ms, rozerwana turbina 388 → 56 ms.
 
@@ -374,6 +399,7 @@ Strona nie potrzebuje node ani kroku pakowania. three.js r180 leży w `web/vr/li
 | `solid.js` | bryły: obrotowe, pudła, rury z łukami; wszystkie zamknięte |
 | `look.js` | materiał, światło, cienie, cięcie |
 | `chunks.js` | wybór kawałków elektrowni na klatkę: co widać i jak dokładnie |
+| `sito.js` | samodzielne gogle: komory i drzwi, las i teren w sektorach, budżet makiety |
 | `fluid.js` | woda, para, pęcherze, rdzeń, dym z chłodni |
 | `havoc.js` | awarie: rozrzucone kawałki, para, ogień, stop, dziura w rurze, fala |
 | `lwr.js` | bloki BWR i PWR: strop nad basenem, podpory, drugi agregat, drugi wtrysk, mijanie się rur, wybuch wodoru i jego skutki |
@@ -390,7 +416,7 @@ Strona nie potrzebuje node ani kroku pakowania. three.js r180 leży w `web/vr/li
 | `diag.js`, `gauge.js` | `?diagnoza`: dane na ekranie i miernik pamięci grafiki |
 | `stage.js` | scena wspólna dla strony i gry: elektrownia, świat, kamera, klatka |
 | `sterownia.js`, `sterownia/` | nastawnie do chodzenia: bryły, przyrządy, okienka alarmowe, ekrany i policzone światło |
-| `zgodnie.js`, `uklad.js`, `uklad-rbmk.js`, `chlodnia.js`, `pomosty.js`, `otuliny.js`, `szczegoly.js`, `paliwo.js` | PWR i RBMK jak na schemacie i spacer po tym samym modelu |
+| `zgodnie.js`, `uklad.js`, `uklad-rbmk.js`, `chlodnia.js`, `komin.js`, `pomosty.js`, `otuliny.js`, `szczegoly.js`, `paliwo.js` | PWR i RBMK jak na schemacie i spacer po tym samym modelu |
 | `walk.js`, `wnetrza/` | spacer: sale, chodzenie, drzwi, skutki awarii od środka, gogle w środku |
 | `town.js`, `storm.js`, `shelter.js` | miasto za rzeką z prądem albo bez, burza (wczytywana dopiero, gdy nadchodzi), wyposażenie obudowy |
 | `main.js`, `words.js` | strona do oglądania, angielskie napisy |

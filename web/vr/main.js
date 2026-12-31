@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import init, { Model, names, entry, english } from './model.js';
 import { shared } from './look.js';
-import { tier, mobile, log } from './tier.js';
+import { tier, mobile, log, oddech } from './tier.js';
 import { Keeper, stats, DIAG } from './forge.js';
 import { Climber, report } from './climb.js';
 import { stills } from './stills.js';
@@ -37,7 +37,9 @@ class App extends Stage {
   shelf() { return [...plants().map((name, n) => ({ name, n })), ...this.mine]; }
   /** Hala paliwa: tak jak wybral gracz, a bez wyboru stoi tam, gdzie widok jest zgodny ze schematem (`zgodnie.js`). */
   _hala(at) { const n = this.shelf()[at]?.n; if (this.wola !== undefined || n === undefined) return this.wola ?? this.hall; return (this.hale ??= [])[n] ??= (m => { const L = JSON.parse(m.layout()); m.free(); return zHala(L); })(Model.ready(n, true)); }
-  show(at, hall = this._hala(at), kit = this.kit) { if (at !== this.at) this.view.now ??= 'whole'; const s = this.shelf()[at], m = s.text ? Model.load(s.text) : Model.ready(s.n, hall); if (!s.text && kit) m.equip(true); this._resume(m); this.name = s.name; this._set(m); this.at = at; this.hall = hall; this.kit = kit; this.own = !!s.text; this._page(); }
+  /** Pierwsza elektrownia strony: to samo co `show`, tylko z oddechem miedzy najdluzszymi obliczeniami. */
+  async pierwsza(at, hall = this._hala(at)) { await oddech(); const m = Model.ready(this.shelf()[at].n, hall); await oddech(); await this.plant.gotuj(m.layout()); if (this.plant.layout) m.free(); else this.show(at, hall, this.kit, m); }
+  show(at, hall = this._hala(at), kit = this.kit, gotowy = null) { if (at !== this.at) this.view.now ??= 'whole'; const s = this.shelf()[at], m = gotowy ?? (s.text ? Model.load(s.text) : Model.ready(s.n, hall)); if (!s.text && kit) m.equip(true); this._resume(m); this.name = s.name; this._set(m); this.at = at; this.hall = hall; this.kit = kit; this.own = !!s.text; this._page(); }
   open(text, file = '') { Model.load(text).free(); this.found([[file, text]]); this.show(plants().length + this.mine.findIndex(s => s.text === text)); }
   /** Pierwsza elektrownia po zmianie wygladu przejmuje odlozona chwile. */
   _resume(m) { const t = this.back?.chwila; if (!t) return; this.back.chwila = null; try { m.restore(t); } catch (e) { console.warn(e); } }
@@ -154,7 +156,7 @@ function start() {
     tick: p => step(0.6 * p),
     up: async renderer => {
       let t = performance.now(); const w = await wasm(); english(isEnglish()); t = performance.now(); const fresh = !app;
-      if (fresh) { app = new App($('#obraz'), w); app.back = powrot(); app.stage(renderer); page(app); open(app); } else app.stage(renderer);
+      if (fresh) { app = new App($('#obraz'), w); app.back = powrot(); app.stage(renderer); page(app); await oddech(); await open(app); await oddech(); } else app.stage(renderer);
       stats.times.budowa = performance.now() - t; t = performance.now(); await app.wake(p => step(0.65 + 0.35 * p)); stats.times.shadery = performance.now() - t; stats.times.razem ??= performance.now() - began;
       const { back } = app; app.back = null; if (back) app.plant.join(); let last = performance.now(), bad = 0; curtain(''); words = tr('Obraz się urwał. Wczytuję lżejszy widok…');
       window.diorama ??= { THREE, shared, Model, stats, tier, keeper, get wasm() { return app?.wasm; }, get app() { return app; }, get scene() { return app?.scene; }, get camera() { return app?.camera; }, get orbit() { return app?.orbit; }, get plant() { return app?.plant; }, get renderer() { return app?.renderer; } };
@@ -178,12 +180,12 @@ function share(keeper, back) {
   document.addEventListener('visibilitychange', () => { if (document.hidden) return; take(); if (gave) { gave = false; back(); keeper.raise(); } });
 }
 /** Elektrownia na poczatek. */
-function open(app) {
+async function open(app) {
   const hour = { dzien: 'day', zmierzch: 'dusk', noc: 'night' }[query.get('pora')]; if (hour) app.world.key = hour;
   // Dopisek `?plik=` z przycisku w grze otwiera od razu te elektrownie. Gdy jej tu nie ma albo jest uszkodzona, stoi zwykla.
   const { back } = app; let file = back ? null : query.get('plik'); const seek = () => { if (file && app.has(file)) { const f = file; file = null; app.guard(() => app.visit(f)); } };
   const mine = () => app.found(saved()); mine(); if (back) app.guard(() => back.text ? app.open(back.text, back.file) : app.show(back.n, back.hall, back.kit)); seek(); addEventListener('focus', mine);
-  if (!app.plant.layout) app.show(Math.min(plants().length - 1, Math.max(0, +(query.get('n') ?? 0) || 0)), (app.wola = query.has('hala') || undefined));
+  if (!app.plant.layout) await app.pierwsza(Math.min(plants().length - 1, Math.max(0, +(query.get('n') ?? 0) || 0)), (app.wola = query.has('hala') || undefined));
   if (back) { app.wola = back.wola; app.pace = app.plant.pace = back.pace; app.regard(back.gaze); }
   // Serwer z tools/vr.py podaje projekty zapisane przez gre na tym komputerze.
   const local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? fetch('projekty.json').then(r => r.ok ? r.json() : []).catch(() => []) : Promise.resolve([]);

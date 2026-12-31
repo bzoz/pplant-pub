@@ -60,6 +60,8 @@ export class Solid {
   }
   /** Wszystko, co powstanie w `f`, dostaje los `o`: host (grupa, za ktora idzie), whole (znika w calosci), edge (przy jakim cieciu znika, gdy nie przy pierwszym dotknieciu), keep (nie jest drobiazgiem), wreck (ktory wybuch) i to, dokad leci. */
   with(o, f) { const was = this.fate; this.fate = o && { ...was, ...o }; try { f(); } finally { this.fate = was; } }
+  /** Bryly z `f` trafiaja do wlasnych kawalkow o nazwie `k`, wiec mozna ich czasem nie rysowac (`Chunks.bez`). */
+  osobno(k, f) { const a = this.m; f(); (this.wydzielone ??= []).push([a, this.m, k]); }
   /** Jedna bryla: od niej liczy sie srodek obrotu, a bardzo cienka staje sie drobiazgiem. */
   one(f) {
     if (this.busy) return f();
@@ -319,15 +321,15 @@ export class Solid {
 
   /**
    * Dzieli siatke na kawalki: kostki przestrzeni, osobno dla kazdej grupy ciecia. Klatka rysuje tylko te, ktore widac, od
-   * najblizszej, a w kazdej wybiera, czy z bliska, czy z daleka. W kawalku leza po kolei: z bliska, zawsze, z daleka, drobiazgi.
+   * najblizszej, a w kazdej wybiera, czy z bliska, czy z daleka. `klucz(srodek, wierzcholek)` moze dzielic dalej. W kawalku leza po kolei: z bliska, zawsze, z daleka, drobiazgi.
    */
-  chunks(cell = 170) {
-    const { m, tris, place, skin, use } = this, key = new Uint32Array(m), mid = new Float32Array(3 * m), all = new Map();
+  chunks(cell = 170, klucz) {
+    const { m, tris, place, skin, use } = this, mid = new Float32Array(3 * m), all = new Map(), wydz = this.wydzielone ?? [];
     for (let t = 0; t < m; t++) {
       const v = [3 * tris[3 * t], 3 * tris[3 * t + 1], 3 * tris[3 * t + 2]], c = this.spots[this.patch[t]] ?? [0, 1, 2].map(a => (place[v[0] + a] + place[v[1] + a] + place[v[2] + a]) / 3); mid.set(c, 3 * t);
-      const id = v[0] / 3, z = c[2] < -120 ? 0 : c[2] < 0 ? 1 : c[2] < 120 ? 2 : 3, p = this.part[id], k = (Math.floor(c[0] / cell) + 64) + 128 * Math.min(7, Math.max(0, Math.floor(c[1] / 220) + 1)) + 1024 * z + 4096 * skin[4 * id + 3] + 32768 * (p ? (this.parts[p].wreck ?? 0) + (this.parts[p].hidden ? 8 : 0) : 0);
-      let q = all.get(k); if (!q) all.set(k, q = { group: skin[4 * id + 3], lo: [1e9, 1e9, 1e9], hi: [-1e9, -1e9, -1e9], n: [0, 0, 0, 0], list: [], wreck: p && this.parts[p].wreck || 0, hidden: !!(p && this.parts[p].hidden) });
-      key[t] = k; q.n[use[t]]++; q.list.push(t); for (const i of v) for (let a = 0; a < 3; a++) { const e = place[i + a]; if (e < q.lo[a]) q.lo[a] = e; if (e > q.hi[a]) q.hi[a] = e; }
+      const osobno = wydz.find(o => t >= o[0] && t < o[1])?.[2], id = v[0] / 3, z = c[2] < -120 ? 0 : c[2] < 0 ? 1 : c[2] < 120 ? 2 : 3, p = this.part[id], k = (Math.floor(c[0] / cell) + 64) + 128 * Math.min(7, Math.max(0, Math.floor(c[1] / 220) + 1)) + 1024 * z + 4096 * skin[4 * id + 3] + 32768 * (p ? (this.parts[p].wreck ?? 0) + (this.parts[p].hidden ? 8 : 0) : 0) + (osobno ? 1048576 : 0) + (klucz ? 2097152 * klucz(c, id) : 0);
+      let q = all.get(k); if (!q) all.set(k, q = { group: skin[4 * id + 3], lo: [1e9, 1e9, 1e9], hi: [-1e9, -1e9, -1e9], n: [0, 0, 0, 0], list: [], wreck: p && this.parts[p].wreck || 0, hidden: !!(p && this.parts[p].hidden), osobno });
+      q.n[use[t]]++; q.list.push(t); for (const i of v) for (let a = 0; a < 3; a++) { const e = place[i + a]; if (e < q.lo[a]) q.lo[a] = e; if (e > q.hi[a]) q.hi[a] = e; }
     }
     const index = new Uint32Array(3 * m); let at = 0;
     for (const q of all.values()) {

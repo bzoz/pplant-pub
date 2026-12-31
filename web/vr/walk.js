@@ -53,7 +53,7 @@ export class Spacer {
     if (this.wchodzi) return; const p = powod(this.app); if (p) { this.hud.uwaga(tr(p)); return false; } this.wchodzi = true;
     try {
       this.hud.zaslona(tr('Otwieram elektrownię…'), 0); const L = this.app.plant.layout, id = `${L.name}|${L.fuel}|${zgodna(L)}`; if (this.id !== id || this.dla !== this.renderer) { this._wyrzuc(); this.id = id; this.dla = this.renderer; }
-      this.dane ??= this._dane(); this.jezyk ??= isEnglish(); this._teren(); const po = this.teren.model; if (po) await this._zagotuj(this.app.scene); this.plan ??= (p => po ? this.teren.plan(p) : p)(plan(this.dane.kind, this.dane.moc, this.dane.turbina, this.dane.strona)); cel ??= po ? this.teren.start : start(this.plan); if (!this.plan[cel[0]] && cel[0] !== 'teren') cel = [Object.keys(this.plan)[0], 'wejscie'];
+      this.dane ??= this._dane(); this.jezyk ??= isEnglish(); if (zgodna(L)) await this.app.plant.gotujPomosty(); this._teren(); const po = this.teren.model; if (po) await this._zagotuj(this.app.scene); this.plan ??= (p => po ? this.teren.plan(p) : p)(plan(this.dane.kind, this.dane.moc, this.dane.turbina, this.dane.strona)); cel ??= po ? this.teren.start : start(this.plan); if (!this.plan[cel[0]] && cel[0] !== 'teren') cel = [Object.keys(this.plan)[0], 'wejscie'];
       await this._czcionki(); if (!po) await faktury(this.renderer, q => this.hud.zaslona(null, 0.4 * q)); if (this.wrak()) cel = ['teren', 'brama']; if (cel[0] !== 'teren') await this.sala(cel[0]); this.hud.zaslona(null, 0.7);
       if (!tier.light && !po) { const l = Object.keys(this.plan); let k = 0; for (const s of l) { await this.sala(s).catch(e => console.error(s, e)); this.hud.zaslona(null, 0.7 + 0.3 * ++k / l.length); } }
       if (!this.on) this._wlacz(); this._stan(0); this.skocz(cel[0], cel[1], true); this.hud.zaslona(''); return true;
@@ -82,7 +82,10 @@ export class Spacer {
     try { return await o.obietnica; } catch (e) { this.sale.delete(k); throw e; }
   }
   /** Shadery sali albo calej elektrowni skladaja sie w tle, zanim cokolwiek z nich trzeba narysowac. */
-  async _zagotuj(root) { if (tier.phone) return; const l = []; root.traverse(o => { if ((o.isMesh || o.isLine || o.isPoints) && !Array.isArray(o.material)) l.push(o); }); await brew(this.renderer, l, this.kamera, root === this.app.scene ? root : this.scena).catch(e => console.error(e)); }
+  async _zagotuj(root) {
+    // Telefon ma swoje stopnie, wiec czeka tylko na wnetrze chlodni, i to w tle: nim gracz tam dojdzie, shadery sa gotowe.
+    if (tier.phone) { const w = this.app.plant.wSpacerze.filter(m => m.userData.wieza); if (w.length) brew(this.renderer, w, this.kamera, this.app.scene, [false]).catch(e => console.error(e)); return; }
+    const l = []; root.traverse(o => { if ((o.isMesh || o.isLine || o.isPoints) && !Array.isArray(o.material)) l.push(o); }); await brew(this.renderer, l, this.kamera, root === this.app.scene ? root : this.scena).catch(e => console.error(e)); }
   get pokoj() { return this.sale.get(this.tu); }
   /** Zostaja najwyzej trzy sale, gdy karta ma malo pamieci. */
   _porzadek() { if (!tier.light) return; const zostaw = new Set([this.tu, ...Object.keys(this.pokoj?.d?.drzwi ?? {})]); for (const [k, s] of this.sale) if (s.ready && !zostaw.has(k)) { this.swiat.remove(s.root); s.dispose?.(); this.sale.delete(k); } }

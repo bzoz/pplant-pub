@@ -14,6 +14,7 @@ import { Camera } from './camera.js';
 import { Sound } from './sound.js';
 import { tr } from './words.js';
 import { rysuj } from './styl.js';
+import { Sito } from './sito.js';
 
 const query = new URLSearchParams(location.search), V = (...a) => new THREE.Vector3(...a);
 const LABEL = { walls: 'Ściany budynków', containment: 'Obudowa bezpieczeństwa', vessel: 'Zbiornik reaktora', gear: 'Urządzenia', pipes: 'Rury' };
@@ -37,7 +38,7 @@ export class Stage {
   /** Swiat i elektrownia na nowym plotnie. Po utracie obrazu powstaja od poczatku, a model, przekroje, pora dnia i ujecie zostaja. */
   stage(renderer) {
     const p = this.plant, w = this.world, was = this.was; this.walk?.porzuc(); this.renderer = renderer; this.sharp = null; for (const o of [p?.root, this.xr?.scene]) if (o) this._drop(o);
-    this.world = new World(renderer); this.plant = new Plant(renderer); this.plant.settle(this.world); this.plant.root.add(this.world.root, this.extras); this.scene.add(this.plant.root); this.xr = new Xr(this); base.rich = true;
+    this.world = new World(renderer); this.plant = new Plant(renderer); if (tier.sito) this.plant.sito = new Sito(this); this.plant.settle(this.world); this.plant.root.add(this.world.root, this.extras); this.scene.add(this.plant.root); this.xr = new Xr(this); base.rich = true;
     if (!p) return; const { model, on, t, plane, now, pace } = p; p.model = null; this.world.key = w.key; Object.assign(this.plant, { on, t, plane, now, pace }); if (!model) return; this.was = null; this._set(model); this.was = was; this._page();
   }
   _drop(root) { this.scene.remove(root); root.remove(this.extras); for (const r of [root, this.extras]) r.traverse(o => { o.geometry?.dispose(); if (o.material?.dispose) { o.material.map?.dispose(); o.material.dispose(); } }); }

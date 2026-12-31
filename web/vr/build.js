@@ -19,7 +19,7 @@ class Mover extends Solid {
   aim(x, y, kind, slot) { this.now = [x, y, kind, slot]; }
   vertex(...a) { this.move.push(...this.now); return super.vertex(...a); }
   /** Losy kawalkow leza w jednej tablicy za losami nieruchomych bryl. */
-  geometry(base = 0) { const g = super.geometry(), a = g.attributes.aPart.array; for (let k = 0; k < a.length; k++) if (a[k]) a[k] += base; g.setAttribute('aMove', new THREE.BufferAttribute(new Float32Array(this.move), 4)); return g; }
+  geometry(base = 0, index) { const g = super.geometry(index), a = g.attributes.aPart.array; for (let k = 0; k < a.length; k++) if (a[k]) a[k] += base; g.setAttribute('aMove', new THREE.BufferAttribute(new Float32Array(this.move), 4)); return g; }
 }
 
 const MACHINES = ['turbine', 'low_turbine', 'generator', 'condenser', 'exchanger'];
@@ -260,7 +260,7 @@ function house(c, h) {
   };
   const zs = Array.from({ length: 6 }, (_, k) => -D + T + (2 * D - 2 * T) * k / 5);
   // To, co wisi na gornej plycie sciany, leci razem z nia.
-  h.los = torn && ((name, u) => { const k = `${name === 'f' || name === 'b' ? Math.min(n - 1, Math.floor(u / bay)) : Math.min(4, Math.floor(u / (2 * D) * 5))}|1`; return fates[name + k] ?? fates['s' + k]; });
+  h.los = torn && ((name, u) => { const k = `${name === 'f' || name === 'b' ? Math.min(n - 1, Math.floor(u / bay)) : Math.min(4, Math.floor(u / (2 * D) * 5))}|1`; return fates[name + k] ?? fates['s' + k]; }); if (torn) h.rwie = low1;
   const upper = (a, b, inner, name) => {
     if (inner >= 4) for (let k = 0; k < n; k++) for (let j = 0; j < 2; j++) slab(`${name}${k}|${j}`, [x0 + bay * k, rows[j], a[1]], [x0 + bay * (k + 1), rows[j + 1], b[1]], [0, 0.2, inner === 4 ? 1 : -1], { [inner]: pale });
     else for (let k = 0; k < 5; k++) for (let j = 0; j < 2; j++) if (rows[j + 1] > a[2]) slab(`${name}${k}|${j}`, [a[0], Math.max(rows[j], a[2]), zs[k]], [b[0], rows[j + 1], zs[k + 1]], [inner === 1 ? -1 : 1, 0.2, 0], { [inner]: pale });
@@ -268,7 +268,7 @@ function house(c, h) {
   // W Czarnobylu runela tez sciana przy reaktorze: betonowe plyty osuwaja sie pod budynek i widac plonacy szyb.
   // Wodor w Fukushimie zerwal cala lekka hale, a miejscami takze beton pod jej podloga.
   const ragged = torn && h.con && split > skirt + 220 && n > 4 ? Array.from({ length: n }, (_, k) => { const q = k - Math.floor((h.con.cx - x0) / bay); return split - (q === 1 ? 170 : q === 2 || q === 0 ? 84 : 0); }) : null;
-  const gap = pot && split > skirt + 120 ? Array.from({ length: n }, (_, k) => { const q = Math.abs(x0 + bay * (k + 0.5) - pot.cx); return q < bay * 0.6 ? split - 270 : q < bay * 1.6 ? split - 180 : q < bay * 2.3 ? split - 84 : split; }) : ragged, fall = gap && thrower(c, 35, from, WRECK.hall); h.gap = gap && ((k, y) => k >= 0 && k < n && y > gap[k] ? fates[`p${k}|${Math.min(Math.floor((split - y) / 90), Math.round((split - gap[k]) / 90) - 1)}`] : null);
+  const gap = pot && split > skirt + 120 ? Array.from({ length: n }, (_, k) => { const q = Math.abs(x0 + bay * (k + 0.5) - pot.cx); return q < bay * 0.6 ? split - 270 : q < bay * 1.6 ? split - 180 : q < bay * 2.3 ? split - 84 : split; }) : ragged, fall = gap && thrower(c, 35, from, WRECK.hall); if (gap) h.rwie = Math.min(h.rwie, ...gap); h.gap = gap && ((k, y) => k >= 0 && k < n && y > gap[k] ? fates[`p${k}|${Math.min(Math.floor((split - y) / 90), Math.round((split - gap[k]) / 90) - 1)}`] : null);
   const breach = (a, b, inner) => {
     for (let k = 0; k < n; k++) {
       const X = [x0 + bay * k, x0 + bay * (k + 1)], m = Math.round((split - gap[k]) / 90); s.box([X[0], skirt, a[1]], [X[1], gap[k], b[1]], body, { step, paints: { [inner]: pale } });

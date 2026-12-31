@@ -10,8 +10,8 @@ export class Szum {
     const s = this.zrodlo; if (!s) return; const S = this.sp.app.plant.S, sala = this.sp.gdzie, v = Math.min(1.1, S[5]), hala = sala === 'maszynownia' ? 1 : sala === 'korytarz' ? 0.18 : sala === 'pompy' ? 0.3 : sala === 'teren' ? 0.05 : 0.07, wiatrak = prad(S) && sala !== 'teren' ? 1 : 0;
     const a = this._tor('turbina', 'lowpass', 300, 0.4), b = this._tor('swist', 'bandpass', 1500, 5), c = this._tor('wentylacja', 'lowpass', 520, 0.2), d = this._ton('buczenie', 50), p = this._tor('pompy', 'bandpass', 240, 1.6), w = this._tor('wiatr', 'lowpass', 260, 0.1); a.b.frequency.setTargetAtTime(80 + 420 * v, this.dla.currentTime, 0.5); b.b.frequency.setTargetAtTime(300 + 1600 * v, this.dla.currentTime, 0.5); d.n.frequency.setTargetAtTime(Math.max(8, 50 * v), this.dla.currentTime, 0.4);
     this._daj(a, 0.55 * hala * v); this._daj(b, 0.05 * hala * v * v); this._daj(d, 0.035 * hala * v); this._daj(c, sala === 'sterownia' ? 0.05 * wiatrak : 0.10 * wiatrak); this._daj(p, (sala === 'pompy' ? 0.5 : sala === 'maszynownia' ? 0.12 : 0) * Math.min(1, S[15] || S[5])); this._daj(w, sala === 'teren' ? 0.12 : 0);
-    // W chlodni slychac tylko wode: spada z kilkudziesieciu metrow, dopoki pompy ja podaja.
-    if (sala === 'chlodnia' || this.tory.chlodnia) { const l = sala === 'chlodnia' ? Math.min(1, S[15]) : 0; this._daj(this._tor('chlodnia', 'bandpass', 1900, 0.3), 0.42 * l); this._daj(this._tor('lomot', 'lowpass', 420, 0.2), 0.30 * l); }
+    // W chlodni slychac tylko wode: szum ulewy, plusk w basenie i niski lomot, razem tak glosno jak turbina w hali. Cichnie, gdy pompy przestaja ja podawac.
+    if (sala === 'chlodnia' || this.tory.chlodnia) { const l = sala === 'chlodnia' ? Math.min(1, S[15]) : 0; this._daj(this._tor('chlodnia', 'highpass', 1200, 0.2), 1.15 * l); this._daj(this._tor('plusk', 'bandpass', 900, 0.4), 0.55 * l); this._daj(this._tor('lomot', 'lowpass', 420, 0.2), 0.34 * l); }
   }
   /** Syrena w dwoch tonach: glosniejsza na poczatku, potem ciszej, zeby dalo sie przy niej myslec. Para syczy tam, gdzie peka rura. */
   alarm(dt, k) {

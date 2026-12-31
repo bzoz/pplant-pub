@@ -40,6 +40,7 @@ export class Teren {
     const a = this.app, s = this.sp; this._bryly(); if (!this.on) { this.on = true; a.scene.visible = true; this.przed = a.plant.root.visible; } s.tu = 'teren'; const { x, z, h } = this.brama, U = a.plant.layout.unit, taras = gdzie === 'dach' && h ? this._taras() : null, mid = a.middle.x / U, wys = (x, z) => a.world.floor(x, z) - 1.6;
     const t = gdzie === 'tyl' ? this.tyl : null, p = taras ? taras.p.clone() : t ? V(t.x, 0, t.z - 2.2) : gdzie === 'brama' ? V(mid + 8, 0, Math.max(z + 34, a.plant.size.x / U * 0.42))  : gdzie === 'drzwi' ? V(x + 4, 0, z + 13) : V(x, 0, z + 2.2); if (!taras) p.y = wys(p.x, p.z); const cel = gdzie === 'brama' ? V(mid, 0, 0) : gdzie === 'drzwi' ? V(x - 3, 0, z) : V(p.x, 0, p.z + (t ? -10 : 10)), yaw = taras ? taras.yaw : Math.atan2(p.x - cel.x, p.z - cel.z); s.pitch = gdzie === 'brama' ? 0.12 : gdzie === 'drzwi' ? 0.16 : taras ? taras.pitch : 0; s._stoi(p, yaw); a.plant.all(false); a._mark(null);
   }
+  kat(f) { return KAT(f); }
   koniec() { this.on = false; }
   podloga(x, z, y, gora, dol) { let h = this.app.world.kind === 'land' ? this.app.world.floor(x, z) - 1.6 : 0; for (const q of this.dachy) if (Math.abs(x - q.x) < q.hx && Math.abs(z - q.z) < q.hz && y > q.y1 - 1.2) h = Math.max(h, q.y1); return y - h > 1.6 && y > h + dol ? null : h; }
   wskaz(o, d, t0) { let t = 0; for (let i = 0; i < 160; i++) { const s = 0.4 + t * 0.02; t += s; if (t > Math.min(t0, 120)) return null; const x = o.x + d.x * t, z = o.z + d.z * t, y = o.y + d.y * t, h = this.podloga(x, z, this.sp.p.y + 0.1, 3, 6); if (h !== null && y <= h) return { p: V(x, h, z), dal: t }; } return null; }
@@ -53,7 +54,7 @@ export class Teren {
   }
   tick(dt, frame) {
     const a = this.app, s = this.sp, r = a.plant.root, k = this.metr, c = a.camera; a.plant.tick(dt, s.vr ? 1 : 3); a._bladeTick(dt); a.blade.visible = a.knob.visible = false; this._wejscia(dt);
-    if (s.vr) { s.rece.teren(r, k); } else { r.scale.setScalar(k); r.rotation.set(0, 0, 0); r.position.set(0, 0, 0); const f = a.field; c.position.set(s.p.x, s.p.y + OKO, s.p.z); c.rotation.order = 'YXZ'; c.rotation.set(s.pitch, s.yaw, 0); c.near = 0.12; c.far = 14000; c.fov = KAT(f); c.aspect = f.w / f.h; c.clearViewOffset(); c.updateProjectionMatrix(); } r.updateMatrixWorld(true);
+    if (s.vr) { s.rece.teren(r, k); } else { r.scale.setScalar(k); r.rotation.set(0, 0, 0); r.position.set(0, 0, 0); const f = a.field; c.position.set(s.p.x, s.p.y + OKO, s.p.z); c.rotation.order = 'YXZ'; c.rotation.set(s.pitch, s.yaw, 0); c.near = 0.12; c.far = 14000; c.fov = this.kat(f); c.aspect = f.w / f.h; c.clearViewOffset(); c.updateProjectionMatrix(); } r.updateMatrixWorld(true);
     a.plant.aim(); s.skutki.poza(); s.szum.tick(dt); s.szum.alarm(dt, s.skutki); s.hud.tick(dt); if (a.plant.cold) a.plant.warm(() => rysuj(s.renderer, a.scene, c)); rysuj(s.renderer, a.scene, c); const i = s.renderer.info.render; a.load = { calls: i.calls, triangles: i.triangles };
   }
 }

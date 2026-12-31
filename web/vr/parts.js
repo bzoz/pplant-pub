@@ -357,16 +357,18 @@ export const PARTS = {
     footing(c, i);
     // Zraszacze i wypelnienie, po ktorym splywa woda.
     const ys = (i.sockets[0] ? i.sockets[0].at[1] : base + H * 0.55) - base, v = 1 - ys / H, rs = R(Math.min(v, 0.84)) - 12;
+    s.osobno('zraszacz', () => {
     s.cyl([i.cx, base + hb, 0], [i.cx, base + ys + 6, 0], 9, w(C.concrete, g), { n: 20 });
     for (let k = 0; k < 16; k++) { const a = TAU * k / 16; s.cyl([i.cx, base + ys, 0], [i.cx + rs * Math.cos(a), base + ys, rs * Math.sin(a)], 3.6, w(C.clad, g), { n: 8 }); }
     for (const t of [0.42, 0.72, 0.97]) s.revolve(ring(rs * t - 1.6, rs * t + 1.6, ys - 5, ys - 1.8), w(C.clad, g), { o, n: 56 });
+    });
     if (!c.zgodna) for (let k = 0; k < 3; k++) { const yk = L + 24 + k * 15, rk = R(1 - yk / H) - 11; s.revolve(ring(10, rk, yk, yk + 9), w(paint(0x9c8f78, { rough: 0.95, tex: TEX.siding, scale: 1.7 }), g), { o, n: 64, step: 40 }); }
     c.drops = { x: i.cx, y0: base + L * 0.7, y1: base + ys - 6, R: v => R(1 - (v - base) / H) - 14, at: i.at };
     c.plume = { x: i.cx, y: base + H, R: R(0) - 10 };
     // Drabina, swiatla na koronie i pomost.
     const a = 0.7; for (let k = 0; k < 24; k++) { const v0 = 0.84 * k / 24, v1 = 0.84 * (k + 1) / 24; for (const d of [-0.028, 0.028]) s.bar([i.cx + (R(v0) + 5) * Math.cos(a + d), base + H * (1 - v0), (R(v0) + 5) * Math.sin(a + d)], [i.cx + (R(v1) + 5) * Math.cos(a + d), base + H * (1 - v1), (R(v1) + 5) * Math.sin(a + d)], 1.8, w(C.rail, g)); }
     for (let k = 0; k < 6; k++) { const q = TAU * (k + 0.5) / 6; s.ball([i.cx + (R(0) + 2) * Math.cos(q), base + H + 4, (R(0) + 2) * Math.sin(q)], 3.4, w(paint(0xff4030, { glow: 0.8 }), g), { n: 8 }); }
-    for (const q of i.sockets) if (q.pipe) nozzle(c, q, g, 6, 14);
+    i.sockets.forEach((q, k) => { const f = () => nozzle(c, q, g, 6, 14); if (q.pipe) if (k) f(); else s.osobno('zraszacz', f); });
     c.water({ shape: c.zgodna ? 0.25 : 0, x: i.cx, y0: base + 9, y1: base + hb - 2, R: W - 9, r: 0, at: i.at, group: g });
   },
 

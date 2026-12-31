@@ -60,7 +60,9 @@ fn main() {
         .collect();
     script.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-    let inst = wgpu::Instance::new(&wgpu::InstanceDescriptor { backends: wgpu::Backends::DX12, ..Default::default() });
+    // Poza Windows DirectX nie ma. Na Linuksie bez karty wystarcza Vulkan liczony na procesorze (mesa-vulkan-drivers).
+    let backends = if cfg!(windows) { wgpu::Backends::DX12 } else { wgpu::Backends::PRIMARY };
+    let inst = wgpu::Instance::new(&wgpu::InstanceDescriptor { backends, ..Default::default() });
     let ad = pollster::block_on(inst.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() })).expect("karta");
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
     let mut press = pollster::block_on(Press::new(&ad, format));

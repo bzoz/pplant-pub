@@ -502,17 +502,18 @@ export class Light {
     shared.uShadeM.value.makeScale(0.5, 0.5, 0.5).setPosition(0.5, 0.5, 0.5).multiply(this.uDepthView.value);
   }
   /** Zaczyna nowy wypiek swiatla rozproszonego; stary widac do konca. */
-  start() { this.todo = this.dirs.length; }
+  start() { this.todo = this.dirs.length; this.rata = 0; }
   _show() { shared.uBakeMix.value = this.front ? this.fade : 1 - this.fade; }
   /** Kilka kierunkow na klatke, a po ostatnim plynne przejscie. */
-  run(count) {
-    if (!this.todo) return;
+  run(count, raty = 1) {
+    if (!this.todo) return; const r = this.rata ?? 0; this.rata = raty > 1 ? (r + 1) % raty : 0;
     const to = this.bakes[1 - this.front], N = this.dirs.length;
     for (; count > 0 && this.todo > 0; count--, this.todo--) {
       const i = N - this.todo, d = this.dirs[i];
       if (i === 0) offscreen(this.renderer, to, () => { this.renderer.setClearColor(0, 0); this.renderer.clear(); });
       this._aim(d, this.uDepthView.value);
-      offscreen(this.renderer, this.probe, () => { this.renderer.clear(); this.renderer.render(this.scene, this.camera); });
+      if (raty === 1 || r < raty - 1) offscreen(this.renderer, this.probe, () => { if (raty === 1 || !r) this.renderer.clear(); const calosc = raty > 1 ? this._czesc(r, raty - 1) : null; this.renderer.render(this.scene, this.camera); calosc?.(); });
+      if (raty > 1 && r < raty - 1) return;
       this.g.uDir.value.copy(d); this.g.uFirst.value = this.open || i === 0; this.g.uLampN.value = -1;
       // Niebo sali: chlodne z gory i z przodu, ciepla smuga od strony lampy.
       const sun = Math.max(0, d.dot(shared.uSun.value)), w = 3.4 / N;
@@ -526,8 +527,13 @@ export class Light {
     if (this.todo) { if (this.first) { shared.uBakeMix.value = 1 - this.front; shared.uBakeK.value = N / (N - this.todo); } return; }
     this.front = 1 - this.front; this.fade = this.first ? 1 : 0; this.first = false; shared.uBakeK.value = 1; this._show();
   }
-  tick(dt, count) {
-    if (this.fade < 1) { this.fade = Math.min(1, this.fade + dt * 3); this._show(); } else this.run(count);
+  /** Zostawia w siatkach cienia tylko `k`-ta z `n` czesci zakresow. Zwraca to, co przywraca calosc. */
+  _czesc(k, n) {
+    const l = this.scene.children.filter(m => m.isBatchedMesh).map(m => { const { _multiDrawStarts: S, _multiDrawCounts: C, _multiDrawCount: N } = m; let suma = 0; for (let i = 0; i < N; i++) suma += C[i]; let a = 0, b = 0, t = 0; for (let i = 0; i < N; i++) { if (t < suma * k / n) a = i + 1; if (t < suma * (k + 1) / n) b = i + 1; t += C[i]; } if (!k) a = 0; m._multiDrawStarts = S.subarray(a, b); m._multiDrawCounts = C.subarray(a, b); m._multiDrawCount = b - a; return () => Object.assign(m, { _multiDrawStarts: S, _multiDrawCounts: C, _multiDrawCount: N }); }); return () => l.forEach(f => f());
+  }
+  /** `raty`: na ile klatek rozlozyc jeden kierunek; ostatnia zbiera wynik, a poprzednie rysuja po kawalku to, co zaslania. */
+  tick(dt, count, raty) {
+    if (this.fade < 1) { this.fade = Math.min(1, this.fade + dt * 3); this._show(); } else this.run(count, raty);
   }
 }
 
@@ -613,7 +619,9 @@ export async function brew(renderer, list, camera, scene, textured = [false, tru
 export async function readyDetail(renderer) { const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), malarz({ value: 0 })); await brew(renderer, [q], new THREE.Camera(), new THREE.Scene(), [true]); return () => { q.geometry.dispose(); q.material.dispose(); }; }
 
 /** Zdjecia materialow (`sheets`: numer faktury -> arkusz) zastepuja faktury liczone; arkusz ma cztery pola: jasnosc, chropowatosc i nachylenia. */
-export function makeDetail(renderer, sheets = {}) {
+export function makeDetail(renderer, sheets) { for (const _ of detale(renderer, sheets)); }
+/** To samo po kawalku: po kazdych dwoch fakturach mozna oddac watek przegladarce. */
+export function* detale(renderer, sheets = {}) {
   const n = tier.detail, t = new THREE.WebGLArrayRenderTarget(n, n, 14, { depthBuffer: false });
   Object.assign(t.texture, { wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true, anisotropy: Math.min(tier.light ? 2 : 8, renderer.capabilities.getMaxAnisotropy()) });
   const layer = { value: 0 };
@@ -622,7 +630,7 @@ export function makeDetail(renderer, sheets = {}) {
 void main() { vec2 q = clamp(vUv, uEdge, 1. - uEdge) * .5; gl_FragColor = vec4(textureLod(uSheet, q + vec2(0., .5), 0.).r, textureLod(uSheet, q + .5, 0.).r, textureLod(uSheet, q, 0.).r, textureLod(uSheet, q + vec2(.5, 0.), 0.).r); }`, depthTest: false, depthWrite: false });
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m), camera = new THREE.Camera();
   quad.frustumCulled = false;
-  for (let i = 0; i < 14; i++) offscreen(renderer, null, () => { const s = sheets[i]; quad.material = s ? photo : m; if (s) { photo.uniforms.uSheet.value = s; photo.uniforms.uEdge.value = 1 / s.image.width; } layer.value = i; renderer.setRenderTarget(t, i); renderer.render(quad, camera); });
+  for (let i = 0; i < 14; i++) { if (i && i % 2 === 0) yield; offscreen(renderer, null, () => { const s = sheets[i]; quad.material = s ? photo : m; if (s) { photo.uniforms.uSheet.value = s; photo.uniforms.uEdge.value = 1 / s.image.width; } layer.value = i; renderer.setRenderTarget(t, i); renderer.render(quad, camera); }); }
   // Arkusze sa juz przepisane, wiec na karcie nie musza zostac.
   for (const s of Object.values(sheets)) s?.dispose();
   quad.geometry.dispose(); m.dispose(); photo.dispose();

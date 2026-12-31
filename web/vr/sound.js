@@ -23,7 +23,7 @@ export class Sound {
   }
   /** Niski pomruk: narasta przez `rise` i gasnie przez `fall` sekund. */
   rumble(gain, tone, rise, fall, late = 0) {
-    const x = this.ctx; if (!x || !this.want) return; const s = x.createBufferSource(), f = x.createBiquadFilter(), g = x.createGain(), t = x.currentTime + late;
+    const x = this.ctx; if (!x || !this.want || !(gain > 1e-4)) return; /* Narastania do zera przegladarka nie przyjmuje i rzuca blad. */ const s = x.createBufferSource(), f = x.createBiquadFilter(), g = x.createGain(), t = x.currentTime + late;
     s.buffer = this.noise; s.loop = true; f.type = 'lowpass'; f.frequency.value = tone; g.gain.setValueAtTime(1e-4, t); g.gain.exponentialRampToValueAtTime(gain, t + rise); g.gain.exponentialRampToValueAtTime(1e-4, t + rise + fall); s.connect(f).connect(g).connect(this.out); s.start(t); s.stop(t + rise + fall + 0.05);
   }
   /** Dzwiek ciagly o glosnosci `gain`; zero go wylacza. */

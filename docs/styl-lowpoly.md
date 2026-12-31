@@ -103,11 +103,12 @@ Po dodaniu przełącznika porównany jeszcze raz, z gałęzią `noc-29` (0.4.2):
 | wejście do spaceru: PWR / stare sale BWR | 0,45 / 4,9 s | 0,45 / 3,7 s |
 
 Sama karta w obrazie 36 razy większym: od 25% szybciej (obudowa PWR) do 8% wolniej (beton z bliska, brama). To karta komputera, a nie telefonu.
+- **Samodzielne gogle** rysują las z tych samych brył, ale każde drzewo ma tylko trójkąty swojego gatunku, a sektory poza kadrem i za ścianą odpadają (`sito.js`, opis w [vr.md](vr.md#samodzielne-gogle)).
 - **Gogle** nie były sprawdzane. Poświata jest w nich wyłączona.
 
 ## Spacer po modelu
 
-PWR i RBMK mają w low-poly jaśniejsze barwy wody, pary, prętów i grafitu, dobrane do schematu 2D (`uJasno` w `fluid.js` i `lowpoly/cienie.js`). Zwykły wygląd ma ten sam układ, napisy i żółte pręty, ale reszty barw nie dostrajano. Opis jest w [vr.md](vr.md#spacer-po-tym-samym-modelu).
+PWR i RBMK mają w low-poly jaśniejsze barwy wody, pary, prętów i grafitu, dobrane do schematu 2D (`uJasno` w `fluid.js` i `lowpoly/cienie.js`). Zwykły wygląd ma ten sam układ, napisy i żółte pręty, ale reszty barw nie dostrajano. Wnętrze chłodni (`komin.js`) wygląda w obu prawie tak samo; low-poly ma mniej ścian w kominie, każdą w trochę innym odcieniu betonu. Opis jest w [vr.md](vr.md#spacer-po-tym-samym-modelu).
 
 ## Znane braki
 

@@ -1,9 +1,9 @@
 // Plotno i karta graficzna: zaklada je, pilnuje i stawia od nowa, gdy przegladarka zgubi obraz.
 import * as THREE from 'three';
-import { makeDetail, prepare, readyDetail } from './look.js';
+import { detale, prepare, readyDetail } from './look.js';
 import { makeNoise } from './fluid.js';
 import { load, sheets } from './world.js';
-import { tier, mobile, fall, inspect, log, trying } from './tier.js';
+import { tier, mobile, fall, inspect, log, trying, oddech } from './tier.js';
 import { gauge } from './gauge.js';
 import { K } from './styl.js';
 
@@ -40,7 +40,7 @@ export async function forge(pad, tick) {
       renderer = new THREE.WebGLRenderer({ canvas, context: gl, ...look }); alive();
       renderer.toneMapping = THREE.ACESFilmicToneMapping; if (K) K.ton(renderer); renderer.toneMappingExposure = 1.0; renderer.info.autoReset = false; renderer.setClearColor(0x000000, 1); renderer.debug.checkShaderErrors = DIAG || !mobile; pad.append(canvas);
       let t = performance.now(); await Promise.all([load(renderer, tick).catch(e => { throw gl.isContextLost() ? e : fault(`obrazy: ${e.message ?? 'nie pobrano'}`, { net: true }); }), ...['500', '600'].map(w => document.fonts.load(`${w} 20px Barlow`).catch(() => {}))]); stats.times.obrazy = performance.now() - t; alive();
-      t = performance.now(); prepare(renderer); const clean = await readyDetail(renderer); alive(); makeDetail(renderer, sheets()); clean(); makeNoise(renderer); await settled(gl); stats.times.faktury = performance.now() - t; alive();
+      t = performance.now(); prepare(renderer); const clean = await readyDetail(renderer); alive(); for (const _ of detale(renderer, sheets())) { await oddech(); alive(); } clean(); makeNoise(renderer); await settled(gl); stats.times.faktury = performance.now() - t; alive();
       return renderer;
     } catch (e) { scrap(canvas, renderer); throw e; }
   }

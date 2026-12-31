@@ -350,18 +350,22 @@ void main() { vec3 V = vEye - vP; float d = length(V); vec2 q = vP.xz; vec4 s = 
 
   // ---- Budowanie wokol elektrowni ------------------------------------------------------------------------------
   /** `c` to wynik `build`: `c.site` mowi, gdzie sa plot, droga i lampy (metry), a `c.feet` podaje obrysy budynkow. */
-  set(plant) {
+  set(plant, grunt) {
     const c = plant.c, M = c.M, U = plant.layout.unit, s = c.site; this.kind = M.hull ? 'sea' : M.engine ? 'space' : 'land'; if (K) K.uniforms.uRdza.value = this.kind === 'space' ? 0 : 1; this.unit = U; shared.uUnit.value = U; this.root.scale.setScalar(U); this.c = c; this.level = 0;
-    if (this.kind === 'land') this._land(c, s, U); else if (this.kind === 'sea') { this.bed.position.y = (M.hull.y0 / U) - 11; }
+    if (this.kind === 'land') this._land(c, s, U, grunt); else if (this.kind === 'sea') { this.bed.position.y = (M.hull.y0 / U) - 11; }
     this.show(this.shown); this.when(this.key, true);
   }
-  _land(c, s, U) {
-    const G = this.ground; G.knoll = s.knoll;
+  /** Siatka terenu. */
+  grunt(c) {
+    if (c.M.hull || c.M.engine) return null; const G = this.ground; G.knoll = c.site.knoll; if (K) return K.teren(G, EDGE);
     // Siatka gesta przy elektrowni i rzadka przy horyzoncie.
     const n = 150, w = [], P = [], N = [], I = []; for (let i = 0; i <= n; i++) { const t = i / n * 2 - 1, a = Math.abs(t); w.push(Math.sign(t) * EDGE * (0.045 * a + 0.955 * a ** 3.6)); }
     for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) { const x = w[i], z = w[j], e = Math.max(2, Math.hypot(x, z) * 0.02), y = G.height(x, z); P.push(x, y - (Math.hypot(x, z) > EDGE * 0.9 ? 60 : 0), z); const q = V(G.height(x - e, z) - G.height(x + e, z), 2 * e, G.height(x, z - e) - G.height(x, z + e)).normalize(); N.push(q.x, q.y, q.z); }
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const a = j * (n + 1) + i; I.push(a, a + n + 1, a + 1, a + 1, a + n + 1, a + n + 2); }
-    const g = K ? K.teren(G, EDGE) : new THREE.BufferGeometry(); if (!K) { g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setIndex(I); } this.land.geometry.dispose(); this.land.geometry = g;
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setIndex(I); return g;
+  }
+  _land(c, s, U, g = this.grunt(c)) {
+    this.ground.knoll = s.knoll; this.land.geometry.dispose(); this.land.geometry = g;
     this._slope(c, U); this._pits(c); this._plan(c, s, U); this._forest(c, s, U); this._far(c, s, U);
     lampMap(s.posts);
   }

@@ -6,6 +6,7 @@ import { tr, isEnglish, dopisz } from '../words.js';
 import { base } from '../look.js';
 import { Teren } from './teren.js';
 import { Wskazniki } from './wskazniki.js';
+import { kat } from '../komin.js';
 import './slowa.js';
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 dopisz({
@@ -136,6 +137,8 @@ export class Model extends Teren {
       if (z < 0.7 && z > -1 && s.v.z * b.dz > 0.2) { this.wchodzi = true; s.szum.drzwi(); s.skocz(...b.do).finally(() => { this.wchodzi = false; }); return; }
     }
   }
+  /** W chlodni widac szerzej, zeby basen i wylot zmiescily sie w jednym spojrzeniu. */
+  kat(f) { return this.skala === 1 ? super.kat(f) : kat(f); }
   get metr() { return this.skala / this.app.plant.layout.unit; }
   tick(dt, frame) {
     const p = this.app.plant; if (this.kladki && (this.napisy?.dla !== p.c || this.napisy.jezyk !== isEnglish())) { const m = tablice(this.kladki.tablice); if (this.napisy?.m.parent) { p.wyrzuc(this.napisy.m); } if (this.wsk?.mesh.parent) p.wyrzuc(this.wsk.mesh); this.wsk = new Wskazniki(this.kladki.pulpity); this.napisy = { m, dla: p.c, jezyk: isEnglish() }; p.doklej(m); p.doklej(this.wsk.mesh); this.wsk.tick(0, p, this.sp.p, 1, true); } if (this.napisy) { const j = { day: 0.82, dusk: 0.6, night: 0.4 }[this.app.world.key] ?? 0.82; this.napisy.m.material.color.setScalar(j); this.wsk.mesh.material.color.setScalar(Math.max(0.62, j)); if (this.strefa) { const U = this.U; this.wsk.tick(dt, p, V().copy(this.sp.p).multiplyScalar(U), U); } }

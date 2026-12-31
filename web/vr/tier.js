@@ -12,7 +12,7 @@ const LEVELS = [
   { name: 'lekki', light: true, ratio: 1.5, smooth: true, detail: 512, shadow: 1536, probe: 512, mask: 1536, plan: 2048, dirs: 24, burst: 3, wood: 1.5, limit: 150000, air: [0.5, 1.2, 1100], fine: false },
   { name: 'najlżejszy', light: true, half: true, ratio: 1.25, smooth: false, detail: 256, shadow: 1024, probe: 256, mask: 1024, plan: 1024, dirs: 14, burst: 1, wood: 2.4, limit: 80000, air: [0.35, 1.3, 600], fine: false },
 ];
-if (HEADSET) Object.assign(LEVELS[0], { detail: 512, shadow: 2048, plan: 2048, mask: 2048, burst: 12 });
+if (HEADSET) Object.assign(LEVELS[0], { detail: 512, shadow: 2048, plan: 2048, mask: 2048, burst: 12, sito: true }); else if (query.has('sito')) LEVELS[0].sito = true;
 // Telefon ma wlasna droge: zaczyna od samej bryly, a reszte dokladaja stopnie z `climb.js`. `ratio` to rozdzielczosc na poczatek, a `cell` to bok kawalka makiety: wiekszy, bo kazdy kawalek rysuje tu osobne wywolanie.
 const PHONE = LEVELS.push({ name: 'stopniami', phone: true, light: true, ratio: 1.25, smooth: false, detail: 256, shadow: 1024, probe: 1, mask: 1, plan: 1024, dirs: 14, burst: 0, wood: 1.9, limit: 90000, cell: 420, air: [0.35, 1.3, 600], fine: false }) - 1;
 const LAST = PHONE - 1, KEPT = 'elektrownia-3d-tryb', FAULTS = 'elektrownia-3d-bledy', MONTH = 30 * 86400e3;
@@ -52,3 +52,5 @@ export function inspect(gl) {
 export class Shader extends THREE.ShaderMaterial {
   constructor(o) { super({ ...o, defines: { ...o.defines, ...(tier.light && { LITE: 1 }), ...(!tier.smooth && { HARD: 1 }) } }); }
 }
+/** Oddaje watek przegladarce na chwile miedzy dlugimi obliczeniami. */
+export const oddech = () => new Promise(r => setTimeout(r));

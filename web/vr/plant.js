@@ -1,18 +1,19 @@
 // Jedna elektrownia: siatki, przekroje i stan z modelu przepisywany co klatke na karte graficzna.
 import * as THREE from 'three';
 import { shared, fate, solidMaterial, clipped, Light, OTWORY } from './look.js';
-import { tier } from './tier.js';
+import { tier, oddech } from './tier.js';
 import { Soft } from './soft.js';
 import { dress, skoraPomostow } from './climb.js';
 import { build } from './build.js';
 import { GROUP } from './solid.js';
 import { Chunks, LIMIT, many } from './chunks.js';
+import { obrotowe, przesun } from './sito.js';
 import { partTable, Havoc } from './havoc.js';
 import { makeShelter } from './shelter.js';
 import { makeBlask } from './paliwo.js';
 import { przeszkody } from './pomosty.js';
 import { pomosty } from './uklad.js';
-import { wnetrzeChlodni } from './chlodnia.js';
+import { wnetrzeChlodni } from './komin.js';
 import { znaczniki, materialSpaceru } from './otuliny.js';
 import { makeRibbons, makeWater, makeCore, makePlume, makeDrops, makeLeds, makeFlame } from './fluid.js';
 
@@ -37,24 +38,32 @@ export class Plant {
   _sun() { const l = this.light, w = this.world; l.more = view => { if (w.kind !== 'land') return; w.shade.uniforms.uView.value.copy(view); l.renderer.render(w.dark, l.camera); }; }
   /** Pod golym niebem albo (`false`) na prawdziwym stole, z wlasna podstawa. */
   outside(v) { if (this.open === v) return; this.open = v; if (this.c) { shared.uParts.value?.dispose(); shared.uParts.value = partTable(this.c, v); this.havoc.settle(v); } this.world.show(v); this.world.when(this.world.key, true); this.world.tick(0); this.havoc.step(this.S, 0); this._cut(); this.relight(); }
+  /**
+   * Najdluzsze obliczenia na zapas, z oddechem po kazdym: gogle i telefon licza je sekundami, a strona, ktora tyle nie odpowiada, dostaje od przegladarki okno
+   * z pytaniem, czy ja zamknac. `set` i `pomosty` biora gotowe, jezeli uklad jest ten sam, a bez tego licza same.
+   */
+  async gotuj(tekst) { const c = build(JSON.parse(tekst)); await oddech(); const k = c.s.chunks(tier.cell, this.sito?.dla(c).klucz); await oddech(); this.zapas = { tekst, c, k, grunt: this.world.grunt(c) }; await oddech(); }
+  async gotujPomosty() { const { c } = this; if (this.kladki !== undefined) return; const k = pomosty(c); this.zapasPomostow = { c, k }; await oddech(); }
   /** Zamienia elektrownie; `model` to program z gry, a jego `read` przepisuje stan do podanej tablicy. */
   set(model) {
     // Materialy starej elektrowni ida do kosza po pierwszym obrazie nowej, zeby karta nie kompilowala tych samych programow od nowa.
-    this.spaceruj(null); this.kladki = undefined; this.kladka = null; this.wSpacerze = [];
+    this.spaceruj(null); this.kladki = undefined; this.kladka = this.kladkaKawalki = null; this.wSpacerze = [];
     this.body.children.slice().forEach(m => { this.body.remove(m); m.geometry.dispose(); (this.worn ??= []).push(m.material); });
     this.model?.free();
     this.model = model;
-    const L = this.layout = JSON.parse(model.layout()); const c = this.c = build(L); shared.uJasno.value = c.zgodna ? 1 : 0;
-    const { index, list } = c.s.chunks(tier.cell); this.chunks = new Chunks(list);
+    const tekst = model.layout(), z = this.zapas?.tekst === tekst ? this.zapas : null, L = this.layout = JSON.parse(tekst), c = this.c = z?.c ?? build(L); this.zapas = this.zapasPomostow = null; shared.uJasno.value = c.zgodna ? 1 : 0;
+    // Z sitem kawalki dziela sie jeszcze wedlug pomieszczen, a ruchome czesci wedlug tego, co je rusza.
+    const sito = this.sito?.dla(c), { index, list } = z?.k ?? c.s.chunks(tier.cell, sito?.klucz); this.chunks = new Chunks(list); this.kawalki = [this.chunks]; this.ruchome = null;
     this.still = many(new THREE.Mesh(c.s.geometry(index), solidMaterial()), 2 * list.length);
-    this.moving = new THREE.Mesh(c.m.geometry(c.s.parts.length - 1), solidMaterial(0, true));
+    const r = sito && c.m.chunks(1e5, sito.ruch(c.m)); if (r) { for (const q of r.list) q.ruch = c.m.move.slice(4 * r.index[3 * q.at], 4 * r.index[3 * q.at] + 4); this.ruchome = this._calosc(obrotowe(r.list)); }
+    this.moving = new THREE.Mesh(c.m.geometry(c.s.parts.length - 1, r?.index), solidMaterial(0, true)); if (r) many(this.moving, 2 * r.list.length);
     // Oboje oczu rysuje te same zakresy: wybiera je pierwszy przebieg klatki.
-    const view = (mesh, chunks, part) => clipped(mesh, camera => { if (chunks.drawn) return; chunks.drawn = true; const r = this.light.renderer, xr = r.xr.isPresenting; chunks.pick(mesh, r, xr ? r.xr.getCamera() : camera, (this.limit ?? (xr ? LIMIT.xr : tier.limit)) * part); });
+    const view = this.widok = (mesh, chunks, part) => clipped(mesh, camera => { if (chunks.drawn) return; chunks.drawn = true; const r = this.light.renderer, xr = r.xr.isPresenting; chunks.pick(mesh, r, xr ? r.xr.getCamera() : camera, (this.limit ?? (!xr ? tier.limit : this.sito ? this.sito.budzet(LIMIT.gogle) : LIMIT.xr)) * part); });
     view(this.still, this.chunks, 1);
     // Podstawa na stol i zaklad w prawdziwej skali: widac zawsze najwyzej jedno z nich.
     // Losy ich kawalkow leza w tej samej tablicy, za kawalkami makiety.
-    let after = c.s.parts.length + c.m.parts.length - 2; this.extra = [c.stage, c.around].map(s => { if (!s.n) return null; const q = s.chunks(tier.cell); for (let i = 0; i < s.n; i++) if (s.part[i]) s.part[i] += after; after += s.parts.length - 1; const chunks = new Chunks(q.list), mesh = many(new THREE.Mesh(s.geometry(q.index), solidMaterial()), 2 * q.list.length); view(mesh, chunks, 0.35); return { mesh, chunks }; });
-    clipped(this.moving);
+    let after = c.s.parts.length + c.m.parts.length - 2; this.extra = [c.stage, c.around].map(s => { if (!s.n) return null; const q = s.chunks(tier.cell); for (let i = 0; i < s.n; i++) if (s.part[i]) s.part[i] += after; after += s.parts.length - 1; const chunks = new Chunks(q.list); this.kawalki.push(chunks); const mesh = many(new THREE.Mesh(s.geometry(q.index), solidMaterial()), 2 * q.list.length); view(mesh, chunks, 0.35); return { mesh, chunks }; });
+    if (this.ruchome) view(this.moving, this.ruchome, Infinity); else clipped(this.moving); for (const q of this.kawalki) q.sito = this.sito;
     shared.uParts.value?.dispose(); shared.uParts.value = partTable(c, this.open);
     const size = c.records + c.used * 12, rows = Math.max(1, Math.ceil(size / 256));
     this.S = new Float32Array(rows * 256);
@@ -69,12 +78,14 @@ export class Plant {
     const front = (...l) => Math.max(40, ...l) + 6, M = c.M, R = M.all('containment').map(i => i.hw + 26), D = c.houses.map(h => h.D + 20);
     this.front = { walls: front(...D, M.hull ? (M.hull.y1 - M.hull.y0) / 2 : 0), containment: front(...R), vessel: front(...M.all('vessel', 'pool', 'store', 'lid', 'reflector', 'tank').map(i => Math.max(i.hw, i.hh) + 20)), gear: front(...M.all('tower', 'condenser', 'boiler', 'injection').map(i => i.hw + 12)), pipes: 40 };
     this.reach = Math.max(...Object.values(this.front));
-    this.world.set(this); this.world.tick(0);
+    this.world.set(this, z?.grunt); this.world.tick(0);
     this.links = c.ribbons.filter(r => r.duct).map(r => this._link(r));
     this._cut(); this.clock = 0; this.cold = true;
     this.step(0);
-    this.relight(); dress(this);
+    this.sito?.nowa(this); this.relight(); dress(this);
   }
+  /** Kawalki rysowane w calosci takze do cieni; bez budzetu, bo jest ich malo. */
+  _calosc(list) { const q = new Chunks(list); q.pelne = true; q.sito = this.sito; this.kawalki.push(q); return q; }
   /** Oddaje model, zeby zbudowac makiete od nowa z innymi materialami. */
   give() { const m = this.model; this.model = null; this.light = lamp(this.light.renderer); this._sun(); return m; }
   /** Rysuje raz wszystko, takze to, co zwykle jest ukryte: programy karty graficznej maja powstac teraz, a nie w chwili wybuchu. */
@@ -83,7 +94,7 @@ export class Plant {
   relight() {
     const { c, kladka: kl } = this, f = c.core, extra = this.extra.filter(Boolean), [stage, around] = this.extra, widac = kl?.visible; if (kl) kl.visible = true;
     if (stage) stage.mesh.visible = !this.open; if (around) around.mesh.visible = this.open; this.light.open = this.open; this.light.wide = c.wide ?? null;
-    this.light.set([this.still, this.moving, ...extra.map(e => e.mesh), ...(kl ? [kl] : [])], c.box, c.lamps, f ? [f.cx, f.cy, 0, 150] : [0, -1e4, 0, 1], f ? [f.cx, 0, (c.M.find('vessel') ?? c.M.find('pool') ?? f).hw + 60] : [0, 0, 0], this.now, m => { const q = m === this.still ? this.chunks : extra.find(e => e.mesh === m)?.chunks; if (!q) return null; const d = many(new THREE.Mesh(m.geometry), q.list.length); q.whole(d); d.chunks = q; d.visible = m.visible; return d; }); if (kl) kl.visible = widac;
+    this.light.set([this.still, this.moving, ...extra.map(e => e.mesh), ...(kl ? [kl] : [])], c.box, c.lamps, f ? [f.cx, f.cy, 0, 150] : [0, -1e4, 0, 1], f ? [f.cx, 0, (c.M.find('vessel') ?? c.M.find('pool') ?? f).hw + 60] : [0, 0, 0], this.now, m => { const q = m === this.still ? this.chunks : m === this.moving ? this.ruchome : m === kl ? this.kladkaKawalki : extra.find(e => e.mesh === m)?.chunks; if (!q) return null; const d = many(new THREE.Mesh(m.geometry), q.list.length); q.whole(d); d.chunks = q; d.visible = m.visible; return d; }); if (kl) kl.visible = widac;
   }
   /** Kanal wymiennika bierze ruch i cieplo od rur, ktore do niego wchodza. */
   _link(r) {
@@ -148,7 +159,8 @@ export class Plant {
   // ---- Spacer po modelu ------------------------------------------------------------------------------------------
   /** Pomosty, schody i mury dla spaceru; powstaja raz, przy pierwszym wejsciu. Swiatlo na nie pada, ale same cienia nie rzucaja, bo z zewnatrz ich nie ma. */
   pomosty() {
-    if (this.kladki !== undefined) return this.kladki; const k = this.kladki = pomosty(this.c); if (!k) return null; przeszkody(this.c, k); const m = this.kladka = new THREE.Mesh(znaczniki(k, k.s.geometry()), skoraPomostow(this) ?? materialSpaceru(this.c.M.floor)); k.s = null; m.userData.bezCienia = true; clipped(m); this.doklej(m); if (k.chlodnia) for (const q of wnetrzeChlodni(this.c, k.chlodnia)) { q.userData.wieza = true; this.doklej(q); q.visible = false; } this.relight(); return k;
+    if (this.kladki !== undefined) return this.kladki; const z = this.zapasPomostow, k = this.kladki = z?.c === this.c ? z.k : pomosty(this.c); this.zapasPomostow = null; if (!k) return null; przeszkody(this.c, k); const q = this.sito && k.s.chunks(tier.cell, this.sito.dla(this.c).klucz), m = this.kladka = new THREE.Mesh(znaczniki(k, k.s.geometry(q?.index)), skoraPomostow(this) ?? materialSpaceru(this.c.M.floor)); k.s = null; m.userData.bezCienia = true;
+    if (q) { many(m, 2 * q.list.length); this.widok(m, this.kladkaKawalki = this._calosc(q.list), Infinity); } else clipped(m); this.doklej(m); if (k.chlodnia) for (const q of wnetrzeChlodni(this.c, k.chlodnia)) { q.userData.wieza = true; this.doklej(q); q.visible = false; } this.relight(); return k;
   }
   /** To, co widac tylko w spacerze. */
   doklej(m) { m.frustumCulled = false; m.matrixAutoUpdate = false; m.visible = !!this.tryb; this.wSpacerze.push(m); this.body.add(m); }
@@ -158,8 +170,9 @@ export class Plant {
    * `dwor`: pod golym niebem wszystko stoi cale. `null`: koniec spaceru. `zaraz` pomija plynne przejscie.
    */
   spaceruj(tryb, zaraz = false, pomosty = true, wieza = false) {
+    this.wieza = !!tryb && wieza;
     // Deszcz i para sa w chlodni inne z bliska niz z zewnatrz.
-    for (const m of this.dalekie ?? []) m.visible = !(tryb && wieza);
+    for (const m of this.dalekie ?? []) m.visible = !(tryb && wieza); for (const q of [this.chunks, ...this.extra?.map(e => e?.chunks) ?? []]) if (q) q.bez = tryb && wieza ? 'zraszacz' : null;
     const c = this.c; if (tryb && !this.tryb) { this.przedtem = { on: { ...this.on }, plane: this.plane }; this.plane = this.now = 0; fate.uCut.value = Float32Array.from(shared.uCut.value); }
     if (!tryb) { if (!this.tryb) return; this.tryb = null; if (c) c.spacer = false; fate.uCut.value = shared.uCut.value; Object.assign(this.on, this.przedtem.on); this.plane = this.now = this.przedtem.plane; for (const k of CUTS) this.t[k] = this.on[k] ? 1 : 0; for (const m of this.wSpacerze) m.visible = false; if (this.S) { this._dziury(this.S); this._cut(); this.stale = 0.02; this.light.cast(); } return; }
     const zmiana = tryb !== this.tryb; this.tryb = tryb; c.spacer = pomosty; for (const m of this.wSpacerze) m.visible = pomosty && (wieza || !m.userData.wieza); if (!zmiana && !zaraz) return; this.all(tryb === 'dom'); if (zaraz) { for (const k of CUTS) this.t[k] = this.on[k] ? 1 : 0; this._dziury(this.S); this._cut(); if (zmiana) { this.light.cast(); this.stale = 0.02; } }
@@ -184,9 +197,9 @@ export class Plant {
     if (fly) shared.uMaskZ.value = 1e9;
     const rusza = this.rusza; this.rusza = false; if (moved || fly || land || rusza) this.light.cast();
     else if (this.stale > 0) { if ((this.stale -= dt) <= 0) { this.light.start(); this.light.section(this.now); } }
-    else this.light.tick(dt, tier.light ? 1 : count);
+    else this.light.tick(dt, tier.light ? 1 : count, this.sito && this.light.renderer.xr.isPresenting ? 5 : 1);
     this.havoc.sway(this.body.position);
   }
   /** Oko w ukladzie makiety: wolane po ustawieniu jej na miejscu. */
-  aim() { this.chunks.drawn = false; for (const e of this.extra) if (e) e.chunks.drawn = false; this.havoc.puffs.draw(this.chunks.eye); this.root.updateWorldMatrix(true, false); shared.uInv.value.copy(this.root.matrixWorld).invert(); }
+  aim() { for (const q of this.kawalki ?? []) q.drawn = false; if (this.ruchome) przesun(this.ruchome.list, this.S); this.havoc.puffs.draw(this.chunks.eye); this.root.updateWorldMatrix(true, false); shared.uInv.value.copy(this.root.matrixWorld).invert(); }
 }
